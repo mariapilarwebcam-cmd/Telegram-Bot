@@ -12,7 +12,8 @@ import {
 import {
   getCharacterFace, getCharacterImageUrl, VIP_LIMITS, MAX_GENERATIONS_PER_CONTEXT_PER_USER,
 } from '@/lib/constants'
-import { generateWiroImage } from '@/lib/wiro'
+import { createImageProvider } from '@/lib/image-provider-factory'
+import { createOperationBudget } from '@/lib/operation-budget'
 import { getLevelFromMessages, getImageCost, getClothingLevel, getFaceVisibility } from '@/lib/levels'
 import { r2Available, buildTagKey } from '@/lib/r2-upload'
 import { storeGeneratedImage } from '@/lib/image-storage'
@@ -405,6 +406,8 @@ async function consumeVipPhotoToken(tid: string): Promise<boolean> {
 }
 
 export async function POST(request: Request) {
+  // Leave platform headroom (60s); include pre-generation work in this deadline.
+  const deadlineAt = Date.now() + 50_000
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
@@ -508,6 +511,7 @@ export async function POST(request: Request) {
     let imageUrl: string = ''
     let blurUrl: string = ''
     let modelUsed: string = ''
+    let providerUsed: 'runware' | 'wiro' | undefined
     let promptUsed = ''
     let imageId: number | null = null
     let fantasyPassId: number | null = null
@@ -647,7 +651,7 @@ export async function POST(request: Request) {
         
         const reservation = await execute(
           `INSERT INTO image_generations (telegram_id, character_id, tag_key, model, level)
-           SELECT ?, ?, ?, 'wiro', ?
+           SELECT ?, ?, ?, 'pending', ?
            WHERE (
              SELECT COUNT(*) FROM image_generations
              WHERE telegram_id = ? AND tag_key = ? AND created_at >= datetime('now', '-30 days')
@@ -674,8 +678,21 @@ export async function POST(request: Request) {
         }
 
         const generationId = Number(reservation.lastInsertRowid)
+        const budget = createOperationBudget(deadlineAt, request.signal)
 
         try {
+          budget.check()
+          // Select only on the generation branch, inside the existing refund boundary.
+          // Reserve up to 20s for storage/persistence; no retries or provider fallback.
+          const selected = await createImageProvider({
+            deadlineAt: deadlineAt - 20_000,
+            signal: budget.signal,
+          })
+          budget.check()
+          providerUsed = selected.providerId
+          modelUsed = selected.modelId
+          await execute(`UPDATE image_generations SET model = ? WHERE id = ?`,
+            [`${providerUsed}:${modelUsed}`, generationId])
           const autoScenes = character.gender === 'male' ? AUTO_SCENES_MALE : AUTO_SCENES_FEMALE
           const sceneHint = userHint || autoScenes[level.level] || autoScenes[1]
           const NO_GENITALIA = 'tasteful artistic composition, strategic coverage, high-end boudoir photography aesthetic, safe for platform, elegant, implied nudity only, no visible nipples, no exposed genitals'
@@ -723,11 +740,13 @@ export async function POST(request: Request) {
 
           promptUsed = imagePrompt
           const seedUrl = getCharacterImageUrl(character.archetype, character.gender)
-          const rawUrl = await generateWiroImage(imagePrompt, seedUrl, level.level)
-          
-          modelUsed = 'wiro-seedream-v4-5'
-          
-          const stored = await storeGeneratedImage(rawUrl)
+          budget.check()
+          const { imageUrl: rawUrl } = await selected.provider.generate({
+            prompt: imagePrompt, referenceImageUrl: seedUrl, level: level.level,
+          })
+          budget.check()
+          const stored = await storeGeneratedImage(rawUrl, budget.signal)
+          budget.check()
           const origKey = stored.r2Key
           const blurKey = stored.blurR2Key
           imageUrl = origKey
@@ -778,6 +797,8 @@ export async function POST(request: Request) {
           
           console.error('[generate-image] generation pipeline failed:', imgError)
           return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
+        } finally {
+          budget.dispose()
         }
       }
     }
@@ -873,6 +894,7 @@ export async function POST(request: Request) {
       image_index: r2Index,
       face_visibility: faceVisibility,
       model: modelUsed,
+      provider: providerUsed,
       heat_score: heatScore,
       message_id: insertedMsgId,
       photo_token_used: usedPhotoToken,

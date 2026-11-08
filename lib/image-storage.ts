@@ -11,7 +11,12 @@ export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal):
   signal?.throwIfAborted()
   const { buffer } = signal ? await downloadImage(rawUrl, signal) : await downloadImage(rawUrl)
   signal?.throwIfAborted()
-  const blurBuffer = await sharp(buffer)
+  // Encode actual WebP bytes; a .webp key/MIME alone does not convert JPEG/PNG.
+  const originalBuffer = await sharp(buffer)
+    .webp({ quality: 90 })
+    .toBuffer()
+  signal?.throwIfAborted()
+  const blurBuffer = await sharp(originalBuffer)
     .resize(24, 35, { fit: 'cover' })
     .blur(1.2)
     .webp({ quality: 60 })
@@ -25,7 +30,7 @@ export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal):
   if (signal) {
     // Both uploads share one deadline; settle both before returning a failure.
     const uploads = await Promise.allSettled([
-      uploadToR2(r2Key, buffer, 'image/webp', signal),
+      uploadToR2(r2Key, originalBuffer, 'image/webp', signal),
       uploadToR2(blurR2Key, blurBuffer, 'image/webp', signal),
     ])
     const failed = uploads.find(
@@ -35,7 +40,7 @@ export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal):
     signal.throwIfAborted()
   } else {
     await Promise.all([
-      uploadToR2(r2Key, buffer, 'image/webp'),
+      uploadToR2(r2Key, originalBuffer, 'image/webp'),
       uploadToR2(blurR2Key, blurBuffer, 'image/webp'),
     ])
   }

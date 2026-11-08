@@ -1,72 +1,115 @@
-// lib/runware.ts
+import { randomUUID } from 'node:crypto'
+import { createOperationBudget } from '@/lib/operation-budget'
+
+// Reviewed SDXL checkpoint and Plus Face adapter, not arbitrary AIR compatibility.
+// https://runware.ai/docs/models/stabilityai-stable-diffusion-xl-v1-0-vae-fix
+// https://runware.ai/docs/models/sdxl
+export const RUNWARE_SDXL_MODEL = 'civitai:101055@128078'
+export type ImageOperationOptions = Readonly<{ deadlineAt?: number; signal?: AbortSignal }>
+type Environment = Readonly<Record<string, string | undefined>>
+
+function fail(code: string): never { throw new Error(code) }
+
+function httpsUrl(value: string): URL {
+  let url: URL
+  try { url = new URL(value) } catch { return fail('runware_invalid_url') }
+  if (!value || value.length > 4096 || /\s/.test(value) || url.protocol !== 'https:' ||
+      url.username || url.password || url.hash || url.port || !url.hostname.includes('.') ||
+      /^[\d.]+$/.test(url.hostname) || /\.(local|internal|localhost)$/.test(url.hostname)) fail('runware_invalid_url')
+  return url
+}
+
+async function readResponse(response: Response): Promise<unknown> {
+  if (!response.body) fail('runware_invalid_response')
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let length = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      length += value.byteLength
+      if (length > 65_536) { await reader.cancel(); fail('runware_response_too_large') }
+      chunks.push(value)
+    }
+  } finally { reader.releaseLock() }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) }
+  catch { return fail('runware_invalid_response') }
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+// Construction never contacts a provider. Backend environment only, not HTTP input.
+export function createRunwareClient(options: ImageOperationOptions = {}, env: Environment = process.env) {
+  const apiKey = env.RUNWARE_API_KEY?.trim()
+  if (!apiKey || /\s/.test(apiKey)) fail('runware_api_key_missing_or_invalid')
+  if (env.RUNWARE_MODEL?.trim() !== RUNWARE_SDXL_MODEL) fail('runware_model_not_reviewed')
+  const adapter = env.RUNWARE_IP_ADAPTER_MODEL?.trim() ?? 'runware:55@3'
+  if (!['runware:55@1', 'runware:55@2', 'runware:55@3', 'runware:55@4'].includes(adapter)) {
+    fail('runware_ip_adapter_incompatible')
+  }
+  if (env.RUNWARE_LORA_MODEL?.trim()) fail('runware_lora_not_reviewed')
+  const base = httpsUrl(env.NEXT_PUBLIC_R2_PUBLIC_URL?.trim() ?? '')
+  if (base.search) fail('runware_invalid_reference_base')
+  const prefix = `${base.pathname.replace(/\/$/, '')}/`
+  const { deadlineAt, signal } = options
+  if (deadlineAt !== undefined && !Number.isFinite(deadlineAt)) fail('invalid_operation_deadline')
+  return {
+    modelId: RUNWARE_SDXL_MODEL,
+    async generate(prompt: string, referenceImageUrl: string, level: number): Promise<string> {
+      if (typeof prompt !== 'string' || prompt.trim().length < 2 || prompt.length > 3000 ||
+          !Number.isInteger(level) || level < 1 || level > 5) fail('runware_invalid_request')
+      if (typeof referenceImageUrl !== 'string') fail('runware_invalid_reference')
+      const reference = httpsUrl(referenceImageUrl)
+      if (reference.origin !== base.origin || !reference.pathname.startsWith(prefix) ||
+          reference.pathname === prefix || /%2f|%5c/i.test(reference.pathname)) fail('runware_invalid_reference')
+      const budget = createOperationBudget(Math.min(deadlineAt ?? Infinity, Date.now() + 90_000), signal)
+      try {
+        budget.check()
+        const taskUUID = randomUUID()
+        const response = await fetch('https://api.runware.ai/v1', {
+          method: 'POST', redirect: 'error', cache: 'no-store', signal: budget.signal,
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify([{
+            taskType: 'imageInference', taskUUID, model: RUNWARE_SDXL_MODEL,
+            positivePrompt: prompt,
+            negativePrompt: 'low quality, deformed anatomy, extra limbs, text, watermark, nudity, explicit content, child, minor, underage',
+            numberResults: 1, deliveryMethod: 'sync', outputType: 'URL', outputFormat: 'WEBP',
+            width: 768, height: 1024, steps: 30, CFGScale: 7,
+            // Feature-level identity reference; no seedImage/layout lock or private LoRA.
+            ipAdapters: [{ model: adapter, guideImages: [reference.href], weight: 0.7 }],
+          }]),
+        })
+        budget.check()
+        if (!response.ok) { await response.body?.cancel(); fail('runware_http_error') }
+        const body = await readResponse(response)
+        budget.check()
+        if (!record(body) || body.error !== undefined || (body.errors !== undefined &&
+            (!Array.isArray(body.errors) || body.errors.length !== 0))) fail('runware_provider_error')
+        if (!Array.isArray(body.data) || body.data.length !== 1) fail('runware_invalid_response')
+        const result: unknown = body.data[0]
+        if (!record(result) || result.taskType !== 'imageInference' || result.taskUUID !== taskUUID ||
+            typeof result.imageURL !== 'string' ||
+            (result.status !== undefined && result.status !== 'success')) fail('runware_invalid_response')
+        if (result.NSFWContent === true) fail('runware_unsafe_output')
+        const output = httpsUrl(result.imageURL)
+        if (output.hostname !== 'im.runware.ai') fail('runware_invalid_output_url')
+        return output.href
+      } catch (error) {
+        if (error instanceof Error && /^(runware_|operation_deadline_exceeded$)/.test(error.message)) throw error
+        fail(budget.signal.aborted ? 'operation_deadline_exceeded' : 'runware_transport_error')
+      } finally { budget.dispose() }
+    },
+  }
+}
 
 export async function generateRunwareImage(
   prompt: string,
   seedImageUrl: string,
-  level: number
+  level: number,
+  options?: ImageOperationOptions
 ): Promise<string> {
-  const RUNWARE_API_KEY = process.env.RUNWARE_API_KEY
-  if (!RUNWARE_API_KEY) {
-    throw new Error('Falta la API Key de Runware en las variables de entorno')
-  }
-
-  // ✅ STRENGTH EQUILIBRADO (0.45 - 0.65)
-  const strength = level <= 2 ? 0.45 : level === 3 ? 0.55 : 0.65
-
-  const payload = {
-    taskType: "imageInference",
-    taskUUID: crypto.randomUUID(),
-    // ✅ AIR CORRECTO PARA SDXL
-    model: "stability:sdxl@1", 
-    positivePrompt: prompt,
-    negativePrompt: "ugly, deformed, bad anatomy, bad hands, mutated hands, missing fingers, extra digits, text, watermark, low quality, worst quality, jpeg artifacts, explicit, nude, naked, nudity, genitals, penis, vagina, sex, penetration, cum, bodily fluids, pubic hair, areola, nipples, child, minor, underage, cp, gore, blood, extreme violence, (red dress, red robe, wine glass, holding glass, mirror, reflection, second person, male, man, multiple people, giant eye, close up of eye:1.5), (bad legs, mutated legs, bad feet, missing toes, deformed feet:1.4)",
-    steps: 10,
-    CFGScale: 1.5,
-    width: 832,
-    height: 1216,
-    
-    // ✅ LORA DE ESTILO ANIME
-    lora: [
-      {
-        model: "taboorealm:10011@1", 
-        weight: 0.80 
-      }
-    ],
-
-    // ✅ IP-ADAPTER PARA MANTENER LA CARA
-    ipAdapters: [
-      {
-        model: "runware:55@3", 
-        guideImages: [seedImageUrl],
-        weight: 0.85 
-      }
-    ],
-    
-    seedImage: seedImageUrl, 
-    strength: strength
-  }
-
-  try {
-    const res = await fetch("https://api.runware.ai/v1", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${RUNWARE_API_KEY}`
-      },
-      body: JSON.stringify([payload])
-    })
-
-    const data = await res.json()
-
-    if (data.data && data.data[0] && data.data[0].imageURL) {
-      return data.data[0].imageURL
-    }
-
-    console.error('[Runware] Respuesta inesperada:', JSON.stringify(data))
-    throw new Error(data.errors?.[0]?.message || 'Error generando imagen en Runware')
-    
-  } catch (error: any) {
-    console.error('[Runware] Error de red:', error)
-    throw new Error('Error de conexión con Runware: ' + error.message)
-  }
+  return createRunwareClient(options).generate(prompt, seedImageUrl, level)
 }

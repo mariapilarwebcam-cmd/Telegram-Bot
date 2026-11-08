@@ -24,18 +24,17 @@ export function createGiftPhotoWorker(
             budget.check()
             const [
               { createGiftPhotoGenerator },
-              { createWiroImageProvider },
+              { createImageProvider },
             ] = await Promise.all([
               import('@/lib/gift-photo-generator'),
-              import('@/lib/wiro-image-provider'),
+              import('@/lib/image-provider-factory'),
             ])
             budget.check()
-            const provider = createWiroImageProvider({
+            const { provider } = await createImageProvider({
               deadlineAt,
               signal: budget.signal,
-              startTimeoutMs: 15_000,
-              waitTimeoutMs: 90_000,
             })
+            budget.check()
             return createGiftPhotoGenerator(provider, { deadlineAt, signal: budget.signal })(context)
           },
         })
