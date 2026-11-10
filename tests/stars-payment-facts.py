@@ -1,0 +1,273 @@
+"""Offline tests of real AST-extracted functions. No bot imports, .env or network."""
+import ast
+import builtins
+import inspect
+import socket
+import types
+import unittest
+from pathlib import Path
+from typing import Optional
+from unittest.mock import AsyncMock, Mock, patch
+
+ROOT = Path(__file__).resolve().parent.parent
+NAMES = {'calc_final_gems', '_call_gem_processor', 'record_star_purchase',
+         'process_successful_payment', 'StarPurchaseTransientError'}
+CATALOGUES = {'STAR_PACKAGES', 'MESSAGE_PACKAGES', 'HYBRID_PACKAGES'}
+
+
+def forbidden(*args, **kwargs):
+    raise AssertionError('Offline boundary violated')
+
+
+def harness():
+    tree = ast.parse((ROOT / 'api/bot/telegrabot.py').read_text(encoding='utf-8'))
+    nodes, found = [], set()
+    scope = {
+        'Optional': Optional, 'Bot': object, 'Message': object, 'logger': Mock(),
+        'GEM_PROCESSOR_TIMEOUT': 20.0, 'GEM_PROCESSOR_ATTEMPTS': 3,
+        'MINI_APP_URL': 'https://offline.invalid',
+        'os': types.SimpleNamespace(getenv=lambda *a: 'synthetic-secret'),
+        'asyncio': types.SimpleNamespace(sleep=AsyncMock()),
+        'httpx': types.SimpleNamespace(AsyncClient=forbidden),
+        '_notify_referral_commission': AsyncMock(),
+        'has_prior_purchase': AsyncMock(return_value=False),
+        'get_user': AsyncMock(return_value={'language': 'es'}),
+        'get_main_keyboard': lambda lang: None,
+    }
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id in CATALOGUES:
+                    scope[target.id] = ast.literal_eval(node.value)
+                    found.add(target.id)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name in NAMES:
+            node.decorator_list = []
+            nodes.append(node)
+            found.add(node.name)
+    assert found == NAMES | CATALOGUES, ('Missing definitions', found)
+    for node in nodes:
+        loads = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+        local = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+        local |= {n.arg for n in ast.walk(node) if isinstance(n, ast.arg)}
+        local |= {n.name for n in ast.walk(node) if isinstance(n, ast.ExceptHandler) and n.name}
+        local |= {a.asname or a.name for n in ast.walk(node) if isinstance(n, ast.ImportFrom) for a in n.names}
+        missing = loads - local - set(scope) - found - set(vars(builtins))
+        assert not missing, (node.name, 'Unmocked dependencies', missing)
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), '<actual-stars-functions>', 'exec'), scope)
+    return scope
+
+
+def package_cases(scope):
+    for prefix, name, kind in [('gem_purchase_', 'STAR_PACKAGES', 'gems'),
+                               ('message_purchase_', 'MESSAGE_PACKAGES', 'messages'),
+                               ('hybrid_purchase_', 'HYBRID_PACKAGES', 'hybrid')]:
+        for index, pkg in enumerate(scope[name]):
+            yield prefix + str(index), pkg, kind
+
+
+def message(payload, amount, currency='XTR'):
+    return types.SimpleNamespace(from_user=types.SimpleNamespace(id=123),
+        successful_payment=types.SimpleNamespace(invoice_payload=payload,
+            telegram_payment_charge_id='synthetic-charge', total_amount=amount, currency=currency),
+        bot=types.SimpleNamespace(id=999), answer=AsyncMock())
+
+
+def response(status, body=None, error=None):
+    def decode():
+        if error is not None:
+            raise error
+        return body
+    return types.SimpleNamespace(status_code=status, json=decode)
+
+
+def transport(scope, outcomes):
+    client = types.SimpleNamespace(post=AsyncMock(side_effect=outcomes))
+    class Context:
+        async def __aenter__(self):
+            return client
+        async def __aexit__(self, *args):
+            return False
+    factory = Mock(side_effect=lambda **kwargs: Context())
+    scope['httpx'] = types.SimpleNamespace(AsyncClient=factory)
+    return client, factory
+
+
+class FactsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        for name in ['socket.socket.connect', 'socket.socket.connect_ex', 'socket.create_connection']:
+            blocker = patch(name, side_effect=forbidden)
+            blocker.start()
+            self.addCleanup(blocker.stop)
+
+    def test_harness_dependencies_and_network_guard(self):
+        scope = harness()
+        self.assertTrue(all(callable(scope[name]) for name in NAMES))
+        self.assertEqual(len(list(package_cases(scope))), 11)
+        with self.assertRaisesRegex(AssertionError, 'Offline boundary'):
+            socket.create_connection(('offline.invalid', 443))
+        with self.assertRaisesRegex(AssertionError, 'Offline boundary'):
+            scope['httpx'].AsyncClient()
+
+    async def test_h1_original_amount_is_not_catalogue_price(self):
+        for payload, pkg, _ in package_cases(harness()):
+            for delta in [-1, 1]:
+                with self.subTest(payload=payload, delta=delta):
+                    scope = harness()
+                    processor = AsyncMock(return_value={'status': 'rejected'})
+                    scope['_call_gem_processor'] = processor
+                    paid = pkg['stars'] + delta
+                    await scope['process_successful_payment'](message(payload, paid))
+                    self.assertEqual(processor.await_count, 1)
+                    self.assertEqual(processor.await_args.args[0]['total_amount'], paid,
+                                     'H1: original Telegram amount replaced')
+
+    async def test_h2_original_currency_is_not_xtr_constant(self):
+        for payload, pkg, _ in package_cases(harness()):
+            with self.subTest(payload=payload):
+                scope = harness()
+                processor = AsyncMock(return_value={'status': 'rejected'})
+                scope['_call_gem_processor'] = processor
+                await scope['process_successful_payment'](message(payload, pkg['stars'], 'USD'))
+                self.assertEqual(processor.await_count, 1)
+                self.assertEqual(processor.await_args.args[0]['currency'], 'USD',
+                                 'H2: original Telegram currency replaced')
+
+    def test_currency_is_required_keyword_only(self):
+        parameter = inspect.signature(harness()['record_star_purchase']).parameters.get('currency')
+        self.assertIsNotNone(parameter, 'Required currency parameter is missing')
+        self.assertEqual(parameter.kind, inspect.Parameter.KEYWORD_ONLY)
+        self.assertIs(parameter.default, inspect.Parameter.empty)
+
+    async def test_correct_payments_preserve_facts_benefits_and_notification(self):
+        for payload, pkg, kind in package_cases(harness()):
+            with self.subTest(payload=payload):
+                scope = harness()
+                processor = AsyncMock(return_value={'status': 'applied'})
+                scope['_call_gem_processor'] = processor
+                msg = message(payload, pkg['stars'])
+                await scope['process_successful_payment'](msg)
+                self.assertEqual(processor.await_args.args[0], {
+                    'provider': 'stars', 'telegram_id': '123', 'telegram_charge_id': 'synthetic-charge',
+                    'invoice_payload': payload, 'currency': 'XTR', 'total_amount': pkg['stars']})
+                text = msg.answer.await_args.args[0]
+                self.assertIn('Compra exitosa', text)
+                gems = scope['calc_final_gems'](pkg) if kind == 'gems' else pkg.get('gems', 0)
+                if gems:
+                    self.assertIn(f'*{gems} gemas*', text)
+                if pkg.get('messages', 0):
+                    self.assertIn(f"*{pkg['messages']} mensajes", text)
+                scope['_notify_referral_commission'].assert_awaited_once()
+
+    async def test_non_applied_states_never_send_success(self):
+        for status in ['duplicate', 'conflict', 'rejected', 'review_required', 'unknown']:
+            with self.subTest(status=status):
+                scope = harness()
+                scope['_call_gem_processor'] = AsyncMock(return_value={'status': status})
+                payload, pkg, _ = next(package_cases(scope))
+                msg = message(payload, pkg['stars'])
+                await scope['process_successful_payment'](msg)
+                self.assertNotIn('Compra exitosa', msg.answer.await_args.args[0])
+                scope['_notify_referral_commission'].assert_not_awaited()
+
+    async def test_rejection_message_does_not_claim_durable_review(self):
+        scope = harness()
+        scope['_call_gem_processor'] = AsyncMock(return_value={'status': 'rejected'})
+        payload, pkg, _ = next(package_cases(scope))
+        msg = message(payload, pkg['stars'])
+        await scope['process_successful_payment'](msg)
+        self.assertNotIn('figura en revisión', msg.answer.await_args.args[0])
+        self.assertIn('synthetic-charge', msg.answer.await_args.args[0])
+
+    async def test_uncertain_message_avoids_claiming_credit_failed(self):
+        scope = harness()
+        scope['_call_gem_processor'] = AsyncMock(side_effect=scope['StarPurchaseTransientError']('timeout'))
+        payload, pkg, _ = next(package_cases(scope))
+        msg = message(payload, pkg['stars'])
+        await scope['process_successful_payment'](msg)
+        self.assertIn('confirmar', msg.answer.await_args.args[0])
+        self.assertIn('synthetic-charge', msg.answer.await_args.args[0])
+
+    async def test_uncertain_diagnostic_preserves_original_currency(self):
+        scope = harness()
+        scope['_call_gem_processor'] = AsyncMock(side_effect=scope['StarPurchaseTransientError']('timeout'))
+        payload, pkg, _ = next(package_cases(scope))
+        await scope['process_successful_payment'](message(payload, pkg['stars'], 'USD'))
+        diagnostic = str(scope['logger'].critical.call_args)
+        for value in ['synthetic-charge', payload, str(pkg['stars']), 'USD']:
+            self.assertIn(value, diagnostic)
+
+    async def test_vip_delegation_is_unchanged(self):
+        scope = harness()
+        scope['_call_gem_processor'] = AsyncMock()
+        receive = AsyncMock()
+        with patch.dict('sys.modules', {'vip_inbox': types.SimpleNamespace(receive_vip_payment=receive)}):
+            msg = message('vip_sub_weekly_123_synthetic', 1)
+            await scope['process_successful_payment'](msg)
+        receive.assert_awaited_once_with(msg, 999)
+        scope['_call_gem_processor'].assert_not_awaited()
+
+    async def test_http_terminal_status_contract(self):
+        for code, expected in [(400, 'rejected'), (401, 'rejected'), (404, 'rejected'), (409, 'conflict')]:
+            with self.subTest(code=code):
+                scope = harness()
+                client, factory = transport(scope, [response(code, {'reason': 'purchase_mismatch'})])
+                result = await scope['_call_gem_processor']({'total_amount': 1, 'currency': 'USD'})
+                self.assertEqual(result['status'], expected)
+                self.assertEqual(result['http_status'], code)
+                if code == 409:
+                    self.assertEqual(result['reason'], 'purchase_mismatch')
+                self.assertEqual(client.post.await_count, 1)
+                scope['asyncio'].sleep.assert_not_awaited()
+                factory.assert_called_once_with(timeout=20.0)
+
+    async def test_http_400_preserves_known_economic_reason(self):
+        for reason in ['amount_mismatch', 'invalid_currency']:
+            with self.subTest(reason=reason):
+                scope = harness()
+                transport(scope, [response(400, {'status': 'rejected', 'reason': reason})])
+                result = await scope['_call_gem_processor']({})
+                self.assertEqual(result.get('reason'), reason)
+
+    async def test_http_400_does_not_echo_unknown_or_malformed_body(self):
+        for item in [response(400, {'reason': 'untrusted-secret'}), response(400, []),
+                     response(400, error=ValueError('invalid JSON'))]:
+            scope = harness()
+            transport(scope, [item])
+            result = await scope['_call_gem_processor']({})
+            self.assertEqual(result['status'], 'rejected')
+            self.assertNotIn('untrusted-secret', str(result))
+
+    async def test_http_retries_keep_facts_auth_and_waits(self):
+        for label, first in [('503', response(503)), ('timeout', TimeoutError('offline timeout')),
+                             ('invalid JSON', response(200, error=ValueError('invalid JSON')))]:
+            with self.subTest(first=label):
+                scope = harness()
+                client, factory = transport(scope, [first, response(200, {'status': 'applied'})])
+                facts = {'total_amount': 17, 'currency': 'USD', 'telegram_charge_id': 'same-charge'}
+                self.assertEqual((await scope['_call_gem_processor'](facts))['status'], 'applied')
+                self.assertEqual(client.post.await_count, 2)
+                scope['asyncio'].sleep.assert_awaited_once_with(0.5)
+                self.assertEqual(factory.call_count, 2)
+                for call in factory.call_args_list:
+                    self.assertEqual(call.kwargs, {'timeout': 20.0})
+                for call in client.post.await_args_list:
+                    self.assertEqual(call.args[0], 'https://offline.invalid/api/bot/gem-payments')
+                    self.assertEqual(call.kwargs['json'], facts)
+                    self.assertEqual(call.kwargs['headers']['Authorization'], 'Bearer synthetic-secret')
+
+    async def test_retry_exhaustion_and_missing_secret(self):
+        scope = harness()
+        client, factory = transport(scope, [response(503), response(503), response(503)])
+        with self.assertRaises(scope['StarPurchaseTransientError']):
+            await scope['_call_gem_processor']({})
+        self.assertEqual(client.post.await_count, 3)
+        self.assertEqual([c.args[0] for c in scope['asyncio'].sleep.await_args_list], [0.5, 1.0, 1.5])
+        scope['os'] = types.SimpleNamespace(getenv=lambda *args: '')
+        factory.reset_mock()
+        with self.assertRaises(scope['StarPurchaseTransientError']):
+            await scope['_call_gem_processor']({})
+        factory.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

@@ -284,7 +284,16 @@ async def _call_gem_processor(payment_facts: dict) -> dict:
 
         if response.status_code in (400, 401, 404):
             # Rechazo definitivo: no se reintenta y nunca se confirma.
-            return {'status': 'rejected', 'http_status': response.status_code}
+            rejection = {'status': 'rejected', 'http_status': response.status_code}
+            if response.status_code == 400:
+                try:
+                    body = response.json()
+                    reason = body.get('reason') if isinstance(body, dict) else None
+                    if reason in ('amount_mismatch', 'invalid_currency'):
+                        rejection['reason'] = reason
+                except Exception:
+                    pass
+            return rejection
 
         last_error = RuntimeError(f'HTTP {response.status_code}')
         logger.warning(f'[stars] procesador HTTP {response.status_code} (intento {attempt})')
@@ -799,6 +808,8 @@ async def record_star_purchase(
     purchase_type: str = 'gems',
     bot: Optional[Bot] = None,
     invoice_payload: str = '',
+    *,
+    currency: str,
 ) -> str:
     """Aplica el pago de Stars mediante el procesador transaccional interno.
 
@@ -808,7 +819,8 @@ async def record_star_purchase(
     Este bot ya no escribe saldos, asientos ni estado de la compra: el
     procesador los confirma en una única transacción (H-3). `gems_amount`,
     `messages_amount` y `purchase_type` se conservan solo por compatibilidad de
-    firma; la comisión la calcula y acredita el procesador.
+    firma; la comisión la calcula y acredita el procesador. `stars` y `currency`
+    son los valores originales confirmados por Telegram, no los del catálogo.
     """
     if not invoice_payload:
         raise StarPurchaseTransientError(
@@ -820,7 +832,7 @@ async def record_star_purchase(
         'telegram_id': str(telegram_id),
         'telegram_charge_id': charge_id,
         'invoice_payload': invoice_payload,
-        'currency': 'XTR',
+        'currency': currency,
         'total_amount': stars,
     })
 
@@ -845,7 +857,9 @@ async def record_star_purchase(
 
     if status == 'rejected':
         logger.error(
-            f'[stars] cargo {charge_id} rechazado (HTTP {result.get("http_status")})'
+            f'[stars] cargo {charge_id} rechazado (HTTP {result.get("http_status")}) '
+            f'reason={result.get("reason")} payload={invoice_payload} '
+            f'stars={stars} currency={currency}'
         )
         return 'rejected'
 
@@ -1464,6 +1478,8 @@ async def process_successful_payment(message: Message):
         await receive_vip_payment(message, message.bot.id)
         return
 
+    currency = message.successful_payment.currency
+
     is_hybrid = payload.startswith("hybrid_purchase_")
     is_messages = payload.startswith("message_purchase_")
     is_gems = payload.startswith("gem_purchase_")
@@ -1494,7 +1510,8 @@ async def process_successful_payment(message: Message):
     expected_stars = pkg['stars']
     if total_paid != expected_stars:
         logger.error(
-            f"⚠️ Amount mismatch: paid {total_paid} but expected {expected_stars} for package {pkg_idx} ({payload})"
+            f"⚠️ Amount mismatch: paid {total_paid} but expected {expected_stars} "
+            f"for package {pkg_idx} payload={payload} charge={charge_id} currency={currency}"
         )
 
     if pkg.get('first_time', False):
@@ -1524,19 +1541,20 @@ async def process_successful_payment(message: Message):
 
     try:
         purchase_status = await record_star_purchase(
-            telegram_id, pkg['stars'], gems_amount, messages_amount,
+            telegram_id, total_paid, gems_amount, messages_amount,
             is_user_first_purchase,
             charge_id, purchase_type,
             bot=message.bot,
             invoice_payload=payload,
+            currency=currency,
         )
     except StarPurchaseTransientError as e:
         logger.critical(
-            f"[stars] pago sin acreditar charge={charge_id} user={telegram_id} "
-            f"payload={payload} stars={total_paid}: {e}"
+            f"[stars] acreditación no confirmada charge={charge_id} user={telegram_id} "
+            f"payload={payload} stars={total_paid} currency={currency}: {e}"
         )
         return await message.answer(
-            "⚠️ Hemos recibido tu pago, pero aún no pudimos acreditarlo. "
+            "⚠️ Hemos recibido tu pago, pero aún no pudimos confirmar la acreditación. "
             f"Guarda este identificador y contacta a soporte: {charge_id}"
         )
 
@@ -1548,17 +1566,18 @@ async def process_successful_payment(message: Message):
     if purchase_status in ('conflict', 'rejected', 'review_required'):
         logger.critical(
             f"[stars] pago no confirmado charge={charge_id} user={telegram_id} "
-            f"status={purchase_status} payload={payload} stars={total_paid}"
+            f"status={purchase_status} payload={payload} stars={total_paid} currency={currency}"
         )
         return await message.answer(
-            "⚠️ Tu pago figura en revisión y todavía no se ha acreditado. "
+            "⚠️ No pudimos confirmar la acreditación de tu pago. "
             f"Contacta a soporte con este identificador: {charge_id}"
         )
 
     if purchase_status != 'applied':
         # Defensivo: nunca se confirma una compra sin estado 'applied'.
         logger.critical(
-            f"[stars] estado inesperado charge={charge_id} status={purchase_status}"
+            f"[stars] estado inesperado charge={charge_id} status={purchase_status} "
+            f"payload={payload} stars={total_paid} currency={currency}"
         )
         return await message.answer(
             "⚠️ No pudimos confirmar tu compra. "
