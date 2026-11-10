@@ -277,3 +277,55 @@ test('H3 precheckout checks identity, currency, amount, reference and consumptio
   const failed = harness({ getStarsInvoice: async () => { throw Error('offline') } })
   assert.equal((await failed.load('app/api/bot/stars-invoices/route.ts').POST(request(base))).status, 503)
 })
+
+test('H5 issuance snapshots the server eligibility flag; catalogue changes cannot reinterpret it', async () => {
+  const h = harness()
+  const c = h.load('lib/constants.ts')
+  const cases = packageCases(c)
+  for (const item of cases) {
+    const issued = h.issue(item)
+    const plan = JSON.parse(h.snapshots.get(issued.payload).plan_json)
+    assert.equal(plan.first_time_only, item.payload === 'gem_purchase_0')
+  }
+  const issued = h.issue(cases[0])
+  c.STAR_PACKAGES[0].first_time_only = false
+  c.STAR_PACKAGES.reverse()
+  const snapshot = h.snapshots.get(issued.payload)
+  assert.equal(h.load('lib/gem-payments.ts').validateStarsInvoice(snapshot, facts(issued), '999').plan.first_time_only, true)
+})
+
+test('H5 missing or malformed historical eligibility terms are H4 review, never inferred', async () => {
+  for (const invalid of [undefined, null, 0, 1, 'false', 'true', {}, []]) {
+    const h = harness()
+    const issued = h.issue(packageCases(h.load('lib/constants.ts'))[0])
+    const snapshot = h.snapshots.get(issued.payload)
+    const plan = JSON.parse(snapshot.plan_json)
+    if (invalid === undefined) delete plan.first_time_only
+    else plan.first_time_only = invalid
+    snapshot.plan_json = JSON.stringify(plan)
+    const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(issued)))
+    assert.equal(result.status, 409)
+    assert.equal(result.body.status, 'review_required')
+    assert.equal(h.reviews.length, 1)
+    assert.equal(h.calls.length, 0)
+  }
+})
+
+test('H5 transaction ineligibility persists diagnostic; review storage failure is not acknowledged as success', async () => {
+  for (const storageFailure of [false, true]) {
+    // Use the exact error class imported by the real endpoint.
+    const errorHarness = harness({ applyGemPurchaseAtomic: async () => {
+      const error = new Error('stars_first_purchase_ineligible')
+      Object.setPrototypeOf(error, H5Error.prototype)
+      throw error
+    }, GemPurchaseTransactionError: H5Error,
+    ...(storageFailure ? { noteStarsReceiptResult: async () => { throw Error('offline') } } : {}) })
+    const issued = errorHarness.issue(packageCases(errorHarness.load('lib/constants.ts'))[0])
+    const result = await errorHarness.load('app/api/bot/gem-payments/route.ts').POST(request(facts(issued)))
+    assert.equal(result.status, storageFailure ? 503 : 409)
+    assert.equal(result.body.status, storageFailure ? 'error' : 'review_required')
+    if (!storageFailure) assert.equal(errorHarness.reviews[0].reason, 'stars_first_purchase_ineligible')
+  }
+})
+
+class H5Error extends Error {}

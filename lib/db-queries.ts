@@ -1441,6 +1441,29 @@ async function runGemPurchaseTransaction(
       ],
     })
 
+    // Keep existing duplicate resolution: the charge INSERT above must succeed
+    // before eligibility is evaluated. Everything here shares its write lock.
+    if (data.stars_receipt) {
+      if (typeof plan.first_time_only !== 'boolean') {
+        throw new GemPurchaseTransactionError('stars_first_purchase_terms_missing')
+      }
+      if (plan.first_time_only) {
+        // Same conservative history as getLastPurchase, excluding only the
+        // current provisional row. Pending invoices/receipts are not purchases.
+        const history = await tx.execute({
+          sql: `SELECT id FROM star_purchases
+                WHERE telegram_id = ? AND (telegram_charge_id IS NULL OR telegram_charge_id <> ?)
+                UNION
+                SELECT id FROM subscriptions WHERE telegram_id = ?
+                LIMIT 1`,
+          args: [data.telegram_id, data.telegram_charge_id, data.telegram_id],
+        })
+        if (history.rows.length > 0) {
+          throw new GemPurchaseTransactionError('stars_first_purchase_ineligible')
+        }
+      }
+    }
+
     stage = 'credit'
     // Una sola sentencia: gemas de pago, gemas compradas y mensajes.
     const credited = await tx.execute({

@@ -15,6 +15,7 @@ function load(file, mocks = {}) {
   vm.runInNewContext(code, { exports, Buffer, setTimeout, Date, process, AbortSignal,
     fetch: (...args) => global.fetch(...args), require: name => {
       if (name in mocks) return mocks[name]
+      if (name === '@/lib/vip-availability') return load('lib/vip-availability.ts', mocks)
       if (name.startsWith('.')) return load(path.join(path.dirname(file), name + '.ts'), mocks)
       return require(name)
     } })

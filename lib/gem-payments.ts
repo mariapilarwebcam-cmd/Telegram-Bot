@@ -32,6 +32,8 @@ export type GemPurchasePlan = {
   payment_method: string
   ledger: { amount: number; type: string; description: string } | null
   requiresLedger: boolean
+  // Required in new Stars snapshots; crypto plans retain their existing shape.
+  first_time_only?: boolean
 }
 
 export type GemPlanError =
@@ -80,7 +82,7 @@ export function validateStarsInvoice(invoice: StarsInvoice | null, facts: {
   }
   try {
     const plan: GemPurchasePlan = JSON.parse(invoice.plan_json)
-    if (plan.rail !== 'stars' || plan.type !== invoice.package_type ||
+    if (plan.rail !== 'stars' || typeof plan.first_time_only !== 'boolean' || plan.type !== invoice.package_type ||
         !['gems', 'messages', 'hybrid'].includes(plan.type) ||
         plan.stars_amount !== invoice.total_amount || plan.payment_method !== plan.type ||
         ![plan.credit_gems, plan.credit_messages, plan.gems_amount].every(n => Number.isSafeInteger(n) && n >= 0) ||
@@ -169,6 +171,7 @@ export function resolveStarPurchase(input: {
     ok: true,
     plan: {
       rail: 'stars',
+      first_time_only: Boolean((pkg as any).first_time_only),
       type,
       stars_amount: Number(pkg.stars),
       gems_amount: type === 'messages' ? 0 : credit_gems,

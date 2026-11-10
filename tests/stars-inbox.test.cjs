@@ -15,15 +15,25 @@ vm.runInNewContext(source.slice(0, source.indexOf("test('gemas:")) +
   '\nmodule.exports = { SCHEMA, loadDbQueries, GEMS_PLAN, MESSAGES_PLAN, HYBRID_PLAN }',
   { require, module: fixture, __dirname, process, console, setTimeout })
 const { SCHEMA, loadDbQueries, GEMS_PLAN, MESSAGES_PLAN, HYBRID_PLAN } = fixture.exports
+// H4 plans are ordinary offers; H5 snapshots now explicitly persist that fact.
+for (const plan of [GEMS_PLAN, MESSAGES_PLAN, HYBRID_PLAN]) plan.first_time_only = false
+const routeFixture = { exports: {} }
+const routeSource = fs.readFileSync(path.join(__dirname, 'stars-payment-validation.test.cjs'), 'utf8')
+vm.runInNewContext(routeSource.slice(0, routeSource.indexOf("test('harness")) +
+  '\nmodule.exports = { harness }',
+  { require, module: routeFixture, __dirname, process, console, Buffer })
 async function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stars-h4-'))
   const url = `file:${path.join(dir, 'test.db')}`
   const clients = []
   const open = () => { const db = createClient({ url }); clients.push(db); return db }
   const db = open()
+  const journal = await db.execute('PRAGMA journal_mode = WAL')
+  assert.equal(String(journal.rows[0].journal_mode).toLowerCase(), 'wal')
   await db.executeMultiple(SCHEMA + fs.readFileSync(path.join(root, 'migrations/009_stars_payment_inbox.sql'), 'utf8') +
     fs.readFileSync(path.join(root, 'migrations/010_stars_invoice_snapshots.sql'), 'utf8'))
   await db.execute("INSERT INTO users (telegram_id,gems,purchased_gems,bonus_gems) VALUES ('123',0,0,0)")
+  await db.execute('CREATE TABLE subscriptions (id INTEGER PRIMARY KEY, telegram_id TEXT)')
   t.after(async () => { for (const c of clients) { try { c.close() } catch {} }
     await new Promise(resolve => setTimeout(resolve, 100))
     try {
@@ -55,6 +65,107 @@ async function setup(t) {
 }
 const row = async db => (await db.execute('SELECT * FROM stars_payment_inbox')).rows[0]
 const balance = async db => (await db.execute("SELECT gems,bonus_gems FROM users WHERE telegram_id='123'")).rows[0]
+
+async function h5Invoice(db, lib, facts, plan, suffix) {
+  const payment = { ...facts, telegram_charge_id: `h5-charge-${suffix}`,
+    invoice_payload: 'stars_v1_' + suffix.repeat(32) }
+  await lib.createStarsInvoice({ invoice_payload: payment.invoice_payload, bot_id: '999',
+    telegram_id: '123', package_index: 0, plan })
+  await db.execute({ sql: `INSERT INTO stars_payment_inbox
+    (bot_id,telegram_charge_id,telegram_id,invoice_payload,currency,total_amount) VALUES ('999',?,?,?,?,?)`,
+    args: [payment.telegram_charge_id, payment.telegram_id, payment.invoice_payload, 'XTR', payment.total_amount] })
+  const receipt = await lib.prepareStarsReceipt('999', payment, plan)
+  return { ...payment, plan, is_first_purchase: true, stars_receipt: receipt }
+}
+
+function h5Processor(lib, diagnostic = () => {}) {
+  const harness = routeFixture.exports.harness({ ...lib,
+    getUser: async () => ({ telegram_id: '123' }), getLastPurchase: async () => null,
+    resolveCommissionTarget: async () => ({ status: 'no_referrer' }),
+    applyGemPurchaseAtomic: async input => {
+      try { return await lib.applyGemPurchaseAtomic(input) }
+      catch (error) { diagnostic(error); throw error }
+    },
+  })
+  const route = harness.load('app/api/bot/gem-payments/route.ts')
+  return input => route.POST({ headers: { get: () => 'Bearer synthetic-secret' },
+    json: async () => ({ provider: 'stars', telegram_id: input.telegram_id,
+      telegram_charge_id: input.telegram_charge_id, invoice_payload: input.invoice_payload,
+      currency: 'XTR', total_amount: input.total_amount }) })
+}
+
+test('H5 concurrent distinct exclusive invoices: one applied, one persistent H4 review; duplicate remains duplicate', async t => {
+  const { db, open, lib, facts } = await setup(t)
+  const plan = { ...HYBRID_PLAN, first_time_only: true }
+  const paid = { ...facts, total_amount: plan.stars_amount }
+  const otherLib = loadDbQueries(open()).lib
+  const inputs = [await h5Invoice(db, lib, paid, plan, 'b'), await h5Invoice(db, otherLib, paid, plan, 'c')]
+  const errors = []
+  const processors = [lib, otherLib].map((connection, i) => h5Processor(connection, error => {
+    errors[i] = error
+    t.diagnostic(`${error.name}: ${error.message} (${error.code || ''})`)
+  }))
+  const results = await Promise.all(inputs.map((input, i) => processors[i](input)))
+  const lockErrors = new Set(['SQLITE_BUSY', 'SQLITE_LOCKED'])
+  for (let i = 0; i < results.length; i++) {
+    if (results[i].status === 503 && lockErrors.has(errors[i]?.code)) {
+      assert.equal((await db.execute('SELECT count(*) n FROM star_purchases')).rows[0].n, 1)
+      // One controlled replay of this specific local lock error; no other 503.
+      results[i] = await processors[i](inputs[i])
+      assert.equal(results[i].body.status, 'review_required')
+      assert.equal(results[i].status, 409)
+    }
+  }
+  assert.deepEqual(results.map(r => r.body.status).sort(), ['applied', 'review_required'], JSON.stringify(results))
+  const winner = results.findIndex(r => r.body.status === 'applied')
+  const loser = 1 - winner
+  assert.equal(results[loser].status, 409)
+  assert.equal(results[loser].body.reason, 'stars_first_purchase_ineligible')
+  const rejected = (await db.execute({ sql: 'SELECT * FROM stars_payment_inbox WHERE telegram_charge_id = ?',
+    args: [inputs[loser].telegram_charge_id] })).rows[0]
+  assert.equal(rejected.status, 'review_required')
+  assert.equal(rejected.last_error_code, 'stars_first_purchase_ineligible')
+  assert.equal(rejected.invoice_payload, inputs[loser].invoice_payload)
+  assert.equal((await lib.getStarsInvoice(inputs[loser].invoice_payload)).consuming_charge_id, null)
+  assert.equal((await balance(db)).gems, plan.credit_gems)
+  assert.equal((await balance(db)).bonus_gems, plan.credit_messages)
+  assert.equal((await db.execute('SELECT count(*) n FROM star_purchases')).rows[0].n, 1)
+  assert.equal((await db.execute('SELECT count(*) n FROM gem_transactions')).rows[0].n, 1)
+  assert.equal((await db.execute('SELECT count(*) n FROM referral_commissions')).rows[0].n, 0)
+  assert.equal((await processors[winner](inputs[winner])).body.status, 'duplicate')
+  assert.equal((await lib.applyGemPurchaseAtomic(inputs[winner])).status, 'duplicate')
+})
+
+test('H5 conservative purchase/subscription history blocks exclusive offers, not ordinary offers', async t => {
+  const { db, lib, facts } = await setup(t)
+  await db.execute("INSERT INTO subscriptions (telegram_id) VALUES ('123')")
+  const exclusive = await h5Invoice(db, lib, facts, { ...GEMS_PLAN, first_time_only: true }, 'd')
+  await assert.rejects(lib.applyGemPurchaseAtomic(exclusive), /stars_first_purchase_ineligible/)
+  await db.execute('DELETE FROM subscriptions')
+  await db.execute("INSERT INTO star_purchases (telegram_id,status) VALUES ('123','review_required')")
+  await assert.rejects(lib.applyGemPurchaseAtomic(exclusive), /stars_first_purchase_ineligible/)
+  await db.execute('DELETE FROM star_purchases')
+  await db.execute("INSERT INTO star_purchases (telegram_id,telegram_charge_id,status) VALUES ('123','historic','review_required')")
+  await assert.rejects(lib.applyGemPurchaseAtomic(exclusive), /stars_first_purchase_ineligible/)
+  const ordinary = await h5Invoice(db, lib, facts, GEMS_PLAN, 'e')
+  assert.equal((await lib.applyGemPurchaseAtomic(ordinary)).status, 'applied')
+  assert.equal((await balance(db)).gems, GEMS_PLAN.credit_gems)
+  assert.equal((await lib.getStarsInvoice(exclusive.invoice_payload)).consuming_charge_id, null)
+})
+
+test('H5 failed credit rolls back eligibility, invoice, purchase and receipt; retry can apply once', async t => {
+  const { db, lib, facts } = await setup(t)
+  const input = await h5Invoice(db, lib, facts, { ...GEMS_PLAN, first_time_only: true }, 'f')
+  await db.execute("CREATE TRIGGER fail_h5 BEFORE UPDATE OF gems ON users BEGIN SELECT RAISE(ABORT,'offline'); END")
+  await assert.rejects(lib.applyGemPurchaseAtomic(input))
+  assert.equal((await lib.getStarsInvoice(input.invoice_payload)).consuming_charge_id, null)
+  assert.equal((await db.execute('SELECT count(*) n FROM star_purchases')).rows[0].n, 0)
+  assert.equal((await db.execute('SELECT count(*) n FROM gem_transactions')).rows[0].n, 0)
+  assert.equal((await balance(db)).gems, 0)
+  await db.execute('DROP TRIGGER fail_h5')
+  assert.equal((await lib.applyGemPurchaseAtomic(input)).status, 'applied')
+  assert.equal((await lib.applyGemPurchaseAtomic(input)).status, 'duplicate')
+})
 
 for (const plan of [GEMS_PLAN, MESSAGES_PLAN, HYBRID_PLAN]) {
   test(`${plan.type}: receipt and benefits commit together; duplicate credits zero`, async t => {

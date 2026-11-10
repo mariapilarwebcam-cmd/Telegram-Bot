@@ -304,6 +304,12 @@ export async function POST(request: Request) {
   } catch (error: any) {
     // A concurrent different charge may consume the invoice after the initial
     // lookup. The write-transaction guard rejects it; retain H4 manual review.
+    if (error instanceof GemPurchaseTransactionError &&
+        ['stars_first_purchase_ineligible', 'stars_first_purchase_terms_missing'].includes(error.message)) {
+      try { await noteStarsReceiptResult(botId, payment, error.message) }
+      catch { return NextResponse.json({ status: 'error', reason: 'receipt_unavailable' }, { status: 503 }) }
+      return NextResponse.json({ status: 'review_required', reason: error.message }, { status: 409 })
+    }
     if (error instanceof GemPurchaseTransactionError && error.message === 'stars_invoice_review_required') {
       try { await noteStarsReceiptResult(botId, payment, 'invoice_consumption_review_required') }
       catch { return NextResponse.json({ status: 'error', reason: 'receipt_unavailable' }, { status: 503 }) }
