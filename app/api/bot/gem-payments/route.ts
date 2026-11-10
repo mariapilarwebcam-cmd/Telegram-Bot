@@ -12,6 +12,9 @@ import {
   proveAppliedPurchase,
   resolveCommissionTarget,
   GemPurchaseTransactionError,
+  prepareStarsReceipt,
+  finishStarsReceiptDuplicate,
+  noteStarsReceiptResult,
   type CommissionTarget,
 } from '@/lib/db-queries'
 import { authorizedGemWorker, resolveStarPurchase } from '@/lib/gem-payments'
@@ -96,6 +99,11 @@ export async function POST(request: Request) {
   })
 
   if (!resolved.ok) {
+    const receiptBot = process.env.TELEGRAM_BOT_TOKEN?.split(':')[0]
+    if (receiptBot) {
+      try { await noteStarsReceiptResult(receiptBot, payment, resolved.reason) }
+      catch { return NextResponse.json({ status: 'error', reason: 'receipt_unavailable' }, { status: 503 }) }
+    }
     console.error('[gem-payments] Pago rechazado:', {
       telegram_id: payment.telegram_id,
       reason: resolved.reason,
@@ -109,6 +117,24 @@ export async function POST(request: Request) {
   const plan = resolved.plan
   const telegramId = String(payment.telegram_id)
   const chargeId = String(payment.telegram_charge_id)
+
+  // NEW Stars credits require the receipt captured by the authenticated webhook.
+  const botId = process.env.TELEGRAM_BOT_TOKEN?.split(':')[0]
+  if (!botId || !/^\d+$/.test(botId)) {
+    return NextResponse.json({ status: 'error', reason: 'bot_not_configured' }, { status: 503 })
+  }
+  let receipt
+  try {
+    receipt = await prepareStarsReceipt(botId, {
+      telegram_id: telegramId, telegram_charge_id: chargeId,
+      invoice_payload: String(payment.invoice_payload), currency: String(payment.currency),
+      total_amount: Number(payment.total_amount),
+    }, plan)
+  } catch (error) {
+    const review = error instanceof GemPurchaseTransactionError
+    return NextResponse.json({ status: review ? 'review_required' : 'error',
+      reason: review ? 'receipt_missing_or_mismatch' : 'receipt_unavailable' }, { status: review ? 409 : 503 })
+  }
 
   // Lecturas protegidas: un fallo de Turso no debe convertirse en excepción no
   // controlada ni en una acreditación parcial.
@@ -143,10 +169,12 @@ export async function POST(request: Request) {
     )
 
     if (evidence.state === 'applied') {
+      await finishStarsReceiptDuplicate(receipt, plan)
       return NextResponse.json({ status: 'duplicate' })
     }
 
     if (evidence.reason !== 'purchase_absent') {
+      await noteStarsReceiptResult(botId, payment, evidence.reason)
       console.error('[gem-payments] Cargo requiere conciliación:', {
         reference: chargeId,
         reason: evidence.reason,
@@ -161,6 +189,9 @@ export async function POST(request: Request) {
       reference: chargeId,
       message: error?.message,
     })
+    if (error instanceof GemPurchaseTransactionError && error.message === 'stars_receipt_close_unconfirmed') {
+      try { await noteStarsReceiptResult(botId, payment, 'duplicate_evidence_review_required') } catch {}
+    }
     return NextResponse.json(
       { status: 'error', reason: 'lookup_failed' },
       { status: 503 }
@@ -184,6 +215,7 @@ export async function POST(request: Request) {
     if (resolvedCommission.status === 'resolved') {
       commission = resolvedCommission.target
     } else if (resolvedCommission.status === 'referrer_missing') {
+      await noteStarsReceiptResult(botId, payment, 'commission_referrer_missing')
       console.error('[gem-payments] referidor inexistente; pago pendiente:', {
         reference: chargeId,
       })
@@ -219,6 +251,7 @@ export async function POST(request: Request) {
       telegram_charge_id: chargeId,
       is_first_purchase: !priorPurchase,
       plan,
+      stars_receipt: receipt,
       ...(commission ? { commission } : {}),
     })
 
@@ -239,6 +272,7 @@ export async function POST(request: Request) {
     }
 
     if (outcome.status === 'duplicate') {
+      await finishStarsReceiptDuplicate(receipt, plan)
       return NextResponse.json({ status: 'duplicate' })
     }
 

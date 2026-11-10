@@ -15,6 +15,9 @@ function harness(overrides = {}) {
   const calls = []
   const blocked = () => assert.fail('Offline boundary violated')
   const db = {
+    prepareStarsReceipt: async (_bot, facts, plan) => ({ id: 1, ...facts, plan_json: JSON.stringify(plan) }),
+    finishStarsReceiptDuplicate: async () => {},
+    noteStarsReceiptResult: async () => {},
     getUser: async () => { calls.push('getUser'); return { telegram_id: '123' } },
     getLastPurchase: async () => { calls.push('getLastPurchase'); return null },
     proveAppliedPurchase: async () => { calls.push('evidence'); return { state: 'conflict', reason: 'purchase_absent' } },
@@ -51,7 +54,7 @@ function harness(overrides = {}) {
     }
     vm.runInNewContext(compiled.outputText, {
       module, exports: module.exports, require: requireAllowed, Buffer,
-      process: { env: { GEM_PROCESSOR_SECRET: 'synthetic-secret' } },
+      process: { env: { GEM_PROCESSOR_SECRET: 'synthetic-secret', TELEGRAM_BOT_TOKEN: '999:synthetic' } },
       console: { error() {} }, fetch: blocked, WebSocket: blocked,
     }, { filename: file })
     return module.exports
@@ -147,6 +150,14 @@ test('proven duplicates never reach credit or commission resolution', async () =
   assert.equal(result.body.status, 'duplicate')
   assert.ok(h.calls.every(call => typeof call === 'string'))
   assert.ok(!h.calls.includes('commission'))
+})
+
+test('new Stars flow cannot credit without a durable receipt', async () => {
+  const h = harness({ prepareStarsReceipt: async () => { throw new Error('receipt unavailable') } })
+  const item = packageCases(h.load('lib/constants.ts'))[0]
+  const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(item)))
+  assert.equal(result.status, 503)
+  assert.equal(h.calls.length, 0)
 })
 
 test('all valid packages forward server-derived benefits and unchanged charge identity', async () => {

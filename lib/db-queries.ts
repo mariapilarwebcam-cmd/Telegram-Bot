@@ -684,6 +684,106 @@ export type GemPurchaseInput = {
   is_first_purchase: boolean
   plan: GemPurchasePlan
   commission?: CommissionTarget | null
+  stars_receipt?: StarsReceipt
+}
+
+export type StarsReceipt = {
+  id: number
+  bot_id: string
+  telegram_charge_id: string
+  telegram_id: string
+  invoice_payload: string
+  currency: string
+  total_amount: number
+  plan_json: string
+}
+
+export async function noteStarsReceiptResult(
+  botId: string, facts: Record<string, unknown>, reason: string
+) {
+  await execute(`UPDATE stars_payment_inbox SET status = 'review_required',
+    last_error_code = ?, updated_at = datetime('now')
+    WHERE bot_id = ? AND telegram_charge_id = ? AND telegram_id = ? AND invoice_payload = ?
+      AND currency = ? AND total_amount = ? AND status IN ('pending', 'uncertain')`,
+    [reason, botId, facts.telegram_charge_id, facts.telegram_id,
+      facts.invoice_payload, facts.currency, facts.total_amount])
+}
+
+// A single compare-and-set fixes the server plan, never a first plan on applied.
+export async function prepareStarsReceipt(
+  botId: string,
+  facts: Omit<StarsReceipt, 'id' | 'bot_id' | 'plan_json'>,
+  plan: GemPurchasePlan
+): Promise<StarsReceipt> {
+  const planJson = JSON.stringify(plan)
+  const rows = await query<{ id: number }>(
+    `UPDATE stars_payment_inbox SET plan_json = ?, updated_at = datetime('now')
+     WHERE bot_id = ? AND telegram_charge_id = ? AND telegram_id = ?
+       AND invoice_payload = ? AND currency = ? AND total_amount = ?
+       AND identity_conflict = 0 AND status IN ('pending', 'uncertain', 'applied')
+       AND (plan_json = ? OR (plan_json IS NULL AND status IN ('pending', 'uncertain')))
+     RETURNING id`,
+    [planJson, botId, facts.telegram_charge_id, facts.telegram_id,
+      facts.invoice_payload, facts.currency, facts.total_amount, planJson]
+  )
+  if (rows.length !== 1) throw new GemPurchaseTransactionError('stars_receipt_review_required')
+  return { ...facts, id: Number(rows[0].id), bot_id: botId, plan_json: planJson }
+}
+
+async function checkStarsReceipt(tx: Transaction, receipt: StarsReceipt, plan: GemPurchasePlan) {
+  if (receipt.plan_json !== JSON.stringify(plan) || plan.rail !== 'stars' ||
+      receipt.currency !== 'XTR' || receipt.total_amount !== plan.stars_amount) {
+    throw new GemPurchaseTransactionError('stars_receipt_plan_mismatch')
+  }
+  const result = await tx.execute({
+    sql: `SELECT id, status FROM stars_payment_inbox WHERE id = ? AND bot_id = ?
+          AND telegram_charge_id = ? AND telegram_id = ? AND invoice_payload = ?
+          AND currency = ? AND total_amount = ? AND plan_json = ? AND identity_conflict = 0
+          AND status IN ('pending', 'uncertain', 'applied')`,
+    args: [receipt.id, receipt.bot_id, receipt.telegram_charge_id, receipt.telegram_id,
+      receipt.invoice_payload, receipt.currency, receipt.total_amount, receipt.plan_json],
+  })
+  if (result.rows.length !== 1) throw new GemPurchaseTransactionError('stars_receipt_review_required')
+  return result.rows[0]
+}
+
+async function markStarsReceiptApplied(tx: Transaction, receipt: StarsReceipt) {
+  const result = await tx.execute({
+    sql: `UPDATE stars_payment_inbox SET status = 'applied', applied_at = COALESCE(applied_at, datetime('now')),
+          last_error_code = NULL, next_attempt_at = NULL, updated_at = datetime('now')
+          WHERE id = ? AND identity_conflict = 0 AND status IN ('pending', 'uncertain', 'applied')
+          RETURNING id`, args: [receipt.id],
+  })
+  if (result.rows.length !== 1) throw new GemPurchaseTransactionError('stars_receipt_review_required')
+}
+
+// Evidence and receipt closure share a write transaction. This NEVER credits.
+export async function finishStarsReceiptDuplicate(receipt: StarsReceipt, plan: GemPurchasePlan) {
+  const tx = await db.transaction('write')
+  let committing = false
+  let committed = false
+  try {
+    const saved = await checkStarsReceipt(tx, receipt, plan)
+    const evidence = await proveAppliedPurchase(receipt, plan, tx)
+    if (evidence.state !== 'applied') throw new GemPurchaseTransactionError('stars_duplicate_unproven')
+    // Legacy purchase rows do not record message quantities. Without atomic
+    // receipt closure they cannot prove delivery of the original message plan.
+    if (plan.credit_messages > 0 && saved.status !== 'applied') {
+      throw new GemPurchaseTransactionError('stars_message_delivery_review_required')
+    }
+    await markStarsReceiptApplied(tx, receipt)
+    committing = true
+    await tx.commit()
+    committed = true
+  } catch (error) {
+    try { await tx.rollback() } catch { /* Cannot prove rollback; keep original uncertainty. */ }
+    throw new GemPurchaseTransactionError(
+      committing ? 'stars_receipt_commit_uncertain' : 'stars_receipt_close_unconfirmed', error)
+  } finally {
+    try { tx.close() } catch (error) {
+      console.error('[stars] receipt cleanup unconfirmed', committed, error)
+    }
+  }
 }
 
 export type GemPurchaseConflict =
@@ -838,9 +938,14 @@ export type PurchaseEvidence =
 // Si una lectura falla, el error se propaga: nunca se inventa evidencia.
 export async function proveAppliedPurchase(
   data: { telegram_id: string; telegram_charge_id: string },
-  plan: GemPurchasePlan
+  plan: GemPurchasePlan,
+  executor?: Transaction
 ): Promise<PurchaseEvidence> {
-  const purchase = await queryOne<AppliedPurchaseRow>(
+  const selectOne = async <T>(sql: string, args: any[]): Promise<T | null> => {
+    if (!executor) return queryOne<T>(sql, args)
+    return ((await executor.execute({ sql, args })).rows[0] as unknown as T) ?? null
+  }
+  const purchase = await selectOne<AppliedPurchaseRow>(
     `SELECT status, telegram_id, stars_amount, gems_amount, payment_method
        FROM star_purchases
       WHERE telegram_charge_id = ?
@@ -868,7 +973,7 @@ export async function proveAppliedPurchase(
   if (plan.requiresLedger) {
     if (!plan.ledger) return { state: 'conflict', reason: 'ledger_missing' }
 
-    const ledger = await queryOne<{
+    const ledger = await selectOne<{
       id: number
       telegram_id: string
       amount: number
@@ -1241,6 +1346,19 @@ async function runGemPurchaseTransaction(
   }
 
   try {
+    if (data.stars_receipt) {
+      if (data.telegram_id !== data.stars_receipt.telegram_id ||
+          data.telegram_charge_id !== data.stars_receipt.telegram_charge_id) {
+        throw new GemPurchaseTransactionError('stars_receipt_identity_mismatch')
+      }
+      const saved = await checkStarsReceipt(tx, data.stars_receipt, plan)
+      if (saved.status === 'applied') {
+        const evidence = await proveAppliedPurchase(data, plan, tx)
+        if (evidence.state !== 'applied') throw new GemPurchaseTransactionError('stars_applied_evidence_missing')
+        await rollback()
+        return { status: 'duplicate' }
+      }
+    }
     // Decisión de comisión calculada DENTRO de esta transacción, con la base
     // validada del pago (nunca importes externos).
     let decision: CommissionDecision | null = null
@@ -1330,6 +1448,7 @@ async function runGemPurchaseTransaction(
       ).applied
     }
 
+    if (data.stars_receipt) await markStarsReceiptApplied(tx, data.stars_receipt)
     stage = 'commit'
     await tx.commit()
     committed = true

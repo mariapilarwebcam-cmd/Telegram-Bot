@@ -88,7 +88,8 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
         scope = dict(Request=object, hmac=__import__('hmac'), TELEGRAM_WEBHOOK_SECRET='webhook-only',
                      TELEGRAM_BOT_TOKEN='999:test', Bot=lambda **kw: types.SimpleNamespace(id=999, session=session),
                      Update=lambda **kw: types.SimpleNamespace(message=self.message), dp=dispatcher,
-                     receive_vip_payment=receive, JSONResponse=Response,
+                     receive_vip_payment=receive, record_stars_payment=lambda *a: None,
+                     report_stars_payment=AsyncMock(), JSONResponse=Response,
                      logger=types.SimpleNamespace(exception=lambda *a: None, warning=lambda *a: None))
         exec(compile(ast.Module(body=[handler], type_ignores=[]), '<actual-webhook>', 'exec'), scope)
         request = types.SimpleNamespace(method='POST', headers={'x-telegram-bot-api-secret-token': 'webhook-only'},

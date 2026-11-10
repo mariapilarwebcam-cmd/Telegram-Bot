@@ -14,6 +14,7 @@ load_dotenv()
 
 from telegrabot import router
 from vip_inbox import receive_vip_payment
+from stars_inbox import record_stars_payment, report_stars_payment
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -42,16 +43,21 @@ async def catch_all(request: Request, path: str):
         raise HTTPException(status_code=403, detail="Forbidden")
 
     bot = Bot(token=TELEGRAM_BOT_TOKEN)
+    stars_receipt_id = None
+    processing_error = True
     try:
         body = await request.json()
         update = Update(**body)
         # Persist outside Dispatcher handlers. Failed storage reaches HTTP 500.
         if await receive_vip_payment(update.message, bot.id):
             return {"status": "ok"}
+        stars_receipt_id = record_stars_payment(update.message, bot.id)
         await dp.feed_update(bot, update)
+        processing_error = False
         return {"status": "ok"}
     except Exception:
         logger.exception("Error procesando webhook")
         return JSONResponse({"status": "error"}, status_code=500)
     finally:
+        await report_stars_payment(stars_receipt_id, processing_error)
         await bot.session.close()
