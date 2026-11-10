@@ -20,6 +20,8 @@ if not ADMIN_CHAT_ID:
 
 logger = logging.getLogger(__name__)
 router = Router()
+from stars_review import router as stars_review_router
+router.include_router(stars_review_router)
 
 # --- Helper para guardar el estado en Turso ---
 def save_conversation_state(user_id: int, admin_msg_id: int, user_msg_id: int):

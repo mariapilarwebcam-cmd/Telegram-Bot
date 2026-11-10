@@ -4,6 +4,11 @@
 import { db, query, queryOne, execute, transaction } from './turso'
 import type { Transaction } from '@libsql/client'
 import type { GemPurchasePlan } from './gem-payments'
+import { validateStarsInvoice } from './gem-payments'
+import {
+  checkPendingStarsReview, completeStarsReview, readStarsReviewResolution,
+  type StarsReviewContext,
+} from './stars-review-confirmations'
 import {
   REFERRAL_PURCHASE_COMMISSION_PCT,
   REFERRAL_TOP_TIER_THRESHOLD,
@@ -649,7 +654,7 @@ export type GemPurchaseOutcome =
       commission_applied: boolean
       commission_note?: 'commission_transient_failure'
     }
-  | { status: 'duplicate' }
+  | { status: 'duplicate'; confirmation_result?: 'applied' | 'duplicate' }
   | { status: 'user_missing' }
   | { status: 'conflict'; reason: GemPurchaseConflict }
 
@@ -849,6 +854,133 @@ export class GemPurchaseTransactionError extends Error {
   }
 }
 
+function sameStarsTerms(a: GemPurchasePlan, b: GemPurchasePlan): boolean {
+  return !!b && a.rail === b.rail && a.type === b.type && a.stars_amount === b.stars_amount &&
+    a.gems_amount === b.gems_amount && a.credit_gems === b.credit_gems &&
+    a.credit_messages === b.credit_messages && a.payment_method === b.payment_method &&
+    a.requiresLedger === b.requiresLedger && a.first_time_only === b.first_time_only &&
+    (a.ledger === null ? b.ledger === null : !!b.ledger &&
+      a.ledger.amount === b.ledger.amount && a.ledger.type === b.ledger.type &&
+      a.ledger.description === b.ledger.description)
+}
+
+// SELECT-only: persisted receipt facts and immutable H3 terms are authoritative.
+// Caller-supplied plan_json is never a source of administrative benefits.
+async function loadStarsReview(tx: Transaction, review: StarsReviewContext, botId: string) {
+  const rows = await tx.execute({
+    sql: 'SELECT * FROM stars_payment_inbox WHERE id = ? AND bot_id = ?', args: [review.receipt_id, botId],
+  })
+  const receipt = rows.rows[0] as unknown as (StarsReceipt & { status: string; identity_conflict: number }) | undefined
+  if (!receipt || receipt.identity_conflict !== 0 ||
+      !['pending', 'uncertain', 'review_required', 'applied'].includes(receipt.status)) {
+    throw new GemPurchaseTransactionError('stars_receipt_review_required')
+  }
+  const invoices = await tx.execute({
+    sql: 'SELECT * FROM stars_invoices WHERE invoice_payload = ?', args: [receipt.invoice_payload],
+  })
+  const invoice = (invoices.rows[0] as unknown as StarsInvoice) ?? null
+  const resolved = validateStarsInvoice(invoice, receipt, botId)
+  if (!resolved.ok || !invoice) throw new GemPurchaseTransactionError('stars_invoice_review_required')
+  if (receipt.plan_json !== null) {
+    let stored: GemPurchasePlan
+    try { stored = JSON.parse(receipt.plan_json) }
+    catch { throw new GemPurchaseTransactionError('stars_receipt_plan_mismatch') }
+    if (!sameStarsTerms(resolved.plan, stored)) throw new GemPurchaseTransactionError('stars_receipt_plan_mismatch')
+  } else if (receipt.status === 'applied') {
+    throw new GemPurchaseTransactionError('stars_receipt_plan_mismatch')
+  }
+  return { receipt, invoice, plan: resolved.plan }
+}
+
+// Same delivery proof as finishStarsReceiptDuplicate, including historical
+// message delivery which a legacy purchase row alone cannot demonstrate.
+async function proveStarsDelivery(tx: Transaction, receipt: StarsReceipt & { status: string }, plan: GemPurchasePlan) {
+  const evidence = await proveAppliedPurchase(receipt, plan, tx)
+  if (evidence.state !== 'applied') throw new GemPurchaseTransactionError('stars_duplicate_unproven', evidence)
+  if (plan.credit_messages > 0 && receipt.status !== 'applied') {
+    throw new GemPurchaseTransactionError('stars_message_delivery_review_required')
+  }
+}
+
+async function proveStarsReviewResolution(tx: Transaction, review: StarsReviewContext, botId: string) {
+  const resolution = await readStarsReviewResolution(tx, review, true)
+  if (resolution.state !== 'completed') throw new GemPurchaseTransactionError('stars_review_resolution_uncertain')
+  const saved = await loadStarsReview(tx, review, botId)
+  await proveStarsDelivery(tx, saved.receipt, saved.plan)
+  if (saved.receipt.status !== 'applied' || saved.invoice.consuming_charge_id !== saved.receipt.telegram_charge_id) {
+    throw new GemPurchaseTransactionError('stars_review_evidence_insufficient')
+  }
+  return resolution.result
+}
+
+// Recovery never credits, closes or unlocks anything. Failure preserves the
+// original uncertainty and is not permission to run the economic core again.
+export async function recoverStarsReviewResult(review: StarsReviewContext, botId: string): Promise<GemPurchaseOutcome> {
+  const tx = await db.transaction('read')
+  try {
+    const result = await proveStarsReviewResolution(tx, review, botId)
+    return { status: 'duplicate', confirmation_result: result }
+  } finally { tx.close() }
+}
+
+// SELECT-only UI diagnosis, never an assertion of administrative delivery.
+export async function inspectStarsReview(receiptId: number, botId: string) {
+  const tx = await db.transaction('read')
+  try {
+    const rows = await tx.execute({ sql: `SELECT id, telegram_id, telegram_charge_id, invoice_payload,
+      total_amount, currency, status, last_error_code FROM stars_payment_inbox WHERE id = ? AND bot_id = ?`,
+      args: [receiptId, botId] })
+    if (!rows.rows.length) return { status: 'missing' as const }
+    const payment = rows.rows[0]
+    try {
+      const saved = await loadStarsReview(tx, { receipt_id: receiptId } as StarsReviewContext, botId)
+      const evidence = await proveAppliedPurchase(saved.receipt, saved.plan, tx)
+      if (evidence.state === 'applied') await proveStarsDelivery(tx, saved.receipt, saved.plan)
+      else {
+        if (saved.receipt.status === 'applied' || evidence.reason !== 'purchase_absent') {
+          throw new GemPurchaseTransactionError('stars_duplicate_unproven')
+        }
+        if (saved.plan.first_time_only) {
+          const history = await tx.execute({ sql: `SELECT id FROM star_purchases
+            WHERE telegram_id = ? AND (telegram_charge_id IS NULL OR telegram_charge_id <> ?)
+            UNION SELECT id FROM subscriptions WHERE telegram_id = ? LIMIT 1`,
+            args: [saved.receipt.telegram_id, saved.receipt.telegram_charge_id, saved.receipt.telegram_id] })
+          if (history.rows.length) throw new GemPurchaseTransactionError('stars_first_purchase_ineligible')
+        }
+        const commission = await resolveCommissionTarget(saved.receipt.telegram_id,
+          saved.plan.credit_gems + Math.floor(saved.plan.credit_messages / 3), tx)
+        if (commission.status === 'referrer_missing') throw new GemPurchaseTransactionError('commission_review_required')
+      }
+      return { status: 'eligible' as const, payment,
+        benefits: { gems: saved.plan.credit_gems, messages: saved.plan.credit_messages },
+        input: { telegram_id: saved.receipt.telegram_id, telegram_charge_id: saved.receipt.telegram_charge_id,
+          is_first_purchase: false, plan: saved.plan, stars_receipt: saved.receipt } }
+    } catch (error) {
+      if (error instanceof GemPurchaseTransactionError) return { status: 'blocked' as const, payment, reason: error.message }
+      throw error
+    }
+  } finally { tx.close() }
+}
+
+// Only called under runGemPurchaseTransaction's write lock. Every change here
+// rolls back with credit, confirmation and audit on ANY pre-commit failure.
+async function openPendingStarsReview(tx: Transaction, saved: Awaited<ReturnType<typeof loadStarsReview>>) {
+  const { receipt, invoice } = saved
+  const changed = await tx.execute({
+    sql: `UPDATE stars_payment_inbox SET status = 'uncertain', plan_json = COALESCE(plan_json, ?)
+      WHERE id = ? AND bot_id = ? AND identity_conflict = 0
+        AND status IN ('pending', 'uncertain', 'review_required') RETURNING id`,
+    args: [invoice.plan_json, receipt.id, receipt.bot_id],
+  })
+  if (changed.rows.length !== 1) throw new GemPurchaseTransactionError('stars_receipt_review_required')
+  const bound = await tx.execute({
+    sql: `UPDATE stars_invoices SET consuming_charge_id = ? WHERE invoice_payload = ?
+      AND (consuming_charge_id IS NULL OR consuming_charge_id = ?) RETURNING invoice_payload`,
+    args: [receipt.telegram_charge_id, receipt.invoice_payload, receipt.telegram_charge_id],
+  })
+  if (bound.rows.length !== 1) throw new GemPurchaseTransactionError('stars_invoice_review_required')
+}
+
 type AppliedPurchaseRow = {
   status: string
   telegram_id: string
@@ -950,18 +1082,22 @@ export type CommissionTargetResult =
 // propagan: no se convierten en "sin comisión".
 export async function resolveCommissionTarget(
   buyerTid: string,
-  baseGems: number
+  baseGems: number,
+  executor?: Transaction
 ): Promise<CommissionTargetResult> {
   if (!Number.isFinite(baseGems) || baseGems <= 0) {
     return { status: 'not_applicable' }
   }
 
-  const buyer = await getUser(buyerTid)
+  const readUser = async (tid: string) => executor
+    ? (await executor.execute({ sql: 'SELECT referred_by FROM users WHERE telegram_id = ?', args: [tid] })).rows[0]
+    : getUser(tid)
+  const buyer = await readUser(buyerTid)
   if (!buyer) return { status: 'not_applicable' }
   if (!buyer.referred_by) return { status: 'no_referrer' }
 
   const referrerId = String(buyer.referred_by)
-  const referrer = await getUser(referrerId)
+  const referrer = await readUser(referrerId)
   if (!referrer) return { status: 'referrer_missing' }
 
   return {
@@ -1308,8 +1444,26 @@ async function settleUncertainPurchase(
 }
 
 export async function applyGemPurchaseAtomic(
-  data: GemPurchaseInput
+  data: GemPurchaseInput,
+  review?: StarsReviewContext
 ): Promise<GemPurchaseOutcome> {
+  // Trusted internal callers must authenticate/authorize the administrator first.
+  // A confirmation context is not an authentication credential.
+  if (review) {
+    if (!data.stars_receipt || review.receipt_id !== data.stars_receipt.id) {
+      throw new GemPurchaseTransactionError('stars_confirmation_receipt_mismatch')
+    }
+    try {
+      return await runGemPurchaseTransaction(data, null, undefined, review)
+    } catch (error) {
+      if (error instanceof GemPurchaseTransactionError &&
+          ['gem_purchase_commit_uncertain', 'gem_purchase_rollback_failed'].includes(error.message)) {
+        try { return await recoverStarsReviewResult(review, data.stars_receipt.bot_id) }
+        catch { throw error }
+      }
+      throw error
+    }
+  }
   const target = data.commission ?? null
   if (!target) return runGemPurchaseTransaction(data, null)
 
@@ -1378,9 +1532,10 @@ export async function applyGemPurchaseAtomic(
 async function runGemPurchaseTransaction(
   data: GemPurchaseInput,
   target: CommissionTarget | null,
-  commissionNote?: 'commission_transient_failure'
+  commissionNote?: 'commission_transient_failure',
+  review?: StarsReviewContext
 ): Promise<GemPurchaseOutcome> {
-  const { plan } = data
+  let { plan } = data
   const tx = await db.transaction('write')
   let committed = false
   let rolledBack = false
@@ -1394,7 +1549,44 @@ async function runGemPurchaseTransaction(
   }
 
   try {
-    if (data.stars_receipt) {
+    if (review) {
+      if (!data.stars_receipt) throw new GemPurchaseTransactionError('stars_receipt_required')
+      const botId = data.stars_receipt.bot_id
+      const resolution = await readStarsReviewResolution(tx, review)
+      if (resolution.state === 'completed') {
+        const result = await proveStarsReviewResolution(tx, review, botId)
+        await rollback()
+        return { status: 'duplicate', confirmation_result: result }
+      }
+      await checkPendingStarsReview(tx, review)
+      const saved = await loadStarsReview(tx, review, botId)
+      plan = saved.plan
+      data = { ...data, telegram_id: saved.receipt.telegram_id,
+        telegram_charge_id: saved.receipt.telegram_charge_id, plan, stars_receipt: saved.receipt }
+      const evidence = await proveAppliedPurchase(saved.receipt, plan, tx)
+      if (evidence.state === 'applied') {
+        await proveStarsDelivery(tx, saved.receipt, plan)
+        if (saved.receipt.status !== 'applied') await openPendingStarsReview(tx, saved)
+        else if (saved.invoice.consuming_charge_id !== saved.receipt.telegram_charge_id) {
+          throw new GemPurchaseTransactionError('stars_invoice_review_required')
+        }
+        await markStarsReceiptApplied(tx, saved.receipt)
+        await completeStarsReview(tx, review, 'duplicate')
+        stage = 'commit'
+        await tx.commit()
+        committed = true
+        return { status: 'duplicate', confirmation_result: 'duplicate' }
+      }
+      if (saved.receipt.status === 'applied' || evidence.reason !== 'purchase_absent') {
+        throw new GemPurchaseTransactionError('stars_duplicate_unproven', evidence)
+      }
+      await openPendingStarsReview(tx, saved)
+      const resolved = await resolveCommissionTarget(data.telegram_id,
+        plan.credit_gems + Math.floor(plan.credit_messages / 3), tx)
+      if (resolved.status === 'referrer_missing') throw new GemPurchaseTransactionError('commission_review_required')
+      target = resolved.status === 'resolved' ? resolved.target : null
+      // H5 below remains the sole eligibility gate, with current charge excluded.
+    } else if (data.stars_receipt) {
       if (data.telegram_id !== data.stars_receipt.telegram_id ||
           data.telegram_charge_id !== data.stars_receipt.telegram_charge_id) {
         throw new GemPurchaseTransactionError('stars_receipt_identity_mismatch')
@@ -1520,6 +1712,7 @@ async function runGemPurchaseTransaction(
     }
 
     if (data.stars_receipt) await markStarsReceiptApplied(tx, data.stars_receipt)
+    if (review) await completeStarsReview(tx, review, 'applied')
     stage = 'commit'
     await tx.commit()
     committed = true
@@ -1573,7 +1766,7 @@ async function runGemPurchaseTransaction(
 
     // Solo una violación UNIQUE real, y solo en las sentencias que pueden
     // provocarla, habilita la investigación de duplicado.
-    if ((stage === 'purchase' || stage === 'ledger') && isUniqueViolation(error)) {
+    if (!review && (stage === 'purchase' || stage === 'ledger') && isUniqueViolation(error)) {
       const evidence = await proveAppliedPurchase(data, plan)
       if (evidence.state === 'applied') return { status: 'duplicate' }
       return { status: 'conflict', reason: evidence.reason }

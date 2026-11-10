@@ -2,9 +2,28 @@
 from turso_client import turso_query_one
 import logging
 import os
+import re
+from urllib.parse import urlsplit
 from aiogram import Bot
 
 logger = logging.getLogger(__name__)
+
+
+def stars_review_enabled():
+    # Same fixed-URL contract as the administrative handler, without importing it.
+    url = os.getenv('STARS_REVIEW_URL', '')
+    try:
+        parsed = urlsplit(url)
+        valid = (parsed.scheme == 'https' and parsed.hostname and not parsed.username
+                 and not parsed.password and not parsed.query and not parsed.fragment
+                 and parsed.path == '/api/bot/stars-review' and parsed.port != 0
+                 and '?' not in url and '#' not in url and '@' not in parsed.netloc
+                 and not any(c.isspace() for c in url) and '\\' not in url)
+    except ValueError:
+        return False
+    return bool(valid and os.getenv('STARS_REVIEW_SECRET', '').strip()
+                and all(re.fullmatch(r'[1-9]\d{0,19}', a.strip())
+                        for a in os.getenv('STARS_REVIEW_ADMIN_IDS', '').split(',')))
 
 
 def record_stars_payment(message, bot_id):
@@ -76,7 +95,12 @@ async def report_stars_payment(inbox_id, processing_error=False):
         # a bot token embedded in a hand-built request URL.
         admin_bot = Bot(token=token)
         try:
-            await admin_bot.send_message(chat_id=chat, text=text, request_timeout=5)
+            options = {}
+            if stars_review_enabled():
+                options['reply_markup'] = {'inline_keyboard': [[
+                    {'text': 'Revalidar y acreditar', 'callback_data': f"sr:p:{row['id']}"},
+                    {'text': 'Consultar recibo', 'callback_data': f"sr:r:{row['id']}"}]]}
+            await admin_bot.send_message(chat_id=chat, text=text, request_timeout=5, **options)
         finally:
             await admin_bot.session.close()
     except Exception:

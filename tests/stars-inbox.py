@@ -68,6 +68,21 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(fragment, text)
         self.assertNotIn('synthetic', text)
 
+    async def test_review_alert_buttons_and_invalid_url(self):
+        first = self.inbox.record_stars_payment(self.message, 999)
+        settings = {'STARS_REVIEW_SECRET': 'synthetic', 'STARS_REVIEW_ADMIN_IDS': '42',
+                    'STARS_REVIEW_URL': 'https://offline.invalid/api/bot/stars-review'}
+        with patch.dict(os.environ, settings):
+            await self.inbox.report_stars_payment(first)
+            markup = self.admin.send_message.call_args.kwargs['reply_markup']
+            self.assertEqual([b['callback_data'] for b in markup['inline_keyboard'][0]],
+                             [f'sr:p:{first}', f'sr:r:{first}'])
+            for url in ['http://x/api/bot/stars-review', 'https://u:p@x/api/bot/stars-review',
+                        'https://x/api/bot/stars-review?q=1', 'https://x/api/bot/stars-review#x', 'https://x/other']:
+                with patch.dict(os.environ, {'STARS_REVIEW_URL': url}):
+                    await self.inbox.report_stars_payment(first)
+                    self.assertNotIn('reply_markup', self.admin.send_message.call_args.kwargs)
+
     async def test_notification_timeout_keeps_uncertain_receipt(self):
         first = self.inbox.record_stars_payment(self.message, 999)
         self.admin.send_message.side_effect = TimeoutError('secret-must-not-be-logged')
