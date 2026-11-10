@@ -1631,6 +1631,36 @@ async def cmd_invite(message: Message):
     await message.answer(text, parse_mode="Markdown")
 
 
+@router.message(Command("paysupport"))
+async def cmd_paysupport(message: Message):
+    lang = detect_language(message.from_user.language_code if message.from_user else None)
+    if lang == 'es':
+        text = (
+            "Soporte de compras con Telegram Stars\n\n"
+            "Contacta a @TabooRealmSupport en Telegram.\n"
+            "Indica qué ocurrió, la fecha aproximada, el paquete y el importe en Stars. "
+            "Incluye el identificador de la transacción si lo tienes; "
+            "si adjuntas una captura del recibo, oculta los datos ajenos a la compra.\n\n"
+            "Nunca envíes contraseñas, códigos de acceso, tokens ni datos bancarios. "
+            "Si el resultado del pago es incierto, no repitas la compra mientras se revisa.\n"
+            "Este comando solo ofrece instrucciones de soporte: "
+            "no realiza reembolsos, acreditaciones ni reintentos de pago."
+        )
+    else:
+        text = (
+            "Telegram Stars purchase support\n\n"
+            "Contact @TabooRealmSupport on Telegram.\n"
+            "Describe the issue, approximate date, package and amount in Stars. "
+            "Include the transaction identifier if available; "
+            "if attaching a receipt screenshot, hide information unrelated to the purchase.\n\n"
+            "Never send passwords, login codes, tokens or banking details. "
+            "If the payment outcome is uncertain, do not purchase again while it is reviewed.\n"
+            "This command only provides support instructions: "
+            "it does not issue refunds, credit benefits or retry payments."
+        )
+    await message.answer(text, parse_mode=None)
+
+
 @router.message(Command("help", "ayuda", "start_help"))
 @router.message(F.text.in_({"❓ Ayuda", "❓ Help"}))
 async def cmd_help(message: Message):
