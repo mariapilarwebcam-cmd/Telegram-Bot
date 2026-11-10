@@ -1,7 +1,9 @@
 // app/api/create-invoice/route.ts
 
 import { NextResponse } from 'next/server'
-import { getLastPurchase } from '@/lib/db-queries'
+import { getLastPurchase, createStarsInvoice } from '@/lib/db-queries'
+import { randomBytes } from 'crypto'
+import { resolveStarPurchase } from '@/lib/gem-payments'
 import {
   STAR_PACKAGES,
   MESSAGE_PACKAGES,
@@ -76,6 +78,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Configuración incompleta' }, { status: 500 })
     }
 
+    const botId = process.env.TELEGRAM_BOT_TOKEN.split(':')[0]
+    if (!/^\d+$/.test(botId)) {
+      return NextResponse.json({ error: 'Configuración incompleta' }, { status: 500 })
+    }
+    const resolved = resolveStarPurchase({ invoice_payload: payload, currency: 'XTR', total_amount: pkg.stars })
+    if (!resolved.ok) return NextResponse.json({ error: 'Paquete no válido' }, { status: 400 })
+    const invoice = await createStarsInvoice({
+      invoice_payload: `stars_v1_${randomBytes(16).toString('hex')}`,
+      bot_id: botId, telegram_id: tid, package_index: package_id, plan: resolved.plan,
+    })
+
     const response = await fetch(
       `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}/createInvoiceLink`,
       {
@@ -84,9 +97,9 @@ export async function POST(request: Request) {
         body: JSON.stringify({
           title,
           description,
-          payload,
-          currency: 'XTR',
-          prices: [{ label, amount: pkg.stars }],
+          payload: invoice.invoice_payload,
+          currency: invoice.currency,
+          prices: [{ label, amount: invoice.total_amount }],
         }),
       }
     )

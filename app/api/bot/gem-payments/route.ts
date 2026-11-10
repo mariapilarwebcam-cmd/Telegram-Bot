@@ -15,9 +15,10 @@ import {
   prepareStarsReceipt,
   finishStarsReceiptDuplicate,
   noteStarsReceiptResult,
+  getStarsInvoice,
   type CommissionTarget,
 } from '@/lib/db-queries'
-import { authorizedGemWorker, resolveStarPurchase } from '@/lib/gem-payments'
+import { authorizedGemWorker, validateStarsInvoice } from '@/lib/gem-payments'
 
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -91,17 +92,30 @@ export async function POST(request: Request) {
     )
   }
 
-  // Payload, moneda e importe cobrado deben corresponder al catálogo.
-  const resolved = resolveStarPurchase({
+  const botId = process.env.TELEGRAM_BOT_TOKEN?.split(':')[0]
+  if (!botId || !/^\d+$/.test(botId)) {
+    return NextResponse.json({ status: 'error', reason: 'bot_not_configured' }, { status: 503 })
+  }
+  let invoice
+  try {
+    invoice = typeof payment.invoice_payload === 'string' && /^stars_v1_[a-f0-9]{32}$/.test(payment.invoice_payload)
+      ? await getStarsInvoice(payment.invoice_payload) : null
+  } catch {
+    return NextResponse.json({ status: 'error', reason: 'invoice_unavailable' }, { status: 503 })
+  }
+  const resolved = validateStarsInvoice(invoice, {
     invoice_payload: payment.invoice_payload,
+    telegram_id: payment.telegram_id,
+    telegram_charge_id: payment.telegram_charge_id,
     currency: payment.currency,
     total_amount: payment.total_amount,
-  })
+  }, botId)
 
   if (!resolved.ok) {
+    const reason = !invoice ? 'invoice_snapshot_missing_or_legacy' : `invoice_snapshot_${resolved.reason}`
     const receiptBot = process.env.TELEGRAM_BOT_TOKEN?.split(':')[0]
     if (receiptBot) {
-      try { await noteStarsReceiptResult(receiptBot, payment, resolved.reason) }
+      try { await noteStarsReceiptResult(receiptBot, payment, reason) }
       catch { return NextResponse.json({ status: 'error', reason: 'receipt_unavailable' }, { status: 503 }) }
     }
     console.error('[gem-payments] Pago rechazado:', {
@@ -109,8 +123,8 @@ export async function POST(request: Request) {
       reason: resolved.reason,
     })
     return NextResponse.json(
-      { status: 'rejected', reason: resolved.reason },
-      { status: 400 }
+      { status: 'review_required', reason },
+      { status: 409 }
     )
   }
 
@@ -119,10 +133,6 @@ export async function POST(request: Request) {
   const chargeId = String(payment.telegram_charge_id)
 
   // NEW Stars credits require the receipt captured by the authenticated webhook.
-  const botId = process.env.TELEGRAM_BOT_TOKEN?.split(':')[0]
-  if (!botId || !/^\d+$/.test(botId)) {
-    return NextResponse.json({ status: 'error', reason: 'bot_not_configured' }, { status: 503 })
-  }
   let receipt
   try {
     receipt = await prepareStarsReceipt(botId, {
@@ -292,6 +302,13 @@ export async function POST(request: Request) {
       { status: 409 }
     )
   } catch (error: any) {
+    // A concurrent different charge may consume the invoice after the initial
+    // lookup. The write-transaction guard rejects it; retain H4 manual review.
+    if (error instanceof GemPurchaseTransactionError && error.message === 'stars_invoice_review_required') {
+      try { await noteStarsReceiptResult(botId, payment, 'invoice_consumption_review_required') }
+      catch { return NextResponse.json({ status: 'error', reason: 'receipt_unavailable' }, { status: 503 }) }
+      return NextResponse.json({ status: 'review_required', reason: 'invoice_consumption_review_required' }, { status: 409 })
+    }
     // Comisión determinista no resoluble: no se reintenta (409), no se acredita.
     if (
       error instanceof GemPurchaseTransactionError &&

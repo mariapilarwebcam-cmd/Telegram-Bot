@@ -21,7 +21,8 @@ async function setup(t) {
   const clients = []
   const open = () => { const db = createClient({ url }); clients.push(db); return db }
   const db = open()
-  await db.executeMultiple(SCHEMA + fs.readFileSync(path.join(root, 'migrations/009_stars_payment_inbox.sql'), 'utf8'))
+  await db.executeMultiple(SCHEMA + fs.readFileSync(path.join(root, 'migrations/009_stars_payment_inbox.sql'), 'utf8') +
+    fs.readFileSync(path.join(root, 'migrations/010_stars_invoice_snapshots.sql'), 'utf8'))
   await db.execute("INSERT INTO users (telegram_id,gems,purchased_gems,bonus_gems) VALUES ('123',0,0,0)")
   t.after(async () => { for (const c of clients) { try { c.close() } catch {} }
     await new Promise(resolve => setTimeout(resolve, 100))
@@ -35,12 +36,22 @@ async function setup(t) {
       t.diagnostic(`Windows retained local synthetic fixture: ${dir}`)
     }
   })
-  const facts = { telegram_id: '123', telegram_charge_id: 'charge', invoice_payload: 'gem_purchase_0',
+  const facts = { telegram_id: '123', telegram_charge_id: 'charge', invoice_payload: 'stars_v1_' + 'a'.repeat(32),
     currency: 'XTR', total_amount: 150 }
   await db.execute({ sql: `INSERT INTO stars_payment_inbox
     (bot_id,telegram_charge_id,telegram_id,invoice_payload,currency,total_amount) VALUES ('999',?,?,?,?,?)`,
     args: [facts.telegram_charge_id, facts.telegram_id, facts.invoice_payload, facts.currency, facts.total_amount] })
-  return { db, open, facts, lib: loadDbQueries(db).lib }
+  // Supply issuance evidence for existing H4 cases; preserve their fault scenarios.
+  const lib = loadDbQueries(db).lib
+  const prepare = lib.prepareStarsReceipt
+  lib.prepareStarsReceipt = async (bot, payment, plan) => {
+    if (!await lib.getStarsInvoice(payment.invoice_payload)) {
+      await lib.createStarsInvoice({ invoice_payload: payment.invoice_payload, bot_id: bot,
+        telegram_id: payment.telegram_id, package_index: 0, plan })
+    }
+    return prepare(bot, payment, plan)
+  }
+  return { db, open, facts, lib }
 }
 const row = async db => (await db.execute('SELECT * FROM stars_payment_inbox')).rows[0]
 const balance = async db => (await db.execute("SELECT gems,bonus_gems FROM users WHERE telegram_id='123'")).rows[0]
@@ -185,4 +196,51 @@ test('duplicate closure lost commit remains uncertain without economic reexecuti
   await assert.rejects(loadDbQueries(wrapped).lib.finishStarsReceiptDuplicate(receipt, GEMS_PLAN), /commit_uncertain/)
   assert.equal((await row(db)).status, 'applied')
   assert.equal((await balance(db)).gems, GEMS_PLAN.credit_gems)
+})
+
+test('H3 immutable terms survive mutation attempts; receipt failure rolls back invoice consumption', async t => {
+  const { db, lib, facts } = await setup(t)
+  const receipt = await lib.prepareStarsReceipt('999', facts, GEMS_PLAN)
+  const original = await lib.getStarsInvoice(facts.invoice_payload)
+  for (const sql of [
+    "UPDATE stars_invoices SET total_amount = 1",
+    "UPDATE stars_invoices SET plan_json = '{}'",
+    "UPDATE stars_invoices SET telegram_id = '456'",
+    'DELETE FROM stars_invoices',
+  ]) await assert.rejects(db.execute(sql))
+  await db.execute(`CREATE TRIGGER fail_h3_close BEFORE UPDATE OF status ON stars_payment_inbox
+    WHEN NEW.status='applied' BEGIN SELECT RAISE(ABORT,'offline-close-failure'); END`)
+  const input = { ...facts, plan: GEMS_PLAN, is_first_purchase: false, stars_receipt: receipt }
+  await assert.rejects(lib.applyGemPurchaseAtomic(input))
+  assert.equal((await lib.getStarsInvoice(facts.invoice_payload)).consuming_charge_id, null)
+  assert.equal((await balance(db)).gems, 0)
+  await db.execute('DROP TRIGGER fail_h3_close')
+  assert.equal((await lib.applyGemPurchaseAtomic(input)).status, 'applied')
+  const consumed = await lib.getStarsInvoice(facts.invoice_payload)
+  assert.equal(consumed.plan_json, original.plan_json)
+  assert.equal(consumed.consuming_charge_id, facts.telegram_charge_id)
+  await assert.rejects(db.execute('UPDATE stars_invoices SET consuming_charge_id = NULL'))
+})
+
+test('H3 two charges racing one invoice cannot consume twice or credit twice', async t => {
+  const { db, open, lib, facts } = await setup(t)
+  const receipt = await lib.prepareStarsReceipt('999', facts, GEMS_PLAN)
+  const otherFacts = { ...facts, telegram_charge_id: 'other-charge' }
+  await db.execute({ sql: `INSERT INTO stars_payment_inbox
+    (bot_id,telegram_charge_id,telegram_id,invoice_payload,currency,total_amount) VALUES ('999',?,?,?,?,?)`,
+    args: [otherFacts.telegram_charge_id, otherFacts.telegram_id, otherFacts.invoice_payload, 'XTR', otherFacts.total_amount] })
+  const otherLib = loadDbQueries(open()).lib
+  const otherReceipt = await otherLib.prepareStarsReceipt('999', otherFacts, GEMS_PLAN)
+  const inputs = [
+    { ...facts, plan: GEMS_PLAN, is_first_purchase: false, stars_receipt: receipt },
+    { ...otherFacts, plan: GEMS_PLAN, is_first_purchase: false, stars_receipt: otherReceipt },
+  ]
+  await Promise.allSettled([lib.applyGemPurchaseAtomic(inputs[0]), otherLib.applyGemPurchaseAtomic(inputs[1])])
+  const invoice = await lib.getStarsInvoice(facts.invoice_payload)
+  assert.ok(['charge', 'other-charge'].includes(invoice.consuming_charge_id))
+  const loser = invoice.consuming_charge_id === 'charge' ? 1 : 0
+  await assert.rejects(lib.applyGemPurchaseAtomic(inputs[loser]), /stars_invoice_review_required/)
+  assert.equal((await balance(db)).gems, GEMS_PLAN.credit_gems)
+  assert.equal((await db.execute('SELECT count(*) n FROM star_purchases')).rows[0].n, 1)
+  assert.equal((await db.execute("SELECT count(*) n FROM stars_payment_inbox WHERE status='applied'")).rows[0].n, 1)
 })

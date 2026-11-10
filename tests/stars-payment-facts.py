@@ -142,7 +142,10 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
         for payload, pkg, kind in package_cases(harness()):
             with self.subTest(payload=payload):
                 scope = harness()
-                processor = AsyncMock(return_value={'status': 'applied'})
+                processor = AsyncMock(return_value={'status': 'applied',
+                    'gems_added': scope['calc_final_gems'](pkg) if kind == 'gems' else pkg.get('gems', 0),
+                    'messages_added': pkg.get('messages', 0),
+                    'is_hybrid': kind == 'hybrid', 'is_messages': kind == 'messages'})
                 scope['_call_gem_processor'] = processor
                 msg = message(payload, pkg['stars'])
                 await scope['process_successful_payment'](msg)
@@ -267,6 +270,48 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(scope['StarPurchaseTransientError']):
             await scope['_call_gem_processor']({})
         factory.assert_not_called()
+
+    async def test_h3_unknown_and_legacy_references_forward_original_facts(self):
+        for payload in ['unknown_reference', 'gem_purchase_999', 'stars_v1_' + 'a' * 32]:
+            scope = harness()
+            processor = AsyncMock(return_value={'status': 'review_required'})
+            scope['_call_gem_processor'] = processor
+            msg = message(payload, 777, 'USD')
+            await scope['process_successful_payment'](msg)
+            self.assertEqual(processor.await_args.args[0], {
+                'provider': 'stars', 'telegram_id': '123',
+                'telegram_charge_id': 'synthetic-charge', 'invoice_payload': payload,
+                'total_amount': 777, 'currency': 'USD'})
+            self.assertNotIn('Compra exitosa', msg.answer.await_args.args[0])
+
+    async def test_h3_confirmation_uses_server_benefits(self):
+        scope = harness()
+        scope['STAR_PACKAGES'].clear()
+        scope['_call_gem_processor'] = AsyncMock(return_value={'status': 'applied',
+            'gems_added': 4321, 'messages_added': 765, 'is_hybrid': True})
+        msg = message('stars_v1_' + 'a' * 32, 777)
+        await scope['process_successful_payment'](msg)
+        self.assertIn('4321', msg.answer.await_args.args[0])
+        self.assertIn('765', msg.answer.await_args.args[0])
+
+    async def test_h3_precheckout_fails_closed_and_vip_is_unchanged(self):
+        tree = ast.parse((ROOT / 'api/bot/telegrabot.py').read_text(encoding='utf-8'))
+        node = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == 'process_pre_checkout')
+        node.decorator_list = []
+        service = AsyncMock(side_effect=RuntimeError('offline'))
+        scope = {'PreCheckoutQuery': object, '_call_stars_invoice_service': service}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), '<actual-checkout>', 'exec'), scope)
+        query = types.SimpleNamespace(invoice_payload='stars_v1_' + 'a' * 32,
+            bot=types.SimpleNamespace(id=999), from_user=types.SimpleNamespace(id=123),
+            currency='XTR', total_amount=777, answer=AsyncMock())
+        await scope['process_pre_checkout'](query)
+        self.assertFalse(query.answer.await_args.kwargs['ok'])
+        service.reset_mock()
+        query.invoice_payload = 'vip_sub_weekly_123_synthetic'
+        await scope['process_pre_checkout'](query)
+        self.assertTrue(query.answer.await_args.kwargs['ok'])
+        service.assert_not_awaited()
 
 
 if __name__ == '__main__':

@@ -10,14 +10,17 @@ const ts = require('typescript')
 const crypto = require('node:crypto')
 const root = path.resolve(__dirname, '..')
 
-function harness(overrides = {}) {
+function harness(overrides = {}, fetchMock) {
   const cache = new Map()
   const calls = []
+  const snapshots = new Map()
+  const reviews = []
   const blocked = () => assert.fail('Offline boundary violated')
   const db = {
+    getStarsInvoice: async payload => snapshots.get(payload) || null,
     prepareStarsReceipt: async (_bot, facts, plan) => ({ id: 1, ...facts, plan_json: JSON.stringify(plan) }),
     finishStarsReceiptDuplicate: async () => {},
-    noteStarsReceiptResult: async () => {},
+    noteStarsReceiptResult: async (bot, payment, reason) => { reviews.push({ bot, payment, reason }) },
     getUser: async () => { calls.push('getUser'); return { telegram_id: '123' } },
     getLastPurchase: async () => { calls.push('getLastPurchase'); return null },
     proveAppliedPurchase: async () => { calls.push('evidence'); return { state: 'conflict', reason: 'purchase_absent' } },
@@ -33,7 +36,8 @@ function harness(overrides = {}) {
   function load(file) {
     if (cache.has(file)) return cache.get(file)
     assert.ok(['lib/constants.ts', 'lib/levels.ts', 'lib/gem-payments.ts',
-      'app/api/bot/gem-payments/route.ts'].includes(file), `Forbidden module: ${file}`)
+      'app/api/bot/gem-payments/route.ts', 'app/api/create-invoice/route.ts',
+      'app/api/bot/stars-invoices/route.ts'].includes(file), `Forbidden module: ${file}`)
     const compiled = ts.transpileModule(readFileSync(path.join(root, file), 'utf8'), {
       compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
       reportDiagnostics: true,
@@ -42,9 +46,10 @@ function harness(overrides = {}) {
     const module = { exports: {} }
     cache.set(file, module.exports)
     function requireAllowed(id) {
-      if (id === 'crypto') return { timingSafeEqual: crypto.timingSafeEqual }
+      if (id === 'crypto') return { timingSafeEqual: crypto.timingSafeEqual, randomBytes: crypto.randomBytes }
       if (id === './levels') return load('lib/levels.ts')
       if (id === './constants') return load('lib/constants.ts')
+      if (id === '@/lib/constants') return load('lib/constants.ts')
       if (id === '@/lib/gem-payments') return load('lib/gem-payments.ts')
       if (id === '@/lib/db-queries') return db
       if (id === 'next/server') return { NextResponse: {
@@ -55,11 +60,19 @@ function harness(overrides = {}) {
     vm.runInNewContext(compiled.outputText, {
       module, exports: module.exports, require: requireAllowed, Buffer,
       process: { env: { GEM_PROCESSOR_SECRET: 'synthetic-secret', TELEGRAM_BOT_TOKEN: '999:synthetic' } },
-      console: { error() {} }, fetch: blocked, WebSocket: blocked,
+      console: { error() {} }, fetch: fetchMock || blocked, WebSocket: blocked,
     }, { filename: file })
     return module.exports
   }
-  return { load, calls }
+  function issue(item) {
+    const plan = load('lib/gem-payments.ts').resolveStarPurchase(facts(item)).plan
+    const payload = 'stars_v1_' + snapshots.size.toString(16).padStart(32, '0')
+    snapshots.set(payload, { invoice_payload: payload, bot_id: '999', telegram_id: '123',
+      currency: 'XTR', total_amount: item.amount, package_type: plan.type, package_index: 0,
+      plan_json: JSON.stringify(plan), format_version: 1, consuming_charge_id: null })
+    return { ...item, payload }
+  }
+  return { load, calls, issue, snapshots, reviews }
 }
 
 function packageCases(c) {
@@ -120,14 +133,16 @@ test('invalid amounts currencies and payloads fail closed', () => {
   }
 })
 
-test('endpoint rejects original mismatches before all database calls', async () => {
+test('H3 endpoint records issued-invoice mismatches for H4 review before credit', async () => {
   for (const item of packageCases(harness().load('lib/constants.ts'))) {
     for (const changes of [{ total_amount: item.amount - 1 }, { total_amount: item.amount + 1 }, { currency: 'USD' }]) {
       const h = harness()
-      const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(item, changes)))
-      assert.equal(result.status, 400)
-      assert.equal(result.body.status, 'rejected')
-      assert.equal(result.body.reason, changes.currency ? 'invalid_currency' : 'amount_mismatch')
+      const issued = h.issue(item)
+      const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(issued, changes)))
+      assert.equal(result.status, 409)
+      assert.equal(result.body.status, 'review_required')
+      assert.equal(result.body.reason, changes.currency ? 'invoice_snapshot_invalid_currency' : 'invoice_snapshot_amount_mismatch')
+      assert.equal(h.reviews.length, 1)
       assert.equal(h.calls.length, 0)
     }
   }
@@ -146,7 +161,7 @@ test('authentication precedes body parsing and all database calls', async () => 
 test('proven duplicates never reach credit or commission resolution', async () => {
   const h = harness({ proveAppliedPurchase: async () => ({ state: 'applied' }) })
   const item = packageCases(h.load('lib/constants.ts'))[0]
-  const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(item)))
+  const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(h.issue(item))))
   assert.equal(result.body.status, 'duplicate')
   assert.ok(h.calls.every(call => typeof call === 'string'))
   assert.ok(!h.calls.includes('commission'))
@@ -155,7 +170,7 @@ test('proven duplicates never reach credit or commission resolution', async () =
 test('new Stars flow cannot credit without a durable receipt', async () => {
   const h = harness({ prepareStarsReceipt: async () => { throw new Error('receipt unavailable') } })
   const item = packageCases(h.load('lib/constants.ts'))[0]
-  const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(item)))
+  const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(h.issue(item))))
   assert.equal(result.status, 503)
   assert.equal(h.calls.length, 0)
 })
@@ -163,7 +178,7 @@ test('new Stars flow cannot credit without a durable receipt', async () => {
 test('all valid packages forward server-derived benefits and unchanged charge identity', async () => {
   for (const item of packageCases(harness().load('lib/constants.ts'))) {
     const h = harness()
-    const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(item)))
+    const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(h.issue(item))))
     assert.equal(result.body.status, 'applied')
     const credits = h.calls.filter(call => typeof call === 'object')
     assert.equal(credits.length, 1)
@@ -173,4 +188,92 @@ test('all valid packages forward server-derived benefits and unchanged charge id
     assert.equal(result.body.gems_added, item.gems)
     assert.equal(result.body.messages_added, item.messages)
   }
+})
+
+test('H3 issuance persists before Telegram, emits saved terms, preserves response; save failure prevents issuance', async () => {
+  let finishSave
+  let startedSave
+  const started = new Promise(resolve => { startedSave = resolve })
+  const saved = new Promise(resolve => { finishSave = resolve })
+  const sent = []
+  const stored = { invoice_payload: 'stars_v1_' + 'a'.repeat(32), currency: 'XTR', total_amount: 777 }
+  const h = harness({ createStarsInvoice: async input => {
+    assert.equal(input.telegram_id, '123')
+    assert.equal(input.plan.rail, 'stars')
+    startedSave()
+    await saved
+    return stored
+  } }, async (_url, options) => {
+    sent.push(JSON.parse(options.body))
+    return { json: async () => ({ ok: true, result: 'synthetic-invoice-link' }) }
+  })
+  const req = () => ({ headers: { get: () => '123' }, json: async () => ({ package_id: 0 }) })
+  const pending = h.load('app/api/create-invoice/route.ts').POST(req())
+  await started
+  assert.equal(sent.length, 0)
+  finishSave()
+  const result = await pending
+  assert.equal(result.body.invoice_link, 'synthetic-invoice-link')
+  assert.deepEqual(Object.keys(result.body), ['invoice_link'])
+  assert.equal(sent[0].payload, stored.invoice_payload)
+  assert.equal(sent[0].currency, stored.currency)
+  assert.equal(sent[0].prices[0].amount, stored.total_amount)
+  const failed = harness({ createStarsInvoice: async () => { throw Error('offline save failure') } },
+    () => assert.fail('Telegram called after failed persistence'))
+  assert.equal((await failed.load('app/api/create-invoice/route.ts').POST(req())).status, 500)
+  const unauthorized = req()
+  unauthorized.headers.get = () => null
+  unauthorized.json = () => assert.fail('Unauthenticated body parsed')
+  assert.equal((await h.load('app/api/create-invoice/route.ts').POST(unauthorized)).status, 401)
+})
+
+test('H3 catalogue price, benefits and ordering changes cannot reinterpret issued terms', async () => {
+  const h = harness()
+  const c = h.load('lib/constants.ts')
+  const item = packageCases(c)[0]
+  const issued = h.issue(item)
+  c.STAR_PACKAGES[0].stars += 1000
+  c.STAR_PACKAGES[0].gems = 999999
+  c.STAR_PACKAGES.reverse()
+  const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(facts(issued)))
+  assert.equal(result.body.status, 'applied')
+  assert.equal(result.body.gems_added, item.gems)
+  assert.equal(h.calls.find(x => typeof x === 'object').plan.stars_amount, item.amount)
+})
+
+test('H3 legacy, missing, inconsistent and consumed snapshots retain H4 review without credit', async () => {
+  for (const scenario of ['legacy', 'missing', 'user', 'bot', 'plan', 'consumed']) {
+    const h = harness()
+    const item = packageCases(h.load('lib/constants.ts'))[0]
+    const issued = h.issue(item)
+    const snapshot = h.snapshots.get(issued.payload)
+    if (scenario === 'missing') h.snapshots.clear()
+    if (scenario === 'user') snapshot.telegram_id = '456'
+    if (scenario === 'bot') snapshot.bot_id = '456'
+    if (scenario === 'plan') snapshot.plan_json = '{}'
+    if (scenario === 'consumed') snapshot.consuming_charge_id = 'different-charge'
+    const payment = facts(scenario === 'legacy' ? item : issued)
+    const result = await h.load('app/api/bot/gem-payments/route.ts').POST(request(payment))
+    assert.equal(result.body.status, 'review_required', scenario)
+    assert.equal(result.status, 409)
+    assert.equal(h.reviews.length, 1)
+    assert.equal(h.reviews[0].payment.invoice_payload, payment.invoice_payload)
+    assert.equal(h.calls.length, 0)
+  }
+})
+
+test('H3 precheckout checks identity, currency, amount, reference and consumption; unavailable fails closed', async () => {
+  const h = harness()
+  const issued = h.issue(packageCases(h.load('lib/constants.ts'))[0])
+  const route = h.load('app/api/bot/stars-invoices/route.ts')
+  const base = { ...facts(issued), action: 'validate', bot_id: '999' }
+  assert.equal((await route.POST(request(base))).body.ok, true)
+  for (const change of [{ bot_id: '123' }, { telegram_id: '456' }, { currency: 'USD' },
+    { total_amount: base.total_amount + 1 }, { invoice_payload: 'gem_purchase_0' }]) {
+    assert.equal((await route.POST(request({ ...base, ...change }))).body.ok, false)
+  }
+  h.snapshots.get(issued.payload).consuming_charge_id = 'synthetic-charge'
+  assert.equal((await route.POST(request(base))).body.ok, false)
+  const failed = harness({ getStarsInvoice: async () => { throw Error('offline') } })
+  assert.equal((await failed.load('app/api/bot/stars-invoices/route.ts').POST(request(base))).status, 503)
 })

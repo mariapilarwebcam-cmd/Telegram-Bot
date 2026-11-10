@@ -698,6 +698,53 @@ export type StarsReceipt = {
   plan_json: string
 }
 
+export type StarsInvoice = {
+  invoice_payload: string
+  bot_id: string
+  telegram_id: string
+  currency: string
+  total_amount: number
+  package_type: string
+  package_index: number
+  plan_json: string
+  format_version: number
+  consuming_charge_id: string | null
+}
+
+// Called only with a server-derived plan, before any Telegram issuance request.
+export async function createStarsInvoice(input: {
+  invoice_payload: string; bot_id: string; telegram_id: string
+  package_index: number; plan: GemPurchasePlan
+}): Promise<StarsInvoice> {
+  const { plan } = input
+  const rows = await query<StarsInvoice>(`INSERT INTO stars_invoices
+    (invoice_payload, bot_id, telegram_id, currency, total_amount, package_type,
+     package_index, plan_json, format_version)
+    VALUES (?, ?, ?, 'XTR', ?, ?, ?, ?, 1) RETURNING *`,
+    [input.invoice_payload, input.bot_id, input.telegram_id, plan.stars_amount,
+      plan.type, input.package_index, JSON.stringify(plan)])
+  if (rows.length !== 1) throw new GemPurchaseTransactionError('stars_invoice_not_saved')
+  return rows[0]
+}
+
+export async function getStarsInvoice(payload: string): Promise<StarsInvoice | null> {
+  return queryOne<StarsInvoice>('SELECT * FROM stars_invoices WHERE invoice_payload = ?', [payload])
+}
+
+// Rechecked under the economic write lock. A failed credit rolls back consumption.
+async function bindStarsInvoice(tx: Transaction, receipt: StarsReceipt, plan: GemPurchasePlan) {
+  const result = await tx.execute({
+    sql: `UPDATE stars_invoices SET consuming_charge_id = ?
+      WHERE invoice_payload = ? AND bot_id = ? AND telegram_id = ? AND currency = ?
+        AND total_amount = ? AND plan_json = ? AND format_version = 1 AND package_type = ?
+        AND (consuming_charge_id IS NULL OR consuming_charge_id = ?) RETURNING invoice_payload`,
+    args: [receipt.telegram_charge_id, receipt.invoice_payload, receipt.bot_id,
+      receipt.telegram_id, receipt.currency, receipt.total_amount, JSON.stringify(plan),
+      plan.type, receipt.telegram_charge_id],
+  })
+  if (result.rows.length !== 1) throw new GemPurchaseTransactionError('stars_invoice_review_required')
+}
+
 export async function noteStarsReceiptResult(
   botId: string, facts: Record<string, unknown>, reason: string
 ) {
@@ -744,6 +791,7 @@ async function checkStarsReceipt(tx: Transaction, receipt: StarsReceipt, plan: G
       receipt.invoice_payload, receipt.currency, receipt.total_amount, receipt.plan_json],
   })
   if (result.rows.length !== 1) throw new GemPurchaseTransactionError('stars_receipt_review_required')
+  await bindStarsInvoice(tx, receipt, plan)
   return result.rows[0]
 }
 

@@ -230,6 +230,23 @@ GEM_PROCESSOR_TIMEOUT = 20.0
 GEM_PROCESSOR_ATTEMPTS = 3
 
 
+async def _call_stars_invoice_service(facts: dict) -> dict:
+    """Prepare stored terms / validate precheckout; failure always closes checkout."""
+    secret = os.getenv('GEM_PROCESSOR_SECRET', '').strip()
+    if not secret:
+        raise StarPurchaseTransientError('GEM_PROCESSOR_SECRET no configurado')
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        response = await client.post(
+            f"{MINI_APP_URL.rstrip('/')}/api/bot/stars-invoices",
+            headers={'Authorization': f'Bearer {secret}'}, json=facts)
+    if response.status_code != 200:
+        raise StarPurchaseTransientError('invoice terms unavailable')
+    result = response.json()
+    if result.get('ok') is not True:
+        raise StarPurchaseTransientError('invoice terms rejected')
+    return result
+
+
 async def _call_gem_processor(payment_facts: dict) -> dict:
     """Llama al procesador interno (TypeScript) que aplica el pago de forma atómica.
 
@@ -810,6 +827,7 @@ async def record_star_purchase(
     invoice_payload: str = '',
     *,
     currency: str,
+    result_details: Optional[dict] = None,
 ) -> str:
     """Aplica el pago de Stars mediante el procesador transaccional interno.
 
@@ -839,6 +857,8 @@ async def record_star_purchase(
     status = str(result.get('status') or '')
 
     if status == 'applied':
+        if result_details is not None:
+            result_details.update(result)
         # La compra ya está aplicada. La comisión se acredita DENTRO de la
         # transacción del procesador (applyGemPurchaseAtomic): Python no vuelve
         # a mover gemas ni a insertar comisiones. La notificación al referidor
@@ -1420,38 +1440,32 @@ async def process_purchase(callback: CallbackQuery):
     except (ValueError, IndexError):
         return await callback.answer("❌ Paquete no válido", show_alert=True)
 
-    if package_index >= len(STAR_PACKAGES):
+    if package_index < 0:
         return await callback.answer("❌ Paquete no válido", show_alert=True)
-
-    pkg = STAR_PACKAGES[package_index]
-    gems = calc_final_gems(pkg)
 
     user = await get_user(telegram_id)
     if not user:
         return await callback.answer("⚠️ Usuario no encontrado", show_alert=True)
 
-    if pkg['first_time']:
-        prior = await has_prior_purchase(telegram_id)
-        if prior:
-            return await callback.answer(
-                "Este paquete es solo para nuevos usuarios." if user.get('language') == 'es'
-                else "This package is for new users only.",
-                show_alert=True
-            )
-
     lang = user.get('language', 'es')
-    title = f"{gems} Gemas" if lang == 'es' else f"{gems} Gems"
-    description = f"Paquete de {gems} gemas" if lang == 'es' else f"Package of {gems} gems"
 
     try:
+        invoice = await _call_stars_invoice_service({
+            'action': 'prepare', 'bot_id': str(callback.bot.id),
+            'telegram_id': str(telegram_id), 'package_type': 'gems',
+            'package_index': package_index,
+        })
+        gems = invoice['plan']['credit_gems']
+        title = f"{gems} Gemas" if lang == 'es' else f"{gems} Gems"
+        description = f"Paquete de {gems} gemas" if lang == 'es' else f"Package of {gems} gems"
         await callback.bot.send_invoice(
             chat_id=telegram_id,
             title=title,
             description=description,
             provider_token="",
-            currency="XTR",
-            prices=[LabeledPrice(label="Gems", amount=pkg['stars'])],
-            payload=f"gem_purchase_{package_index}"
+            currency=invoice['currency'],
+            prices=[LabeledPrice(label="Gems", amount=invoice['total_amount'])],
+            payload=invoice['invoice_payload']
         )
         await callback.answer("✅ Factura enviada")
     except Exception as e:
@@ -1461,6 +1475,17 @@ async def process_purchase(callback: CallbackQuery):
 
 @router.pre_checkout_query()
 async def process_pre_checkout(pre_checkout_query: PreCheckoutQuery):
+    if pre_checkout_query.invoice_payload.startswith('vip_sub_'):
+        return await pre_checkout_query.answer(ok=True)
+    try:
+        await _call_stars_invoice_service({
+            'action': 'validate', 'bot_id': str(pre_checkout_query.bot.id),
+            'telegram_id': str(pre_checkout_query.from_user.id),
+            'invoice_payload': pre_checkout_query.invoice_payload,
+            'currency': pre_checkout_query.currency, 'total_amount': pre_checkout_query.total_amount,
+        })
+    except Exception:
+        return await pre_checkout_query.answer(ok=False, error_message='Factura no verificable. Solicita una nueva factura.')
     await pre_checkout_query.answer(ok=True)
 
 
@@ -1480,64 +1505,12 @@ async def process_successful_payment(message: Message):
 
     currency = message.successful_payment.currency
 
-    is_hybrid = payload.startswith("hybrid_purchase_")
-    is_messages = payload.startswith("message_purchase_")
-    is_gems = payload.startswith("gem_purchase_")
-
-    if is_hybrid:
-        prefix = "hybrid_purchase_"
-        active_packages = HYBRID_PACKAGES
-    elif is_messages:
-        prefix = "message_purchase_"
-        active_packages = MESSAGE_PACKAGES
-    elif is_gems:
-        prefix = "gem_purchase_"
-        active_packages = STAR_PACKAGES
-    else:
-        logger.error(f"Unknown payment payload: {payload}")
-        return await message.answer("⚠️ Error: payload de pago desconocido. Contacta a soporte.")
-
-    try:
-        pkg_idx = int(payload.replace(prefix, ""))
-    except ValueError:
-        return await message.answer("⚠️ Error al procesar la compra.")
-
-    if pkg_idx >= len(active_packages):
-        return await message.answer("⚠️ Error al procesar la compra.")
-
-    pkg = active_packages[pkg_idx]
-
-    expected_stars = pkg['stars']
-    if total_paid != expected_stars:
-        logger.error(
-            f"⚠️ Amount mismatch: paid {total_paid} but expected {expected_stars} "
-            f"for package {pkg_idx} payload={payload} charge={charge_id} currency={currency}"
-        )
-
-    if pkg.get('first_time', False):
-        prior = await has_prior_purchase(telegram_id)
-        if prior:
-            logger.warning(
-                f"⚠️ User {telegram_id} paid for first_time package {pkg_idx} but already has prior purchases or VIP. Processing as regular package."
-            )
-
-    gems_amount = 0
-    messages_amount = 0
+    # Forward every non-VIP receipt, including legacy/unknown references, to H4.
+    # No catalogue interpretation after payment.
+    result_details = {}
+    gems_amount = messages_amount = 0
     purchase_type = 'gems'
-
-    if is_hybrid:
-        gems_amount = pkg['gems']
-        messages_amount = pkg['messages']
-        purchase_type = 'hybrid'
-    elif is_messages:
-        messages_amount = pkg['messages']
-        purchase_type = 'messages'
-    else:
-        gems_amount = calc_final_gems(pkg)
-        purchase_type = 'gems'
-
-    prior_purchase_exists = await has_prior_purchase(telegram_id)
-    is_user_first_purchase = not prior_purchase_exists
+    is_user_first_purchase = False  # Informational only; TS resolves the audit flag.
 
     try:
         purchase_status = await record_star_purchase(
@@ -1547,6 +1520,7 @@ async def process_successful_payment(message: Message):
             bot=message.bot,
             invoice_payload=payload,
             currency=currency,
+            result_details=result_details,
         )
     except StarPurchaseTransientError as e:
         logger.critical(
@@ -1583,6 +1557,11 @@ async def process_successful_payment(message: Message):
             "⚠️ No pudimos confirmar tu compra. "
             f"Contacta a soporte con este identificador: {charge_id}"
         )
+
+    gems_amount = result_details.get('gems_added', 0)
+    messages_amount = result_details.get('messages_added', 0)
+    is_hybrid = result_details.get('is_hybrid') is True
+    is_messages = result_details.get('is_messages') is True
 
     user = await get_user(telegram_id)
     lang = user.get('language', 'es') if user else 'es'

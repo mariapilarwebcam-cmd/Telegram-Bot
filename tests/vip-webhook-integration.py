@@ -108,8 +108,52 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
     def test_other_economic_branches_unchanged(self):
         before = subprocess.check_output(['git', 'show', 'HEAD:api/bot/telegrabot.py'], cwd=ROOT).decode('utf-8')
         after = (ROOT / 'api/bot/telegrabot.py').read_text(encoding='utf-8')
-        marker = '    is_hybrid = payload.startswith("hybrid_purchase_")'
-        self.assertEqual(before[before.index(marker):], after[after.index(marker):])
+        # H3 intentionally replaces Stars issuance, checkout and confirmation.
+        # Compare unrelated handlers structurally, not a removed Stars marker.
+        def functions(source):
+            return {node.name: node for node in ast.parse(source).body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+        previous = functions(before)
+        current = functions(after)
+        h3_handlers = {'process_purchase', 'process_pre_checkout', 'process_successful_payment'}
+        router_handlers = {name for name, node in previous.items()
+                           if any(isinstance(decorator, ast.Call)
+                                  and isinstance(decorator.func, ast.Attribute)
+                                  and isinstance(decorator.func.value, ast.Name)
+                                  and decorator.func.value.id == 'router'
+                                  for decorator in node.decorator_list)}
+        unrelated_handlers = router_handlers - h3_handlers
+        self.assertTrue(unrelated_handlers)
+        for name in sorted(unrelated_handlers):
+            with self.subTest(handler=name):
+                self.assertIn(name, current)
+                self.assertEqual(ast.dump(previous[name]), ast.dump(current[name]))
+
+        # VIP delegation is inside the changed Stars handler: protect that
+        # branch explicitly while allowing the non-VIP H3 implementation.
+        def vip_branch(handler):
+            return next(node for node in handler.body if isinstance(node, ast.If)
+                        and isinstance(node.test, ast.Call)
+                        and isinstance(node.test.func, ast.Attribute)
+                        and node.test.func.attr == 'startswith'
+                        and node.test.args
+                        and isinstance(node.test.args[0], ast.Constant)
+                        and node.test.args[0].value == 'vip_sub_')
+
+        self.assertEqual(ast.dump(vip_branch(previous['process_successful_payment'])),
+                         ast.dump(vip_branch(current['process_successful_payment'])))
+
+        # TON and VIP backend routes must remain byte-for-byte unchanged.
+        for file in ['app/api/check-crypto-payment/route.ts',
+                     'app/api/create-crypto-invoice/route.ts',
+                     'app/api/subscription/route.ts',
+                     'app/api/bot/vip-payments/route.ts']:
+            with self.subTest(file=file):
+                original = subprocess.check_output(['git', 'show', f'HEAD:{file}'], cwd=ROOT)
+                # Normalize checkout line endings only (Windows vs Git blobs).
+                self.assertEqual(original.replace(b'\r\n', b'\n'),
+                                 (ROOT / file).read_bytes().replace(b'\r\n', b'\n'))
 
     def test_http_turso_adapter_insert_returning_and_errors(self):
         # Exercise the real adapter's decoding and error propagation, not only

@@ -7,6 +7,7 @@
 // y se validan contra lo efectivamente cobrado.
 
 import { timingSafeEqual } from 'crypto'
+import type { StarsInvoice } from './db-queries'
 import {
   STAR_PACKAGES,
   CRYPTO_PACKAGES,
@@ -60,6 +61,37 @@ const STAR_PREFIXES: Array<[string, GemPackageType]> = [
   ['message_purchase_', 'messages'],
   ['hybrid_purchase_', 'hybrid'],
 ]
+
+// No catalogue access here: confirmed payments and precheckout use issuance terms.
+export function validateStarsInvoice(invoice: StarsInvoice | null, facts: {
+  invoice_payload: unknown; telegram_id: unknown; currency: unknown; total_amount: unknown
+  telegram_charge_id?: unknown
+}, botId: string): GemPlanResult {
+  if (!invoice || invoice.format_version !== 1 ||
+      !/^stars_v1_[a-f0-9]{32}$/.test(String(facts.invoice_payload)) ||
+      invoice.invoice_payload !== facts.invoice_payload || invoice.bot_id !== botId ||
+      invoice.telegram_id !== facts.telegram_id) return { ok: false, reason: 'invalid_payload' }
+  if (invoice.currency !== facts.currency || facts.currency !== 'XTR') return { ok: false, reason: 'invalid_currency' }
+  if (!Number.isSafeInteger(facts.total_amount) || invoice.total_amount !== facts.total_amount) {
+    return { ok: false, reason: 'amount_mismatch' }
+  }
+  if (invoice.consuming_charge_id !== null && invoice.consuming_charge_id !== facts.telegram_charge_id) {
+    return { ok: false, reason: 'invalid_payload' }
+  }
+  try {
+    const plan: GemPurchasePlan = JSON.parse(invoice.plan_json)
+    if (plan.rail !== 'stars' || plan.type !== invoice.package_type ||
+        !['gems', 'messages', 'hybrid'].includes(plan.type) ||
+        plan.stars_amount !== invoice.total_amount || plan.payment_method !== plan.type ||
+        ![plan.credit_gems, plan.credit_messages, plan.gems_amount].every(n => Number.isSafeInteger(n) && n >= 0) ||
+        plan.gems_amount !== plan.credit_gems || plan.credit_gems + plan.credit_messages <= 0 ||
+        (plan.type === 'messages' ? plan.credit_gems !== 0 || plan.ledger !== null || plan.requiresLedger !== false :
+          !plan.ledger || plan.ledger.amount !== plan.credit_gems || plan.ledger.type !== 'purchase' ||
+          typeof plan.ledger.description !== 'string' || plan.requiresLedger !== true) ||
+        (plan.type === 'gems' && plan.credit_messages !== 0)) return { ok: false, reason: 'invalid_payload' }
+    return { ok: true, plan }
+  } catch { return { ok: false, reason: 'invalid_payload' } }
+}
 
 function parseIndex(raw: string): number | null {
   if (!/^\d{1,3}$/.test(raw)) return null
