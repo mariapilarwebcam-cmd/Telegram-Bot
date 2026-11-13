@@ -421,6 +421,19 @@ async function runScenario(t, options) {
         CHARACTER_NAMES_MALE: Object.freeze({}),
         PERSONALITIES: Object.freeze({}),
       },
+      // C1 inactive path: these economics suites run without activation.
+      '@/lib/inventory-capacity': {
+        areInventoryLimitsActive: async () => false,
+        grantInventoryReward: async (tx, input) => {
+          const units = input.units || 1
+          for (let unit = 0; unit < units; unit++) {
+            await tx.execute({ sql: input.legacy.sql, args: input.legacy.args })
+          }
+          return { status: 'granted' }
+        },
+        compensateInventoryOverflow: async () => {},
+        overflowCompensation: () => ({ rewardType: 'bonus_gems', rewardDetails: '', itemKey: '40' }),
+      },
     }
 
     const isolatedMath = Object.create(Math)

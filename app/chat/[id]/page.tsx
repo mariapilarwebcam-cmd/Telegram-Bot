@@ -240,6 +240,7 @@ export default function ChatPage() {
     if (userLoading) return
     if (!user?.telegram_id) return
 
+    let active = true
     setCharacterLoading(true)
     setCharacterError(null)
     setHistoryLoaded(false)
@@ -248,6 +249,7 @@ export default function ChatPage() {
 
     tgFetch(`/api/character/${characterId}`)
       .then(async (res) => {
+        if (!active) return
         if (!res.ok) {
           console.error('[chat] char load failed:', res.status)
           setCharacterError(lang === 'es' ? 'No se pudo cargar el personaje.' : 'Could not load character.')
@@ -255,6 +257,7 @@ export default function ChatPage() {
           return
         }
         const data = await res.json()
+        if (!active) return
 
         if (data.character) {
           setCharacter(data.character)
@@ -300,10 +303,12 @@ export default function ChatPage() {
         setHistoryLoaded(true)
       })
       .catch((e) => {
+        if (!active) return
         console.error('[chat] char load error:', e)
         setCharacterError(lang === 'es' ? 'Error de conexión al cargar el personaje.' : 'Connection error loading character.')
         setCharacterLoading(false)
       })
+    return () => { active = false }
   }, [characterId, user?.telegram_id, userLoading, lang])
 
   useEffect(() => {

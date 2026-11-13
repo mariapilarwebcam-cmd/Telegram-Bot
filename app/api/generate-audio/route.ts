@@ -49,6 +49,7 @@ export async function POST(request: Request) {
     // ═══════════════════════════════════════════════════════════
     let paymentMode: 'free_token' | 'vip_token' | 'gems' = 'gems'
     let freeTokenId: number | null = null
+    let freeTokenKey: string | null = null
     let availableTokens = 0
 
     // 1. Revisar si tiene un Audio Gratis de la Ruleta
@@ -60,12 +61,13 @@ export async function POST(request: Request) {
     if (freeToken) {
       // ✅ FIX #1: DELETE atómico con RETURNING para garantizar que solo un request consume el token.
       // Si dos requests concurrentes llegan, solo uno de los DELETE devuelve fila.
-      const deleted = await queryOne<{ id: number }>(
-        `DELETE FROM user_inventory WHERE id = ? RETURNING id`,
+      const deleted = await queryOne<{ id: number; item_key: string | null }>(
+        `DELETE FROM user_inventory WHERE id = ? RETURNING id, item_key`,
         [freeToken.id]
       )
       if (deleted) {
         freeTokenId = deleted.id
+        freeTokenKey = deleted.item_key
         paymentMode = 'free_token'
       } else {
         // El token ya fue consumido por otro request concurrente. Reintentar con gemas.
@@ -130,10 +132,10 @@ export async function POST(request: Request) {
     const refund = async () => {
       try {
         if (paymentMode === 'free_token' && freeTokenId !== null) {
-          // Devolver el audio gratis al inventario
+          // Devolver el audio gratis al inventario con su clave original (C2/E2).
           await execute(
-            `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'audio_token', 'free')`,
-            [tid]
+            `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'audio_token', ?)`,
+            [tid, freeTokenKey]
           )
         } else if (paymentMode === 'vip_token') {
           await execute(

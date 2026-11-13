@@ -72,7 +72,7 @@ export async function GET(
       has_fantasy_pass: !!fantasyPass,
       is_vip: isVip,                        // ✅ NUEVO: Para pintar el badge VIP
       vip_messages_today: vipMessagesToday, // ✅ NUEVO: Para la barra de progreso
-    })
+    }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e: any) {
     console.error('[character/[id]] error:', e)
     return NextResponse.json(

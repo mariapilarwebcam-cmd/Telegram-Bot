@@ -4,6 +4,10 @@ import { db, execute } from '@/lib/turso'
 import { ensureUser, insertGemTransaction } from '@/lib/db-queries'
 import { CHARACTER_NAMES_FEMALE, CHARACTER_NAMES_MALE, PERSONALITIES } from '@/lib/constants' // ✅ NUEVO
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
+import {
+  areInventoryLimitsActive, compensateInventoryOverflow, grantInventoryReward, overflowCompensation,
+  type InventoryGrantType,
+} from '@/lib/inventory-capacity'
 
 const BASE_COST_GEMS = 50
 
@@ -113,6 +117,26 @@ export async function POST(request: Request) {
       let rewardDetails = ''
       let itemKey = ''
 
+      // C1: limits only while migration 008's inventory_limits_activation holds id=1.
+      const limitsActive = await areInventoryLimitsActive(tx)
+      // Grants one inventory prize inside this same write transaction. With the
+      // limits inactive the exact legacy INSERT is executed, byte for byte.
+      const grantInventoryPrize = async (
+        itemType: InventoryGrantType, prizeKey: string, legacySql: string, legacyArgs: any[], units = 1
+      ): Promise<boolean> => {
+        const grant = await grantInventoryReward(tx, {
+          userId: tid, itemType, itemKey: prizeKey, units, limitsActive,
+          legacy: { sql: legacySql, args: legacyArgs },
+        })
+        if (grant.status === 'granted') return true
+        await compensateInventoryOverflow(tx, tid)
+        const compensation = overflowCompensation(grant.reason)
+        rewardType = compensation.rewardType
+        rewardDetails = compensation.rewardDetails
+        itemKey = compensation.itemKey
+        return false
+      }
+
       if (forceEpic) {
         const pityRoll = Math.random() * 100
         if (pityRoll < 1.5) tier = 'mythic'
@@ -179,13 +203,12 @@ export async function POST(request: Request) {
         const isFantasyPass = Math.random() < 0.5
 
         if (isFantasyPass) {
-          await tx.execute({
-            sql: `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`,
-            args: [tid]
-          })
-          rewardType = 'fantasy_pass'
-          rewardDetails = '¡Pase de Fantasía! (Foto Nivel 5 Ultra-Secreta)'
-          itemKey = 'level_5'
+          if (await grantInventoryPrize('fantasy_pass', 'level_5',
+            `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`, [tid])) {
+            rewardType = 'fantasy_pass'
+            rewardDetails = '¡Pase de Fantasía! (Foto Nivel 5 Ultra-Secreta)'
+            itemKey = 'level_5'
+          }
         } else {
           const outfitRoll = Math.random() * 100
           let targetRarity: 'rare' | 'epic' | 'legendary'
@@ -209,12 +232,12 @@ export async function POST(request: Request) {
             const o = outfit.rows[0]
             const outfitId = String(o.id)
 
-            const alreadyOwnedOutfit = await tx.execute({
+            const alreadyOwnedOutfit = limitsActive ? null : await tx.execute({
               sql: `SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'outfit' AND item_key = ? LIMIT 1`,
               args: [tid, outfitId]
             })
 
-            if (alreadyOwnedOutfit.rows.length > 0) {
+            if (alreadyOwnedOutfit && alreadyOwnedOutfit.rows.length > 0) {
               const compensation = 40 
               await tx.execute({
                 sql: `UPDATE users SET bonus_gems = COALESCE(bonus_gems, 0) + ? WHERE telegram_id = ?`,
@@ -223,21 +246,15 @@ export async function POST(request: Request) {
               rewardType = 'bonus_gems'
               rewardDetails = `¡Ya tenías el Outfit "${o.name}"! Te compensamos con ${compensation} Mensajes de Chat.`
               itemKey = String(compensation)
-            } else {
-              await tx.execute({
-                sql: `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'outfit', ?)`,
-                args: [tid, outfitId]
-              })
+            } else if (await grantInventoryPrize('outfit', outfitId,
+              `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'outfit', ?)`, [tid, outfitId])) {
               const rarityPrefix = targetRarity === 'legendary' ? '🔥 ¡OUTFIT LEGENDARIO! ' : targetRarity === 'epic' ? '💜 ' : ''
               rewardType = 'outfit'
               rewardDetails = `${rarityPrefix}¡${o.name}!`
               itemKey = outfitId
             }
-          } else {
-            await tx.execute({
-              sql: `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`,
-              args: [tid]
-            })
+          } else if (await grantInventoryPrize('fantasy_pass', 'level_5',
+            `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`, [tid])) {
             rewardType = 'fantasy_pass'
             rewardDetails = '¡Pase de Fantasía! (Foto Nivel 5 Ultra-Secreta)'
             itemKey = 'level_5'
@@ -248,24 +265,22 @@ export async function POST(request: Request) {
         const rareRoll = Math.random() * 100
         
         if (rareRoll < 33) {
-          await tx.execute({
-            sql: `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'photo_token', 'level_34')`,
-            args: [tid]
-          })
-          rewardType = 'photo_token'
-          rewardDetails = '¡Foto Sorpresa (Nivel 3 o 4)!'
-          itemKey = 'level_34'
+          if (await grantInventoryPrize('photo_token', 'level_34',
+            `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'photo_token', 'level_34')`, [tid])) {
+            rewardType = 'photo_token'
+            rewardDetails = '¡Foto Sorpresa (Nivel 3 o 4)!'
+            itemKey = 'level_34'
+          }
         } else if (rareRoll < 66) {
           const audioAmount = Math.random() < 0.5 ? 1 : 2
-          for (let i = 0; i < audioAmount; i++) {
-            await tx.execute({
-              sql: `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'audio_token', 'free')`,
-              args: [tid]
-            })
+          // All-or-nothing: a partially granted prize would break the single
+          // compensation per excessive prize, so the whole prize is checked first.
+          if (await grantInventoryPrize('audio_token', 'free',
+            `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'audio_token', 'free')`, [tid], audioAmount)) {
+            rewardType = 'audio_token'
+            rewardDetails = `¡Has ganado ${audioAmount} Audio(s) Gratis!`
+            itemKey = 'free'
           }
-          rewardType = 'audio_token'
-          rewardDetails = `¡Has ganado ${audioAmount} Audio(s) Gratis!`
-          itemKey = 'free'
         } else {
           let randomMsg = 15
           const gemRoll = Math.random() * 100
