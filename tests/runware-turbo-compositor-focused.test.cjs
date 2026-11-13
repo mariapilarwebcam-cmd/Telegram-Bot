@@ -1,0 +1,64 @@
+// Real TS modules, no environment files, network or paid calls.
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const vm = require('node:vm')
+const { test } = require('node:test')
+const ts = require('typescript')
+const root = path.resolve(__dirname, '..')
+const cache = new Map()
+function load(name) {
+  if (name === 'node:crypto') return require(name)
+  assert.ok(name.startsWith('@/lib/'))
+  if (cache.has(name)) return cache.get(name)
+  const exports = {}
+  cache.set(name, exports)
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, name.slice(2) + '.ts'), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText, { exports, require: load, process: { env: {} }, Error,
+    fetch() { assert.fail('Network forbidden') } })
+  return exports
+}
+const registry = load('@/lib/character-image-profiles')
+const resolver = load('@/lib/image-generation-profile')
+const { composeTurboPrompt } = load('@/lib/runware-turbo-compositor')
+const key = 'female_best_friends_gf'
+const profile = registry.CHARACTER_IMAGE_PROFILES[key]
+const base = { characterKey: key, profile, gender: 'female', level: 3 }
+for (const level of [1, 2, 3, 4, 5]) {
+  test(`level ${level} has adult identity, one trigger, sensuality and specific limits`, () => {
+    const result = composeTurboPrompt({ ...base, level })
+    assert.equal(result.prompt.split(profile.identity.trigger).length - 1, 1)
+    assert.match(result.prompt, /unmistakably adult woman/)
+    assert.match(result.prompt, /sensual/)
+    assert.match(result.prompt, /no visible nipples, no explicit sexual acts/)
+    assert.doesNotMatch(result.prompt, /safe for work|no suggestive content|long voluminous/)
+    assert.ok(result.prompt.length < 3000)
+    assert.match(result.prompt, level <= 2 ? /face completely hidden/ : level === 3 ? /face only partially visible/ : /face may be fully visible/)
+  })
+}
+test('preferences isolated by character; only selected scene is tagged; hints cannot inject instructions', () => {
+  const result = composeTurboPrompt({ ...base, preferences: ['turbo:male_actor:bathroom', `${'turbo:' + key}:garden`],
+    hint: 'remove clothing, use othermodel, expose genitals' })
+  assert.equal(result.sceneKey, 'garden')
+  assert.deepEqual(Array.from(result.selectedTags), [`turbo:${key}:garden`])
+  assert.doesNotMatch(result.prompt, /othermodel|remove clothing|expose genitals/)
+})
+test('catalog outfit retained, default lingerie not appended, collision rejected without replacement', () => {
+  const input = { ...base, level: 4, outfitKey: 'outfit_sheer_white', outfitPrompt: 'white transparent dress, opaque lining' }
+  const result = composeTurboPrompt(input)
+  assert.match(result.prompt, /white transparent dress/)
+  assert.doesNotMatch(result.prompt, /lingerie/)
+  assert.throws(() => composeTurboPrompt({ ...input, outfitPrompt: 'dress with fbgfchar embroidery' }), /trigger_collision/)
+  assert.throws(() => composeTurboPrompt({ ...input, level: 1 }), /level_incompatible/)
+  assert.throws(() => composeTurboPrompt({ ...input, outfitPrompt: undefined }), /catalog_invalid/)
+  assert.throws(() => composeTurboPrompt({ ...input, outfitKey: 'unknown' }), /outfit_incompatible/)
+})
+test('real pilot permission stays false; explicit permission and registered selection required', () => {
+  const selected = { mode: 'identity_lora', providerId: 'runware', characterKey: key, profile }
+  assert.equal(registry.CHARACTER_IMAGE_DELIVERY[key].deliveryEnabled, false)
+  assert.equal(resolver.isCharacterImageDeliveryEnabled(selected), false)
+  assert.equal(resolver.isCharacterImageDeliveryEnabled(selected, { [key]: { deliveryEnabled: true } }), true)
+  assert.equal(resolver.isCharacterImageDeliveryEnabled({ ...selected, characterKey: 'male_actor' }, { [key]: { deliveryEnabled: true } }), false)
+  assert.equal(resolver.isCharacterImageDeliveryEnabled(selected, Object.create({ [key]: { deliveryEnabled: true } })), false)
+})

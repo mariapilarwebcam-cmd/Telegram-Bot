@@ -54,8 +54,7 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
   const base = httpsUrl(env.NEXT_PUBLIC_R2_PUBLIC_URL?.trim() ?? '')
   if (base.search) fail('runware_invalid_reference_base')
   const prefix = `${base.pathname.replace(/\/$/, '')}/`
-  const { deadlineAt, signal } = options
-  if (deadlineAt !== undefined && !Number.isFinite(deadlineAt)) fail('invalid_operation_deadline')
+  const inference = createRunwareInference(options, env)
   return {
     modelId: RUNWARE_SDXL_MODEL,
     async generate(prompt: string, referenceImageUrl: string, level: number): Promise<string> {
@@ -65,6 +64,23 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
       const reference = httpsUrl(referenceImageUrl)
       if (reference.origin !== base.origin || !reference.pathname.startsWith(prefix) ||
           reference.pathname === prefix || /%2f|%5c/i.test(reference.pathname)) fail('runware_invalid_reference')
+      return inference({
+        model: RUNWARE_SDXL_MODEL, positivePrompt: prompt,
+        negativePrompt: 'low quality, deformed anatomy, extra limbs, text, watermark, nudity, explicit content, child, minor, underage',
+        width: 768, height: 1024, steps: 30, CFGScale: 7,
+        ipAdapters: [{ model: adapter, guideImages: [reference.href], weight: 0.7 }],
+      })
+    },
+  }
+}
+
+// Shared single-attempt transport. Only backend adapters construct payloads.
+export function createRunwareInference(options: ImageOperationOptions = {}, env: Environment = process.env) {
+  const apiKey = env.RUNWARE_API_KEY?.trim()
+  if (!apiKey || /\s/.test(apiKey)) fail('runware_api_key_missing_or_invalid')
+  const { deadlineAt, signal } = options
+  if (deadlineAt !== undefined && !Number.isFinite(deadlineAt)) fail('invalid_operation_deadline')
+  return async (payload: Readonly<Record<string, unknown>>): Promise<string> => {
       const budget = createOperationBudget(Math.min(deadlineAt ?? Infinity, Date.now() + 90_000), signal)
       try {
         budget.check()
@@ -73,13 +89,9 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
           method: 'POST', redirect: 'error', cache: 'no-store', signal: budget.signal,
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
           body: JSON.stringify([{
-            taskType: 'imageInference', taskUUID, model: RUNWARE_SDXL_MODEL,
-            positivePrompt: prompt,
-            negativePrompt: 'low quality, deformed anatomy, extra limbs, text, watermark, nudity, explicit content, child, minor, underage',
+            ...payload,
+            taskType: 'imageInference', taskUUID,
             numberResults: 1, deliveryMethod: 'sync', outputType: 'URL', outputFormat: 'WEBP',
-            width: 768, height: 1024, steps: 30, CFGScale: 7,
-            // Feature-level identity reference; no seedImage/layout lock or private LoRA.
-            ipAdapters: [{ model: adapter, guideImages: [reference.href], weight: 0.7 }],
           }]),
         })
         budget.check()
@@ -101,7 +113,6 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
         if (error instanceof Error && /^(runware_|operation_deadline_exceeded$)/.test(error.message)) throw error
         fail(budget.signal.aborted ? 'operation_deadline_exceeded' : 'runware_transport_error')
       } finally { budget.dispose() }
-    },
   }
 }
 

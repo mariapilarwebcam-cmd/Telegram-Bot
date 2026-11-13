@@ -1,4 +1,5 @@
 import type { ImageProvider } from '@/lib/image-provider'
+import { assertImageIdentitySupported } from '@/lib/image-provider'
 import { createRunwareClient } from '@/lib/runware'
 import type { ImageOperationOptions } from '@/lib/runware'
 
@@ -10,6 +11,7 @@ export function createRunwareImageProvider(
   return {
     modelId: client.modelId,
     async generate(request) {
+      assertImageIdentitySupported(request, 'runware')
       const imageUrl = await client.generate(request.prompt, request.referenceImageUrl, request.level)
       return { imageUrl }
     },

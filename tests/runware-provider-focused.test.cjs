@@ -57,6 +57,9 @@ test('default factory selects Runware lazily, snapshots configuration, and retur
   const selected = await createImageProvider()
   assert.equal(selected.providerId, 'runware')
   assert.equal(selected.modelId, MODEL)
+  assert.equal(selected.capabilities.architecture, 'sdxl')
+  assert.equal(selected.capabilities.characterLora, false)
+  assert.ok(Object.isFrozen(selected.capabilities))
   assert.equal(h.calls.length, 0)
   assert.ok(!h.imports.includes('@/lib/wiro-image-provider'))
   h.env.RUNWARE_API_KEY = 'changed'
@@ -184,6 +187,9 @@ test('explicit Wiro selection preserves legacy adapter and bounded options witho
   assert.equal(legacy.provider, h.wiro)
   assert.equal(legacy.providerId, 'wiro')
   assert.equal(legacy.modelId, 'bytedance/seedream-v4-5-uncensored')
+  assert.equal(legacy.capabilities.architecture, 'seedream')
+  assert.equal(legacy.capabilities.referenceImages, true)
+  assert.equal(legacy.capabilities.characterLora, false)
   assert.equal(h.calls.length, 0)
   const signal = new AbortController().signal
   const deadlineAt = Date.now() + 10000
@@ -210,4 +216,42 @@ test('legacy Runware function signature still delegates using the isolated envir
   const result = await h.load('@/lib/runware').generateRunwareImage(request.prompt, REFERENCE, 1)
   assert.equal(result, IMAGE)
   assert.equal(h.calls.length, 1)
+})
+
+test('SDXL accepts reference identity and rejects unsupported identity before HTTP', async () => {
+  const h = harness()
+  const provider = h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env)
+  const identity = { characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: REFERENCE }
+  assert.equal((await provider.generate({ ...request, identity })).imageUrl, IMAGE)
+  for (const change of [{ mode: 'identity_lora' }, { mode: 'unknown' }, { version: 0 }, { referenceImageUrl: 'https://different.invalid' }]) {
+    await assert.rejects(provider.generate({ ...request, identity: { ...identity, ...change } }), /identity_(invalid|unsupported)/)
+  }
+  assert.equal(h.calls.length, 1)
+})
+
+test('real Wiro adapters preserve arguments/options and reject LoRA before submission', async () => {
+  const calls = []
+  const cache = new Map()
+  function load(name) {
+    if (name === '@/lib/wiro') return { async generateWiroImage(...args) { calls.push(args); return IMAGE } }
+    if (cache.has(name)) return cache.get(name)
+    assert.ok(['@/lib/wiro-image-provider', '@/lib/image-provider'].includes(name))
+    const exports = {}
+    cache.set(name, exports)
+    vm.runInNewContext(ts.transpileModule(readFileSync(path.join(root, name.slice(2) + '.ts'), 'utf8'), {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+    }).outputText, { exports, require: load, Error, fetch() { assert.fail('Network forbidden') } })
+    return exports
+  }
+  const { wiroImageProvider, createWiroImageProvider } = load('@/lib/wiro-image-provider')
+  const options = { deadlineAt: Date.now() + 10000, signal: new AbortController().signal, startTimeoutMs: 100, waitTimeoutMs: 100 }
+  const identity = { characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: REFERENCE }
+  for (const [index, provider] of [wiroImageProvider, createWiroImageProvider(options)].entries()) {
+    assert.equal((await provider.generate({ ...request, identity })).imageUrl, IMAGE)
+    assert.deepEqual(calls[index].slice(0, 3), [request.prompt, REFERENCE, 1])
+    assert.equal(calls[index].length, index === 0 ? 3 : 4)
+    if (index === 1) assert.equal(calls[index][3], options)
+    await assert.rejects(provider.generate({ ...request, identity: { ...identity, mode: 'identity_lora' } }), /image_provider_identity_unsupported/)
+  }
+  assert.equal(calls.length, 2)
 })

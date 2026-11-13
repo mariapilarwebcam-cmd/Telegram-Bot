@@ -6,6 +6,7 @@ const vm = require('node:vm')
 const { test } = require('node:test')
 const ts = require('typescript')
 const { open, initialize } = require('./helpers/outfit-sqlite.cjs')
+const { inertHttp, inertOperations } = require('./helpers/inventory-operations-stubs.cjs')
 const root = path.resolve(__dirname, '..')
 function loader(dependencies, env = {}, globals = {}) {
   const cache = new Map()
@@ -29,27 +30,51 @@ function loader(dependencies, env = {}, globals = {}) {
 }
 const next = { NextResponse: { json: (body, init) => Response.json(body, init) } }
 const stored = { r2Key: 'orig/test.webp', blurR2Key: 'blur/test.webp', imageUrl: 'https://images.invalid/orig/test.webp' }
+// Photo tokens are consumed with one atomic DELETE through queryOne;
+// fantasy passes keep their existing execute-based DELETE.
+const consumptions = h => h.calls.filter(c => (c.name === 'queryOne' || c.name === 'execute') &&
+  c.args[0].includes('DELETE FROM user_inventory')).length
 
 function normal(options = {}) {
   const calls = []
+  const inventory = new Map([
+    ...(options.token ? [[11, 'photo_token']] : []),
+    ...(options.pass ? [[12, 'fantasy_pass']] : []),
+  ])
+  const inventoryKeys = new Map([
+    ...(options.token ? [[11, 'level_34']] : []),
+    ...(options.pass ? [[12, 'level_5']] : []),
+  ])
   const spy = (name, fn) => async (...args) => { calls.push({ name, args }); return fn(...args) }
   const dbQueries = {
     ensureUser: () => ({ language: 'es', gems: 100, purchased_gems: 100 }),
-    getCharacter: () => options.missing ? null : ({ gender: 'male', archetype: 'actor', character_name: 'Sol', equipped_outfit: null }),
+    getCharacter: () => options.missing ? null : (options.character || { gender: 'male', archetype: 'actor', character_name: 'Sol', equipped_outfit: null }),
     countUserMessages: () => 20, getActiveSubscription: () => null,
     getSeenR2Indices: () => new Set(options.static ? [] : [1, 2, 3, 4]),
     getSpendState: () => null, getUserTopTags: () => [],
+    getTurboUserTopTags: () => {
+      if (options.preparationFailure) throw new Error('synthetic preparation failure')
+      return options.preferences || []
+    },
+    getAvailableTurboPoolImage: () => {
+      if (options.poolAbort) options.poolAbort.abort()
+      if (options.poolFailure) throw new Error('synthetic pool failure')
+      return options.turboPool ? { id: 3, r2_key: 'orig/turbo.webp', blur_r2_key: 'blur/turbo.webp', prompt_used: 'original' } : null
+    },
     getAvailablePoolImage: () => options.pool ? { id: 3, r2_key: 'orig/pool.webp', blur_r2_key: 'blur/pool.webp' } : null,
-    insertGemTransaction() {}, updateSpendState() {}, markImageSeen() {}, markPoolImageViewed() {}, incrementPoolImageUse() {},
+    insertGemTransaction() {}, updateSpendState() {}, markImageSeen() {},
+    markPoolImageViewed() { if (options.markAbort) options.markAbort.abort() }, incrementPoolImageUse() {},
     insertImageGeneration() {}, insertMessage: () => ({ id: 91 }), saveContentTags() {},
   }
   const deps = {
     'next/server': next,
+    '@/lib/inventory-operations': inertOperations(),
+    '@/lib/inventory-operations-http': inertHttp(),
     '@/lib/db-queries': Object.fromEntries(Object.entries(dbQueries).map(([key, fn]) => [key, spy(key, fn)])),
     '@/lib/constants': { MAX_GENERATIONS_PER_CONTEXT_PER_USER: 10, VIP_LIMITS: {},
       getCharacterFace: () => 'adult male', getCharacterImageUrl: () => 'https://images.invalid/male.webp' },
-    '@/lib/levels': { getLevelFromMessages: () => ({ level: 3 }), getImageCost: () => 10,
-      getFaceVisibility: () => 'full', getClothingLevel: () => 'clothed' },
+    '@/lib/levels': { getLevelFromMessages: () => ({ level: options.level || 3 }), getImageCost: () => 10,
+      getFaceVisibility: () => options.visibility || 'full', getClothingLevel: () => 'clothed' },
     '@/lib/r2-upload': { r2Available: true, buildTagKey: () => 'tag' },
     '@/lib/image-provider-factory': { createImageProvider: spy('factory', settings => {
       if (options.configFailure) throw new Error('synthetic config failure')
@@ -69,7 +94,13 @@ function normal(options = {}) {
     }) },
     '@/lib/turso': {
       queryOne: spy('queryOne', sql => {
-        if (sql.includes("item_type = 'photo_token'")) return options.token ? { id: 11 } : null
+        if (sql.includes('SELECT prompt_tag')) return options.outfitPrompt ? { prompt_tag: options.outfitPrompt } : null
+        if (sql.includes('DELETE FROM user_inventory') && sql.includes("item_type = 'photo_token'")) {
+          const entry = [...inventory].find(([, type]) => type === 'photo_token')
+          if (!entry) return null
+          inventory.delete(entry[0])
+          return { id: entry[0], item_key: inventoryKeys.get(entry[0]) ?? null }
+        }
         if (sql.includes("item_type = 'fantasy_pass'")) return options.pass ? { id: 12 } : null
         if (sql.includes('COUNT(*) AS c')) return { c: 2 }
         if (sql.includes('SELECT photo_tokens,')) return { photo_tokens: 2, photo_tokens_at: Math.floor(Date.now() / 1000) }
@@ -77,26 +108,84 @@ function normal(options = {}) {
         if (sql.includes('SELECT id FROM photo_offers')) return { id: 42 }
         assert.fail(`Unexpected queryOne ${sql}`)
       }),
-      execute: spy('execute', sql => ({ rowsAffected: options.limit && sql.includes('INSERT INTO image_generations') ? 0 : 1, lastInsertRowid: 55, rows: [] })),
+      execute: spy('execute', (sql, args) => {
+        if (sql.includes('DELETE FROM user_inventory')) assert.equal(inventory.delete(args[0]), true)
+        if (sql.includes('INSERT INTO user_inventory')) {
+          inventory.set(100 + inventory.size, sql.includes("'fantasy_pass'") ? 'fantasy_pass' : 'photo_token')
+        }
+        return { rowsAffected: options.limit && sql.includes('INSERT INTO image_generations') ? 0 : 1, lastInsertRowid: 55, rows: [] }
+      }),
       query: spy('query', () => []),
     },
   }
-  const load = loader(deps, { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid' })
+  if (options.turbo) {
+    delete deps['@/lib/image-provider-factory']
+    deps['node:crypto'] = require('node:crypto')
+    if (options.enabled) {
+      const registry = loader({})('@/lib/character-image-profiles')
+      deps['@/lib/character-image-profiles'] = { ...registry,
+        CHARACTER_IMAGE_DELIVERY: { female_best_friends_gf: { deliveryEnabled: true } } }
+    }
+  }
+  // Pool key construction is pure crypto, also imported by the legacy route.
+  deps['node:crypto'] = require('node:crypto')
+  if (options.mismatch) {
+    const registry = deps['@/lib/character-image-profiles']
+    deps['@/lib/image-provider-factory'] = { createImageProvider: spy('factory', () => ({
+      providerId: 'runware', modelId: 'runware:z-image@turbo',
+      identityProfile: { mode: 'identity_lora', providerId: 'runware', characterKey: 'female_best_friends_gf',
+        profile: { ...registry.CHARACTER_IMAGE_PROFILES.female_best_friends_gf, version: 99 } },
+      provider: { generate() { assert.fail('Mismatched selection must not generate') } },
+    })) }
+  }
+  const load = loader(deps, { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
+    ...(options.turbo ? { IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: 'synthetic',
+      CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_best_friends_gf' } : {}),
+  }, options.turbo ? { async fetch(url, settings) {
+    assert.equal(url, 'https://api.runware.ai/v1')
+    const payload = JSON.parse(settings.body)[0]
+    calls.push({ name: 'http', args: [payload] })
+    if (options.httpFailure) return new Response('', { status: 503 })
+    return Response.json({ data: [{ taskType: 'imageInference', taskUUID: payload.taskUUID,
+      imageURL: 'https://im.runware.ai/synthetic.webp' }] })
+  } } : {})
   const post = load('@/app/api/generate-image/route').POST
-  return { calls, post: (body = {}, auth = true, signal) => post(new Request('https://local.invalid/api', {
+  return { calls, inventory, post: (body = {}, auth = true, signal) => post(new Request('https://local.invalid/api', {
     method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth ? { 'x-telegram-id-validated': 'u' } : {}) },
     body: JSON.stringify({ character_id: 1, recent_messages: ['sonrisa'], ...body }),
   })) }
 }
 
+for (const [level, visibility] of [[1, 'hidden'], [2, 'hidden'], [3, 'partial'], [4, 'full'], [5, 'full']]) {
+  test(`Turbo route level ${level}: disabled before consumption, HTTP or storage`, async () => {
+    const h = normal({ turbo: true, level, visibility,
+      character: { gender: 'female', archetype: 'best_friends_gf', character_name: 'Pilot', equipped_outfit: null } })
+    const response = await h.post({ is_direct_request: true, identity: { mode: 'reference' },
+      model: 'forged', lora: 'forged', description: 'fbgfchar sunset garden', recent_messages: ['sonrisa'] })
+    assert.equal(response.status, 403)
+    const http = h.calls.filter(c => c.name === 'http')
+    assert.equal(http.length, 0)
+    assert.equal(h.calls.some(c => ['provider', 'storage', 'insertMessage', 'saveContentTags'].includes(c.name)), false)
+    assert.equal(h.calls.some(c => c.name === 'execute' && /INSERT INTO generated_images|INSERT OR IGNORE INTO photo_offers/.test(c.args[0])), false)
+    assert.equal(h.calls.some(c => ['execute', 'insertGemTransaction', 'queryOne'].includes(c.name)), false)
+  })
+}
+
 for (const provider of ['runware', 'wiro']) {
   test(`normal generated branch uses ${provider}, correct labels and bounded storage signal`, async () => {
     const h = normal({ provider })
-    const response = await h.post({ is_direct_request: true, provider: 'forged' })
+    const response = await h.post({ is_direct_request: true, provider: 'forged',
+      identity: { characterKey: 'female_forged', version: 99, mode: 'identity_lora' },
+      RUNWARE_LORA_MODEL: 'forged' })
     assert.equal(response.status, 200)
     const body = await response.json()
     assert.equal(body.provider, provider)
     assert.equal(body.model, 'synthetic-model')
+    const identity = h.calls.find(c => c.name === 'provider').args[0].identity
+    assert.deepEqual(JSON.parse(JSON.stringify(identity)), {
+      characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: 'https://images.invalid/male.webp',
+    })
+    assert.ok(Object.isFrozen(identity))
     for (const name of ['factory', 'provider', 'storage']) assert.equal(h.calls.filter(c => c.name === name).length, 1)
     const label = h.calls.find(c => c.name === 'execute' && c.args[0].startsWith('UPDATE image_generations SET model'))
     assert.equal(label.args[1][0], `${provider}:synthetic-model`)
@@ -144,6 +233,145 @@ test('aborted normal request cannot start a generation and retains refund handli
   assert.equal((await h.post({ is_direct_request: true }, true, AbortSignal.abort())).status, 500)
   assert.equal(h.calls.some(c => c.name === 'factory'), false)
   assert.equal(h.calls.filter(c => c.name === 'insertGemTransaction' && c.args[0].transaction_type === 'refund').length, 1)
+})
+
+test('retired review action returns 410 before all economic and provider dependencies', async () => {
+  const h = normal()
+  assert.equal((await h.post({ action: 'review_image_pilot', is_direct_request: true })).status, 410)
+  assert.equal(h.calls.length, 0)
+})
+
+for (const item of ['token', 'pass']) {
+  test(`Turbo preparation failure restores ${item} once without HTTP or publication`, async () => {
+    const h = normal({ turbo: true, enabled: true, preparationFailure: true, [item]: true,
+      character: { gender: 'female', archetype: 'best_friends_gf', equipped_outfit: null } })
+    assert.equal((await h.post(item === 'pass' ? { is_fantasy_pass: true } : {})).status, 500)
+    assert.equal(h.calls.filter(c => c.name === 'execute' && c.args[0].includes('INSERT INTO user_inventory') &&
+      c.args[0].includes(`'${item === 'pass' ? 'fantasy_pass' : 'photo_token'}'`)).length, 1)
+    assert.equal(consumptions(h), 1)
+    assert.deepEqual([...h.inventory.values()], [item === 'pass' ? 'fantasy_pass' : 'photo_token'])
+    assert.equal(h.calls.some(c => ['http', 'provider', 'storage', 'insertMessage'].includes(c.name)), false)
+  })
+}
+
+for (const branch of ['static', 'pool']) {
+  test(`authorized LoRA pilot excludes legacy ${branch} and generates Turbo`, async () => {
+    const h = normal({ turbo: true, enabled: true, [branch]: true,
+      character: { gender: 'female', archetype: 'best_friends_gf', equipped_outfit: null } })
+    const response = await h.post()
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).source, 'generated')
+    assert.equal(h.calls.filter(c => c.name === 'http').length, 1)
+    assert.equal(h.calls.some(c => ['getAvailablePoolImage', 'markImageSeen'].includes(c.name)), false)
+  })
+}
+
+const pilotCharacter = { gender: 'female', archetype: 'best_friends_gf', equipped_outfit: null }
+for (const level of [1, 2, 3, 4, 5]) {
+  test(`enabled synthetic pilot level ${level} persists exact submitted prompt and separate keys`, async () => {
+    const h = normal({ turbo: true, enabled: true, level, character: pilotCharacter })
+    const response = await h.post({ is_direct_request: true, model: 'forged', outfitPrompt: 'forged' })
+    assert.equal(response.status, 200)
+    const payload = h.calls.find(c => c.name === 'http').args[0]
+    const insertion = h.calls.find(c => c.name === 'execute' && c.args[0].includes('INSERT INTO generated_images'))
+    assert.equal(insertion.args[1][10], payload.positivePrompt)
+    assert.match(insertion.args[1][0], /^turbo:v1:[a-f0-9]{64}$/)
+    assert.equal(insertion.args[1][7], 'best_friends_gf_female')
+    assert.equal(insertion.args[1][8], level)
+    const reservation = h.calls.find(c => c.name === 'execute' && c.args[0].includes('INSERT INTO image_generations'))
+    assert.equal(reservation.args[1][2], 'tag')
+    assert.equal((payload.positivePrompt.match(/fbgfchar/g) || []).length, 1)
+    assert.doesNotMatch(payload.positivePrompt, /forged|long voluminous|safe for work/)
+    const tags = h.calls.find(c => c.name === 'saveContentTags').args[1]
+    assert.ok(tags.every(tag => tag.startsWith('turbo:female_best_friends_gf:')))
+  })
+}
+test('Turbo pool lookup and insertion share exact compatibility values; reuse does not add tags', async () => {
+  const generated = normal({ turbo: true, enabled: true, character: pilotCharacter })
+  assert.equal((await generated.post()).status, 200)
+  const lookup = generated.calls.find(c => c.name === 'getAvailableTurboPoolImage').args
+  const inserted = generated.calls.find(c => c.name === 'execute' && c.args[0].includes('INSERT INTO generated_images')).args[1]
+  assert.deepEqual([inserted[0], inserted[7], inserted[8]], [lookup[0], lookup[2], lookup[3]])
+  const reused = normal({ turbo: true, enabled: true, turboPool: true, pool: true, static: true, character: pilotCharacter })
+  const response = await reused.post()
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).source, 'pool')
+  assert.equal(reused.calls.some(c => ['http', 'storage', 'saveContentTags', 'getAvailablePoolImage', 'markImageSeen'].includes(c.name)), false)
+})
+for (const failure of ['preparationFailure', 'poolFailure', 'httpFailure', 'storageFailure']) {
+  test(`Turbo ${failure} refunds once without fallback or publication`, async () => {
+    const h = normal({ turbo: true, enabled: true, [failure]: true, character: pilotCharacter })
+    assert.equal((await h.post({ is_direct_request: true })).status, 500)
+    assert.equal(h.calls.filter(c => c.name === 'insertGemTransaction' && c.args[0].transaction_type === 'refund').length, 1)
+    assert.equal(h.calls.some(c => c.name === 'insertMessage'), false)
+    assert.equal(h.calls.some(c => c.name === 'execute' && c.args[0].includes('INSERT INTO generated_images')), false)
+    assert.ok(h.calls.filter(c => c.name === 'http').length <= 1)
+  })
+}
+test('cancellation during Turbo pool lookup never delivers or generates and compensates once', async () => {
+  const controller = new AbortController()
+  const h = normal({ turbo: true, enabled: true, turboPool: true, poolAbort: controller, character: pilotCharacter })
+  assert.equal((await h.post({ is_direct_request: true }, true, controller.signal)).status, 500)
+  assert.equal(h.calls.some(c => ['http', 'storage', 'insertMessage', 'saveContentTags'].includes(c.name)), false)
+  assert.equal(h.calls.filter(c => c.name === 'insertGemTransaction' && c.args[0].transaction_type === 'refund').length, 1)
+})
+test('equipped Turbo outfit comes only from catalog and keeps its garment', async () => {
+  const h = normal({ turbo: true, enabled: true, level: 4, character: { ...pilotCharacter, equipped_outfit: 'outfit_sheer_white' },
+    outfitPrompt: 'white transparent dress with opaque intimate lining' })
+  assert.equal((await h.post({ outfitPrompt: 'forged lingerie', is_direct_request: true })).status, 200)
+  const prompt = h.calls.find(c => c.name === 'http').args[0].positivePrompt
+  assert.match(prompt, /white transparent dress/)
+  assert.doesNotMatch(prompt, /forged|wearing.*lingerie/)
+})
+
+for (const resource of ['token', 'pass']) {
+  for (const failure of ['poolFailure', 'httpFailure', 'storageFailure']) {
+    test(failure === 'poolFailure'
+      ? `Turbo ${resource} bypasses pool lookup and consumes once without refund`
+      : `Turbo ${failure} restores exactly one ${resource} with final inventory unchanged`, async () => {
+      const h = normal({ turbo: true, enabled: true, [resource]: true, [failure]: true, character: pilotCharacter })
+      // Both photo tokens and fantasy passes intentionally bypass the pool.
+      const expectedSuccess = failure === 'poolFailure'
+      const response = await h.post(resource === 'pass' ? { is_fantasy_pass: true } : {})
+      assert.equal(response.status, expectedSuccess ? 200 : 500)
+      if (expectedSuccess) {
+        assert.equal((await response.json()).source, 'generated')
+        assert.equal(h.calls.some(c =>
+          ['getAvailableTurboPoolImage', 'getAvailablePoolImage'].includes(c.name)), false)
+        assert.equal(consumptions(h), 1)
+        assert.equal(h.calls.filter(c => c.name === 'http').length, 1)
+        assert.equal(h.calls.filter(c => c.name === 'execute' &&
+          c.args[0].includes('INSERT INTO user_inventory')).length, 0)
+        assert.equal(h.inventory.size, 0)
+      } else {
+        assert.equal(consumptions(h), 1)
+        assert.equal(h.calls.filter(c => c.name === 'execute' && c.args[0].includes('INSERT INTO user_inventory')).length, 1)
+        assert.deepEqual([...h.inventory.values()], [resource === 'pass' ? 'fantasy_pass' : 'photo_token'])
+        assert.equal(h.calls.some(c => ['insertMessage', 'saveContentTags'].includes(c.name)), false)
+      }
+    })
+  }
+}
+test('cancelled pool bookkeeping cannot bypass compensation by marking poolHit too early', async () => {
+  const controller = new AbortController()
+  const h = normal({ turbo: true, enabled: true, turboPool: true, markAbort: controller, character: pilotCharacter })
+  assert.equal((await h.post({ is_direct_request: true }, true, controller.signal)).status, 500)
+  assert.equal(h.calls.some(c => ['http', 'storage', 'insertMessage'].includes(c.name)), false)
+  assert.equal(h.calls.filter(c => c.name === 'insertGemTransaction' && c.args[0].transaction_type === 'refund').length, 1)
+})
+test('factory profile disagreement is compensated without generation', async () => {
+  const h = normal({ turbo: true, enabled: true, mismatch: true, character: pilotCharacter })
+  assert.equal((await h.post({ is_direct_request: true })).status, 500)
+  assert.equal(h.calls.some(c => ['http', 'storage', 'insertMessage'].includes(c.name)), false)
+  assert.equal(h.calls.filter(c => c.name === 'insertGemTransaction' && c.args[0].transaction_type === 'refund').length, 1)
+})
+test('real disabled pilot rejects tokens, passes, client activation and available legacy images before any write', async () => {
+  for (const body of [{}, { is_fantasy_pass: true }, { deliveryEnabled: true }]) {
+    const h = normal({ turbo: true, token: true, pass: true, static: true, pool: true, character: pilotCharacter })
+    assert.equal((await h.post(body)).status, 403)
+    assert.equal(h.calls.some(c => ['execute', 'queryOne', 'insertGemTransaction', 'http', 'storage'].includes(c.name)), false)
+    assert.equal(h.inventory.size, 2)
+  }
 })
 
 function giftHarness(db, options = {}) {

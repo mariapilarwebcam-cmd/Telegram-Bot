@@ -7,19 +7,31 @@ import {
   incrementPoolImageUse, insertPoolImage, insertMessage, getActiveSubscription,
   insertImageGeneration,
   getSpendState, updateSpendState,
-  saveContentTags, getUserTopTags
+  saveContentTags, getUserTopTags, getTurboUserTopTags, getAvailableTurboPoolImage
 } from '@/lib/db-queries'
 import {
   getCharacterFace, getCharacterImageUrl, VIP_LIMITS, MAX_GENERATIONS_PER_CONTEXT_PER_USER,
 } from '@/lib/constants'
 import { createImageProvider } from '@/lib/image-provider-factory'
+import { resolveCharacterImageIdentity, resolveImageGenerationProfile, isCharacterImageDeliveryEnabled } from '@/lib/image-generation-profile'
+import { composeTurboPrompt } from '@/lib/runware-turbo-compositor'
+import { buildTurboPoolKey } from '@/lib/runware-turbo-pool'
 import { createOperationBudget } from '@/lib/operation-budget'
 import { getLevelFromMessages, getImageCost, getClothingLevel, getFaceVisibility } from '@/lib/levels'
 import { r2Available, buildTagKey } from '@/lib/r2-upload'
 import { storeGeneratedImage } from '@/lib/image-storage'
-import { execute, queryOne, query } from '@/lib/turso'
+import { execute, queryOne, query, db } from '@/lib/turso'
+import {
+  buildRequestFingerprint, consumeForOperation, failOperation, markGenerated,
+  markProviderFinished, markProviderStarted, markReview, markStored, startOperation,
+} from '@/lib/inventory-operations'
+import {
+  beginProviderAttempt, prepareTokenImageOperation, publishPreparedImageOperation, recordDelivered,
+  recordGenerated, recordProviderFinished, recordStoredImage, resolveOperationFailure,
+} from '@/lib/inventory-operations-http'
 
 export const maxDuration = 60
+// Stage 3.2: inventory operations wiring (token photo flow only).
 
 // ═══════════════════════════════════════════════════════════════
 // CHARACTER DNA
@@ -408,11 +420,16 @@ async function consumeVipPhotoToken(tid: string): Promise<boolean> {
 export async function POST(request: Request) {
   // Leave platform headroom (60s); include pre-generation work in this deadline.
   const deadlineAt = Date.now() + 50_000
+  let recoverPhotoTokenFailure: (() => Promise<void>) | null = null
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
 
     const body = await request.json().catch(() => ({}))
+    if (body?.action === 'review_image_pilot') {
+      // Retired action must never fall through to normal generation/economy.
+      return NextResponse.json({ error: 'image_pilot_review_retired' }, { status: 410 })
+    }
     const character_id = body?.character_id
     const userHint = typeof body?.description === 'string' ? body.description.trim().slice(0, 200) : ''
     const recent_messages: string[] = Array.isArray(body?.recent_messages)
@@ -422,6 +439,13 @@ export async function POST(request: Request) {
     const isDirectRequest = body?.is_direct_request === true
     const isFantasyPass = body?.is_fantasy_pass === true 
     const isGiftPhoto = body?.is_gift_photo === true 
+    const rawRequestId = body?.request_id
+    if (rawRequestId !== undefined && rawRequestId !== null &&
+        (typeof rawRequestId !== 'string' ||
+         !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawRequestId.trim()))) {
+      return NextResponse.json({ error: 'invalid_request_id' }, { status: 400 })
+    }
+    const requestId = typeof rawRequestId === 'string' ? rawRequestId.trim() : undefined
 
     // Suspendido hasta disponer de una recompensa acreditada por el servidor.
     // Rechazar antes de cargar/crear usuario, consumir recursos o generar imagen.
@@ -438,6 +462,17 @@ export async function POST(request: Request) {
     const character = await getCharacter(character_id, tid)
     if (!character) return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
 
+    const routing = resolveImageGenerationProfile(character)
+    const turboSelection = routing.mode === 'identity_lora' ? routing : undefined
+    if (turboSelection && !isCharacterImageDeliveryEnabled(turboSelection)) {
+      return NextResponse.json({ error: 'turbo_delivery_disabled' }, { status: 403 })
+    }
+    const checkTurboRequest = () => {
+      request.signal.throwIfAborted()
+      if (Date.now() >= deadlineAt) throw new Error('operation_deadline_exceeded')
+      if (turboSelection && !isCharacterImageDeliveryEnabled(turboSelection)) throw new Error('turbo_delivery_disabled')
+    }
+
     const lang: 'es' | 'en' = user.language === 'en' ? 'en' : 'es'
     const userMsgCount = await countUserMessages(tid, character_id)
     let level = getLevelFromMessages(userMsgCount || 0) 
@@ -446,17 +481,99 @@ export async function POST(request: Request) {
       level = getLevelFromMessages(999) 
     }
 
+    // Rest mode is evaluated BEFORE consuming any inventory token (C2/E1).
+    const spendState = await getSpendState(tid)
+    const isResting = spendState?.level === 'rest' && !isDirectRequest && !isFantasyPass
+
     // ✅ NEW: Revisar si tiene un Photo Token de la Ruleta ANTES de calcular costos
     let usedPhotoToken = false
-    if (!isFantasyPass && !isGiftPhoto) {
+    let consumedPhotoTokenKey: string | null = null
+    let photoTokenRefunded = false
+    let photoTokenRefundAttempt: Promise<void> | null = null
+    let operationId: number | null = null
+    // Activo si el sistema de operaciones está habilitado (aunque no haya token).
+    let operationActive = false
+
+    let legacyImagePersisted = false
+    let operationFailureAttempt: Promise<void> | null = null
+    // Installed before consumption; only confirmed consumption enables recovery.
+    const refundPhotoToken = (): Promise<void> => {
+      if (!usedPhotoToken || photoTokenRefunded || operationId !== null || legacyImagePersisted) return Promise.resolve()
+      if (photoTokenRefundAttempt) return photoTokenRefundAttempt
+      photoTokenRefundAttempt = (async () => {
+        await execute(
+          `INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'photo_token', ?)`,
+          [tid, consumedPhotoTokenKey]
+        )
+        photoTokenRefunded = true
+      })()
+      return photoTokenRefundAttempt
+    }
+    const recoverConsumedPhotoToken = (): Promise<void> => {
+      if (!usedPhotoToken) return Promise.resolve()
+      if (operationId === null) return refundPhotoToken()
+      // Share in-flight/successful resolution; retry failures using persisted state.
+      if (!operationFailureAttempt) {
+        operationFailureAttempt = resolveOperationFailure(operationId)
+          .then(() => {})
+          .catch((error: unknown) => {
+            operationFailureAttempt = null
+            throw error
+          })
+      }
+      return operationFailureAttempt
+    }
+    recoverPhotoTokenFailure = recoverConsumedPhotoToken
+
+    if (!isFantasyPass && !isGiftPhoto && !isResting) {
+      const prepared = await prepareTokenImageOperation({
+        telegramId: tid,
+        characterId: character_id,
+        requestId,
+        fingerprint: buildRequestFingerprint([
+          'image-token', character_id, character.gender, character.archetype,
+          character.equipped_outfit ?? null, level.level, userHint, isDirectRequest,
+        ]),
+      })
+      if (prepared.kind === 'respond') {
+        return NextResponse.json(prepared.body, { status: prepared.status })
+      }
+      if (prepared.kind === 'consumed' || prepared.kind === 'unavailable') {
+        operationActive = true
+      }
+      if (prepared.kind === 'consumed') {
+        operationId = prepared.operationId
+        usedPhotoToken = true
+        consumedPhotoTokenKey = prepared.itemKey
+        // Mismo refuerzo de nivel que aplicaba el consumo legacy del token.
+        if (level.level < 3) {
+          const forcedLevel = Math.random() < 0.5 ? 3 : 4
+          level = getLevelFromMessages(forcedLevel === 3 ? 15 : 40)
+        }
+      }
+    }
+
+    // Con inventario activo, el flujo legacy nunca vuelve a consumir tokens.
+    if (!isFantasyPass && !isGiftPhoto && !isResting && !operationActive) {
       try {
-        const photoToken = await queryOne<{ id: number }>(
-          `SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'photo_token' LIMIT 1`,
-          [tid]
+        // Selección y borrado en UNA sola sentencia atómica (Turso/libSQL).
+        // id es PK y el subselect LIMIT 1 devuelve como máximo una fila: la fila
+        // devuelta por RETURNING prueba que ESTA petición consumió exactamente un token.
+        // Sin fila no se marca el flag: no hay generación gratuita ni reembolso.
+        const photoToken = await queryOne<{ id: number; item_key: string | null }>(
+          `DELETE FROM user_inventory
+           WHERE id = (
+             SELECT id FROM user_inventory
+             WHERE user_id = ? AND item_type = 'photo_token'
+             ORDER BY id LIMIT 1
+           )
+           AND user_id = ? AND item_type = 'photo_token'
+           RETURNING id, item_key`,
+          [tid, tid]
         )
         if (photoToken) {
-          await execute(`DELETE FROM user_inventory WHERE id = ?`, [photoToken.id])
           usedPhotoToken = true
+          consumedPhotoTokenKey = photoToken.item_key
           // Forzar nivel 3 o 4 si el nivel actual es menor
           if (level.level < 3) {
             const forcedLevel = Math.random() < 0.5 ? 3 : 4
@@ -465,6 +582,7 @@ export async function POST(request: Request) {
           console.log(`[generate-image] 🎟️ Photo token consumed for user ${tid}, forced level ${level.level}`)
         }
       } catch (e) {
+        if (usedPhotoToken) throw e
         console.warn('[generate-image] photo_token check failed:', e)
       }
     }
@@ -476,8 +594,7 @@ export async function POST(request: Request) {
     const isVip = !!vipSub
     const seenIndices = await getSeenR2Indices(tid, character_id)
 
-    const spendState = await getSpendState(tid)
-    if (spendState?.level === 'rest' && !isDirectRequest && !isFantasyPass) {
+    if (isResting) {
       return NextResponse.json({ 
         error: 'rest_mode', 
         message: lang === 'es' 
@@ -505,7 +622,7 @@ export async function POST(request: Request) {
     const genderKey = character.gender === 'male' ? 'male' : 'female'
     const characterKey = `${character.archetype}_${genderKey}`
     const r2Base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
-    const useR2Static = r2Index !== null && !!r2Base && !isFantasyPass 
+    const useR2Static = !turboSelection && !usedPhotoToken && r2Index !== null && !!r2Base && !isFantasyPass
 
     let source: 'r2_static' | 'pool' | 'generated' = 'generated'
     let imageUrl: string = ''
@@ -514,6 +631,7 @@ export async function POST(request: Request) {
     let providerUsed: 'runware' | 'wiro' | undefined
     let promptUsed = ''
     let imageId: number | null = null
+    let publishedMessageId: number | null = null
     let fantasyPassId: number | null = null
 
     if (isFantasyPass) {
@@ -590,8 +708,30 @@ export async function POST(request: Request) {
     const levelBucket = getLevelBucket(level.level)
     const normalizedTagKey = buildTagKey(character.archetype, genderKey, mood || 'default', levelBucket)
 
-    const userTopTags = await getUserTopTags(tid, 3)
+    const userTopTags = turboSelection ? [] : await getUserTopTags(tid, 3)
     const userTopTagsPrompt = userTopTags.length > 0 ? `user favorite elements: ${userTopTags.join(', ')}` : ''
+
+    let turboComposition: ReturnType<typeof composeTurboPrompt> | undefined
+    let turboPoolKey: string | undefined
+    let turboPreparationError: unknown
+    if (turboSelection) {
+      try {
+        checkTurboRequest()
+        const outfit = character.equipped_outfit ? await queryOne<{ prompt_tag: string }>(
+          `SELECT prompt_tag FROM gacha_outfits WHERE id = ?`, [character.equipped_outfit]
+        ) : null
+        const preferences = await getTurboUserTopTags(tid, turboSelection.characterKey)
+        checkTurboRequest()
+        turboComposition = composeTurboPrompt({ characterKey: turboSelection.characterKey,
+          profile: turboSelection.profile, gender: character.gender, level: level.level,
+          outfitKey: character.equipped_outfit, outfitPrompt: outfit?.prompt_tag,
+          preferences, hint: userHint })
+        turboPoolKey = buildTurboPoolKey({ ...turboComposition, characterKey: turboSelection.characterKey,
+          profile: turboSelection.profile, level: level.level })
+      } catch (error) {
+        turboPreparationError = error
+      }
+    }
 
     if (useR2Static) {
       source = 'r2_static'
@@ -627,11 +767,14 @@ export async function POST(request: Request) {
       try { await markImageSeen(tid, character_id, r2Index!, false) } catch (markErr) {}
     } else {
       let poolHit = false
-      const usePool = !userHint && !!mood && r2Available && !isFantasyPass && !isGiftPhoto 
+      const usePool = !userHint && !!mood && r2Available && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
 
-      if (usePool) {
+      if (usePool && !turboPreparationError) {
         try {
-          const available = await getAvailablePoolImage(normalizedTagKey, tid)
+          const available = turboSelection
+            ? await getAvailableTurboPoolImage(turboPoolKey!, tid, characterKey, level.level)
+            : await getAvailablePoolImage(normalizedTagKey, tid)
+          if (turboSelection) checkTurboRequest()
           if (available) {
             imageUrl = available.r2_key
             blurUrl = available.blur_r2_key || available.r2_key
@@ -639,11 +782,17 @@ export async function POST(request: Request) {
             source = 'pool'
             modelUsed = 'pool'
             promptUsed = available.prompt_used
-            poolHit = true
+            if (!turboSelection) poolHit = true
             await markPoolImageViewed(available.id, tid, character_id)
             incrementPoolImageUse(available.id).catch(() => {})
+            if (turboSelection) {
+              checkTurboRequest()
+              poolHit = true
+            }
           }
-        } catch (poolErr) {}
+        } catch (poolErr) {
+          if (turboSelection) turboPreparationError = poolErr
+        }
       }
 
       if (!poolHit) {
@@ -661,6 +810,13 @@ export async function POST(request: Request) {
 
         // ✅ FIX #5: Si falla el límite de contexto, reembolsamos TODO (gemas, tokens, pases)
         if (reservation.rowsAffected === 0) {
+          if (operationId !== null) {
+            try { await recoverConsumedPhotoToken() }
+            catch (resolutionError) {
+              console.error('[generate-image] operation resolution failed:', resolutionError)
+            }
+            return NextResponse.json({ error: 'context_limit_reached', message: getContextLimitMessage(lang, character.character_name) }, { status: 429 })
+          }
           if (gemsCharged) {
             await execute(`UPDATE users SET purchased_gems = purchased_gems + ?, gems = gems + ? WHERE telegram_id = ?`, [imageCost, imageCost, tid])
             await insertGemTransaction({ telegram_id: tid, amount: imageCost, transaction_type: 'refund', description: 'Reembolso por límite de contexto' })
@@ -668,9 +824,7 @@ export async function POST(request: Request) {
           if (useVipQuota) {
             await execute(`UPDATE users SET photo_tokens = photo_tokens + 1 WHERE telegram_id = ?`, [tid])
           }
-          if (usedPhotoToken) {
-            await execute(`INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'photo_token', 'gacha')`, [tid])
-          }
+          await refundPhotoToken()
           if (isFantasyPass && fantasyPassId) {
             await execute(`INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`, [tid])
           }
@@ -682,13 +836,24 @@ export async function POST(request: Request) {
 
         try {
           budget.check()
+          if (turboPreparationError) throw turboPreparationError
           // Select only on the generation branch, inside the existing refund boundary.
           // Reserve up to 20s for storage/persistence; no retries or provider fallback.
           const selected = await createImageProvider({
             deadlineAt: deadlineAt - 20_000,
             signal: budget.signal,
-          })
+          }, character)
           budget.check()
+          if (turboSelection || selected.identityProfile || selected.capabilities?.architecture === 'z_image_turbo') {
+            checkTurboRequest()
+            if (!turboSelection || !selected.identityProfile || !turboComposition ||
+                selected.providerId !== 'runware' || selected.modelId !== turboSelection.profile.model ||
+                selected.identityProfile.characterKey !== turboSelection.characterKey ||
+                JSON.stringify(selected.identityProfile.profile) !== JSON.stringify(turboSelection.profile) ||
+                !isCharacterImageDeliveryEnabled(selected.identityProfile)) {
+              throw new Error('turbo_selection_mismatch')
+            }
+          }
           providerUsed = selected.providerId
           modelUsed = selected.modelId
           await execute(`UPDATE image_generations SET model = ? WHERE id = ?`,
@@ -698,10 +863,13 @@ export async function POST(request: Request) {
           const NO_GENITALIA = 'tasteful artistic composition, strategic coverage, high-end boudoir photography aesthetic, safe for platform, elegant, implied nudity only, no visible nipples, no exposed genitals'
 
           let imagePrompt: string
+          if (turboComposition) {
+            imagePrompt = turboComposition.prompt
+          } else {
           const genderTag = character.gender === 'male' ? '1boy, male' : '1girl, female'
           const dna = CHARACTER_DNA[`${character.gender}_${character.archetype}`] || 'anime character'
           
-          const IDENTITY_LOCK = `(exact same character, identical face, consistent facial features, same eye color, same hair color:1.8, recognizable identity:2.0), ${dna}`
+          const IDENTITY_LOCK = selected.identityProfile ? '' : `(exact same character, identical face, consistent facial features, same eye color, same hair color:1.8, recognizable identity:2.0), ${dna}`
           const QUALITY_CONTROL_PROMPT = `(masterpiece, best quality, highres:1.2), solo, single character, ${genderTag}, only one person in frame, perfect anatomy, perfect hands, five fingers, perfect legs, perfect feet, smooth detailed skin, correct proportions, no mutations, no extra limbs, no missing limbs, no multiple people, no deformed hands, no extra fingers, perfectly sized hands, correct hand size, hand in mid-ground, no giant hands touching the lens, natural pose`
 
           let outfitPrompt = ''
@@ -723,10 +891,10 @@ export async function POST(request: Request) {
             
             imagePrompt = [QUALITY_CONTROL_PROMPT, IDENTITY_LOCK, outfitPrompt, 'highly detailed anime illustration, cel shading, soft cinematic lighting', scene, sceneHint, faceRule, userTopTagsPrompt, 'muted color palette, elegant composition, best quality, masterpiece', 'safe for work, no nudity, no explicit content'].filter((s) => s && s.length > 0).join(', ')
           } else {
-            const facePrompt = getCharacterFace(character.archetype, character.gender)
+            const facePrompt = selected.identityProfile ? '' : getCharacterFace(character.archetype, character.gender)
             const clothing = getClothingLevel(level.level)
             const scene = NSFW_SCENE_PROMPTS[level.level] || NSFW_SCENE_PROMPTS[4]
-            const archetypeHint = ARCHETYPE_IMAGE_HINTS[`${character.gender}_${character.archetype}`] || ''
+            const archetypeHint = selected.identityProfile ? '' : ARCHETYPE_IMAGE_HINTS[`${character.gender}_${character.archetype}`] || ''
             const moodFragment = mood ? MOOD_FRAGMENTS[mood] || '' : ''
             
             const fantasyPrefix = isFantasyPass 
@@ -738,27 +906,74 @@ export async function POST(request: Request) {
             imagePrompt = [QUALITY_CONTROL_PROMPT, IDENTITY_LOCK, fantasyPrefix, outfitPrompt, facePrompt, 'anime style, cel shading, moody atmospheric lighting, deep shadows, muted color palette, cinematic dark tones, detailed anime eyes', clothing, scene, archetypeHint, moodFragment, sceneHint, userTopTagsPrompt, NO_GENITALIA, 'beautiful cinematic lighting, 2D illustration, best quality, dynamic camera angle, shallow depth of field, cinematic composition'].filter((s) => s && s.length > 0).join(', ')
           }
 
+          }
           promptUsed = imagePrompt
           const seedUrl = getCharacterImageUrl(character.archetype, character.gender)
+          const referenceIdentity = resolveCharacterImageIdentity(character, seedUrl)
+          const identity = selected.identityProfile ? Object.freeze({ ...referenceIdentity,
+            mode: 'identity_lora' as const, version: selected.identityProfile.profile.version,
+            profile: selected.identityProfile.profile,
+          }) : referenceIdentity
           budget.check()
+          // El intento se confirma en BD ANTES de invocar al proveedor.
+          if (operationId !== null) {
+            const proceed = await beginProviderAttempt(operationId)
+            if (!proceed) throw new Error('operation_provider_already_started')
+          }
           const { imageUrl: rawUrl } = await selected.provider.generate({
-            prompt: imagePrompt, referenceImageUrl: seedUrl, level: level.level,
+            prompt: imagePrompt, referenceImageUrl: seedUrl, level: level.level, identity,
           })
           budget.check()
+          if (operationId !== null) {
+            await recordProviderFinished(operationId)
+            await recordGenerated(operationId)
+          }
           const stored = await storeGeneratedImage(rawUrl, budget.signal)
           budget.check()
+          if (operationId !== null) {
+            await recordStoredImage(operationId, {
+              imageUrl: stored.imageUrl, r2Key: stored.r2Key, blurR2Key: stored.blurR2Key,
+            })
+          }
           const origKey = stored.r2Key
           const blurKey = stored.blurR2Key
           imageUrl = origKey
           blurUrl = blurKey
           const fullOrigUrl = stored.imageUrl
 
+          if (operationId !== null) {
+            // Publicación atómica: imagen + oferta + mensaje + operación/reserva.
+            const published = await publishPreparedImageOperation({
+              operationId,
+              telegramId: tid,
+              characterId: character_id,
+              image: {
+                tagKey: turboPoolKey ?? normalizedTagKey,
+                archetype: character.archetype,
+                gender: genderKey,
+                mood: mood || 'default',
+                levelBucket,
+                r2Key: origKey,
+                blurR2Key: blurKey,
+                characterKey,
+                maxLevel: level.level,
+                imageUrl: fullOrigUrl,
+                promptUsed: imagePrompt,
+                firstUserId: tid,
+              },
+              offer: { priceGems: 0, source: 'generated' },
+              messageContent: `*${character.character_name} te envía una foto*\n\n![Selfie](${fullOrigUrl})`,
+            })
+            if (published.kind !== 'published') throw new Error('operation_not_published')
+            imageId = published.imageId
+            publishedMessageId = published.messageId
+          } else {
           const ins = await execute(
             `INSERT INTO generated_images 
              (tag_key, archetype, gender, mood, level_bucket, r2_key, blur_r2_key, character_key, max_level, status, r2_url, prompt_used, first_user_id) 
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
             [
-              normalizedTagKey, 
+              turboPoolKey ?? normalizedTagKey,
               character.archetype, 
               genderKey, 
               mood || 'default', 
@@ -772,11 +987,23 @@ export async function POST(request: Request) {
               tid
             ]
           )
+          legacyImagePersisted = true
           imageId = Number(ins.lastInsertRowid)
+          }
 
         } catch (imgError) {
           // ✅ FIX #2, #3: Reembolso robusto si falla la generación o R2
           await execute(`DELETE FROM image_generations WHERE id = ?`, [generationId])
+
+          if (operationId !== null) {
+            // La decisión de reembolso depende del estado PERSISTIDO del proveedor.
+            try { await recoverConsumedPhotoToken() }
+            catch (resolutionError) {
+              console.error('[generate-image] operation resolution failed:', resolutionError)
+            }
+            console.error('[generate-image] generation pipeline failed:', imgError)
+            return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
+          }
           
           if (gemsCharged) {
             await execute(`UPDATE users SET purchased_gems = purchased_gems + ?, gems = gems + ? WHERE telegram_id = ?`, [imageCost, imageCost, tid])
@@ -787,9 +1014,7 @@ export async function POST(request: Request) {
             await execute(`UPDATE users SET photo_tokens = photo_tokens + 1 WHERE telegram_id = ?`, [tid])
           }
 
-          if (usedPhotoToken) {
-            await execute(`INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'photo_token', 'gacha')`, [tid])
-          }
+          await refundPhotoToken()
 
           if (isFantasyPass && fantasyPassId) {
             await execute(`INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`, [tid])
@@ -815,7 +1040,7 @@ export async function POST(request: Request) {
         newGems -= imageCost
         newPurchasedGems -= imageCost
       }
-    } else {
+    } else if (operationId === null) {
       const offerPrice = isFree || useVipQuota ? 0 : imageCost
       const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL || ''
       
@@ -849,8 +1074,9 @@ export async function POST(request: Request) {
       await insertImageGeneration({ telegram_id: tid, character_id, tag_key: normalizedTagKey, model: source === 'r2_static' ? 'r2' : 'pool', level: level.level })
     }
 
-    let insertedMsgId: number | undefined
+    let insertedMsgId: number | undefined = publishedMessageId ?? undefined
     try {
+      if (operationId === null) {
       const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL || ''
       const fullOrigUrl = `${base.replace(/\/$/, '')}/${imageUrl}`
       
@@ -861,10 +1087,11 @@ export async function POST(request: Request) {
 
       const inserted = await insertMessage({ telegram_id: tid, character_id, role: 'assistant', content: imageMessageContent })
       insertedMsgId = inserted?.id
+      }
     } catch (persistErr) {}
 
-    if (imageId) {
-      const autoTags = [
+    if (imageId && (!turboSelection || source === 'generated')) {
+      const autoTags = turboComposition ? [...turboComposition.selectedTags] : [
         ...extractTagsFromText(userHint),
         mood,
         levelBucket,
@@ -874,6 +1101,10 @@ export async function POST(request: Request) {
       if (autoTags.length > 0) {
         await saveContentTags(imageId, autoTags)
       }
+    }
+
+    if (operationId !== null) {
+      try { await recordDelivered(operationId) } catch {}
     }
 
     // ✅ FIX #1: Devolver las URLs correctas según si está bloqueada o no
@@ -900,6 +1131,11 @@ export async function POST(request: Request) {
       photo_token_used: usedPhotoToken,
     })
   } catch (error: any) {
+    try {
+      await recoverPhotoTokenFailure?.()
+    } catch (resolutionError) {
+      console.error('[generate-image] operation resolution failed:', resolutionError)
+    }
     console.error('[generate-image] fatal error:', error)
     return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
   }

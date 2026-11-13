@@ -2308,6 +2308,31 @@ export async function getAvailablePoolImage(
   )
 }
 
+// characterKey retains the historical archetype_gender convention.
+export async function getAvailableTurboPoolImage(
+  tagKey: string, telegramId: string, characterKey: string, level: number
+): Promise<PoolImageRow | null> {
+  if (!/^turbo:v1:[a-f0-9]{64}$/.test(tagKey)) throw new Error('turbo_pool_key_invalid')
+  return queryOne<PoolImageRow>(
+    `SELECT gi.* FROM generated_images gi
+     WHERE gi.tag_key = ? AND gi.character_key = ? AND gi.max_level = ? AND gi.status = 'active'
+       AND NOT EXISTS (SELECT 1 FROM pool_image_views piv WHERE piv.pool_image_id = gi.id AND piv.telegram_id = ?)
+     ORDER BY gi.times_used ASC, gi.created_at ASC LIMIT 1`,
+    [tagKey, characterKey, level, telegramId]
+  )
+}
+
+export async function getTurboUserTopTags(telegramId: string, characterKey: string): Promise<string[]> {
+  if (!/^(female|male)_[a-z][a-z0-9_]{0,79}$/.test(characterKey)) throw new Error('turbo_character_invalid')
+  const prefix = `turbo:${characterKey}:`
+  const rows = await query<{ tag: string }>(
+    `SELECT tag FROM user_tag_scores WHERE user_id = ? AND score > 0
+     AND substr(tag, 1, ?) = ? ORDER BY score DESC, tag ASC LIMIT 3`,
+    [telegramId, prefix.length, prefix]
+  )
+  return rows.map(row => row.tag)
+}
+
 export async function markPoolImageViewed(
   pool_image_id: number,
   telegram_id: string,
