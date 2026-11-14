@@ -1,7 +1,7 @@
 # Taboo Realm — Arquitectura identificada
 
 Fecha de referencia: 2026-11-13.
-Fuente: inspección histórica y contraste documental del commit 91e7ca2 integrado en main. Se actualizan imágenes, reconciliación y alcance de pruebas; las demás áreas conservan su inspección previa, sin nueva auditoría ni acceso a producción.
+Fuente: inspección histórica y contraste documental del commit 91e7ca2 integrado en main. Se conservan las correcciones S32 y se registra la implementacion local autorizada de audio_token 3.3 y sus pruebas. Las demas areas conservan su inspeccion previa, sin nueva auditoria ni acceso a produccion.
 
 Este documento describe código inspeccionado. No acredita funcionamiento, configuración, migraciones aplicadas ni disponibilidad de servicios en producción. Estado y pendientes: PROJECT_STATE.md. Defectos y riesgos: PROJECT_RISKS.md.
 
@@ -183,7 +183,7 @@ El cliente de imágenes guarda ID y body pendientes por usuario/personaje en ses
 
 La idempotencia persistida del servidor no cubre todos los caminos legacy de gemas/VIP/pases. operation_unknown no habilita un reintento económico automático. La persistencia por sesión no garantiza continuidad tras borrar el almacenamiento ni entre dispositivos.
 
-El núcleo ya admite kind=audio y el helper publishAudioOperation puede publicar/reproducir un resultado de audio persistido. Sin embargo, /api/generate-audio aún no los utiliza: la Fase 3.3 está pendiente, no es necesario crear el audio desde cero.
+Audio 3.3 conecta esos helpers desde lib/audio-operations.ts para audio_token con gate activo. 012 conserva snapshot, frase y estados TTS. Generacion, consulta y descarga autenticada usan endpoints separados. El replay audio del helper compartido devuelve referencia interna, sin alterar el replay de imagenes. VIP/gemas siguen legacy. Detalle: PROJECT_STATE.md, seccion 7.
 
 ## 10. Ruleta, outfits y regalos
 
@@ -207,7 +207,7 @@ La suspensión del antiguo is_gift_photo no elimina este subsistema. Su gate exi
 
 ## 11. Audio, desbloqueos y tareas auxiliares
 
-Audio consume token de inventario, cuota VIP o gemas; genera frase con OpenRouter y voz con DeepInfra, devolviendo base64 al cliente. La devolución legacy conserva la clave original del audio_token. La ruta actual no usa request_id ni los helpers de operación persistida, ni publica audio R2/mensaje como resultado de una operación. El esquema y publishAudioOperation ya admiten audio, pero esa conexión es la Fase 3.3 pendiente. Deben acordarse contexto, etapas frase/TTS, claves legacy, fallbacks y compatibilidad base64/URL antes de implementarla.
+Audio conserva prioridad audio_token > cuota VIP > gemas y sus precios. Con gate activo, audio_token usa request_id/huella, reserva y snapshot transaccionales, frase persistida antes de TTS, WAV en R2 privado y publicacion de resultado/mensaje. lib/audio-r2.ts usa el SDK instalado con bucket/credenciales AUDIO_R2_* exclusivos; no importa uploadToR2 ni modifica el bucket publico de imagenes. /api/audio-operations/generate autentica directamente y delega en la ruta existente; /reconcile solo consulta/publica stored o resuelve queued nunca iniciado, sin llamar al proveedor. Si el endpoint versionado falta al revertir, el cliente no usa la ruta legacy. GET /api/audio-operations/content valida firma, propiedad de operacion/mensaje/personaje y clave interna antes de GetObject. Devuelve bytes privados/no-store, sin redireccion o URL R2. loadAuthorizedAudio y PrivateAudio descargan con tgFetch y reproducen Blob local. Resultado existente se reproduce gratis; uno nuevo exige otro gesto. La primera respuesta incluye base64 para clientes antiguos y referencia interna/message_id para replay. VIP/gemas y gate inactivo conservan flujo legacy, sin promesa de idempotencia ni cambio de recarga/refund. Resultado externo incierto permanece para revision en el flujo persistido; metadatos nuevos requieren 012. No hay servicios reales verificados ni buckets creados. Configuracion privada ausente: rechazo seguro, sin subida publica. Base64 legacy compatible; objetos publicos anteriores, si existieran, requieren importacion autorizada. No hay migracion adicional por privacidad.
 
 El desbloqueo verifica propietario de oferta y agrupa cobro/cuota, estado y asientos en una transacción. La lectura final de imagen ocurre después del commit.
 
@@ -228,4 +228,4 @@ Se contrastó el código integrado y se registraron las ejecuciones locales ya o
 
 Siguen sin verificarse producción, valores de entorno/secretos, migraciones realmente aplicadas, activación, respuestas actuales de proveedores, comportamiento remoto del SDK Wiro, CI y E2E global. La prueba nativa sharp local no verifica su tracing o empaquetado Vercel (MED-08). No hay certificación de todos los módulos ni del lanzamiento.
 
-Los diagnósticos de riesgo y la secuencia pendiente se mantienen en PROJECT_RISKS.md y PROJECT_STATE.md, respectivamente. No reabrir S32 ni repetir el análisis integral por referencias de la auditoría histórica. La siguiente fase recomendada es audio persistido 3.3, pendiente de autorización.
+Los diagnósticos de riesgo y la secuencia pendiente se mantienen en PROJECT_RISKS.md y PROJECT_STATE.md, respectivamente. No reabrir S32 ni repetir el análisis integral por referencias de la auditoría histórica. La entrega audio_token 3.3 y su privacidad estan terminadas y aprobadas localmente; commit unico autorizado el 2026-11-14. Configuracion privada R2, migraciones y E2E siguen pendientes antes de produccion. VIP/gemas legacy no estan cubiertos. Despues se auditara y perfeccionara el sistema comercial de fotografias ya existente; auditoria de consumo R2 al final de los pendientes actuales. Diseno, alcance y decisiones centralizados en PROJECT_STATE.md, secciones 6/7.

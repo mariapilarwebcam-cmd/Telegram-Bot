@@ -178,6 +178,11 @@ function audioHarness(options = {}) {
         return { rowsAffected: 1, lastInsertRowid: 60, rows: [] }
       }),
     },
+    '@/lib/audio-operations': {
+      audioContext: body=>Array.isArray(body.recent_messages)?body.recent_messages:[{role:'user',content:'...'}],
+      audioFingerprint: ()=> 'legacy-harness',
+      lookupAudio: async()=>null, prepareAudio: async()=>({kind:'disabled'}),
+    },
     '@/lib/ai': {
       generateShortAudioLine: spy('line', () => {
         if (options.lineFailure !== false) throw new Error('synthetic ai failure')

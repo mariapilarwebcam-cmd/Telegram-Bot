@@ -4,6 +4,12 @@ Actualización documental: 2026-11-13.
 Repositorio contrastado: proyecto original, main, commit 91e7ca2506947e16414918d93cd4cf504ea92507.
 Fuente: auditoría histórica más correcciones, ejecuciones locales observadas e integración S32. Las demás áreas conservan sus hallazgos históricos; no se reauditaron ni se consideran resueltas por este cierre.
 
+## Prioridad vigente de seguimiento
+
+Primero finalizar audio 3.3: entrega audio_token y privacidad terminadas y aprobadas localmente; commit local autorizado el 2026-11-14, sin habilitar produccion. APP-03/MED-03 con alcance parcial corregido; APP-04 y VIP/gemas legacy siguen abiertos. Despues, fase independiente de auditoria y mejora de aprendizaje comercial, venta contextual y pool de fotos ya parcialmente implementados. Auditoria de consumo Cloudflare R2 al final de los pendientes actuales.
+
+No se ha auditado ni modificado la fase comercial en este bloque. Su revision futura debe comprobar preferencias e historial, repeticion/enganos/insistencia, identidad personaje-LoRA-foto, derechos de acceso/compras, doble cobro y regeneracion innecesaria; definir medicion de conversion, satisfaccion, reutilizacion y costes antes de experimentos. Son criterios de analisis futuros, no vulnerabilidades nuevas demostradas ni cambios de reglas autorizados. Detalle de alcance y diseno de audio: PROJECT_STATE.md, secciones 6/7. Los demas riesgos siguen abiertos; diferir la auditoria de consumo R2 no difiere las decisiones de seguridad de acceso/almacenamiento de audio.
+
 ## Convenciones
 
 - V-L: corrección cerrada y validada localmente; no acredita producción.
@@ -60,6 +66,23 @@ La revisión manual debe contrastar operación, reserva, mensaje/artefacto y evi
 - El despliegue requiere autorización específica, comprobación de esquema/activación, artefacto nativo, autenticación y servicios de destino. No se han realizado push o despliegues.
 - Para una reversión futura usar historial Git revisado y una referencia previa conocida; no reset destructivo, restauración de balances o eliminación de operaciones. No promover versiones intermedias con el protocolo de consulta inseguro.
 
+## 1b. Audio 3.3 - Resultado y riesgos residuales
+
+Entrega local audio_token: UUID/huella, reserva exacta, snapshot/frase/TTS, R2, publicacion y replay, endpoints de generacion/consulta separados y cliente con pendientes/reproduccion. TypeScript y 207/207 pruebas tras corregir privacidad: PROJECT_STATE.md, seccion 7. No es certificacion de produccion.
+
+| Referencia | Estado y tratamiento |
+| --- | --- |
+| R-S33-01 | V-L solo para audio_token con gate activo. VIP/gemas y gate inactivo siguen legacy: sin idempotencia persistida nueva, mismas reglas de cobro/refund. No extender afirmaciones por usar el coordinador cliente. |
+| R-S33-02 | P-OV: 012_audio_operation_details.sql requiere 007/008/009 y gate existente; solo probada en fixtures locales. Verificar esquema/activacion antes de desplegar. No ejecutada en base real, sin backfill ni activacion automatica. |
+| R-S33-03 | P-OV: frase/TTS iniciados o subida incierta conservan consumo para review; no reembolso ni proveedor nuevo automaticos. Un objeto subido sin confirmacion SQL/payload perdido puede exigir revision manual. Publicacion SQL de stored confirmado si es recuperable. |
+| R-S33-04 | V-L: nueva entrega de audio privada en aplicacion, bucket dedicado AUDIO_R2_*, firma y propiedad antes de GET, Blob y no-store. No hay fallback a imagenes/URLs publicas. Pendiente operativo: provisionar/verificar realmente privado; no se han consultado ni alterado buckets reales, ni revocado objetos publicos anteriores si existieran. |
+| R-S33-05 | P-OV: sessionStorage y clientes antiguos sin request_id estable no garantizan continuidad universal. Cliente nuevo usa entrada versionada; 404/reversion no recurre a generacion legacy ni permite ignorar audio_token_only. |
+| R-S33-06 | P-OV: WAV/cabeceras/tamano y servicios simulados probados; formato real TTS, navegador/Telegram, R2 y artefacto remoto siguen sin verificar. No se cambio seleccion de voz por genero (APP-10). |
+
+Privacidad autorizada: el hallazgo previo de descarga publica/predecible se corrige localmente. Configuracion incompleta bloquea antes de consumir; otro usuario o clave/asociacion incorrectos no llegan a R2. Base64 legacy sigue autenticado y local. Claves publicas historicas pendientes no se publican como privadas; requieren importacion autorizada, sin regeneracion/reembolso automaticos. No se han modificado reglas economicas ni configuracion publica de imagenes. Variables y limites en PROJECT_STATE.md.
+
+El umbral 900s de queued sin evidencia sirve para cercar un trabajador pausado y restituir una vez bajo transaccion, no para expirar derechos. Claims activos y cualquier evidencia externa impiden ese reembolso. No se activa cron, reemplazo de buena fe ni nueva politica VIP/gemas.
+
 ## 2. Pagos, suscripciones y referidos
 
 | ID | Gravedad | Evidencia | Escenario / consecuencia | Estado |
@@ -95,7 +118,7 @@ La revisión manual debe contrastar operación, reserva, mensaje/artefacto y evi
 | --- | --- | --- | --- | --- |
 | APP-01 | MEDIA | app/api/select-character/route.ts:31,76,87 | No valida pertenencia de arquetipo al catálogo; desactiva antes de crear/activar sin transacción conjunta. Fallo intermedio deja sin personaje activo. | P-IE |
 | APP-02 | MEDIA | app/api/onboarding/route.ts:55; lib/db-queries.ts:182; app/onboarding/page.tsx:36; lib/UserContext.tsx:85 | Interest directo completa onboarding sin edad/género; página y provider usan criterios distintos y pueden redirigir en bucle. APIs inspeccionadas no constituyen un gate general de onboarding. | P-IE |
-| APP-03 | ALTA | app/api/generate-audio/route.ts:64,104,132,190,206,232 | Audio conserva cobro, proveedor, asiento y compensación separados, sin intento persistido. Timeout/cierre puede dejar consumo sin resultado o devolución tras desenlace externo incierto. Deuda de Fase 3.3, no corrección autorizada. | P-HP |
+| APP-03 | ALTA original | app/api/generate-audio/route.ts; lib/audio-operations.ts | Audio_token activo ya usa reserva/resultado persistidos y review sin devolucion ciega. VIP/gemas y gate inactivo siguen con cobro/proveedor/asiento/compensacion separados. | PARCIAL; deuda legacy abierta |
 | APP-04 | MEDIA | lib/db-queries.ts:2534,2556,2584,2603; app/api/generate-audio/route.ts:81 | Recarga de audio con lectura/escritura separadas puede competir con consumo; fallos pueden devolver cuota optimista. | P-HP |
 | APP-05 | MEDIA | lib/unlock-engine.ts:72,101,135 | Estado expired no se rechaza y pasa al cobro/desbloqueo. | P-IE |
 | APP-06 | ALTA | lib/unlock-engine.ts:92,176,190 | Solo comprueba image_id no nulo antes del cobro. Si imagen no existe, puede confirmar cobro y devolver image_disappeared. Depende de datos/restricciones reales; fallo de lectura postcommit también puede producir error recuperable por replay. | P-HP |
@@ -110,7 +133,7 @@ La revisión manual debe contrastar operación, reserva, mensaje/artefacto y evi
 | --- | --- | --- | --- | --- |
 | MED-01 | ALTA | lib/image-storage.ts:26,32,39; lib/r2-upload.ts:5; app/api/generate-image/route.ts:914 | Una subida termina y otra falla: no compensación y caller sin claves. También quedan artefactos si falla registro/publicación posterior. No se acreditó limpieza externa. | P-IE |
 | MED-02 | ALTA | lib/image-storage.ts:26; app/api/generate-image/route.ts:1029; lib/unlock-engine.ts:190 | Original y blur comparten UUID. Desde URL blur se deduce orig; si original es público, puede evitarse paywall. Predictibilidad confirmada; política efectiva R2 no verificada. | P-HP |
-| MED-03 | ALTA | lib/ai.ts:495,585,788 | Chat/audio sin timeout o señal propios; modelos secuenciales pueden agotar función antes de fallback/compensación. Consecuencia efectiva requiere pruebas. | P-HP |
+| MED-03 | ALTA original | lib/ai.ts; lib/audio-operations.ts | Audio persistido recibe senal compartida de 45s y no inicia otro modelo tras aborto. Chat y audio legacy sin senal conservan el riesgo anterior; abortar no prueba cancelacion remota. | PARCIAL |
 | MED-04 | MEDIA | lib/ton-vip-verifier.ts:95,129,165; app/api/subscription/route.ts:17 | Timeout por GET, hasta 64 nodos secuenciales y sin deadline global: una traza puede superar tiempo de función. | P-HP |
 | MED-05 | MEDIA | lib/r2-upload.ts:86 | Descarga completa a memoria sin límite explícito de bytes ni validación local de host/tipo. No se demostró entrada explotable para SSRF. | P-HP |
 | MED-06 | MEDIA | lib/runware.ts:87,111; app/api/generate-image/route.ts:911 | taskUUID queda en transporte y no se persiste como referencia: limita reconciliación de review. | P-IE |
@@ -171,7 +194,7 @@ La revisión manual debe contrastar operación, reserva, mensaje/artefacto y evi
 
 Los escenarios locales S32-01 a S32-06 ya tienen cierre y no deben reaparecer como bloqueantes pendientes ni motivar una repetición de auditorías generales.
 
-1. Contratos y operaciones persistidas de audio: APP-03/APP-04 y Fase 3.3; no confundir helpers ya disponibles con integración del endpoint.
+1. Revision del cierre audio_token 3.3; schema/operacion/E2E pendientes. APP-03 residual y APP-04 siguen abiertos para VIP/gemas/legacy; no repetir los escenarios locales ya validados para declarar cierre global.
 2. Reconciliación manual de desenlaces externos inciertos y tratamiento de cuotas/stock históricos no atribuibles, sin devoluciones o limpieza ciegas.
 3. E2E HTTP/cliente/Telegram y comportamiento remoto de proveedores; no sustituidos por el POST transpilado y SQLite local ya probados.
 4. Intercalados de débito/reembolso de chat, último saldo, pase y cupo VIP.

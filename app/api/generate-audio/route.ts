@@ -1,6 +1,7 @@
 // app/api/generate-audio/route.ts
 
 import { NextResponse } from 'next/server'
+import { audioContext, audioFingerprint, lookupAudio, prepareAudio, executeAudio } from '@/lib/audio-operations'
 import {
   ensureUser,
   getCharacter,
@@ -24,7 +25,17 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json().catch(() => ({}))
-    const { character_id, recent_messages, text } = body
+    const { character_id, recent_messages, text, request_id } = body
+    if (body.action !== undefined) return NextResponse.json({error:'audio_action_not_supported'},{status:410})
+    if (!Number.isSafeInteger(character_id) || character_id <= 0 ||
+      (request_id !== undefined && (typeof request_id !== 'string' ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(request_id)))) {
+      return NextResponse.json({error:'invalid_operation_input'},{status:400})
+    }
+    const operationInput={telegramId:tid,characterId:character_id,requestId:request_id,
+      fingerprint:audioFingerprint(character_id,body)}
+    const replay=await lookupAudio(operationInput)
+    if (replay) return NextResponse.json(replay.body,{status:replay.status,headers:{'Cache-Control':'no-store'}})
 
     const user = await ensureUser(tid)
     if (!user) {
@@ -41,6 +52,25 @@ export async function POST(request: Request) {
     const audioCost = getAudioCost(level.level)
     const lang = (user.language === 'en' ? 'en' : 'es') as 'es' | 'en'
 
+    const contextMessages = audioContext(body)
+    const levelPersonality = getLevelPersonality(character.archetype, level.level, lang)
+    const characterPrompt =
+      lang === 'es'
+        ? `Eres ${character.character_name}. Rol: ${character.archetype}.\n${levelPersonality}\n\nEl usuario se llama ${user.first_name || 'él'}.\nNivel de relación: ${level.level}/5.`
+        : `You are ${character.character_name}. Role: ${character.archetype}.\n${levelPersonality}\n\nThe user's name is ${user.first_name || 'him'}.\nRelationship level: ${level.level}/5.`
+
+
+    const tokenPreparation=await prepareAudio({...operationInput,snapshot:{
+      messages:contextMessages,prompt:characterPrompt,level:level.level,lang,
+      gender:character.gender==='male'?'male':'female',
+    }})
+    if(tokenPreparation.kind==='respond') return NextResponse.json(tokenPreparation.result.body,
+      {status:tokenPreparation.result.status,headers:{'Cache-Control':'no-store'}})
+    if(tokenPreparation.kind==='prepared') {
+      const result=await executeAudio(tokenPreparation.id)
+      return NextResponse.json(result.body,{status:result.status,headers:{'Cache-Control':'no-store'}})
+    }
+    if(body.audio_token_only===true) return NextResponse.json({error:'audio_token_unavailable'},{status:402})
     const vipSub = await getActiveSubscription(tid)
     const isVip = !!vipSub
 
@@ -53,10 +83,10 @@ export async function POST(request: Request) {
     let availableTokens = 0
 
     // 1. Revisar si tiene un Audio Gratis de la Ruleta
-    const freeToken = await queryOne<{ id: number }>(
+    const freeToken = tokenPreparation.kind === 'disabled' ? await queryOne<{ id: number }>(
       `SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'audio_token' LIMIT 1`,
       [tid]
-    )
+    ) : null
 
     if (freeToken) {
       // ✅ FIX #1: DELETE atómico con RETURNING para garantizar que solo un request consume el token.
@@ -163,28 +193,6 @@ export async function POST(request: Request) {
     // ═══════════════════════════════════════════════════════════
     // PASO 2 — GENERAR CONTEXTO Y AUDIO
     // ═══════════════════════════════════════════════════════════
-    let contextMessages: Array<{ role: string; content: string }> = []
-    if (Array.isArray(recent_messages) && recent_messages.length > 0) {
-      contextMessages = recent_messages
-        .filter(
-          (m: any) =>
-            m &&
-            typeof m.content === 'string' &&
-            m.content.trim().length > 0 &&
-            (m.role === 'user' || m.role === 'assistant')
-        )
-        .slice(-3)
-        .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, 600) }))
-    } else if (typeof text === 'string' && text.trim().length > 0) {
-      contextMessages = [{ role: 'assistant', content: text.slice(0, 600) }]
-    }
-
-    const levelPersonality = getLevelPersonality(character.archetype, level.level, lang)
-    const characterPrompt =
-      lang === 'es'
-        ? `Eres ${character.character_name}. Rol: ${character.archetype}.\n${levelPersonality}\n\nEl usuario se llama ${user.first_name || 'él'}.\nNivel de relación: ${level.level}/5.`
-        : `You are ${character.character_name}. Role: ${character.archetype}.\n${levelPersonality}\n\nThe user's name is ${user.first_name || 'him'}.\nRelationship level: ${level.level}/5.`
-
     let generatedLine: { text: string; emotion: string; exaggeration: number }
     try {
       generatedLine = await generateShortAudioLine(

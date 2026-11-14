@@ -19,48 +19,57 @@ const isResult = (data: any) => Number.isSafeInteger(data?.message_id) && data.m
 
 export async function requestImage(input: {
   scope: string; body: Record<string, unknown>; send: Send; storage: Store;
-  uuid?: () => string
+  uuid?: () => string; media?: 'audio'; onResult?: (data: any) => void
 }): Promise<Response> {
-  const key = 's32:pending-image:' + input.scope
-  if (active.has(key)) return unresolved()
+  const audio=input.media==='audio'
+  const key = (audio ? 'a33:pending-audio:' : 's32:pending-image:') + input.scope
+  const validResult = audio ? (data: any) =>
+    (Number.isSafeInteger(data?.message_id) && data.message_id>0 &&
+      typeof data.audio_url==='string' && /^\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*$/.test(data.audio_url)) ||
+    (typeof data?.audio==='string' && data.audio.length>0) : isResult
+  const pendingResponse=()=>audio?Response.json({error:'audio_request_unresolved',message:'Audio pendiente de confirmacion; no se iniciara otro.'},{status:409}):unresolved()
+  const unavailableResponse=()=>audio?Response.json({error:'audio_reconciliation_unavailable',message:'No se puede comprobar el audio; la solicitud sigue pendiente.'},{status:409}):unavailable()
+  if (active.has(key)) return pendingResponse()
   active.add(key)
   try {
     const saved = input.storage.getItem(key)
     if (saved) {
       const pending: Pending = JSON.parse(saved)
       if (pending.version !== 1 || typeof pending.requestId !== 'string' ||
-          !Number.isSafeInteger(pending.body?.character_id)) return unresolved()
-      const response = await input.send('/api/image-operations/reconcile', {
+          !Number.isSafeInteger(pending.body?.character_id)) return pendingResponse()
+      const response = await input.send(audio ? '/api/audio-operations/reconcile' : '/api/image-operations/reconcile', {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           request_id: pending.requestId, character_id: pending.body.character_id,
         }),
       })
-      if (response.status === 404) return unavailable()
+      if (response.status === 404) return unavailableResponse()
       const data = await response.clone().json()
-      if ((response.ok && isResult(data)) ||
+      if ((response.ok && validResult(data)) ||
           (response.status === 409 && data.error === 'operation_failed')) {
+        if(response.ok) input.onResult?.(data)
         input.storage.removeItem(key)
         return response
       }
       // Includes unknown/untracked legacy requests, pending, review and conflicts.
       // Never send an economic POST or invent a new ID to escape uncertainty.
-      return unresolved()
+      return pendingResponse()
     }
     // This helper never sends actions to the economic endpoint, even from a future caller.
-    if (input.body.action !== undefined) return unresolved()
+    if (input.body.action !== undefined) return pendingResponse()
     const pending: Pending = {
       version: 1, requestId: (input.uuid ?? (() => crypto.randomUUID()))(),
       body: { ...input.body },
     }
     // Durable write must succeed BEFORE sending any economic request.
     input.storage.setItem(key, JSON.stringify(pending))
-    const response = await input.send('/api/generate-image', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
+    const response = await input.send(audio ? '/api/audio-operations/generate' : '/api/generate-image', {
+      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...pending.body, request_id: pending.requestId }),
     })
     const data = await response.clone().json()
-    if (response.ok && isResult(data)) {
+    if (response.ok && validResult(data)) {
+      input.onResult?.(data)
       input.storage.removeItem(key)
       return response
     }
@@ -68,16 +77,17 @@ export async function requestImage(input: {
     const noConsumption = new Set([
       'invalid_request_id', 'invalid_operation_input', 'gift_photo_temporarily_unavailable',
       'turbo_delivery_disabled', 'invalid_inventory_item_key', 'insufficient_gems',
-      'premium_required', 'rest_mode',
+      'premium_required', 'rest_mode', 'audio_token_unavailable',
     ])
-    if (response.status >= 400 && response.status < 500 && noConsumption.has(data?.error)) {
+    if ((response.status >= 400 && response.status < 500 && noConsumption.has(data?.error)) ||
+        (audio && response.status===503 && data?.error==='audio_storage_unavailable')) {
       input.storage.removeItem(key)
       return response
     }
-    return unresolved()
+    return pendingResponse()
   } catch {
     // Network, malformed JSON, unavailable storage or a lost response remain unresolved.
-    return unresolved()
+    return pendingResponse()
   } finally { active.delete(key) }
 }
 
@@ -88,4 +98,34 @@ export function appendUniqueMessage<T extends { id?: number }>(messages: T[], in
   return messages
     .filter((message, i) => message.id !== incoming.id || i === index)
     .map(message => message.id === incoming.id ? incoming : message)
+}
+/** Audio uses the same pending/reconciliation discipline, scoped independently. */
+export async function requestAudio(input: {
+  scope: string; body: Record<string, unknown>; send: Send; storage: Store;
+  uuid?: () => string; newIntent?: boolean; reconcileOnly?: boolean
+}): Promise<Response> {
+  try {
+    const key='a33:last-audio:'+input.scope
+    if(!input.storage.getItem('a33:pending-audio:'+input.scope) && !input.newIntent) {
+      const saved=input.storage.getItem(key)
+      if(saved) {
+        const data=JSON.parse(saved)
+        if(data.audio_url!==undefined &&
+          (typeof data.audio_url!=='string'||!/^\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*$/.test(data.audio_url))) {
+          return Response.json({error:'private_audio_reference_required'},{status:409})
+        }
+        return Response.json({...data, replay:true})
+      }
+    }
+    if(input.reconcileOnly && !input.storage.getItem('a33:pending-audio:'+input.scope)) {
+      return Response.json({error:'operation_unknown'},{status:409})
+    }
+    const response=await requestImage({...input,media:'audio',onResult(data) {
+      // Persist a small durable pointer before clearing pending. Legacy results remain session-only.
+      const saved={...data}
+      if(saved.audio_url) delete saved.audio
+      input.storage.setItem(key,JSON.stringify(saved))
+    }})
+    return response
+  } catch { return Response.json({error:'audio_request_unresolved'}, {status:409}) }
 }

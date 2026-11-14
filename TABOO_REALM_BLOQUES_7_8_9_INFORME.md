@@ -156,7 +156,7 @@ Distinguir entre:
 
 Los primeros pasos de corrección y cierre de Fase 3.2 de la revisión original están cumplidos localmente. No volver a ejecutarlos por esta lista histórica.
 
-El siguiente bloque técnico es Fase 3.3: integrar el audio ya existente con operaciones persistidas, tras acordar contratos y decisiones económicas. Después, completar el cliente pendiente de Fase 3.4 y la integración/E2E de Fase 3.5. La parte de imágenes de 3.4 ya se completó en S32-05.
+Prioridad posterior confirmada por el propietario: terminar audio 3.3; despues auditar y perfeccionar, en una fase independiente, aprendizaje comercial, venta contextual y pool de fotografias existentes; auditoria de consumo Cloudflare R2 al final de los pendientes actuales. La entrega audio_token de 3.3 y su privacidad estan terminadas y aprobadas localmente, con un unico commit local autorizado el 2026-11-14. R2 privado, migraciones y E2E pendientes antes de produccion; cobertura legacy VIP/gemas no ampliada. Contratos, decisiones y alcance futuro: PROJECT_STATE.md, secciones 6/7. La parte de imagenes de 3.4 ya se completo en S32-05; su resto y E2E de 3.5 siguen pendientes, sin autorizar desvios de audio.
 
 Los riesgos de chat, pagos, VIP y regalos, las migraciones/operación y los 72 LoRAs siguen abiertos donde no hay evidencia de cierre. Son condiciones de lanzamiento y requieren autorización propia; ver el orden detallado en PROJECT_STATE.md. Esta recomendación no inicia implementación ni despliegue.
 
@@ -181,7 +181,7 @@ La prioridad pasa a ser corregir, probar y cerrar hallazgos concretos, evitando 
 
 - PROJECT_STATE.md y PROJECT_RISKS.md se han actualizado con el cierre local y la integración S32. Las observaciones de este informe sobre la copia siguen siendo históricas; no sustituyen esa evidencia ni las verificaciones externas pendientes.
 - La Fase 3.2 / S32 está CERRADA TÉCNICAMENTE EN LOCAL e integrada; producción no verificada. El orden recomendado no autoriza iniciar otra fase, pruebas, migraciones o despliegues.
-- El audio anterior está implementado. La Fase 3.3 de operaciones persistidas no está iniciada.
+- Audio 3.3 conecta operaciones persistidas para audio_token con gate activo y privacidad corregida: R2 dedicado, descarga firmada/propiedad y Blob local. 012 preparada sin cambios adicionales por privacidad; TypeScript exit 0 y 207/207 pruebas locales. VIP/gemas legacy y verificacion remota siguen pendientes. La evidencia actual esta centralizada en PROJECT_STATE.md.
 - El objetivo confirmado es lanzar con 72 personajes y sus 72 LoRAs de identidad. La cantidad de datasets, entrenamientos y validaciones realmente completados no está verificada.
 - Las observaciones sobre ZIP, CI, dependencias y proveedores se limitan a esa instantánea. No se trasladan automáticamente al estado efectivo del repositorio local o de producción.
 - Solo se registran como cerrados los hallazgos S32 ya implementados, probados y aprobados. No se cierran otros hallazgos por documentarlos.

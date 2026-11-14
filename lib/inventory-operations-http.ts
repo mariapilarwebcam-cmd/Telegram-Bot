@@ -57,7 +57,7 @@ export function replayForOperation(operation: InventoryOperationRow): HttpRespon
         },
       }
     }
-    const audioUrl = operation.audio_r2_key ? publicUrl(operation.audio_r2_key) : null
+    const audioUrl = operation.audio_r2_key ? '/api/audio-operations/content?operation_id=' + operation.id : null
     return {
       status: 200,
       body: {

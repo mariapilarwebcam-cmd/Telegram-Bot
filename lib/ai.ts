@@ -489,10 +489,12 @@ async function tryGenerateWithModel(
   model: string,
   messages: Array<{ role: string; content: string }>,
   systemPrompt: string,
-  temperature: number
+  temperature: number,
+  signal?: AbortSignal
 ): Promise<ModelResult> {
   try {
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      ...(signal ? {signal} : {}),
       method: 'POST',
       headers: {
         'Authorization': `Bearer ${process.env.OPENROUTER_API_KEY}`,
@@ -681,7 +683,8 @@ export async function generateShortAudioLine(
   recentMessages: Array<{ role: string; content: string }>,
   characterPrompt: string,
   lang: 'es' | 'en',
-  level: number
+  level: number,
+  signal?: AbortSignal
 ): Promise<{ text: string; emotion: string; exaggeration: number }> {
   // Duración objetivo según nivel
   const targetWords = level >= 4 ? '38-45' : '25-30'
@@ -727,11 +730,12 @@ Respond ONLY with the line, nothing else.`
   const temperature = level >= 4 ? 0.9 : 0.85
 
   for (const model of MODEL_CHAIN) {
+    signal?.throwIfAborted()
     const result = await tryGenerateWithModel(
       model,
       recentMessages,
       systemPrompt,
-      temperature
+      temperature, signal
     )
 
     if (result.ok && result.text) {
@@ -781,7 +785,8 @@ export async function generateAudio(
   text: string,
   gender: 'male' | 'female' = 'female',
   language: 'es' | 'en' = 'en',
-  exaggeration: number = 0.5
+  exaggeration: number = 0.5,
+  signal?: AbortSignal
 ): Promise<string> {
   const langCode = language === 'es' ? 'es' : 'en'
 
@@ -789,6 +794,7 @@ export async function generateAudio(
     'https://api.deepinfra.com/v1/inference/ResembleAI/chatterbox-multilingual',
     {
       method: 'POST',
+      ...(signal ? {signal} : {}),
       headers: {
         Authorization: `Bearer ${process.env.DEEPINFRA_TOKEN}`,
         'Content-Type': 'application/json',

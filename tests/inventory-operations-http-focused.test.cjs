@@ -399,6 +399,6 @@ test('audio: publicaciÃ³n Ãºnica y replay con URL persistida', async t => {
   const operation = await inTx(db, tx => operations.getOperation(tx, operationId))
   const replay = http.replayForOperation(operation)
   assert.equal(replay.status, 200)
-  assert.equal(replay.body.audio_url, 'https://images.invalid/audio/voice.wav')
+  assert.equal(replay.body.audio_url, '/api/audio-operations/content?operation_id=' + operationId)
   assert.equal(replay.body.message_id, published.messageId)
 })

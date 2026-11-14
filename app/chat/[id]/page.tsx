@@ -4,7 +4,9 @@
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
-import { requestImage, appendUniqueMessage } from '@/lib/image-request-client'
+import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
+import { loadAuthorizedAudio } from '@/lib/audio-playback'
+import PrivateAudio from '@/components/PrivateAudio'
 import {
   GEM_COSTS,
   getDisplayName,
@@ -143,6 +145,10 @@ export default function ChatPage() {
 
   const [generatingImage, setGeneratingImage] = useState(false)
   const [generatingAudio, setGeneratingAudio] = useState(false)
+  const audioRequestInFlight = useRef(false)
+  const playingAudio = useRef<HTMLAudioElement | null>(null)
+  const playingAudioUrl = useRef<string | null>(null)
+  const [lastAudio, setLastAudio] = useState<any>(null)
   
   const [unlockingPhoto, setUnlockingPhoto] = useState<number | null>(null)
   const [recentlyUnlocked, setRecentlyUnlocked] = useState<string | null>(null)
@@ -586,6 +592,28 @@ export default function ChatPage() {
   const imageScope = JSON.stringify([String(user?.telegram_id ?? ''), characterId])
   const imageScopeRef = useRef(imageScope)
   imageScopeRef.current = imageScope
+  useEffect(() => {
+    try { setLastAudio(JSON.parse(window.sessionStorage.getItem('a33:last-audio:'+imageScope)||'null')) }
+    catch { setLastAudio(null) }
+    setIsPlayingAudio(false)
+    setGeneratingAudio(false)
+    playingAudio.current?.pause()
+    if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current)
+    playingAudioUrl.current=null
+    try {
+      if(window.sessionStorage.getItem('a33:pending-audio:'+imageScope)) {
+        requestAudio({scope:imageScope,body:{character_id:characterId},send:tgFetch,
+          storage:window.sessionStorage,reconcileOnly:true}).then(async response=>{
+          const data=await response.json()
+          if(imageScopeRef.current!==imageScope||!response.ok)return
+          setLastAudio(data)
+          if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
+            id:data.message_id,role:'assistant',content:data.audio_text+'\n\n[[audio:'+data.audio_url+']]'}))
+        }).catch(()=>{})
+      }
+    } catch { /* Pending remains until it can be reconciled. */ }
+    return ()=>{playingAudio.current?.pause();if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current);playingAudioUrl.current=null}
+  }, [imageScope])
   const requestPhoto = async (body: Record<string, unknown>) => {
     const scope = imageScope
     const response = await requestImage({
@@ -831,83 +859,47 @@ export default function ChatPage() {
     }
   }
 
-  const playAudio = async () => {
-    if (!user) return
-    
-    if (!isPremium && !isVip) {
-      setPremiumModalReason('audio')
-      setShowPremiumModal(true)
-      return
-    }
-
-    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
-    if (!lastAssistant) return alert(lang === 'es' ? 'No hay mensaje' : 'No message')
-
-    const currentAudioCost = getAudioCost(currentLevel.level)
-
-    if (!isVip && (user.purchased_gems || 0) < currentAudioCost) {
-      return alert(
-        lang === 'es'
-          ? `Necesitas ${currentAudioCost} gemas compradas`
-          : `You need ${currentAudioCost} purchased gems`
-      )
-    }
-
-    const recentContext = messages
-      .slice(-3)
-      .map((m) => ({
-        role: m.role,
-        content: m.content
-          .replace(/!\[[^\]]*\]\([^)]+\)/g, '')
-          .replace(/\*+/g, '')
-          .replace(/\s+/g, ' ')
-          .trim(),
-      }))
-      .filter((m) => m.content.length > 0)
-
+  const playAudio = async (newIntent = false) => {
+    if (!user || audioRequestInFlight.current) return
+    const scope=imageScope
+    const isCurrent=()=>imageScopeRef.current===scope
+    const lastAssistant = [...messages].reverse().find(m=>m.role==='assistant')
+    const recentContext=messages.slice(-3).map(m=>({role:m.role,content:m.content
+      .replace(/!\[[^\]]*\]\([^)]+\)/g,'').replace(/\[\[audio:[^\]]*\]\]/g,'')
+      .replace(/\*+/g,'').replace(/\s+/g,' ').trim()})).filter(m=>m.content)
+    audioRequestInFlight.current=true
+    let confirmed=false
     setGeneratingAudio(true)
     try {
-      const res = await tgFetch('/api/generate-audio', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          character_id: characterId,
-          recent_messages: recentContext,
-          text: lastAssistant.content,
-        }),
-      })
-      const data = await res.json()
-      if (res.ok) {
-        setGems(data.remaining_gems)
-        if (data.remaining_purchased_gems !== undefined) {
-           await refresh()
-        }
-        
-        const audio = new Audio(`data:audio/wav;base64,${data.audio}`)
-        
-        setIsPlayingAudio(true)
-        audio.onended = () => setIsPlayingAudio(false)
-        audio.play().catch((playErr) => {
-          console.warn('[chat] audio.play() failed:', playErr)
-          setIsPlayingAudio(false)
-        })
-
-        Analytics.audioGenerated({
-          character_id: characterId,
-          cost: data.cost || currentAudioCost,
-          level: currentLevel.level,
-        })
-      } else if (data.error === 'premium_required') {
-        setPremiumModalReason('audio')
-        setShowPremiumModal(true)
-      } else {
-        alert(data.message || data.error || 'Error')
-      }
-    } catch {
-      alert(lang === 'es' ? 'Error de conexión' : 'Connection error')
-    } finally {
-      setGeneratingAudio(false)
-    }
+      const res=await requestAudio({scope,storage:window.sessionStorage,send:tgFetch,newIntent,
+        body:{character_id:characterId,recent_messages:recentContext,text:lastAssistant?.content||'',
+          // Preserve legacy premium/balance access, while allowing a real free token.
+          audio_token_only:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
+      const data=await res.json()
+      if(!isCurrent())return
+      if(!res.ok) { alert(data.message||data.error||'Error'); return }
+      confirmed=true
+      setLastAudio(data)
+      if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
+        id:data.message_id,role:'assistant',content:data.audio_text+'\n\n[[audio:'+data.audio_url+']]'}))
+      playingAudio.current?.pause()
+      const blob=await loadAuthorizedAudio(data,tgFetch)
+      if(!isCurrent())return
+      if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current)
+      const blobUrl=URL.createObjectURL(blob)
+      playingAudioUrl.current=blobUrl
+      const audio=new Audio(blobUrl)
+      playingAudio.current=audio
+      setIsPlayingAudio(true)
+      audio.onended=()=>{if(isCurrent())setIsPlayingAudio(false)}
+      audio.onerror=()=>{if(isCurrent())setIsPlayingAudio(false)}
+      audio.play().catch(()=>{if(isCurrent())setIsPlayingAudio(false)})
+      // UI refresh is separate from delivery; failure must not lose a confirmed result.
+      if(data.remaining_gems!==undefined)setGems(data.remaining_gems)
+      refresh().catch(()=>{})
+      if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost??0,level:data.level??currentLevel.level})
+    } catch { if(isCurrent())alert(confirmed ? (lang==='es'?'Audio confirmado. Reintenta la reproduccion.':'Audio confirmed. Retry playback.') : (lang==='es'?'Audio pendiente de confirmacion':'Audio awaiting confirmation')) }
+    finally {audioRequestInFlight.current=false;if(isCurrent())setGeneratingAudio(false)}
   }
 
   const generateImage = async (isDirect: boolean = true) => {
@@ -1765,9 +1757,12 @@ export default function ChatPage() {
                 <div
                   className={isUser ? 'bubble-user' : 'bubble-ai'}
                   style={{ maxWidth: '100%' }}
-                  dangerouslySetInnerHTML={{ __html: formatMessage(m.content) }}
+                  dangerouslySetInnerHTML={{ __html: formatMessage(m.content.replace(/\[\[audio:[^\]]*\]\]/g,'')) }}
                 />
 
+                {m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1] &&
+                  <PrivateAudio source={m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)![1]}
+                    scope={imageScope} language={lang} />}
                 {m.reaction && (
                   <button
                     data-reaction-ui
@@ -2003,7 +1998,7 @@ export default function ChatPage() {
         )}
 
         <div className="chat-input-row">
-          <button onClick={playAudio} disabled={generatingAudio || (!isVip && isPremium && purchasedGems < currentAudioCost) || isPlayingAudio} className="chat-icon-btn" title={`${t.audioTooltip} (${currentAudioCost} gemas)`} style={{ opacity: (!isVip && isPremium && purchasedGems < currentAudioCost) || isPlayingAudio ? 0.5 : 1 }}>
+          <button onClick={()=>playAudio()} disabled={generatingAudio||isPlayingAudio} className="chat-icon-btn" title={lastAudio ? (lang==='es'?'Reproducir audio gratis':'Replay audio free') : t.audioTooltip}>
             {isPlayingAudio ? (
               <div style={{ display: 'flex', gap: 2, alignItems: 'center', height: 20 }}>
                 <div className="audio-wave-bar" />
@@ -2019,6 +2014,10 @@ export default function ChatPage() {
             )}
           </button>
 
+          {lastAudio && <button disabled={generatingAudio||isPlayingAudio} className="chat-icon-btn"
+            onClick={()=>{if(window.confirm(lang==='es'?'Generar otro audio puede consumir un token, cuota VIP o gemas. Continuar?':'Generate another audio using a token, VIP quota or gems?'))void playAudio(true)}}>
+            {lang==='es'?'Nuevo audio':'New audio'}
+          </button>}
           <button onClick={handleCameraTap} disabled={generatingImage} className="chat-icon-btn" title={`${t.imageTooltip} (${currentImageCost} gemas)`} style={{ opacity: !isFirstImage && !isVip && isPremium && purchasedGems < currentImageCost ? 0.4 : 1, boxShadow: photoOfferActive ? '0 0 20px rgba(236,72,153,0.9), 0 0 30px rgba(168,85,247,0.6)' : undefined, borderColor: photoOfferActive ? '#ec4899' : undefined }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" strokeWidth="2" />

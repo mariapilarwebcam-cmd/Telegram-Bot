@@ -15,7 +15,7 @@ Este control resume hitos; PROJECT_STATE.md es la fuente de ejecución/validacio
 | Compatibilidad/reversión S32 | CERRADA LOCALMENTE para la versión corregida | Endpoint de reconciliación separado, firma Telegram y cliente que conserva pendientes ante 404/ambigüedad |
 | Integración S32 en original | COMPLETADA LOCALMENTE | main: 91e7ca2506947e16414918d93cd4cf504ea92507; 15 archivos, avance rápido sin conflictos |
 | Despliegue S32 | NO REALIZADO / NO CERTIFICADO | No push, Vercel, Turso ni migraciones reales durante estos bloques |
-| Fase 3.3 — Audio persistido | PENDIENTE / NO INICIADA | Endpoint de audio legacy existente; helpers de persistencia aún sin conectar |
+| Fase 3.3 - Audio persistido | IMPLEMENTACION LOCAL TERMINADA Y APROBADA | Commit local unico autorizado 2026-11-14; R2 privado, migraciones y E2E pendientes antes de produccion. VIP/gemas legacy |
 | Fase 3.4 — Cliente | PARCIAL: imágenes completadas en S32 | Audio y otros flujos autorizados pendientes; no idempotencia económica universal |
 | Fase 3.5 — Integración/E2E del conjunto | PENDIENTE | Las matrices locales de S32 no certifican Telegram, proveedores reales ni todo el MVP |
 
@@ -43,7 +43,7 @@ Implementación y revisión de estos bloques: Codex; aprobación: propietario de
 | Ruleta e inventario | Implementación existente; reserva de foto S32 validada | Idempotencia de tiradas, otros escritores y casos legacy residuales |
 | Regalos/outfits | Implementación existente, circuito B1 separado | Recuperación, activación y riesgos abiertos; is_gift_photo legacy sigue suspendido |
 | Imágenes | Operaciones S32 cerradas e integradas localmente | Proveedores, acceso/limpieza R2, activación y despliegue |
-| Audio | Generación anterior implementada | Persistencia de operación/resultado y cliente: Fase 3.3 |
+| Audio | Entrega 3.3 audio_token con R2 privado, descarga autenticada, Blob, replay y reconciliacion | Bucket privado real/configuracion y E2E pendientes; VIP/gemas legacy no ampliados |
 | LoRAs de identidad | Integración técnica parcial | 72 entrenados, validados, registrados e integrados; avance real NO VERIFICADO |
 | Infraestructura/producción | Configuración existente | Esquema, CI, artefactos nativos, servicios, E2E y autorización de lanzamiento |
 
@@ -58,20 +58,19 @@ Las validaciones y su momento exacto están en PROJECT_STATE.md, sección 4. Par
 
 Esta consolidación no ejecuta pruebas y no suma recuentos de matrices distintas para presentar una cobertura mayor.
 
-## 5. Próximo hito y orden
+## 5. Orden confirmado y siguiente bloque
 
-**Próximo bloque recomendado: Fase 3.3 — integrar el audio existente con operaciones persistidas. No autorizado todavía.**
+### Prioridades confirmadas por el propietario
 
-El contrato y las decisiones previas constan en PROJECT_STATE.md, sección 7. Primero delimitar audio_token y los fallbacks que se conservarán; acordar claves legacy, etapas frase/TTS, almacenamiento y compatibilidad de replay; después implementar reserva/inicio/publicación, cliente y pruebas en bloques pequeños.
+1. Finalizar Fase 3.3 de audio. Entrega audio_token y privacidad terminadas y aprobadas localmente; VIP/gemas sin cobertura nueva. Produccion requiere R2 privado, migraciones y E2E.
+2. Despues del cierre de audio, iniciar una fase independiente de auditoria y mejora del aprendizaje comercial, venta contextual y pool de fotografias. Primero contrastar la implementacion real: el sistema ya existe parcialmente; no reconstruirlo desde cero.
+3. Mantener la auditoria de consumo de Cloudflare R2 al final de los pendientes actuales.
 
-A continuación:
-1. Completar el alcance pendiente de Fase 3.4, sin repetir la parte de imágenes cerrada.
-2. Preparar Fase 3.5 de integración/E2E, con pruebas aisladas antes de cualquier verificación remota.
-3. Resolver/priorizar con autorización propia los riesgos altos de chat, cripto, VIP y demás áreas antes del lanzamiento.
-4. Validar operacionalmente migraciones, activación, empaquetado sharp y proveedores.
-5. Acreditar los 72 LoRAs y autorizar de forma separada cualquier despliegue.
+El alcance comercial futuro se centraliza en PROJECT_STATE.md, seccion 6: preferencias e historial, ofertas naturales, catalogo personaje/LoRA, reutilizacion y permisos, metricas y experimentos controlados. Primero auditar lo existente; no se ha iniciado ese bloque.
 
-La secuencia técnica no convierte los riesgos económicos externos a S32 en secundarios ni autoriza avanzar automáticamente.
+La implementacion, decisiones aprobadas y resultados de audio estan en PROJECT_STATE.md, seccion 7: TypeScript exit 0 y 207/207 pruebas enfocadas con servicios simulados. No se ha ejecutado otra vez la bateria 339 ni validado produccion. No repetir la auditoria S32 ni iniciar la fase comercial; esperar revision/autorizacion. Migracion 012 solo aplicada en fixtures; privacidad no requiere otra migracion. Configuracion AUDIO_R2_* documentada sin valores; sin crear buckets, sin fallback al publico y sin cambiar imagenes.
+
+Fase 3.4 conserva su cierre parcial de imagenes y Fase 3.5 sigue pendiente. Los riesgos altos de chat/pagos, los 72 LoRAs y la verificacion operativa de esquemas/proveedores/artefactos siguen siendo condiciones de lanzamiento; esta prioridad no los da por resueltos ni inicia trabajos paralelos. La auditoria diferida de consumo R2 permanece ultima y separada de las necesidades de almacenamiento de audio.
 
 ## 6. Objetivo obligatorio de LoRAs
 
@@ -89,4 +88,4 @@ No repetir los nueve análisis generales ni rediseñar módulos existentes sin u
 
 Origen de los controles anteriores: documentación y revisión ZIP aportadas por el usuario. Su historia permanece en Git. Los diagnósticos históricos se conservan en el informe 7–9, con su actualización explícita de vigencia.
 
-Esta fase solo actualiza documentación existente. No modifica aplicación, pruebas, configuración, migraciones ni dependencias; no altera los 370 archivos preexistentes, no crea documentos nuevos y no genera commits.
+El bloque documental S32 solo actualizo documentos y quedo confirmado en b70f92e. La entrega posterior audio_token 3.3 modifica implementacion/pruebas y prepara 012; su cierre local esta aprobado y tiene autorizacion de un unico commit el 2026-11-14, sin dependencias/configuraciones reales modificadas ni alteracion de los 370 archivos preexistentes. No se han creado documentos nuevos ni comenzado la fase comercial.
