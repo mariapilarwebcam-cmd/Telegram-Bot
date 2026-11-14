@@ -1,40 +1,64 @@
 # Taboo Realm — Registro de riesgos y hallazgos
 
-Fecha: 2026-11-13.
-Fuente: auditoría inicial y seis bloques de inspección estática, contrastados por el principal.
-
-Registro historico: las resoluciones locales S32 se actualizan abajo; ver PROJECT_STATE.md para evidencia y limites. Los demas hallazgos siguen pendientes.
+Actualización documental: 2026-11-13.
+Repositorio contrastado: proyecto original, main, commit 91e7ca2506947e16414918d93cd4cf504ea92507.
+Fuente: auditoría histórica más correcciones, ejecuciones locales observadas e integración S32. Las demás áreas conservan sus hallazgos históricos; no se reauditaron ni se consideran resueltas por este cierre.
 
 ## Convenciones
 
-Estado de cada entrada:
+- V-L: corrección cerrada y validada localmente; no acredita producción.
+- PARCIAL: una limitación histórica tiene evidencia nueva de resolución parcial; permanece trabajo explícito.
+- P-IE: pendiente con evidencia de inspección estática.
+- P-HP: hipótesis/riesgo condicionado pendiente de reproducción o contexto.
+- P-OV: observación o decisión operativa pendiente.
 
-- V-L: implementado y validado localmente; sin certificacion de produccion.
-- P-IE: pendiente; evidencia por inspección estática.
-- P-HP: pendiente; hipótesis o riesgo condicionado que requiere pruebas/contexto.
-- P-OV: pendiente; observación o decisión operativa por verificar.
+La gravedad de S32 es la de su diagnóstico original, no un bloqueo local aún abierto. Los recuentos y momentos de las validaciones están centralizados en PROJECT_STATE.md. Las referencias antiguas de líneas fuera de S32 pueden haberse desplazado.
 
-La auditoria inicial fue estatica. Las validaciones locales posteriores de S32 se documentan en PROJECT_STATE.md; las referencias historicas pueden haberse desplazado.
+## 1. S32 — Correcciones cerradas y límites
 
-## 1. Fase 3.2 y operaciones de inventario
-
-| ID | Gravedad | Evidencia | Escenario / consecuencia | Estado |
+| ID | Gravedad original | Evidencia de implementación integrada | Riesgo corregido | Estado |
 | --- | --- | --- | --- | --- |
-| S32-01 | BLOQUEANTE original | PROJECT_STATE.md: validacion previa y prueba inventory-consumption actualizada | Recuperacion exterior tras consumo confirmado, con devolucion unica de la clave original. | V-L |
-| S32-02 | BLOQUEANTE original | app/api/generate-image/route.ts; PROJECT_STATE.md | La limpieza no impide resolver la operacion ni revierte un reembolso confirmado. Aprobado por usuario. | V-L |
-| S32-03 | ALTA original | lib/inventory-operations.ts; lib/inventory-operations-http.ts | Se omiten claves invalidas sin alterarlas; inventario exclusivamente invalido bloquea economia y proveedor. Aprobado por usuario. | V-L |
-| S32-04 | MEDIA original | app/api/generate-image/route.ts; lib/inventory-operations-http.ts | Huella v2 de intencion/contexto; replay anterior a seleccion mutable. Fingerprints historicos no se reinterpretan sin evidencia; reconciliacion por ID disponible. | V-L |
-| S32-05 | ALTA original | lib/image-request-client.ts; app/api/image-operations/reconcile/route.ts; app/chat/[id]/page.tsx | ID pendiente por sesion y deduplicacion; reconciliacion exclusiva por endpoint firmado separado, 404/redirect sin fallback economico. Servidor mantiene photo_token_only; legacy ambiguo bloqueado. | V-L; compatibilidad corregida |
-| S32-06 | MEDIA original | lib/inventory-operations-http.ts; app/api/generate-image/route.ts | Recuperacion segura bajo demanda con transaccion y fencing de cuota/proveedor. Intentos inciertos y cuotas historicas no vinculadas quedan retenidos para revision. Sin expiracion economica automatica ni cron activado. | V-L; reconciliacion residual |
+| S32-01 | BLOQUEANTE | app/api/generate-image/route.ts: recoverConsumedPhotoToken y recuperación exterior; 7bb616f ya en la base de main | Excepción después de consumo confirmado dejaba token/operación sin resolver. Resolución idempotente y clave original, sin devolución ciega tras intento externo. | V-L |
+| S32-02 | BLOQUEANTE | Ruta de imágenes y releaseFailedTokenImageQuota en lib/inventory-operations-http.ts | El fallo de limpieza podía saltarse resolución/reembolso. Limpieza aislada y posterior al cierre económico confirmado. | V-L |
+| S32-03 | ALTA | consumeForOperation y prepareTokenImageOperation | Claves no reservables bloqueaban tokens válidos posteriores. Se omiten sin alterarlas; stock solo inválido bloquea y stock vacío conserva fallback. | V-L |
+| S32-04 | MEDIA | intentFingerprint y lookupTokenImageOperation | Nivel/outfit mutable invalidaba replays; contexto omitido permitía reutilización indebida. Huella v2 de intención/contexto y replay desde persistencia antes de nueva selección. | V-L |
+| S32-05 | ALTA | lib/image-request-client.ts, página de chat y app/api/image-operations/reconcile/route.ts | Reintentos sin ID y anexado duplicado podían repetir trabajo. Pendiente por sesión, consulta separada y deduplicación por message_id. | V-L para imágenes |
+| S32-06 | MEDIA | recoverStaleTokenImageOperation, releaseFailedTokenImageQuota y admisión condicional en la ruta | Recuperación/cuota sin vínculo y carreras con peticiones pausadas. Recuperación demostrablemente segura bajo transacción; cuota solo atribuible y reembolsada. | V-L en el alcance seguro |
 
-### Compatibilidad de reversion S32 (2026-11-13)
+S32 está integrado en main del original por avance rápido al commit 91e7ca2, sin modificar dependencias o esquemas. El cierre aceptado es local, no un cierre del lanzamiento.
 
-- Riesgo demostrado: el servidor base main@4d70649 interpreta action=reconcile_operation sobre /api/generate-image como nueva generacion; reproducido en arnes aislado con consumo VIP y proveedor sinteticos.
-- Corregido: cliente usa exclusivamente POST /api/image-operations/reconcile para pendientes, sin action/flags economicos y sin redirecciones. Ausencia del endpoint, errores de red/autenticacion o respuesta ambigua preservan ID y no producen POST economico. El servidor S32 rechaza el action antiguo con 410.
-- Autenticacion: firma Telegram directa y middleware privado existente; propietario/personaje comprobados por el reconciliador real. No cambian consumos ni reembolsos aprobados.
-- Evidencia local: TypeScript exit 0; cinco archivos enfocados, 112/112, exit 0. Pruebas de reversion/servidor antiguo, reintentos, 404 HTML, restauracion, firma real sintetica y propiedad en SQLite. No ejecucion de servicios reales.
-- Residual: clientes intermedios que ya tengan servido el protocolo inseguro no pueden corregirse retroactivamente; no desplegar esas versiones. La version corregida falla de forma cerrada ante un servidor antiguo. No se amplia la idempotencia legacy ni se garantiza persistencia tras borrar sessionStorage.
-- Estado: V-L, bloqueante de compatibilidad previo a integracion resuelto localmente. Produccion y su empaquetado/plataforma siguen pendientes de verificacion autorizada; sin despliegue realizado.
+### Compatibilidad del endpoint y reversión
+
+La base anterior main@4d70649 interpretaba action=reconcile_operation en /api/generate-image como generación normal. Se reprodujo en memoria con consumo VIP y proveedor simulados. La versión corregida usa exclusivamente POST /api/image-operations/reconcile para consultar/reconciliar; autentica la firma Telegram directamente, verifica usuario/personaje y responde no-store.
+
+Ante endpoint ausente, redirección, fallo de autenticación/red o respuesta ambigua, el cliente conserva el ID y no envía un POST económico sustituto. Generación rechaza el protocolo intermedio antiguo con 410. El endpoint puede ejecutar únicamente la recuperación segura S32-06 existente, sin iniciar proveedor ni nuevos consumos.
+
+TypeScript y las pruebas enfocadas de cliente/endpoint/propiedad/recuperación pasaron tras la integración; ver PROJECT_STATE.md para resultados separados por entorno. Esto no acredita navegador/Telegram real ni un despliegue mixto de producción.
+
+### Riesgos residuales y operación manual
+
+| Referencia | Límite que sigue vigente | Tratamiento permitido / pendiente |
+| --- | --- | --- |
+| R-S32-01 | La cobertura persistida es photo_token; no todos los consumos legacy de gemas, cuota VIP o pases son idempotentes por request_id. | operation_unknown no demuestra ausencia de consumo. Conservar la pendiente y reconciliar; no repetir automáticamente ni ampliar cobertura en silencio. |
+| R-S32-02 | Proveedor iniciado, referencia externa, evidencia de generación/almacenamiento/publicación o datos incoherentes pueden implicar un resultado incierto. | Mantener reserva/consumo y cuota; review y reconciliación manual autorizada. No reembolso ni liberación automática por timeout o por error HTTP. |
+| R-S32-03 | Cuotas históricas sin vínculo verificable, artefactos R2 no publicados y tokens legacy inválidos siguen existiendo. | No eliminar por parecido de fecha/tag ni reescribir claves. La limpieza o reparación histórica necesita evidencia y un bloque propio; MED-01 sigue abierto para R2. |
+| R-S32-04 | sessionStorage no sobrevive a su borrado ni garantiza continuidad entre sesiones/dispositivos. No hay expiración económica automática ni barrido cron S32 activado. | Preservar IDs; umbral existente de 900 s y leases solo habilitan el análisis seguro. No descartar incertidumbre ni crear otro ID como recuperación automática. |
+| R-S32-05 | Esquemas y activación reales no comprobados; el gate de inventario no lo activa por instalar archivos SQL. | Verificar operativamente 007/008/009 y la fila id=1 antes de habilitar; no se han ejecutado migraciones remotas. |
+| R-S32-06 | Sharp validado en Windows local no garantiza artefacto Linux/Vercel. next.config.js externaliza sharp y excluye sus archivos del tracing (MED-08). | Verificar el artefacto de destino y las DLL/bibliotecas apropiadas. No copiar node_modules/binarios del clon ni declarar despliegue válido por una prueba local. |
+| R-S32-07 | JavaScript intermedio ya servido con la consulta insegura no puede parchearse retroactivamente; huellas antiguas no contienen toda la identidad v2. | Promover la versión corregida conjuntamente con el endpoint. Una reversión conserva registros/IDs y rechaza consultas no soportadas, sin restaurar saldos ni borrar reservas. |
+| R-S32-08 | Las pruebas son locales con servicios simulados, no E2E remoto ni cobertura universal del MVP. | Fase 3.5 y verificación de proveedores/operación siguen pendientes, con autorización independiente. |
+
+La revisión manual debe contrastar operación, reserva, mensaje/artefacto y evidencia del proveedor antes de decidir. Ni una respuesta perdida, ni stock actualmente ausente, ni un registro sin publicación prueban por sí solos que corresponda devolver recursos. Los mecanismos auditados existentes no se ejecutaron ni se convirtieron en políticas nuevas durante la documentación.
+
+### Dependencias de esquema y despliegue
+
+- 007_inventory_gift_ledger.sql proporciona el ledger base que comparten inventario/regalos.
+- 008_inventory_consumption_reservations.sql proporciona reservas, restricciones de claves y activación/capacidad. S32-03 respeta sus restricciones; no hizo backfill ni migración.
+- 009_inventory_operation_results.sql proporciona resultados, inicio de proveedor, fases, claims y resultados de audio/imagen. Presencia del archivo no acredita esquema aplicado ni coherencia de datos reales.
+- Aplicar IF NOT EXISTS no valida objetos preexistentes diferentes; la activación y los gates DDL deben contrastarse por contenido. Existe además 009_stars_payment_inbox.sql: identificar por nombre/contenido, no asumir un único archivo por prefijo. Q-04/Q-05 e INV-04 siguen abiertos.
+- S32 no añadió variables de entorno ni migraciones. El endpoint reutiliza TELEGRAM_BOT_TOKEN y los controles existentes; no se inspeccionaron valores reales.
+- El despliegue requiere autorización específica, comprobación de esquema/activación, artefacto nativo, autenticación y servicios de destino. No se han realizado push o despliegues.
+- Para una reversión futura usar historial Git revisado y una referencia previa conocida; no reset destructivo, restauración de balances o eliminación de operaciones. No promover versiones intermedias con el protocolo de consulta inseguro.
 
 ## 2. Pagos, suscripciones y referidos
 
@@ -125,9 +149,9 @@ La auditoria inicial fue estatica. Las validaciones locales posteriores de S32 s
 
 | ID | Gravedad | Evidencia | Escenario / consecuencia | Estado |
 | --- | --- | --- | --- | --- |
-| Q-01 | MEDIA | package.json:5; tests/image-route-operations-focused.test.cjs:12 | Node >=20 permite un runtime sin node:sqlite, requerido por el arnés. Separar mínimo de aplicación y de pruebas. | P-IE |
-| Q-02 | ALTA | tests/image-route-operations-focused.test.cjs:38,328,385 | Suite focalizada carga helpers, no POST; doble envío es secuencial y rollback falla antes de insertar. No acredita integración, concurrencia ni rollback parcial. Otros arneses/stubs siguen pendientes. | P-IE |
-| Q-03 | MEDIA | package.json:8; inventario de tests del bloque 1 | Sin script test declarado; batería completa, CI y resultados independientes no revisados. Rangos de dependencias no acreditan versiones instaladas ni vulnerabilidades. | P-OV |
+| Q-01 | MEDIA | package.json: engines; PROJECT_STATE.md: entorno de pruebas | Node >=20 de aplicación no garantiza node:sqlite para los arneses. Se validó localmente con Node 26.13.0; mínimo y configuración CI deben verificarse por separado. | P-IE |
+| Q-02 | ALTA original | tests/image-route-operations-focused.test.cjs; tests/image-reconciliation-endpoint-focused.test.cjs; PROJECT_STATE.md | La limitación histórica de cargar solo helpers queda superada para S32: POST real transpilado, autenticación y SQLite con dos conexiones están probados localmente. Sigue pendiente E2E HTTP/Telegram, proveedores remotos y cobertura global. | PARCIAL; cierre local S32 acreditado |
+| Q-03 | MEDIA | package.json: scripts; PROJECT_STATE.md: matrices y procedencia | No hay script npm test declarado. Existen validaciones locales documentadas, pero no acreditan CI ni todas las suites. Lockfile/instalación comprobados para S32 no prueban ausencia de vulnerabilidades o compatibilidad de todo el conjunto. | P-OV |
 | Q-04 | ALTA | migrations/002_gem_purchase_records.sql:32; 004_gem_purchase_commission_decision.sql:18; 005_gem_purchase_commission_referrer.sql:19; 011_stars_admin_review.sql:2 | Mezcla de cambios one-shot y reaplicables. Sin runner/esquema base completo acreditados, aplicar parcialmente o repetir puede fallar. Dos prefijos 009 requieren conocer identificación del ejecutor. | P-OV |
 | Q-05 | MEDIA | migrations/001_vip_payment_records.sql:4,113; 003_referral_commission_uniqueness.sql:33,62; 009_inventory_operation_results.sql:71 | FK requieren activación efectiva; triggers de comisión no reparan duplicados históricos; 009 no impone toda coherencia de fases. Verificar base aislada antes de aplicar. | P-OV |
 | Q-06 | BAJA | tsconfig.json:25; inventario b1-review | Include amplio puede incorporar artefactos TypeScript ajenos al código operativo. No se verificó alcance efectivo del compilador. No leer logs como si fueran código. | P-HP |
@@ -135,7 +159,7 @@ La auditoria inicial fue estatica. Las validaciones locales posteriores de S32 s
 
 ## 9. Precisiones e hipótesis descartadas
 
-- getSeenR2Indices, getUserTopTags y saveContentTags absorben sus errores. No son ejemplos de excepción propagada para S32-01. El bloqueo sigue sustentado por getActiveSubscription y SQL directo.
+- getSeenR2Indices, getUserTopTags y saveContentTags absorben sus errores. No fueron ejemplos de excepción propagada para S32-01; el diagnóstico histórico usó getActiveSubscription y SQL directo. Ese defecto tiene cierre local en la sección 1.
 - report_stars_payment captura excepciones ordinarias. Se retira la hipótesis de que esas excepciones impidan llegar al cierre de sesión del webhook. Cancelación o terminación del proceso no quedan verificadas.
 - La factoría distingue Runware legacy/Turbo/Wiro; no todo Runware usa LoRA.
 - El callback de generación no conectado en outfits/equip no elimina el worker de regalos: entrega y procesamiento son rutas distintas.
@@ -145,16 +169,18 @@ La auditoria inicial fue estatica. Las validaciones locales posteriores de S32 s
 
 ## 10. Verificaciones pendientes, sujetas a autorización
 
-1. Fallos y commits inciertos en consumo/inicio/publicación de Fase 3.2.
-2. Claves legacy NULL/vacías/espacios con tokens válidos posteriores.
-3. POST real, rollback después de cada inserción y dos conexiones independientes.
+Los escenarios locales S32-01 a S32-06 ya tienen cierre y no deben reaparecer como bloqueantes pendientes ni motivar una repetición de auditorías generales.
+
+1. Contratos y operaciones persistidas de audio: APP-03/APP-04 y Fase 3.3; no confundir helpers ya disponibles con integración del endpoint.
+2. Reconciliación manual de desenlaces externos inciertos y tratamiento de cuotas/stock históricos no atribuibles, sin devoluciones o limpieza ciegas.
+3. E2E HTTP/cliente/Telegram y comportamiento remoto de proveedores; no sustituidos por el POST transpilado y SQLite local ya probados.
 4. Intercalados de débito/reembolso de chat, último saldo, pase y cupo VIP.
 5. Pagos cripto fallidos/salientes/incompletos, primera compra concurrente y cambios de catálogo.
 6. Referidos parciales/concurrentes y cancelación de VIP futuro.
-7. Regalos: claim competidor, lease vencido, respuesta perdida y almacenamiento parcial.
+7. Regalos: claim competidor, lease vencido, respuesta perdida y almacenamiento parcial, en el alcance pendiente fuera de S32.
 8. Desbloqueos expirados y referencias a imágenes inexistentes.
 9. Cron con más de 5000 filas, usuario reactivado y entrega incierta.
-10. Esquema base, FK, formatos de fecha, runner y aplicación parcial de migraciones.
-11. Revisión de arneses, lockfile, CI, módulos transversales y regresión legacy.
+10. Esquema base, FK, formatos de fecha, runner, dos prefijos 009 y aplicación parcial de migraciones; activación de inventario y artefacto sharp de destino.
+11. CI, regresión global y restantes arneses/módulos transversales; las validaciones locales S32 no cierran todo el repositorio.
 
-No ejecutar estas verificaciones ni corregir hallazgos sin autorización expresa. Registrar evidencia de implementación y verificación antes de cerrar una entrada.
+No ejecutar estas verificaciones ni corregir otros hallazgos sin autorización expresa. Esta actualización documenta el cierre local aprobado y conserva los demás riesgos; no habilita producción ni nuevas políticas económicas.

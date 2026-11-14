@@ -1,232 +1,92 @@
 # TABOO REALM — CONTROL DEL MVP
 
-**Objetivo:** registro central del trabajo realizado, los problemas corregidos, los riesgos abiertos, los responsables y la evidencia de cierre.
+Actualización: 2026-11-13. Proyecto original: C:/Users/user/Telegram-Bot, rama main.
+Este control resume hitos; PROJECT_STATE.md es la fuente de ejecución/validaciones y PROJECT_RISKS.md la de riesgos. No duplica sus escenarios completos.
 
-**Regla fundamental:** ANALIZADO no significa CORREGIDO. IMPLEMENTADO no significa PROBADO. PROBADO no significa DESPLEGADO.
+**Regla:** ANALIZADO no significa CORREGIDO; PROBADO LOCALMENTE no significa DESPLEGADO.
 
-## 1. Estado de los bloques
+## 1. Estado de hitos
 
-| Bloque | Área | Responsable | Estado |
-|---|---|---|---|
-| 1 | Continuidad, inventario y manifiestos | Codex | ANÁLISIS COMPLETADO |
-| 2 | Arquitectura, autenticación, persistencia, Python, IA y R2 | Codex | ANÁLISIS COMPLETADO |
-| 3 | Stars, facturas, VIP, handlers, soporte y diagnóstico | Codex | ANÁLISIS COMPLETADO |
-| 4 | TON, cripto, cron, economía cotidiana y migraciones económicas | Codex | ANÁLISIS COMPLETADO |
-| 5 | Personajes, chat, niveles, onboarding, interfaz, audio y desbloqueos | Codex | ANÁLISIS COMPLETADO |
-| 6 | Ruleta, outfits, regalos, inventario y adaptadores multimedia | Codex | ANÁLISIS COMPLETADO |
-| 7 | Pruebas y calidad | ChatGPT | ANÁLISIS COMPLETADO (ESTÁTICO) |
-| 8 | Componentes transversales | ChatGPT | ANÁLISIS COMPLETADO (ESTÁTICO) |
-| 9 | Preparación del MVP | ChatGPT | ANÁLISIS COMPLETADO (ESTÁTICO) |
+| Hito | Estado actual | Evidencia y límite |
+| --- | --- | --- |
+| Auditoría inicial y bloques 1–6 | Análisis histórico completado | Procedencia conservada en Git y PROJECT_ARCHITECTURE.md; no repetidos en esta actualización |
+| Bloques 7–9 | Análisis estático reportado sobre copia ZIP | TABOO_REALM_BLOQUES_7_8_9_INFORME.md; no certificación del repositorio o producción |
+| S32-01 a S32-06 | CERRADOS CON EVIDENCIA LOCAL | Aprobación del propietario, implementación revisada y validaciones registradas en PROJECT_STATE.md |
+| Compatibilidad/reversión S32 | CERRADA LOCALMENTE para la versión corregida | Endpoint de reconciliación separado, firma Telegram y cliente que conserva pendientes ante 404/ambigüedad |
+| Integración S32 en original | COMPLETADA LOCALMENTE | main: 91e7ca2506947e16414918d93cd4cf504ea92507; 15 archivos, avance rápido sin conflictos |
+| Despliegue S32 | NO REALIZADO / NO CERTIFICADO | No push, Vercel, Turso ni migraciones reales durante estos bloques |
+| Fase 3.3 — Audio persistido | PENDIENTE / NO INICIADA | Endpoint de audio legacy existente; helpers de persistencia aún sin conectar |
+| Fase 3.4 — Cliente | PARCIAL: imágenes completadas en S32 | Audio y otros flujos autorizados pendientes; no idempotencia económica universal |
+| Fase 3.5 — Integración/E2E del conjunto | PENDIENTE | Las matrices locales de S32 no certifican Telegram, proveedores reales ni todo el MVP |
 
-Las denominaciones de los bloques 1–6 se conservan de PROJECT_STATE.md. Los estados de los bloques 7–9 proceden del informe de ChatGPT aportado por el usuario; Codex no reprodujo esos análisis en esta actualización.
+S32-01 ya estaba en la base de main (7bb616f); el commit 91e7ca2 incorpora el resto de los cambios y la corrección de compatibilidad, sin volver a aplicar ese commit.
 
-## 2. Estado de funcionalidades
+## 2. Registro de correcciones S32
 
-| Funcionalidad | Estado conocido | Pendiente |
-|---|---|---|
-| Chat con personajes IA | Implementación existente | Validar fallos económicos y concurrencia |
-| Pagos y gemas | Implementación existente | Cerrar riesgos críticos y probar flujos |
-| VIP | Implementación existente | Validar ciclo de vida, cobros y cancelación |
-| Ruleta | Implementación existente | Validar idempotencia y presentación |
-| Inventario | Implementación existente | Validar operaciones persistentes y compatibilidad |
-| Regalos y outfits | Implementación existente | Validar consistencia y recuperación |
-| Imágenes IA | Implementación existente | Cerrar Fase 3.2 y validar proveedores |
-| Audio IA | Audio anterior implementado | Fase 3.3 persistente pendiente |
-| LoRAs de identidad | Integración técnica parcial | 72 entrenados, validados, registrados e integrados |
-| Despliegue | Configuración existente | Verificación real del entorno y lanzamiento |
+| ID | Resultado | Estado | Fuente verificable |
+| --- | --- | --- | --- |
+| S32-01 | Recuperación tras consumo confirmado y excepción posterior | CERRADO LOCAL | Ruta de imágenes, historial 7bb616f y regresiones de consumo |
+| S32-02 | Limpieza SQL no bloquea ni revierte resolución económica | CERRADO LOCAL | Ruta y helper de liberación de cuota |
+| S32-03 | Selección ignora claves no reservables sin modificarlas; bloqueo solo-inválidos y fallback vacío conservados | CERRADO LOCAL | consumeForOperation y preparación HTTP |
+| S32-04 | Huella de intención/contexto y replay independiente de selección mutable | CERRADO LOCAL | Ruta y lookupTokenImageOperation |
+| S32-05 | ID pendiente, consulta en endpoint separado y deduplicación por message_id | CERRADO LOCAL PARA IMÁGENES | Coordinador cliente, página de chat y nuevo endpoint |
+| S32-06 | Recuperación demostrablemente segura; retención de incertidumbre | CERRADO LOCAL EN SU ALCANCE | Reconciliación, transacciones y cuotas vinculadas |
 
-No declarar ninguna funcionalidad como completamente validada sin pruebas y evidencia.
+Implementación y revisión de estos bloques: Codex; aprobación: propietario del proyecto. No se atribuye una nueva auditoría independiente ni verificación de producción.
 
-## 3. Fases de operaciones persistentes
+## 3. Funcionalidades del MVP
 
-### Fase 3.2 — Imágenes
+| Funcionalidad | Estado acreditado | Pendiente |
+| --- | --- | --- |
+| Chat con personajes IA | Implementación existente | Riesgos económicos y concurrencia CHAT-01 a CHAT-05 |
+| Pagos/gemas/VIP | Implementación existente | Riesgos ECO y verificación operativa; sin cierre global por S32 |
+| Ruleta e inventario | Implementación existente; reserva de foto S32 validada | Idempotencia de tiradas, otros escritores y casos legacy residuales |
+| Regalos/outfits | Implementación existente, circuito B1 separado | Recuperación, activación y riesgos abiertos; is_gift_photo legacy sigue suspendido |
+| Imágenes | Operaciones S32 cerradas e integradas localmente | Proveedores, acceso/limpieza R2, activación y despliegue |
+| Audio | Generación anterior implementada | Persistencia de operación/resultado y cliente: Fase 3.3 |
+| LoRAs de identidad | Integración técnica parcial | 72 entrenados, validados, registrados e integrados; avance real NO VERIFICADO |
+| Infraestructura/producción | Configuración existente | Esquema, CI, artefactos nativos, servicios, E2E y autorización de lanzamiento |
 
-**Estado:** ABIERTA Y CONGELADA / CORRECCIONES PENDIENTES.
+La prueba de sharp pasó en el original con sus dependencias existentes. Eso no acredita su empaquetado en Vercel ni su compatibilidad en otra plataforma. No se trasladaron binarios Windows ni node_modules.
 
-- S32-01: recuperación tras excepción posterior al consumo del token.
-- S32-02: recuperación si falla la limpieza de `image_generations`.
-- S32-03: compatibilidad con tokens antiguos.
+## 4. Validaciones de referencia
 
-Para cerrar la fase se requieren parches, pruebas de regresión y evidencia de ejecución.
+Las validaciones y su momento exacto están en PROJECT_STATE.md, sección 4. Para este hito se acreditan:
+- Original tras integrar: TypeScript exit 0; 112/112 pruebas enfocadas; 1/1 conversión nativa sharp; git diff --check exit 0.
+- Clon antes de la corrección posterior de compatibilidad: 339/339 en la batería ampliada de aquel momento. No equivale a una ejecución de esa matriz exacta sobre el commit final ni a todas las pruebas del repositorio.
+- Conservación de los 370 archivos sin seguimiento originales, comprobada por hashes antes/después de integrar. No son contenido del commit.
 
-### Fase 3.3 — Audio
+Esta consolidación no ejecuta pruebas y no suma recuentos de matrices distintas para presentar una cobertura mayor.
 
-**Estado:** PENDIENTE / NO INICIADA para operaciones persistidas.
+## 5. Próximo hito y orden
 
-El sistema anterior de generación de audio ya existe. Lo pendiente es la implementación o validación del mecanismo persistente de operaciones de audio, no la creación del audio desde cero.
+**Próximo bloque recomendado: Fase 3.3 — integrar el audio existente con operaciones persistidas. No autorizado todavía.**
 
-### Fase 3.4 — Deduplicación cliente
+El contrato y las decisiones previas constan en PROJECT_STATE.md, sección 7. Primero delimitar audio_token y los fallbacks que se conservarán; acordar claves legacy, etapas frase/TTS, almacenamiento y compatibilidad de replay; después implementar reserva/inicio/publicación, cliente y pruebas en bloques pequeños.
 
-**Estado:** PENDIENTE. Incorporar request_id estable y tratamiento de replay sin duplicados, sujeto a autorización.
+A continuación:
+1. Completar el alcance pendiente de Fase 3.4, sin repetir la parte de imágenes cerrada.
+2. Preparar Fase 3.5 de integración/E2E, con pruebas aisladas antes de cualquier verificación remota.
+3. Resolver/priorizar con autorización propia los riesgos altos de chat, cripto, VIP y demás áreas antes del lanzamiento.
+4. Validar operacionalmente migraciones, activación, empaquetado sharp y proveedores.
+5. Acreditar los 72 LoRAs y autorizar de forma separada cualquier despliegue.
 
-### Fase 3.5 — Pruebas integrales
-
-**Estado:** PENDIENTE. POST real, fallos y concurrencia en entorno aislado, solo cuando se autoricen.
-
-## 4. Registro de correcciones
-
-Mantener una fila por corrección realmente trabajada. Las filas siguientes siguen pendientes y no acreditan implementación:
-
-| ID | Problema | Estado | Responsable | Archivos | Prueba | Evidencia |
-|---|---|---|---|---|---|---|
-| S32-01 | Recuperación tras error posterior al consumo | PENDIENTE | Sin asignar | Por confirmar | Pendiente | Sin evidencia de cierre |
-| S32-02 | Fallo de limpieza SQL | PENDIENTE | Sin asignar | Por confirmar | Pendiente | Sin evidencia de cierre |
-| S32-03 | Compatibilidad de tokens heredados | PENDIENTE | Sin asignar | Por confirmar | Pendiente | Sin evidencia de cierre |
-
-**Estados permitidos:**
-
-- PENDIENTE
-- EN CURSO
-- CORREGIDO SIN PROBAR
-- PRUEBAS SUPERADAS
-- CERRADO CON EVIDENCIA
-- BLOQUEADO
-
-Registrar cada corrección cuando realmente ocurra. No convertir los informes de auditoría en evidencia de solución.
-
-## 5. Registro de problemas resueltos
-
-Conservar cualquier corrección histórica que ya esté demostrada en los documentos o pruebas del repositorio.
-
-En las lecturas documentales de esta actualización no se identificó una corrección con evidencia suficiente para declararla cerrada. Esto no afirma que no existan cambios anteriores; no se ha realizado una auditoría nueva ni ejecutado pruebas.
-
-Para cada problema resuelto registrar:
-
-- Identificador y descripción.
-- Archivo o componente afectado.
-- Qué se cambió.
-- Quién lo realizó.
-- Pruebas ejecutadas.
-- Resultado y evidencia.
-- Fecha, si está acreditada.
-
-Si faltan pruebas, utilizar CORREGIDO SIN PROBAR en lugar de CERRADO CON EVIDENCIA.
-
-No inventar fechas, autores ni resultados.
+La secuencia técnica no convierte los riesgos económicos externos a S32 en secundarios ni autoriza avanzar automáticamente.
 
 ## 6. Objetivo obligatorio de LoRAs
 
-**MVP: 72 personajes con 72 LoRAs de identidad.**
+MVP: **72 personajes con 72 LoRAs de identidad** entrenados, validados e integrados.
 
-Para cada personaje controlar:
+Por personaje controlar identificador, dataset revisado, captions/trigger, entrenamiento/versionado, validación fuera de muestra, perfil registrado, entrega habilitada y generación verificada. La estrategia prevista de 15 imágenes por personaje (5 primeros planos, 5 medios y 5 completos) equivale a 1.080 imágenes mínimas antes de descartes. Es planificación, no cantidad realizada.
 
-- Identificador.
-- Dataset preparado.
-- Imágenes revisadas.
-- LoRA entrenado.
-- LoRA validado.
-- Perfil registrado.
-- Entrega habilitada.
-- Prueba de generación superada.
+No hay inventario verificado en este bloque de datasets, entrenamientos, LoRAs aprobados ni costes/capacidad de inferencia. Un perfil registrado no prueba un modelo terminado.
 
-La estrategia de dataset prevista utiliza 15 imágenes por personaje: 5 primeros planos, 5 planos medios y 5 de cuerpo completo.
+## 7. Continuidad y responsabilidades
 
-**Total mínimo previsto: 1.080 imágenes**, sin contar repeticiones y descartes.
+Las asignaciones históricas a otros agentes eran planificación, no trabajo realizado ni autorización vigente. La siguiente implementación se asignará al autorizar el bloque; la revisión crítica y el despliegue requieren evidencia y aprobación propias.
 
-No declarar datasets, entrenamientos o integraciones completados sin evidencia.
+No repetir los nueve análisis generales ni rediseñar módulos existentes sin una necesidad concreta. Actualizar estado y riesgos tras cada bloque aprobado, conservar evidencia e identificar si es inspección, ejecución observada o informe de terceros.
 
-## 7. Responsabilidades
+Origen de los controles anteriores: documentación y revisión ZIP aportadas por el usuario. Su historia permanece en Git. Los diagnósticos históricos se conservan en el informe 7–9, con su actualización explícita de vigencia.
 
-| Trabajo | Responsable previsto |
-|---|---|
-| Auditorías 1–6 | Codex |
-| Auditorías 7–9 | ChatGPT |
-| Correcciones complejas | Cline + Sol Medium, sujeto a disponibilidad |
-| Tareas sencillas | Cline + DeepSeek |
-| Revisión independiente crítica | Codex |
-| Aprobación de cambios | Propietario del proyecto |
-
-No trabajar con dos agentes modificando los mismos archivos simultáneamente.
-
-## 8. Próximo hito
-
-**Iniciar correcciones de Fase 3.2, únicamente tras autorización expresa del propietario.**
-
-La autorización de esta actualización cubre documentación; no habilita parches, pruebas, migraciones o despliegues. La fase permanece congelada hasta autorización específica.
-
-Orden:
-
-1. Corregir S32-01.
-2. Corregir S32-02.
-3. Corregir S32-03.
-4. Ejecutar pruebas de regresión y cerrar la fase únicamente con evidencia.
-5. Continuar con Fase 3.3 y demás riesgos priorizados.
-
-## 9. Reglas de mantenimiento
-
-- Actualizar este control después de cada parche aprobado.
-- Registrar resultados reales, no expectativas.
-- No duplicar hallazgos de `PROJECT_RISKS.md`.
-- Conservar el historial de problemas cerrados.
-- Si un parche falla, devolverlo a EN CURSO o BLOQUEADO.
-- No ejecutar despliegues, migraciones ni commits sin autorización.
-- Distinguir siempre entorno local, pruebas y producción.
-
-## 10. Historial y planificación conservados
-
-**Fecha de creación del control anterior:** 2026-11-13.
-
-**Fuente inicial conservada:** copia Taboo-Realm-Revision.zip compartida por el usuario, con PROJECT_STATE.md, PROJECT_ARCHITECTURE.md y PROJECT_RISKS.md de referencia 2026-11-13. Una copia ZIP es una instantánea y no incorpora automáticamente cambios locales posteriores.
-
-### Trabajo ya realizado — no repetir
-
-| Área | Evidencia y alcance | Estado |
-| --- | --- | --- |
-| Auditoría inicial de Fase 3.2 | Inspección estática de consumo de foto, publicación, migración 009 y arnés focalizado | ANÁLISIS COMPLETADO; fase abierta |
-| Bloques 1–6 | Alcances exactos conservados en la sección 1 y en PROJECT_STATE.md | ANÁLISIS COMPLETADO; sin cierre automático de problemas |
-| Bloques 7–9 | Informe de ChatGPT aportado por el usuario, incorporado en TABOO_REALM_BLOQUES_7_8_9_INFORME.md | ANÁLISIS COMPLETADO (ESTÁTICO), según fuente |
-| Migraciones 007–009 y operaciones de inventario | Código y migraciones presentes; implementación de Cline reportada en PROJECT_STATE.md | IMPLEMENTACIÓN EXISTENTE / Fase 3.2 abierta; no reescribir desde cero |
-| Pruebas de Cline | TypeScript exit 0, 146/146 y 38/38 según informes anteriores | REPORTADO; no verificado independientemente |
-| Audio, ruleta, regalos, VIP, chat e imágenes | Flujos existentes descritos en PROJECT_ARCHITECTURE.md | IMPLEMENTADO por inspección; riesgos pendientes |
-| Documentación de continuidad | Los tres documentos originales fueron leídos para esta actualización | Disponibles; no modificados en esta operación |
-
-No hay correcciones nuevas cerradas con pruebas independientes en este registro. No repetir auditorías generales ni rediseñar módulos completos sin necesidad demostrada.
-
-### Planificación técnica abierta conservada
-
-| Prioridad | Referencias | Próxima acción | Responsable previsto | Estado |
-| --- | --- | --- | --- | --- |
-| Bloqueante Fase 3.2 | S32-01, S32-02 | Corregir fronteras de error y resolución; pruebas de fallos intermedios | Cline + DeepSeek; ajustar según dificultad | PENDIENTE |
-| Alta Fase 3.2 | S32-03 | Compatibilidad legacy y regresión sin pérdida de identidad | Cline + DeepSeek | PENDIENTE |
-| Alta economía | CHAT-01 a CHAT-05 | Corregir consumos/reembolsos y concurrencia | Cline + DeepSeek; Sol Medium según dificultad/disponibilidad | PENDIENTE |
-| Alta pagos y VIP | ECO-01 a ECO-05 | Verificar escenarios y corregir lo confirmado; revisión puntual de parches sensibles | Cline + DeepSeek; Codex cuando se justifique | PENDIENTE |
-| Audio persistente | APP-03 y Fase 3.3 | Mejorar persistencia conservando audio existente | Cline + DeepSeek | PENDIENTE |
-| Deduplicación cliente | S32-05 y Fase 3.4 | Claves estables y replay seguro | Cline + DeepSeek | PENDIENTE |
-| Pruebas integrales | Q-02 y Fase 3.5 | POST real, fallos y concurrencia aislada | Cline; cobertura según informes de ChatGPT | PENDIENTE |
-| Migraciones | Q-04, Q-05 | Verificar orden, compatibilidad y recuperación en base aislada | Cline + DeepSeek | PENDIENTE |
-
-Las asignaciones son previsiones de planificación, no acreditan trabajo iniciado ni sustituyen la asignación operativa y autorización de cada parche. La selección no descarta los demás riesgos del registro central.
-
-Los instrumentos de cobertura y preparación previstos en el control anterior —matriz de pruebas existentes/faltantes, plan mínimo de regresión, contratos de integración y comprobaciones externas— deben utilizarse para cerrar tareas concretas con evidencia, sin abrir una nueva auditoría general por defecto.
-
-### Seguimiento LoRA adicional conservado
-
-| Entregable | Criterio de terminado | Estado |
-| --- | --- | --- |
-| 72 datasets | 15 imágenes válidas por personaje, captions y trigger | Cantidad completada NO VERIFICADA |
-| 72 entrenamientos | Modelo base y versión registrados, artefacto por personaje | Cantidad completada NO VERIFICADA |
-| 72 validaciones | Casos fuera del dataset: identidad, poses, ropa, expresiones y escenarios | Cantidad aprobada NO VERIFICADA |
-| Integración de inferencia | Cada personaje apunta a su perfil/LoRA y genera desde Telegram | PARCIALMENTE IMPLEMENTADO; activación real NO VERIFICADA |
-| Costes y capacidad | Coste por generación, latencia, reintentos y límites comprobados | PENDIENTE |
-
-Un perfil registrado, un dataset o un archivo de entrenamiento no acreditan por sí solos un LoRA terminado. No inventar los identificadores o avances de los 72 personajes.
-
-### Política de continuidad y evidencia
-
-- IMPLEMENTADO por inspección significa que existe el flujo, no que está validado integralmente.
-- REPORTADO identifica afirmaciones de otro agente o informe; no equivale a prueba independiente.
-- ANÁLISIS COMPLETADO no significa defecto corregido.
-- El cierre de una corrección requiere parche, prueba pertinente, resultado y revisión; si falta verificación de producción, conservarla como pendiente.
-- ChatGPT aporta análisis y planificación sobre la copia; la consolidación local de estos documentos la realiza Codex con autorización.
-- Dedicar el esfuerzo posterior a corregir, probar y cerrar tareas; la seguridad de pagos no se omite por cumplir una proporción de tiempo.
-- Conservar autor, fecha, archivos, cambio, prueba, resultado y revisor cuando esa evidencia exista. No se añade una corrección ficticia a la plantilla histórica.
-
-## 11. Diferencias documentales y procedencia
-
-- El control anterior marcaba los bloques 7–9 como PENDIENTES y proponía analizarlos a continuación. Esas tareas pasan al historial de análisis completado según el informe nuevo aportado por el usuario.
-- PROJECT_STATE.md y PROJECT_RISKS.md aún describen verificaciones pendientes de pruebas, arneses, módulos transversales, CI y entorno. No se modifican en esta operación; el cierre estático reportado sobre el ZIP no equivale a pruebas ejecutadas ni a verificación independiente del repositorio local.
-- Los recuentos de nueve pruebas Python y las conclusiones específicas de los bloques 7–9 se conservan como información reportada, no como una nueva comprobación de Codex.
-- El objetivo confirmado de lanzamiento es 72 personajes con 72 LoRAs de identidad entrenados, validados e integrados. Los avances reales de datasets y modelos permanecen NO VERIFICADOS.
-- S32-03 no autoriza normalizar claves silenciosamente: cualquier solución debe preservar identidad/evidencia y contar con autorización de implementación.
-- La Fase 3.2 continúa abierta y congelada. El próximo hito es recomendado, no una autorización implícita.
-- En esta actualización solo se crean o modifican este control y TABOO_REALM_BLOQUES_7_8_9_INFORME.md. No se ejecutan pruebas, auditorías adicionales ni cambios de aplicación.
+Esta fase solo actualiza documentación existente. No modifica aplicación, pruebas, configuración, migraciones ni dependencias; no altera los 370 archivos preexistentes, no crea documentos nuevos y no genera commits.

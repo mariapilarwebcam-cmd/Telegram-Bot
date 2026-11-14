@@ -1,8 +1,10 @@
 # TABOO REALM — INFORME DE LOS BLOQUES 7, 8 Y 9
 
-**Tipo:** revisión estática de una copia del repositorio.
+**Tipo:** revisión estática histórica de una copia del repositorio.
 
-**Estado:** análisis completado; correcciones pendientes.
+**Vigencia posterior (2026-11-13):** S32-01 a S32-06 y su compatibilidad tienen cierre técnico local aprobado e integración en main del original mediante 91e7ca2506947e16414918d93cd4cf504ea92507. Estado y validaciones actuales: PROJECT_STATE.md; riesgos residuales: PROJECT_RISKS.md. Este informe conserva lo observado en el ZIP; sus listas de trabajo originales no reabren tareas cerradas ni certifican producción.
+
+**Estado de la revisión original:** análisis completado; correcciones entonces pendientes. Otras áreas ajenas a S32 siguen abiertas según el registro de riesgos.
 
 **Alcance:** pruebas y calidad, componentes transversales y preparación del MVP.
 
@@ -25,7 +27,9 @@
 - No se ha demostrado cobertura suficiente de concurrencia real, recuperación después de errores SQL y fallos de proveedores externos.
 - La existencia de pruebas no implica que todos los flujos económicos estén verificados.
 
-### Acciones pendientes
+### Acciones recomendadas en la copia auditada
+
+Las correcciones y regresiones locales de S32 de esta lista ya se realizaron; E2E HTTP/Telegram y verificaciones remotas siguen pendientes. Se conserva la recomendación original como antecedente:
 
 1. Corregir primero los bloqueantes conocidos de la Fase 3.2.
 2. Ejecutar las pruebas focalizadas después de cada parche.
@@ -102,7 +106,7 @@ Estos componentes ya tienen implementación. No deben clasificarse automáticame
 
 ## 4. Hallazgos críticos heredados de la Fase 3.2
 
-Estos problemas proceden de la revisión anterior y **no se consideran corregidos**.
+Los siguientes son diagnósticos históricos de la revisión original. **S32-01, S32-02 y S32-03 están ahora cerrados localmente**, junto con S32-04 a S32-06, según PROJECT_STATE.md. No son defectos pendientes de reimplementación ni prueba de que producción esté corregida.
 
 ### S32-01 — Error después de consumir un token de imagen
 
@@ -112,7 +116,7 @@ Existe un escenario identificado en el que una consulta posterior al consumo del
 
 **Acción:** garantizar recuperación segura, registrar el estado persistente y añadir una prueba de regresión que fuerce el error.
 
-**Estado en la revisión original:** PENDIENTE. Actualización posterior (2026-11-13): S32-01 implementado y validado localmente con 100/100 pruebas focalizadas, TypeScript y git diff --check con código 0; sin despliegue ni verificación en producción. Se conserva el diagnóstico histórico; S32-02 y S32-03 siguen pendientes.
+**Estado en la revisión original:** PENDIENTE. **Estado actual:** CERRADO LOCAL; S32-01 ya estaba en la base de main mediante 7bb616f. Ver PROJECT_STATE.md para la secuencia posterior de validación e integración, sin despliegue.
 
 ### S32-02 — Error durante la limpieza SQL
 
@@ -122,17 +126,17 @@ Una operación de eliminación en `image_generations` puede fallar antes de ejec
 
 **Acción:** aislar el fallo de limpieza, preservar la recuperación económica y probar la excepción.
 
-**Estado:** PENDIENTE.
+**Estado en la copia auditada:** PENDIENTE. **Estado actual:** CERRADO LOCAL en main; ver PROJECT_STATE.md y PROJECT_RISKS.md para corrección y límites.
 
 ### S32-03 — Tokens antiguos incompatibles
 
 Los tokens heredados con `item_key` nulo, vacío o compuesto por espacios pueden interferir con las restricciones de la migración 008 y bloquear operaciones posteriores.
 
-**Acción:** definir compatibilidad o normalización segura y añadir pruebas de regresión.
+**Acción propuesta en la revisión:** definir compatibilidad y añadir regresiones. La solución aprobada posterior omite claves inválidas sin reescribirlas, conserva exactamente las válidas y distingue stock inválido de vacío; no se implementó normalización.
 
 **Precisión de continuidad:** no normalizar silenciosamente ni alterar la identidad original de las claves. Cualquier tratamiento debe diseñarse y autorizarse explícitamente, preservando la evidencia y la correspondencia con la unidad consumida.
 
-**Estado:** PENDIENTE.
+**Estado en la copia auditada:** PENDIENTE. **Estado actual:** CERRADO LOCAL en main; ver PROJECT_STATE.md y PROJECT_RISKS.md para corrección y límites.
 
 ## 5. Otras áreas abiertas
 
@@ -148,27 +152,18 @@ Distinguir entre:
 - Verificación externa pendiente.
 - Mejora que puede realizarse después del MVP.
 
-## 6. Orden recomendado de ejecución
+## 6. Orden recomendado vigente
 
-**Prioridad inmediata:**
+Los primeros pasos de corrección y cierre de Fase 3.2 de la revisión original están cumplidos localmente. No volver a ejecutarlos por esta lista histórica.
 
-1. S32-01 — recuperación tras error posterior al consumo.
-2. S32-02 — recuperación ante fallo de limpieza SQL.
-3. S32-03 — compatibilidad de tokens heredados.
-4. Pruebas focalizadas y de regresión de la Fase 3.2.
+El siguiente bloque técnico es Fase 3.3: integrar el audio ya existente con operaciones persistidas, tras acordar contratos y decisiones económicas. Después, completar el cliente pendiente de Fase 3.4 y la integración/E2E de Fase 3.5. La parte de imágenes de 3.4 ya se completó en S32-05.
 
-**Después:**
+Los riesgos de chat, pagos, VIP y regalos, las migraciones/operación y los 72 LoRAs siguen abiertos donde no hay evidencia de cierre. Son condiciones de lanzamiento y requieren autorización propia; ver el orden detallado en PROJECT_STATE.md. Esta recomendación no inicia implementación ni despliegue.
 
-5. Cerrar y validar la Fase 3.2.
-6. Revisar e implementar la persistencia de operaciones de audio de la Fase 3.3. El audio anterior ya existe.
-7. Corregir los riesgos económicos críticos documentados de pagos, VIP, chat y regalos, según evidencia.
-8. Validar migraciones y preparación del entorno de pruebas.
-9. Completar el entrenamiento, registro y validación de los 72 LoRAs.
-10. Ejecutar pruebas integrales y preparar el lanzamiento.
+## 7. Responsables de la revisión y planificación histórica
 
-Este orden es provisional y puede ajustarse si una corrección revela dependencias reales.
+Las asignaciones siguientes pertenecen a la fuente inicial; no acreditan autoría de los parches S32 posteriores. Codex implementó y revisó los bloques autorizados S32, aprobados por el propietario. La siguiente fase no está asignada ni autorizada por esta lista.
 
-## 7. Responsables
 
 - Bloques 1–6: Codex, análisis anteriores.
 - Bloques 7–9: ChatGPT, revisión estática del ZIP.
@@ -184,9 +179,9 @@ La prioridad pasa a ser corregir, probar y cerrar hallazgos concretos, evitando 
 
 ## 9. Consistencia con la continuidad local
 
-- PROJECT_STATE.md y PROJECT_RISKS.md conservan pendientes revisiones de arneses, dependencias y verificaciones externas. Este informe añade el análisis estático reportado sobre otra copia, sin certificar esas verificaciones ni modificar los documentos originales.
-- La Fase 3.2 sigue ABIERTA Y CONGELADA: el orden recomendado no autoriza iniciar parches o pruebas.
+- PROJECT_STATE.md y PROJECT_RISKS.md se han actualizado con el cierre local y la integración S32. Las observaciones de este informe sobre la copia siguen siendo históricas; no sustituyen esa evidencia ni las verificaciones externas pendientes.
+- La Fase 3.2 / S32 está CERRADA TÉCNICAMENTE EN LOCAL e integrada; producción no verificada. El orden recomendado no autoriza iniciar otra fase, pruebas, migraciones o despliegues.
 - El audio anterior está implementado. La Fase 3.3 de operaciones persistidas no está iniciada.
 - El objetivo confirmado es lanzar con 72 personajes y sus 72 LoRAs de identidad. La cantidad de datasets, entrenamientos y validaciones realmente completados no está verificada.
 - Las observaciones sobre ZIP, CI, dependencias y proveedores se limitan a esa instantánea. No se trasladan automáticamente al estado efectivo del repositorio local o de producción.
-- No se cierra ningún hallazgo de PROJECT_RISKS.md ni se atribuye una corrección por documentarlo.
+- Solo se registran como cerrados los hallazgos S32 ya implementados, probados y aprobados. No se cierran otros hallazgos por documentarlos.

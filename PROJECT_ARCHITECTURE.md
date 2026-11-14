@@ -1,7 +1,7 @@
 # Taboo Realm — Arquitectura identificada
 
 Fecha de referencia: 2026-11-13.
-Fuente: seis bloques de inspección estática y auditoría inicial de Fase 3.2.
+Fuente: inspección histórica y contraste documental del commit 91e7ca2 integrado en main. Se actualizan imágenes, reconciliación y alcance de pruebas; las demás áreas conservan su inspección previa, sin nueva auditoría ni acceso a producción.
 
 Este documento describe código inspeccionado. No acredita funcionamiento, configuración, migraciones aplicadas ni disponibilidad de servicios en producción. Estado y pendientes: PROJECT_STATE.md. Defectos y riesgos: PROJECT_RISKS.md.
 
@@ -23,7 +23,7 @@ Taboo Realm combina una Telegram Mini App con bots de Telegram y personajes de I
 | Esquema incremental | migrations/ | Cambios económicos y ledgers |
 | Verificación local | tests/ | Arneses JS/Python y pruebas SQLite |
 
-Los manifiestos declaran Next.js 14.0.4, React 18, TypeScript, Node >=20 y Python >=3.12, con FastAPI y aiogram. Las versiones efectivamente fijadas o instaladas no se comprobaron.
+Los manifiestos declaran Next.js 14.0.4, React 18, TypeScript, Node >=20 y Python >=3.12, con FastAPI y aiogram. Para S32 se comprobó TypeScript 5.9.3 y sharp 0.32.6; el entorno de pruebas utilizado fue Node 26.13.0 Windows x64. Esto no es una comprobación integral de dependencias, Python o plataforma de producción.
 
 Vercel está configurado localmente para funciones TypeScript/Python y cuatro cron. No se verificó despliegue ni ejecución remota.
 
@@ -159,34 +159,31 @@ storeGeneratedImage descarga, convierte a WebP y produce original y blur. Los su
 
 La publicación de fotos con operación agrupa imagen, oferta, mensaje y resolución de operación/reserva. No abarca las escrituras R2 ni toda la vida de image_generations.
 
-## 9. Inventario y operaciones de tokens
+## 9. Inventario y operaciones persistidas
 
-user_inventory conserva unidades disponibles.
+user_inventory conserva unidades disponibles. Con el gate de activación presente, capacidad suma disponibles y reservas pendientes: 25 combinaciones tipo/clave, 10 unidades por categoría de token, 5 outfits por clave y compensación de 40 mensajes por premio excesivo; gacha_character no ocupa esos espacios. Son reglas existentes, no cambios de precios o límites por S32.
 
-Con activación presente, capacidad suma unidades disponibles y reservas pendientes:
+La activación requiere la fila id=1 de inventory_limits_activation. Instalar 007/008/009 no la crea; no se verificó el estado remoto.
 
-- 25 combinaciones distintas de tipo y clave.
-- 10 unidades por categoría de token.
-- 5 outfits por clave.
-- 40 mensajes de compensación por premio excesivo.
-- gacha_character no ocupa esos espacios.
+El flujo S32 de photo_token:
+1. Identifica intención/contexto y busca una operación/replay antes de recalcular la selección mutable.
+2. Crea operación y consume/reserva una unidad elegible en una transacción. Omite claves inválidas según 008 sin modificarlas; diferencia stock solo inválido de stock vacío.
+3. Admite cuota con una comprobación condicional de operación pending y sin intento. El placeholder nuevo lleva pending:operation:<id>.
+4. Confirma el inicio del proveedor antes de invocarlo. No mantiene una transacción SQL durante la generación ni durante R2.
+5. Registra generación/almacenamiento y publica imagen, oferta, mensaje y resultado/reserva de forma atómica.
+6. Reconstruye replay desde los campos persistidos. La recuperación exterior y el aislamiento del DELETE evitan que los fallos S32-01/02 omitan la resolución.
 
-La activación requiere fila id=1. Instalar migraciones no la crea.
+Estados de operación: pending/succeeded/failed/review. Estados de reserva: pending/succeeded/refunded.
 
-La operación de foto:
+POST /api/image-operations/reconcile autentica la firma Telegram y consulta por usuario, personaje y UUID. No importa ni ejecuta la ruta de generación. Puede recuperar una operación existente antigua sin evidencia externa mediante las reglas S32-06, pero no crea una nueva ni consume recursos. Proveedor iniciado o evidencias inciertas permanecen para revisión, sin devolver ni liberar cuota automáticamente.
 
-1. Crea operación y consume token en una transacción.
-2. Persiste inicio del proveedor antes de invocarlo.
-3. Registra fases de generación y almacenamiento.
-4. Publica y resuelve la reserva.
-5. Reconstruye replay desde datos persistidos.
+La recuperación bajo demanda usa el umbral existente de 900 s y respeta un claim activo. Resolver status y cercar admisión/inicio evita que una solicitud pausada arranque trabajo después de la recuperación. La limpieza de cuota es posterior al reembolso confirmado y solo elimina placeholders vinculados y compatibles con la operación/reserva; conserva los históricos no atribuibles.
 
-Con intento externo persistido, el resolvedor deriva a review y no reembolsa automáticamente. Esa protección no elimina los caminos que omiten llamar al resolvedor.
+El cliente de imágenes guarda ID y body pendientes por usuario/personaje en sessionStorage, bloquea simultáneos y deduplica por message_id. Mientras haya incertidumbre solo consulta el endpoint separado, sin acciones ni flags económicos; 404 y redirecciones no se convierten en una generación. La ruta de generación rechaza el action antiguo con 410.
 
-Estados de operación: pending/succeeded/failed/review.
-Estados de reserva: pending/succeeded/refunded.
+La idempotencia persistida del servidor no cubre todos los caminos legacy de gemas/VIP/pases. operation_unknown no habilita un reintento económico automático. La persistencia por sesión no garantiza continuidad tras borrar el almacenamiento ni entre dispositivos.
 
-El sistema de audio anterior sí está implementado. Audio aún no utiliza este circuito de operaciones persistidas: esa integración corresponde a la Fase 3.3, no iniciada.
+El núcleo ya admite kind=audio y el helper publishAudioOperation puede publicar/reproducir un resultado de audio persistido. Sin embargo, /api/generate-audio aún no los utiliza: la Fase 3.3 está pendiente, no es necesario crear el audio desde cero.
 
 ## 10. Ruleta, outfits y regalos
 
@@ -210,7 +207,7 @@ La suspensión del antiguo is_gift_photo no elimina este subsistema. Su gate exi
 
 ## 11. Audio, desbloqueos y tareas auxiliares
 
-Audio consume token de inventario, cuota VIP o gemas; genera frase con OpenRouter y voz con DeepInfra, devolviendo base64 al cliente. No publica audio R2 ni una operación persistida en el endpoint inspeccionado.
+Audio consume token de inventario, cuota VIP o gemas; genera frase con OpenRouter y voz con DeepInfra, devolviendo base64 al cliente. La devolución legacy conserva la clave original del audio_token. La ruta actual no usa request_id ni los helpers de operación persistida, ni publica audio R2/mensaje como resultado de una operación. El esquema y publishAudioOperation ya admiten audio, pero esa conexión es la Fase 3.3 pendiente. Deben acordarse contexto, etapas frase/TTS, claves legacy, fallbacks y compatibilidad base64/URL antes de implementarla.
 
 El desbloqueo verifica propietario de oferta y agrupa cobro/cuota, estado y asientos en una transacción. La lectura final de imagen ocurre después del commit.
 
@@ -221,19 +218,14 @@ Cron inspeccionados:
 - Mantenimiento: expiraciones, decaimiento y promoción de imágenes.
 - Proactivo: selección y envío de mensajes Telegram.
 
-No recuperan operaciones de inventario de Fase 3.2 en los caminos inspeccionados.
+Los cron inspeccionados no ejecutan recuperación S32. Existe recuperación bajo demanda en el endpoint autenticado de reconciliación de imágenes; no se activó un barrido programado ni una expiración de derechos.
 
 Reacciones alimentan learned_triggers. Reportes se guardan en cola; el texto de revisión en 48 horas no acredita un proceso operativo de atención.
 
 ## 12. Límites de esta documentación
 
-No se verificaron:
+Se contrastó el código integrado y se registraron las ejecuciones locales ya observadas en PROJECT_STATE.md. La batería histórica del clon y las validaciones posteriores del original tienen momentos y alcances distintos. No se ejecutaron nuevas pruebas en esta consolidación.
 
-- Valores de entorno, secretos, producción o migraciones aplicadas.
-- Compatibilidad real con respuestas actuales de proveedores.
-- Versiones fijadas/instaladas y comportamiento del SDK Wiro.
-- Batería completa, CI o concurrencia ejecutada.
-- Módulos transversales propuestos para el bloque siguiente.
-- Ausencia de regresiones frente a una revisión Git anterior.
+Siguen sin verificarse producción, valores de entorno/secretos, migraciones realmente aplicadas, activación, respuestas actuales de proveedores, comportamiento remoto del SDK Wiro, CI y E2E global. La prueba nativa sharp local no verifica su tracing o empaquetado Vercel (MED-08). No hay certificación de todos los módulos ni del lanzamiento.
 
-No repetir el análisis integral para continuar: consultar los riesgos y solicitar el bloque concreto de trabajo necesario.
+Los diagnósticos de riesgo y la secuencia pendiente se mantienen en PROJECT_RISKS.md y PROJECT_STATE.md, respectivamente. No reabrir S32 ni repetir el análisis integral por referencias de la auditoría histórica. La siguiente fase recomendada es audio persistido 3.3, pendiente de autorización.
