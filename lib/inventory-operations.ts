@@ -181,7 +181,8 @@ const kindAllows = (kind: InventoryOperationKind, itemType: InventoryItemType) =
 /**
  * Consume exactamente una unidad y crea su reserva en la MISMA transacciÃ³n.
  * El DELETE condicional garantiza que dos peticiones no obtengan la misma fila.
- * Sin unidad disponible devuelve `unavailable` y no escribe nada.
+ * Empty stock returns `unavailable`; invalid-only stock returns `invalid_legacy`.
+ * Selects the oldest reservable key without trimming its stored value.
  * `itemKey` solo filtra cuando es una cadena; `null`/`undefined` consumen la
  * unidad mÃ¡s antigua de la categorÃ­a y conservan su clave real.
  */
@@ -193,6 +194,7 @@ export async function consumeForOperation(tx: InventoryOperationTx, input: Reado
 }>): Promise<
   | { kind: 'consumed'; reservationId: number; itemType: InventoryItemType; itemKey: string | null }
   | { kind: 'unavailable' }
+  | { kind: 'invalid_legacy' }
 > {
   if (!ITEM_TYPES.includes(input.itemType)) return stop('invalid_item_type')
   const operation = await getOperation(tx, input.operationId)
@@ -207,6 +209,7 @@ export async function consumeForOperation(tx: InventoryOperationTx, input: Reado
            WHERE id = (
              SELECT id FROM user_inventory
               WHERE user_id = ? AND item_type = ?${restrictKey ? ' AND item_key IS ?' : ''}
+                AND length(trim(item_key)) > 0
               ORDER BY id LIMIT 1
            )
            AND user_id = ? AND item_type = ?
@@ -215,7 +218,20 @@ export async function consumeForOperation(tx: InventoryOperationTx, input: Reado
       ? [input.userId, input.itemType, input.itemKey, input.userId, input.itemType]
       : [input.userId, input.itemType, input.userId, input.itemType],
   })
-  if (deleted.rows.length !== 1) return { kind: 'unavailable' }
+  if (deleted.rows.length !== 1) {
+    // Match schema 008 eligibility without rewriting original keys.
+    // Invalid stock must not enable the economic fallback for empty stock.
+    const legacy = await tx.execute({
+      sql: `SELECT id FROM user_inventory
+             WHERE user_id = ? AND item_type = ?${restrictKey ? ' AND item_key IS ?' : ''}
+               AND (item_key IS NULL OR length(trim(item_key)) = 0)
+             LIMIT 1`,
+      args: restrictKey
+        ? [input.userId, input.itemType, input.itemKey]
+        : [input.userId, input.itemType],
+    })
+    return { kind: legacy.rows.length > 0 ? 'invalid_legacy' : 'unavailable' }
+  }
   const consumed = deleted.rows[0]
 
   const reservation = await tx.execute({

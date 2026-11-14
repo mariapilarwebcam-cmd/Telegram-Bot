@@ -21,6 +21,9 @@ function inertOperations() {
 function inertHttp() {
   return {
     isInventoryOperationsEnabled: async () => false,
+    lookupTokenImageOperation: async () => null,
+    reconcileTokenImageOperation: async () => ({ status: 409, body: { error: 'operation_unknown' } }),
+    releaseFailedTokenImageQuota: async () => {},
     prepareTokenImageOperation: async () => ({ kind: 'disabled' }),
     replayForOperation: () => null,
     repetitionConflictResponse: () => ({ status: 409, body: { error: 'idempotency_conflict' } }),

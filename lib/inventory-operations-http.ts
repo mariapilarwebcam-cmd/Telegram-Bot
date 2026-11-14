@@ -7,7 +7,7 @@ import {
   InventoryOperationError,
   consumeForOperation,
   failOperation,
-  getOperation,
+  getOperation, findOperation,
   markDelivered,
   markGenerated,
   markProviderFinished,
@@ -257,6 +257,109 @@ export async function publishAudioOperation(tx: InventoryOperationTx, input: Rea
 
 // ── Orquestación transaccional para las rutas (Etapa 3.2) ────────────────────
 
+// Read-only replay before mutable character configuration, rest gates or consumption.
+// The fingerprint identifies explicit input, never the current level/outfit.
+export async function lookupTokenImageOperation(input: Readonly<{
+  telegramId: string; characterId: number; requestId?: string; fingerprint: string
+}>): Promise<HttpResponse | null> {
+  if (!input.requestId) return null
+  const tx = await db.transaction('read')
+  try {
+    if (!(await isInventoryOperationsEnabled(tx))) return null
+    const row = await findOperation(tx, input.telegramId, 'image', input.requestId)
+    if (!row) return null
+    if (row.character_id !== input.characterId || row.request_fingerprint !== input.fingerprint) {
+      return repetitionConflictResponse()
+    }
+    return replayForOperation(row)
+  } finally { await tx.rollback() }
+}
+
+// No record means UNKNOWN: paid/VIP/pass/disabled legacy requests are not covered.
+// This action can never create an operation, consume stock or call a provider.
+export async function reconcileTokenImageOperation(input: Readonly<{
+  telegramId: string; characterId: number; requestId: string
+}>): Promise<HttpResponse> {
+  const tx = await db.transaction('read')
+  let row: InventoryOperationRow | null
+  try {
+    row = await findOperation(tx, input.telegramId, 'image', input.requestId)
+    if (row && row.character_id !== input.characterId) return repetitionConflictResponse()
+  } finally { await tx.rollback() }
+  if (!row) return { status: 409, body: {
+    error: 'operation_unknown', idempotency_scope: 'photo_token_only', retry_safe: false,
+  } }
+  await recoverStaleTokenImageOperation(row.id)
+  const read = await db.transaction('read')
+  try {
+    const current = await getOperation(read, row.id)
+    return replayForOperation(current) ?? { status: 409, body: { error: 'operation_in_progress' } }
+  } finally { await read.rollback() }
+}
+
+// 900s is the existing stale-operation threshold, NOT expiry of economic rights.
+// A write transaction fences provider start, quota admission and concurrent sweepers.
+export async function recoverStaleTokenImageOperation(operationId: number): Promise<void> {
+  const tx = await db.transaction('write')
+  try {
+    const row = await getOperation(tx, operationId)
+    const stale = await tx.execute({
+      sql: `SELECT id FROM inventory_operation_results WHERE id = ?
+              AND created_at <= datetime('now', '-900 seconds')
+              AND (claim_token IS NULL OR lease_until <= unixepoch())`,
+      args: [operationId],
+    })
+    if (row.operation_kind !== 'image' ||
+        (row.status !== 'failed' && (row.status !== 'pending' || stale.rows.length !== 1))) {
+      await tx.rollback()
+      return
+    }
+    if (row.status === 'pending') {
+      if (row.provider_started_at !== null || row.provider_attempt_id !== null ||
+          row.provider_finished_at !== null || row.generated_at !== null ||
+          row.stored_at !== null || row.published_at !== null || row.image_id !== null ||
+          row.message_id !== null || row.r2_key !== null || row.image_url !== null ||
+          row.provider_reference !== null || row.blur_r2_key !== null || row.offer_id !== null ||
+          row.locked !== null) {
+        await markReview(tx, { operationId, reason: 'delivery_unconfirmed' })
+      } else {
+        await failOperation(tx, { operationId, resolutionCode: 'non_delivery_refund', externalOutcome: 'not_invoked' })
+      }
+    }
+    await tx.commit()
+  } catch (error) { try { await tx.rollback() } catch {}; throw error }
+  // Cleanup failure must never roll back the economic resolution (S32-02).
+  try { await releaseFailedTokenImageQuota(operationId) } catch { /* Retain for reconciliation. */ }
+}
+
+// Only new, explicitly linked placeholders can be released. Historical unlinked rows stay.
+export async function releaseFailedTokenImageQuota(operationId: number): Promise<void> {
+  const tx = await db.transaction('write')
+  try {
+    await tx.execute({
+      sql: `DELETE FROM image_generations
+            WHERE model = ? AND EXISTS (
+              SELECT 1 FROM inventory_operation_results o
+              WHERE o.id = ? AND o.operation_kind = 'image' AND o.status = 'failed'
+                AND o.provider_started_at IS NULL AND o.provider_attempt_id IS NULL
+                AND o.provider_finished_at IS NULL AND o.generated_at IS NULL
+                AND o.stored_at IS NULL AND o.published_at IS NULL
+                AND o.image_id IS NULL AND o.message_id IS NULL
+                AND o.r2_key IS NULL AND o.image_url IS NULL
+                AND o.provider_reference IS NULL AND o.blur_r2_key IS NULL
+                AND o.offer_id IS NULL AND o.locked IS NULL
+                AND o.refunded = 1
+                AND EXISTS (SELECT 1 FROM inventory_consumption_reservations r
+                  WHERE r.id = o.inventory_reservation_id AND r.status = 'refunded'
+                    AND r.user_id = o.user_id AND r.operation_kind = o.operation_kind
+                    AND r.operation_key = o.operation_key)
+                AND o.user_id = image_generations.telegram_id
+                AND o.character_id = image_generations.character_id)`,
+      args: [`pending:operation:${operationId}`, operationId],
+    })
+    await tx.commit()
+  } catch (error) { try { await tx.rollback() } catch {}; throw error }
+}
 export type TokenImagePreparation =
   | { kind: 'disabled' }
   | { kind: 'unavailable' }
@@ -309,6 +412,9 @@ export async function prepareTokenImageOperation(input: Readonly<{
     })
     if (consumed.kind !== 'consumed') {
       await tx.rollback()
+      if (consumed.kind === 'invalid_legacy') {
+        return { kind: 'respond', status: 409, body: { error: 'invalid_inventory_item_key' } }
+      }
       return { kind: 'unavailable' }
     }
     await tx.commit()

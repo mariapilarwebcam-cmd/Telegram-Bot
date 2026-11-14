@@ -479,3 +479,90 @@ test('claims: obsolescencia, plazo de revisiÃ³n y lease', async t => {
   assert.equal(afterRelease.length, 1)
   assert.equal(afterRelease[0].operationId, reviewed.operation.id)
 })
+
+// S32-03: define legacy-key policy before changing reservation selection.
+for (const itemType of ['photo_token', 'audio_token', 'fantasy_pass']) {
+  test(`S32-03 ${itemType}: skip invalid rows and preserve/refund exact valid key`, async t => {
+    const { db } = room(t)
+    for (const key of [null, '', '   ', ' original-key ', 'later']) addItem(db, itemType, key)
+    const before = db.prepare('SELECT * FROM user_inventory ORDER BY id').all()
+    const started = await startOperation(db, { kind: itemType === 'audio_token' ? 'audio' : 'image' })
+    const result = await consume(db, started.operation.id, itemType)
+    assert.equal(result.kind, 'consumed')
+    assert.equal(result.itemKey, ' original-key ')
+    const held = db.prepare('SELECT * FROM inventory_consumption_reservations').get()
+    assert.equal(held.item_key, ' original-key ')
+    assert.equal(held.consumed_inventory_id, before[3].id)
+    assert.deepEqual(db.prepare('SELECT * FROM user_inventory ORDER BY id').all(),
+      before.filter((_, index) => index !== 3))
+    await inTx(db, tx => ops.failOperation(tx, {
+      operationId: started.operation.id, resolutionCode: 'non_delivery_refund', externalOutcome: 'not_invoked',
+    }))
+    assert.equal(db.prepare('SELECT item_key FROM user_inventory ORDER BY id DESC').get().item_key, ' original-key ')
+    assert.deepEqual(db.prepare('SELECT * FROM user_inventory WHERE id <= 3 ORDER BY id').all(), before.slice(0, 3))
+  })
+
+  test(`S32-03 ${itemType}: invalid-only is distinct from empty and never deletes legacy rows`, async t => {
+    const { db } = room(t)
+    for (const key of [null, '', '   ']) addItem(db, itemType, key)
+    const before = db.prepare('SELECT * FROM user_inventory ORDER BY id').all()
+    const started = await startOperation(db, { kind: itemType === 'audio_token' ? 'audio' : 'image' })
+    assert.equal((await consume(db, started.operation.id, itemType)).kind, 'invalid_legacy')
+    assert.deepEqual(db.prepare('SELECT * FROM user_inventory ORDER BY id').all(), before)
+    assert.equal(count(db, 'SELECT COUNT(*) AS c FROM inventory_consumption_reservations'), 0)
+    assert.equal(db.prepare('SELECT inventory_reservation_id FROM inventory_operation_results').get().inventory_reservation_id, null)
+  })
+}
+
+for (const key of ['', '   ', 'missing', ' original-key ']) {
+  test(`S32-03 explicit key ${JSON.stringify(key)} never substitutes another key`, async t => {
+    const { db } = room(t)
+    for (const itemKey of [null, '', '   ', ' original-key ', 'original-key']) addItem(db, 'photo_token', itemKey)
+    const before = db.prepare('SELECT * FROM user_inventory ORDER BY id').all()
+    const started = await startOperation(db)
+    const result = await inTx(db, tx => ops.consumeForOperation(tx, {
+      operationId: started.operation.id, userId: USER, itemType: 'photo_token', itemKey: key,
+    }))
+    assert.equal(result.kind, key === ' original-key ' ? 'consumed' : key === 'missing' ? 'unavailable' : 'invalid_legacy')
+    if (result.kind === 'consumed') {
+      assert.equal(result.itemKey, key)
+      assert.equal(db.prepare('SELECT consumed_inventory_id FROM inventory_consumption_reservations').get().consumed_inventory_id, before[3].id)
+    } else {
+      assert.deepEqual(db.prepare('SELECT * FROM user_inventory ORDER BY id').all(), before)
+      assert.equal(count(db, 'SELECT COUNT(*) AS c FROM inventory_consumption_reservations'), 0)
+    }
+  })
+}
+
+test('S32-03 invalid keys belonging to another user/category do not block empty fallback', async t => {
+  const { db } = room(t)
+  addItem(db, 'audio_token', null)
+  db.prepare('INSERT INTO user_inventory (user_id,item_type,item_key) VALUES (?,?,?)').run('other', 'photo_token', '')
+  const started = await startOperation(db)
+  assert.equal((await consume(db, started.operation.id)).kind, 'unavailable')
+})
+
+test('S32-03 concurrent writers select the only valid token once behind invalid rows', async t => {
+  const { db, dir, file } = openDb()
+  const other = new DatabaseSync(file)
+  t.after(async () => {
+    other.close(); db.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  for (const key of [null, '', '   ', ' valid ']) addItem(db, 'photo_token', key)
+  const first = await startOperation(db)
+  const second = await startOperation(db)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    assert.equal((await ops.consumeForOperation(adapter(db), {
+      operationId: first.operation.id, userId: USER, itemType: 'photo_token',
+    })).kind, 'consumed')
+    assert.throws(() => other.exec('BEGIN IMMEDIATE'), /locked|busy/i)
+    db.exec('COMMIT')
+  } catch (error) { db.exec('ROLLBACK'); throw error }
+  assert.equal((await inTx(other, tx => ops.consumeForOperation(tx, {
+    operationId: second.operation.id, userId: USER, itemType: 'photo_token',
+  }))).kind, 'invalid_legacy')
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM inventory_consumption_reservations'), 1)
+  assert.deepEqual(db.prepare('SELECT item_key FROM user_inventory ORDER BY id').all().map(row => row.item_key), [null, '', '   '])
+})

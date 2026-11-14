@@ -3,28 +3,38 @@
 Fecha: 2026-11-13.
 Fuente: auditoría inicial y seis bloques de inspección estática, contrastados por el principal.
 
-NINGÚN hallazgo de este registro está corregido. Terminar un bloque de análisis no resuelve sus problemas.
+Registro historico: las resoluciones locales S32 se actualizan abajo; ver PROJECT_STATE.md para evidencia y limites. Los demas hallazgos siguen pendientes.
 
 ## Convenciones
 
 Estado de cada entrada:
 
+- V-L: implementado y validado localmente; sin certificacion de produccion.
 - P-IE: pendiente; evidencia por inspección estática.
 - P-HP: pendiente; hipótesis o riesgo condicionado que requiere pruebas/contexto.
 - P-OV: pendiente; observación o decisión operativa por verificar.
 
-No se ejecutaron pruebas ni servicios para reproducir escenarios. Las líneas corresponden al código leído y pueden desplazarse. La gravedad expresa prioridad técnica, no una explotación remota demostrada.
+La auditoria inicial fue estatica. Las validaciones locales posteriores de S32 se documentan en PROJECT_STATE.md; las referencias historicas pueden haberse desplazado.
 
 ## 1. Fase 3.2 y operaciones de inventario
 
 | ID | Gravedad | Evidencia | Escenario / consecuencia | Estado |
 | --- | --- | --- | --- | --- |
-| S32-01 | BLOQUEANTE | lib/inventory-operations-http.ts:314; app/api/generate-image/route.ts:576,820,1115 | Consumo confirmado y error antes de la frontera de resolución: operación/reserva pending, token sin devolución y replay 409. getActiveSubscription sí propaga errores. | P-IE |
-| S32-02 | BLOQUEANTE | app/api/generate-image/route.ts:978,980 | El DELETE de limpieza falla antes del resolvedor: omite reembolso previo al proveedor o transición a review posterior. | P-IE |
-| S32-03 | ALTA | migrations/008_inventory_consumption_reservations.sql:37; lib/inventory-operations.ts:208,221 | Token antiguo con clave NULL/vacía/espacios viola la reserva. Rollback conserva stock, pero la misma primera unidad bloquea solicitudes y tokens válidos posteriores. | P-IE |
-| S32-04 | MEDIA | app/api/generate-image/route.ts:501,642,690 | Huella incluye nivel/outfit mutable y omite recientes que afectan prompt: mismo cuerpo puede entrar en conflicto; contexto diferente puede devolver replay anterior. Definir contrato. | P-IE |
-| S32-05 | ALTA | app/chat/[id]/page.tsx:590,777,949,960 | POST de fotos sin request_id y anexado sin deduplicar message_id: pérdida de respuesta/reintento puede iniciar otra operación. Fase 3.4 pendiente. | P-IE |
-| S32-06 | MEDIA | app/api/generate-image/route.ts:784; lib/inventory-operations.ts:605,639 | image_generations está fuera de publicación; interrupciones pueden conservar reservas de cuota. Existen clasificadores/claims, pero los cron inspeccionados no ejecutan recuperación de estas operaciones. | P-HP |
+| S32-01 | BLOQUEANTE original | PROJECT_STATE.md: validacion previa y prueba inventory-consumption actualizada | Recuperacion exterior tras consumo confirmado, con devolucion unica de la clave original. | V-L |
+| S32-02 | BLOQUEANTE original | app/api/generate-image/route.ts; PROJECT_STATE.md | La limpieza no impide resolver la operacion ni revierte un reembolso confirmado. Aprobado por usuario. | V-L |
+| S32-03 | ALTA original | lib/inventory-operations.ts; lib/inventory-operations-http.ts | Se omiten claves invalidas sin alterarlas; inventario exclusivamente invalido bloquea economia y proveedor. Aprobado por usuario. | V-L |
+| S32-04 | MEDIA original | app/api/generate-image/route.ts; lib/inventory-operations-http.ts | Huella v2 de intencion/contexto; replay anterior a seleccion mutable. Fingerprints historicos no se reinterpretan sin evidencia; reconciliacion por ID disponible. | V-L |
+| S32-05 | ALTA original | lib/image-request-client.ts; app/api/image-operations/reconcile/route.ts; app/chat/[id]/page.tsx | ID pendiente por sesion y deduplicacion; reconciliacion exclusiva por endpoint firmado separado, 404/redirect sin fallback economico. Servidor mantiene photo_token_only; legacy ambiguo bloqueado. | V-L; compatibilidad corregida |
+| S32-06 | MEDIA original | lib/inventory-operations-http.ts; app/api/generate-image/route.ts | Recuperacion segura bajo demanda con transaccion y fencing de cuota/proveedor. Intentos inciertos y cuotas historicas no vinculadas quedan retenidos para revision. Sin expiracion economica automatica ni cron activado. | V-L; reconciliacion residual |
+
+### Compatibilidad de reversion S32 (2026-11-13)
+
+- Riesgo demostrado: el servidor base main@4d70649 interpreta action=reconcile_operation sobre /api/generate-image como nueva generacion; reproducido en arnes aislado con consumo VIP y proveedor sinteticos.
+- Corregido: cliente usa exclusivamente POST /api/image-operations/reconcile para pendientes, sin action/flags economicos y sin redirecciones. Ausencia del endpoint, errores de red/autenticacion o respuesta ambigua preservan ID y no producen POST economico. El servidor S32 rechaza el action antiguo con 410.
+- Autenticacion: firma Telegram directa y middleware privado existente; propietario/personaje comprobados por el reconciliador real. No cambian consumos ni reembolsos aprobados.
+- Evidencia local: TypeScript exit 0; cinco archivos enfocados, 112/112, exit 0. Pruebas de reversion/servidor antiguo, reintentos, 404 HTML, restauracion, firma real sintetica y propiedad en SQLite. No ejecucion de servicios reales.
+- Residual: clientes intermedios que ya tengan servido el protocolo inseguro no pueden corregirse retroactivamente; no desplegar esas versiones. La version corregida falla de forma cerrada ante un servidor antiguo. No se amplia la idempotencia legacy ni se garantiza persistencia tras borrar sessionStorage.
+- Estado: V-L, bloqueante de compatibilidad previo a integracion resuelto localmente. Produccion y su empaquetado/plataforma siguen pendientes de verificacion autorizada; sin despliegue realizado.
 
 ## 2. Pagos, suscripciones y referidos
 

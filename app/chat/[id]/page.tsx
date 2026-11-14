@@ -4,6 +4,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
+import { requestImage, appendUniqueMessage } from '@/lib/image-request-client'
 import {
   GEM_COSTS,
   getDisplayName,
@@ -582,34 +583,36 @@ export default function ChatPage() {
     }
   }
 
+  const imageScope = JSON.stringify([String(user?.telegram_id ?? ''), characterId])
+  const imageScopeRef = useRef(imageScope)
+  imageScopeRef.current = imageScope
+  const requestPhoto = async (body: Record<string, unknown>) => {
+    const scope = imageScope
+    const response = await requestImage({
+      scope, body, send: tgFetch, storage: window.sessionStorage,
+    })
+    if (imageScopeRef.current !== scope) throw new Error('image_scope_changed')
+    return response
+  }
+
   const useFantasyPass = async () => {
     if (!hasFantasyPass || usingFantasyPass || !character) return
 
     setUsingFantasyPass(true)
     try {
-      const res = await tgFetch('/api/generate-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          character_id: characterId,
-          is_fantasy_pass: true,
-        }),
-      })
+      const res = await requestPhoto({ character_id: characterId, is_fantasy_pass: true })
       const data = await res.json()
 
       if (res.ok) {
-        setMessages((p) => [
-          ...p,
-          {
+        setMessages((p) => appendUniqueMessage(p, {
             id: data.message_id,
             role: 'assistant',
             content: `*${getDisplayName(character)} te envía una foto*\n\n![Selfie](${data.image_url})`,
-          },
-        ])
+          }))
         setRecentlyUnlocked(data.image_url)
         clearRecentlyUnlocked(data.image_url)
         
-        setHasFantasyPass(false)
+        if (data.fantasy_pass_used === true) setHasFantasyPass(false)
         await refresh()
       } else {
         alert(data.error || 'Error al usar el Pase de Fantasía')
@@ -774,26 +777,16 @@ export default function ChatPage() {
       }
 
       if (!isB1 && data.is_new === true) {
-        const imgRes = await tgFetch('/api/generate-image', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            character_id: characterId,
-            is_gift_photo: true,
-          }),
-        })
+        const imgRes = await requestPhoto({ character_id: characterId, is_gift_photo: true })
         const imgData = await imgRes.json()
 
         if (!isCurrent()) return
         if (imgRes.ok && imgData.image_url) {
-          setMessages((p) => [
-            ...p,
-            {
+          setMessages((p) => appendUniqueMessage(p, {
               id: imgData.message_id,
               role: 'assistant',
               content: `*${getDisplayName(character)} se sonroja y te muestra cómo le queda*\n\n"¡No puedo creer que me hayas comprado esto! Espera, déjame mostrarte..."\n\n![Regalo](${imgData.image_url})`,
-            },
-          ])
+            }))
           setRecentlyUnlocked(imgData.image_url)
           clearRecentlyUnlocked(imgData.image_url)
           await refresh()
@@ -946,40 +939,28 @@ export default function ChatPage() {
         )
         .filter((t) => t.length > 0)
 
-      const res = await tgFetch('/api/generate-image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          character_id: characterId,
-          recent_messages: recentMessages,
-          is_direct_request: isDirect,
-        }),
+      const res = await requestPhoto({
+        character_id: characterId, recent_messages: recentMessages, is_direct_request: isDirect,
       })
       const data = await res.json()
       if (res.ok) {
         if (data.is_locked) {
-          setMessages((p) => [
-            ...p,
-            {
+          setMessages((p) => appendUniqueMessage(p, {
               id: data.message_id,
               role: 'assistant',
               content: `*${getDisplayName(character)} te envía una foto*\n\n![Selfie](locked:${data.offer_id}@${data.blur_url})`,
-            },
-          ])
+            }))
         } else {
-          setMessages((p) => [
-            ...p,
-            {
+          setMessages((p) => appendUniqueMessage(p, {
               id: data.message_id,
               role: 'assistant',
               content: `*${getDisplayName(character)} te envía una foto*\n\n![Selfie](${data.image_url})`,
-            },
-          ])
+            }))
           setRecentlyUnlocked(data.image_url)
           clearRecentlyUnlocked(data.image_url)
         }
 
-        setGems(data.remaining_gems)
+        if (typeof data.remaining_gems === 'number') setGems(data.remaining_gems)
         if (data.remaining_purchased_gems !== undefined) {
            await refresh()
         }

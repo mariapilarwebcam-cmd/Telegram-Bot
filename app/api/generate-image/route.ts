@@ -26,6 +26,7 @@ import {
   markProviderFinished, markProviderStarted, markReview, markStored, startOperation,
 } from '@/lib/inventory-operations'
 import {
+  lookupTokenImageOperation, releaseFailedTokenImageQuota,
   beginProviderAttempt, prepareTokenImageOperation, publishPreparedImageOperation, recordDelivered,
   recordGenerated, recordProviderFinished, recordStoredImage, resolveOperationFailure,
 } from '@/lib/inventory-operations-http'
@@ -447,6 +448,17 @@ export async function POST(request: Request) {
     }
     const requestId = typeof rawRequestId === 'string' ? rawRequestId.trim() : undefined
 
+    if (body?.action === 'reconcile_operation') {
+      // Stale clients must never fall through to an economic generation.
+      return NextResponse.json({ error: 'reconciliation_endpoint_moved' }, { status: 410 })
+    }
+    // Context is the ordered, filtered last four non-empty strings actually used below.
+    // Hint normalization is exactly the prompt's normalization; no mutable server selection.
+    const intentFingerprint = buildRequestFingerprint([
+      'image-intent-v2', character_id, userHint, isDirectRequest,
+      isFantasyPass, isGiftPhoto, recent_messages,
+    ])
+
     // Suspendido hasta disponer de una recompensa acreditada por el servidor.
     // Rechazar antes de cargar/crear usuario, consumir recursos o generar imagen.
     if (isGiftPhoto) {
@@ -461,6 +473,11 @@ export async function POST(request: Request) {
 
     const character = await getCharacter(character_id, tid)
     if (!character) return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
+
+    const existing = await lookupTokenImageOperation({
+      telegramId: tid, characterId: character_id, requestId, fingerprint: intentFingerprint,
+    })
+    if (existing) return NextResponse.json(existing.body, { status: existing.status })
 
     const routing = resolveImageGenerationProfile(character)
     const turboSelection = routing.mode === 'identity_lora' ? routing : undefined
@@ -530,10 +547,7 @@ export async function POST(request: Request) {
         telegramId: tid,
         characterId: character_id,
         requestId,
-        fingerprint: buildRequestFingerprint([
-          'image-token', character_id, character.gender, character.archetype,
-          character.equipped_outfit ?? null, level.level, userHint, isDirectRequest,
-        ]),
+        fingerprint: intentFingerprint,
       })
       if (prepared.kind === 'respond') {
         return NextResponse.json(prepared.body, { status: prepared.status })
@@ -800,17 +814,29 @@ export async function POST(request: Request) {
         
         const reservation = await execute(
           `INSERT INTO image_generations (telegram_id, character_id, tag_key, model, level)
-           SELECT ?, ?, ?, 'pending', ?
+           SELECT ?, ?, ?, ?, ?
            WHERE (
              SELECT COUNT(*) FROM image_generations
              WHERE telegram_id = ? AND tag_key = ? AND created_at >= datetime('now', '-30 days')
-           ) < ?`,
-          [tid, character_id, normalizedTagKey, level.level, tid, normalizedTagKey, MAX_GENERATIONS_PER_CONTEXT_PER_USER]
+           ) < ?
+           ${operationId === null ? '' : `AND EXISTS (
+             SELECT 1 FROM inventory_operation_results
+             WHERE id = ? AND status = 'pending' AND provider_started_at IS NULL
+           )`}`,
+          [tid, character_id, normalizedTagKey,
+            operationId === null ? 'pending' : `pending:operation:${operationId}`,
+            level.level, tid, normalizedTagKey, MAX_GENERATIONS_PER_CONTEXT_PER_USER, ...(operationId === null ? [] : [operationId])]
         )
 
         // ✅ FIX #5: Si falla el límite de contexto, reembolsamos TODO (gemas, tokens, pases)
         if (reservation.rowsAffected === 0) {
           if (operationId !== null) {
+            const prior = await lookupTokenImageOperation({
+              telegramId: tid, characterId: character_id, requestId, fingerprint: intentFingerprint,
+            })
+            if (prior && prior.body.error !== 'operation_in_progress') {
+              return NextResponse.json(prior.body, { status: prior.status })
+            }
             try { await recoverConsumedPhotoToken() }
             catch (resolutionError) {
               console.error('[generate-image] operation resolution failed:', resolutionError)
@@ -856,8 +882,7 @@ export async function POST(request: Request) {
           }
           providerUsed = selected.providerId
           modelUsed = selected.modelId
-          await execute(`UPDATE image_generations SET model = ? WHERE id = ?`,
-            [`${providerUsed}:${modelUsed}`, generationId])
+
           const autoScenes = character.gender === 'male' ? AUTO_SCENES_MALE : AUTO_SCENES_FEMALE
           const sceneHint = userHint || autoScenes[level.level] || autoScenes[1]
           const NO_GENITALIA = 'tasteful artistic composition, strategic coverage, high-end boudoir photography aesthetic, safe for platform, elegant, implied nudity only, no visible nipples, no exposed genitals'
@@ -920,6 +945,8 @@ export async function POST(request: Request) {
             const proceed = await beginProviderAttempt(operationId)
             if (!proceed) throw new Error('operation_provider_already_started')
           }
+          await execute(`UPDATE image_generations SET model = ? WHERE id = ?`,
+            [`${providerUsed}:${modelUsed}`, generationId])
           const { imageUrl: rawUrl } = await selected.provider.generate({
             prompt: imagePrompt, referenceImageUrl: seedUrl, level: level.level, identity,
           })
@@ -993,7 +1020,14 @@ export async function POST(request: Request) {
 
         } catch (imgError) {
           // ✅ FIX #2, #3: Reembolso robusto si falla la generación o R2
-          await execute(`DELETE FROM image_generations WHERE id = ?`, [generationId])
+          try {
+            if (operationId === null) {
+              await execute(`DELETE FROM image_generations WHERE id = ?`, [generationId])
+            }
+          } catch {
+            // Cleanup must not prevent the existing economic/provider resolution.
+            console.error('[generate-image] generation cleanup failed')
+          }
 
           if (operationId !== null) {
             // La decisión de reembolso depende del estado PERSISTIDO del proveedor.
@@ -1001,6 +1035,8 @@ export async function POST(request: Request) {
             catch (resolutionError) {
               console.error('[generate-image] operation resolution failed:', resolutionError)
             }
+            try { await releaseFailedTokenImageQuota(operationId) }
+            catch { console.error('[generate-image] generation cleanup failed') }
             console.error('[generate-image] generation pipeline failed:', imgError)
             return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
           }

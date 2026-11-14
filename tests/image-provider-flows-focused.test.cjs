@@ -49,7 +49,8 @@ function normal(options = {}) {
   const dbQueries = {
     ensureUser: () => ({ language: 'es', gems: 100, purchased_gems: 100 }),
     getCharacter: () => options.missing ? null : (options.character || { gender: 'male', archetype: 'actor', character_name: 'Sol', equipped_outfit: null }),
-    countUserMessages: () => 20, getActiveSubscription: () => null,
+    countUserMessages: () => 20,
+    getActiveSubscription: () => options.vip ? { status: 'active' } : null,
     getSeenR2Indices: () => new Set(options.static ? [] : [1, 2, 3, 4]),
     getSpendState: () => null, getUserTopTags: () => [],
     getTurboUserTopTags: () => {
@@ -109,6 +110,9 @@ function normal(options = {}) {
         assert.fail(`Unexpected queryOne ${sql}`)
       }),
       execute: spy('execute', (sql, args) => {
+        if (options.cleanupFailure && sql.includes('DELETE FROM image_generations')) {
+          throw new Error('synthetic cleanup failure')
+        }
         if (sql.includes('DELETE FROM user_inventory')) assert.equal(inventory.delete(args[0]), true)
         if (sql.includes('INSERT INTO user_inventory')) {
           inventory.set(100 + inventory.size, sql.includes("'fantasy_pass'") ? 'fantasy_pass' : 'photo_token')
@@ -220,6 +224,110 @@ for (const item of ['token', 'pass']) {
     assert.ok(h.calls.some(c => c.name === 'execute' && c.args[0].includes(`'${item === 'pass' ? 'fantasy_pass' : 'photo_token'}'`) && c.args[0].includes('INSERT INTO user_inventory')))
   })
 }
+for (const resource of ['gems', 'vip', 'token', 'pass']) {
+  test(`S32-02 cleanup failure preserves legacy ${resource} consumption and refund`, async () => {
+    const h = normal({
+      providerFailure: true,
+      cleanupFailure: true,
+      ...(resource === 'gems' ? {} : { [resource]: true }),
+    })
+    const body = resource === 'gems' ? { is_direct_request: true }
+      : resource === 'pass' ? { is_fantasy_pass: true } : {}
+
+    const response = await h.post(body)
+    assert.equal(response.status, 500)
+    assert.deepEqual(await response.json(), {
+      error: 'Error al generar la imagen',
+    })
+    assert.equal(h.calls.filter(c => c.name === 'provider').length, 1)
+    assert.equal(h.calls.filter(c => c.name === 'storage').length, 0)
+
+    const cleanup = h.calls.filter(c =>
+      c.name === 'execute' &&
+      c.args[0].includes('DELETE FROM image_generations'))
+    assert.equal(cleanup.length, 1)
+
+    const debits = h.calls.filter(c => {
+      if (resource === 'gems') {
+        return c.name === 'queryOne' &&
+          c.args[0].includes('SET purchased_gems = purchased_gems -')
+      }
+      if (resource === 'vip') {
+        return c.name === 'execute' &&
+          c.args[0].includes('SET photo_tokens = photo_tokens - 1')
+      }
+      if (resource === 'token') {
+        return c.name === 'queryOne' &&
+          c.args[0].includes('DELETE FROM user_inventory') &&
+          c.args[0].includes("item_type = 'photo_token'")
+      }
+      return c.name === 'execute' &&
+        c.args[0].includes('DELETE FROM user_inventory') &&
+        c.args[1][0] === 12
+    })
+    assert.equal(debits.length, 1)
+
+    const refunds = h.calls.filter(c => {
+      if (resource === 'gems') {
+        return c.name === 'execute' &&
+          c.args[0].includes('SET purchased_gems = purchased_gems +')
+      }
+      if (resource === 'vip') {
+        return c.name === 'execute' &&
+          c.args[0].includes('SET photo_tokens = photo_tokens + 1')
+      }
+      return c.name === 'execute' &&
+        c.args[0].includes('INSERT INTO user_inventory') &&
+        c.args[0].includes(
+          resource === 'pass' ? "'fantasy_pass'" : "'photo_token'",
+        )
+    })
+    assert.equal(refunds.length, 1)
+    assert.ok(h.calls.indexOf(debits[0]) < h.calls.indexOf(cleanup[0]))
+    assert.ok(h.calls.indexOf(cleanup[0]) < h.calls.indexOf(refunds[0]))
+
+    const gemTransactions = h.calls.filter(c => c.name === 'insertGemTransaction')
+    if (resource === 'gems') {
+      assert.deepEqual([...debits[0].args[1]], [10, 10, 'u', 10])
+      assert.deepEqual([...refunds[0].args[1]], [10, 10, 'u'])
+      assert.deepEqual(
+        gemTransactions.map(c => [c.args[0].transaction_type, c.args[0].amount]),
+        [['image', -10], ['refund', 10]],
+      )
+    } else {
+      assert.equal(gemTransactions.length, 0)
+      assert.equal(h.calls.some(c =>
+        c.name === 'queryOne' &&
+        c.args[0].includes('SET purchased_gems = purchased_gems -')), false)
+    }
+
+    if (resource === 'vip') {
+      assert.deepEqual([...debits[0].args[1]], ['u'])
+      assert.deepEqual([...refunds[0].args[1]], ['u'])
+    } else {
+      assert.equal(h.calls.some(c =>
+        c.name === 'execute' &&
+        c.args[0].includes('SET photo_tokens = photo_tokens - 1')), false)
+    }
+
+    const itemRefunds = h.calls.filter(c =>
+      c.name === 'execute' &&
+      c.args[0].includes('INSERT INTO user_inventory'))
+    assert.equal(itemRefunds.length, resource === 'token' || resource === 'pass' ? 1 : 0)
+
+    if (resource === 'token' || resource === 'pass') {
+      const type = resource === 'token' ? 'photo_token' : 'fantasy_pass'
+      assert.deepEqual([...h.inventory.values()], [type])
+      if (resource === 'token') {
+        assert.deepEqual([...refunds[0].args[1]], ['u', 'level_34'])
+      } else {
+        assert.ok(refunds[0].args[0].includes("'level_5'"))
+        assert.deepEqual([...refunds[0].args[1]], ['u'])
+      }
+    }
+  })
+}
+
 test('authentication, suspended gift flag, ownership and context limit guard provider access', async () => {
   for (const [options, body, auth, status] of [[{}, {}, false, 401], [{}, { is_gift_photo: true }, true, 403],
     [{ missing: true }, {}, true, 404], [{ limit: true }, { is_direct_request: true }, true, 429]]) {

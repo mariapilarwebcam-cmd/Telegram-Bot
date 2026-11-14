@@ -1,9 +1,7 @@
 // Etapa 3.2: secuencia transaccional de /api/generate-image con tokens.
 // Ejerce los helpers reales que usa la ruta sobre SQLite temporal. Sin red ni .env.
 const assert = require('node:assert/strict')
-const { readFileSync, mkdtempSync } = require('node:fs')
-const { rm } = require('node:fs/promises')
-const { tmpdir } = require('node:os')
+const { readFileSync } = require('node:fs')
 const path = require('node:path')
 const vm = require('node:vm')
 const { randomUUID } = require('node:crypto')
@@ -101,9 +99,7 @@ function adapter(db) {
 }
 
 function openDb() {
-  const dir = mkdtempSync(path.join(tmpdir(), 's32-'))
-  const file = path.join(dir, 'route.db')
-  const db = new DatabaseSync(file)
+  const db = new DatabaseSync(':memory:')
   db.exec(LEGACY)
   for (const migration of migrations) db.exec(migration)
   const insertCharacter = db.prepare(`INSERT INTO user_characters
@@ -113,12 +109,12 @@ function openDb() {
   db.exec(`CREATE TABLE IF NOT EXISTS inventory_limits_activation (id INTEGER PRIMARY KEY,
     activation_key TEXT NOT NULL, activated_at INTEGER NOT NULL, gacha_history_watermark INTEGER NOT NULL)`)
   active = db
-  return { db, dir }
+  return { db }
 }
 
 const room = t => {
   const opened = openDb()
-  t.after(async () => { opened.db.close(); await rm(opened.dir, { recursive: true, force: true }) })
+  t.after(() => { opened.db.close() })
   return opened
 }
 
@@ -163,23 +159,30 @@ const publishInput = (operationId, overrides = {}) => ({
   ...overrides,
 })
 
-process.env.NEXT_PUBLIC_R2_PUBLIC_URL = BASE
-
 // Real POST + real economic helpers; only unrelated dependencies are simulated.
 function routeHarness(db, options = {}) {
   db.exec(`CREATE TABLE image_generations (id INTEGER PRIMARY KEY, telegram_id TEXT,
     character_id INTEGER, tag_key TEXT, model TEXT, level INTEGER,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP)`)
-  const calls = { resolution: 0, provider: 0, storage: 0, subscription: 0 }
+  const calls = { resolution: 0, provider: 0, storage: 0, subscription: 0, economic: 0 }
+  const events = []
   let responseFailed = false
-  const character = { gender: 'female', archetype: 'model', character_name: 'Test', equipped_outfit: null }
+  const character = options.character || { gender: 'female', archetype: 'model', character_name: 'Test', equipped_outfit: null }
   const realHttp = { ...http,
+    async releaseFailedTokenImageQuota(id) {
+      if (options.cleanupFailure) {
+        events.push('cleanup_failure')
+        throw new Error('synthetic cleanup failure')
+      }
+      return http.releaseFailedTokenImageQuota(id)
+    },
     async prepareTokenImageOperation(input) {
       if (options.prepareFailure) throw new Error('synthetic preparation database failure')
       return http.prepareTokenImageOperation(input)
     },
     async resolveOperationFailure(id) {
       calls.resolution++
+      events.push('resolution')
       if (options.resolutionFailure === 'begin') throw new Error('synthetic transaction failure')
       const result = await http.resolveOperationFailure(id)
       if (options.resolutionFailure === 'after_commit' && calls.resolution === 1) {
@@ -213,8 +216,13 @@ function routeHarness(db, options = {}) {
           }
           throw new Error('synthetic subscription database failure')
         }
-        return null
+        if (options.recoverDuringRequest) {
+          db.exec("UPDATE inventory_operation_results SET created_at = datetime('now', '-901 seconds')")
+          await http.recoverStaleTokenImageOperation(db.prepare('SELECT id FROM inventory_operation_results').get().id)
+        }
+        return options.vip ? { status: 'active' } : null
       },
+      insertGemTransaction: async () => {}, updateSpendState: async () => {},
       getSeenR2Indices: async () => new Set([1, 2, 3, 4]),
       getUserTopTags: async () => [], getAvailablePoolImage: async () => null,
       saveContentTags: async () => {},
@@ -223,6 +231,7 @@ function routeHarness(db, options = {}) {
       getCharacterFace: () => 'synthetic face', getCharacterImageUrl: () => 'https://images.invalid/seed.webp' },
     '@/lib/levels': {
       getLevelFromMessages(n) {
+        if (options.crashIfLevelRecomputed) throw new Error('mutable level must not affect replay')
         if (options.boostFailure && n !== 1) throw new Error('synthetic boost failure')
         return { level: n === 1 ? 1 : 3 }
       },
@@ -239,22 +248,47 @@ function routeHarness(db, options = {}) {
     } },
     '@/lib/image-storage': { async storeGeneratedImage() { calls.storage++; assert.fail('Unexpected storage') } },
     '@/lib/runware-turbo-compositor': {}, '@/lib/runware-turbo-pool': {},
-    '@/lib/operation-budget': { createOperationBudget: () => ({ check() {}, dispose() {}, signal: undefined }) },
+    '@/lib/operation-budget': { createOperationBudget: () => ({
+      check() {},
+      dispose() { events.push('dispose') },
+      signal: undefined,
+    }) },
     '@/lib/r2-upload': { r2Available: false, buildTagKey: () => 'synthetic-tag' },
     '@/lib/turso': {
       db: turso,
-      queryOne: async (sql, args = []) => (await adapter(db).execute({ sql, args })).rows[0] ?? null,
+      queryOne: async (sql, args = []) => {
+        if (sql.includes('UPDATE users')) calls.economic++
+        return (await adapter(db).execute({ sql, args })).rows[0] ?? null
+      },
       query: async () => [],
       execute: async (sql, args = []) => {
+        if (sql.includes('UPDATE users')) calls.economic++
+        if (options.cleanupFailure && sql.includes('DELETE FROM image_generations')) {
+          events.push('cleanup_failure')
+          throw new Error('synthetic cleanup failure')
+        }
         if (options.limit && sql.includes('INSERT INTO image_generations')) return { rowsAffected: 0 }
         const result = await adapter(db).execute({ sql, args })
         return { ...result, lastInsertRowid: db.prepare('SELECT last_insert_rowid() AS id').get().id }
       },
     },
   }).POST
-  return { calls, post: requestId => post(new Request('https://local.invalid/api', {
+  const reconcile = runModule('app/api/image-operations/reconcile/route.ts', {
+    'next/server': { NextResponse: { json: (body, init) => Response.json(body, init) } },
+    '@/lib/telegram-auth': { authenticateTelegramRequest: async request => ({
+      ok: true, telegramId: request.headers.get('x-fixture-authenticated-user') || USER,
+    }) },
+    '@/lib/inventory-operations-http': http,
+  }).POST
+  return { calls, events,
+    reconcile: (requestId, identity = {}) => reconcile(new Request('https://local.invalid/api/image-operations/reconcile', {
+      method: 'POST', headers: { 'content-type': 'application/json',
+        'x-fixture-authenticated-user': identity.userId || USER },
+      body: JSON.stringify({ character_id: identity.characterId || CHARACTER, request_id: requestId }),
+    })),
+    post: (requestId, body = {}) => post(new Request('https://local.invalid/api', {
     method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-id-validated': USER },
-    body: JSON.stringify({ character_id: CHARACTER, request_id: requestId }),
+    body: JSON.stringify({ character_id: CHARACTER, request_id: requestId, ...body }),
   })) }
 }
 
@@ -277,7 +311,7 @@ test('POST subscription exception refunds committed consumption once; replay is 
   assert.deepEqual(await replay.json(), { error: 'operation_failed', refunded: true })
   assert.equal(await http.resolveOperationFailure(row.id), 'final')
   assert.equal(tokens(db), 1)
-  assert.deepEqual(h.calls, { resolution: 1, provider: 0, storage: 0, subscription: 1 })
+  assert.deepEqual(h.calls, { resolution: 1, provider: 0, storage: 0, subscription: 1, economic: 0 })
 })
 
 for (const scenario of ['noToken', 'prepareFailure', 'boostFailure']) {
@@ -340,6 +374,78 @@ for (const beforeProviderFailure of [true, false]) {
     assert.equal(db.prepare('SELECT status FROM inventory_operation_results').get().status, beforeProviderFailure ? 'failed' : 'review')
   })
 }
+
+for (const beforeProviderFailure of [true, false]) {
+  test(`S32-02 cleanup failure preserves internal resolution and replay: ${beforeProviderFailure}`, async t => {
+    const { db } = room(t)
+    activate(db)
+    addToken(db, ' original-key ')
+    const h = routeHarness(db, {
+      subscriptionFailure: false,
+      beforeProviderFailure,
+      cleanupFailure: true,
+    })
+    const requestId = randomUUID()
+
+    const response = await h.post(requestId)
+    assert.equal(response.status, 500)
+    assert.deepEqual(await response.json(), {
+      error: 'Error al generar la imagen',
+    })
+
+    const row = db.prepare('SELECT * FROM inventory_operation_results').get()
+    assert.equal(row.status, beforeProviderFailure ? 'failed' : 'review')
+    assert.equal(row.provider_started_at === null, beforeProviderFailure)
+    assert.equal(tokens(db), beforeProviderFailure ? 1 : 0)
+    assert.deepEqual(reservationStatus(db), [{
+      status: beforeProviderFailure ? 'refunded' : 'pending',
+      item_key: ' original-key ',
+    }])
+    assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 1)
+    assert.equal(h.calls.resolution, 1)
+    assert.equal(h.calls.provider, beforeProviderFailure ? 0 : 1)
+    assert.deepEqual(h.events, ['resolution', 'cleanup_failure', 'dispose'])
+
+    const callsBeforeReplay = { ...h.calls }
+    const replay = await h.post(requestId)
+    assert.equal(replay.status, 409)
+    assert.deepEqual(await replay.json(), beforeProviderFailure
+      ? { error: 'operation_failed', refunded: true }
+      : { error: 'operation_under_review' })
+    assert.deepEqual(h.calls, callsBeforeReplay)
+    assert.deepEqual(h.events, ['resolution', 'cleanup_failure', 'dispose'])
+    assert.equal(tokens(db), beforeProviderFailure ? 1 : 0)
+  })
+}
+
+test('S32-02 cleanup and resolution failures do not trigger a blind refund', async t => {
+  const { db } = room(t)
+  activate(db)
+  addToken(db)
+  const h = routeHarness(db, {
+    subscriptionFailure: false,
+    cleanupFailure: true,
+    resolutionFailure: 'begin',
+  })
+
+  const response = await h.post(randomUUID())
+  assert.equal(response.status, 500)
+  assert.deepEqual(await response.json(), {
+    error: 'Error al generar la imagen',
+  })
+  assert.deepEqual(h.events, ['resolution', 'cleanup_failure', 'dispose'])
+  assert.equal(h.calls.resolution, 1)
+  assert.equal(h.calls.provider, 1)
+  assert.equal(tokens(db), 0)
+  assert.equal(
+    db.prepare('SELECT status FROM inventory_operation_results').get().status,
+    'pending',
+  )
+  assert.deepEqual(reservationStatus(db), [{
+    status: 'pending',
+    item_key: 'level_34',
+  }])
+})
 
 test('interruptor inactivo: no escribe operacion ni consume token', async t => {
   const { db } = room(t)
@@ -580,4 +686,335 @@ test('doble envio con la misma request_id: una operacion y un consumo', async t 
   assert.equal(second.body.error, 'operation_in_progress')
   assert.equal(operationRows(db), 1)
   assert.equal(tokens(db), 2)
+})
+
+for (const key of [null, '', '   ']) {
+  for (const direct of [true, false]) {
+    test(`S32-03 POST blocks invalid-only ${JSON.stringify(key)} before ${direct ? 'gems' : 'VIP'} fallback`, async t => {
+      const { db } = room(t)
+      activate(db)
+      addToken(db, key)
+      const before = db.prepare('SELECT * FROM user_inventory').all()
+      const h = routeHarness(db, { subscriptionFailure: false, vip: !direct })
+      const requestId = randomUUID()
+      for (let replay = 0; replay < 2; replay++) {
+        const response = await h.post(requestId, { is_direct_request: direct })
+        assert.equal(response.status, 409)
+        assert.deepEqual(await response.json(), { error: 'invalid_inventory_item_key' })
+      }
+      assert.deepEqual(db.prepare('SELECT * FROM user_inventory').all(), before)
+      assert.equal(operationRows(db), 0)
+      assert.equal(count(db, 'SELECT COUNT(*) AS c FROM inventory_consumption_reservations'), 0)
+      assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 0)
+      assert.deepEqual(h.calls, { resolution: 0, provider: 0, storage: 0, subscription: 0, economic: 0 })
+    })
+  }
+}
+
+test('S32-03 mixed inventory preserves exact key, refund and terminal replay', async t => {
+  const { db } = room(t)
+  activate(db)
+  for (const key of [null, '', '   ', ' valid ']) addToken(db, key)
+  const before = db.prepare('SELECT * FROM user_inventory ORDER BY id').all()
+  const h = routeHarness(db, { subscriptionFailure: false, beforeProviderFailure: true })
+  const requestId = randomUUID()
+  assert.equal((await h.post(requestId)).status, 500)
+  assert.equal(db.prepare('SELECT item_key FROM inventory_consumption_reservations').get().item_key, ' valid ')
+  assert.equal(db.prepare('SELECT item_key FROM user_inventory ORDER BY id DESC').get().item_key, ' valid ')
+  assert.deepEqual(db.prepare('SELECT * FROM user_inventory WHERE id <= 3 ORDER BY id').all(), before.slice(0, 3))
+  const replay = await h.post(requestId)
+  assert.equal(replay.status, 409)
+  assert.deepEqual(await replay.json(), { error: 'operation_failed', refunded: true })
+  assert.equal(operationRows(db), 1)
+  assert.equal(h.calls.resolution, 1)
+  assert.equal(h.calls.economic, 0)
+})
+
+for (const direct of [true, false]) {
+  test(`S32-03 genuinely empty inventory retains ${direct ? 'gems' : 'VIP'} fallback`, async t => {
+    const { db } = room(t)
+    activate(db)
+    const h = routeHarness(db, { subscriptionFailure: false, vip: !direct })
+    db.exec(`CREATE TABLE users (telegram_id TEXT PRIMARY KEY, gems INTEGER, purchased_gems INTEGER,
+      photo_tokens INTEGER, photo_tokens_at INTEGER);
+      INSERT INTO users VALUES ('${USER}', 100, 100, 2, unixepoch());
+      INSERT INTO image_generations (telegram_id, character_id) VALUES ('${USER}', ${CHARACTER});`)
+    const response = await h.post(randomUUID(), { is_direct_request: direct })
+    assert.equal(response.status, 500) // Simulated provider failure: fallback debit is refunded.
+    assert.equal(h.calls.subscription, 1)
+    assert.equal(h.calls.provider, 1)
+    assert.equal(h.calls.economic, 2)
+    assert.equal(operationRows(db), 0)
+    assert.equal(count(db, 'SELECT COUNT(*) AS c FROM inventory_consumption_reservations'), 0)
+    const user = db.prepare('SELECT * FROM users').get()
+    assert.equal(user.gems, 100)
+    assert.equal(user.purchased_gems, 100)
+    assert.equal(user.photo_tokens, 2)
+  })
+}
+test('S32-03 pending replay takes precedence over invalid remaining stock', async t => {
+  const { db } = room(t)
+  activate(db)
+  for (const key of [null, '', '   ', ' exact ']) addToken(db, key)
+  const requestId = randomUUID()
+  const first = await prepare(db, requestId)
+  assert.equal(first.kind, 'consumed')
+  assert.equal(first.itemKey, ' exact ')
+  const replay = await prepare(db, requestId)
+  assert.equal(replay.kind, 'respond')
+  assert.equal(replay.status, 409)
+  assert.deepEqual({ ...replay.body }, { error: 'operation_in_progress' })
+  const blocked = await prepare(db, randomUUID())
+  assert.equal(blocked.kind, 'respond')
+  assert.equal(blocked.status, 409)
+  assert.deepEqual({ ...blocked.body }, { error: 'invalid_inventory_item_key' })
+  assert.equal(operationRows(db), 1)
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM inventory_consumption_reservations'), 1)
+  assert.equal(await http.resolveOperationFailure(first.operationId), 'refunded')
+  const next = await prepare(db, randomUUID())
+  assert.equal(next.kind, 'consumed')
+  assert.equal(next.itemKey, ' exact ')
+  assert.deepEqual(db.prepare('SELECT item_key FROM user_inventory ORDER BY id').all().map(row => row.item_key), [null, '', '   '])
+})
+test('S32-04 replay survives mutable outfit/level and binds exact explicit intent/context', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const options = {
+    subscriptionFailure: false, beforeProviderFailure: true,
+    character: { gender: 'female', archetype: 'model', character_name: 'Test', equipped_outfit: null },
+  }
+  const h = routeHarness(db, options)
+  const id = randomUUID()
+  const body = { recent_messages: ['discarded', '', 'a', 'b', 'c', 'd'], description: '  scene  ' }
+  assert.equal((await h.post(id, body)).status, 500)
+  const fingerprint = db.prepare('SELECT request_fingerprint FROM inventory_operation_results').get().request_fingerprint
+  options.character.equipped_outfit = 'different-outfit'
+  options.crashIfLevelRecomputed = true
+  const replay = await h.post(id, { recent_messages: ['a', 'b', 'c', 'd'], description: 'scene' })
+  assert.equal(replay.status, 409)
+  assert.deepEqual(await replay.json(), { error: 'operation_failed', refunded: true })
+  for (const changed of [
+    { recent_messages: ['a', 'b', 'c', 'different'], description: 'scene' },
+    { recent_messages: ['b', 'a', 'c', 'd'], description: 'scene' },
+    { recent_messages: ['a', 'b', 'c', 'd'], description: 'different' },
+    { recent_messages: ['a', 'b', 'c', 'd'], description: 'scene', is_direct_request: true },
+    { recent_messages: ['a', 'b', 'c', 'd'], description: 'scene', is_fantasy_pass: true },
+  ]) {
+    const conflict = await h.post(id, changed)
+    assert.equal(conflict.status, 409)
+    assert.deepEqual(await conflict.json(), { error: 'idempotency_conflict' })
+  }
+  assert.equal(db.prepare('SELECT request_fingerprint FROM inventory_operation_results').get().request_fingerprint, fingerprint)
+  assert.equal(h.calls.subscription, 1)
+  assert.equal(h.calls.provider, 0)
+  assert.equal(h.calls.economic, 0)
+  assert.equal(operationRows(db), 1)
+})
+
+test('S32-05 reconciliation cannot create operations, consume stock or use another user/character record', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const h = routeHarness(db)
+  const id = randomUUID()
+  const unknown = await h.reconcile(id)
+  assert.equal(unknown.status, 409)
+  assert.deepEqual(await unknown.json(), {
+    error: 'operation_unknown', idempotency_scope: 'photo_token_only', retry_safe: false,
+  })
+  assert.equal(operationRows(db), 0)
+  const prepared = await prepare(db, id)
+  const wrongUser = await http.reconcileTokenImageOperation({
+    telegramId: OTHER_USER, characterId: CHARACTER, requestId: id,
+  })
+  assert.equal(wrongUser.body.error, 'operation_unknown')
+  const wrongCharacter = await http.reconcileTokenImageOperation({
+    telegramId: USER, characterId: FOREIGN_CHARACTER, requestId: id,
+  })
+  assert.equal(wrongCharacter.body.error, 'idempotency_conflict')
+  const pending = await h.reconcile(id)
+  assert.equal(pending.status, 409)
+  assert.equal((await pending.json()).error, 'operation_in_progress')
+  assert.equal(prepared.kind, 'consumed')
+  assert.equal(h.calls.provider, 0)
+  assert.equal(h.calls.economic, 0)
+})
+
+async function recoveryFixture(t, options = {}) {
+  const { db } = room(t)
+  activate(db); addToken(db, ' exact-key ')
+  routeHarness(db)
+  const requestId = randomUUID()
+  const prepared = await prepare(db, requestId)
+  const operationId = prepared.operationId
+  if (options.started) await http.beginProviderAttempt(operationId)
+  if (options.stale !== false) db.exec("UPDATE inventory_operation_results SET created_at = datetime('now', '-901 seconds')")
+  if (options.lease) db.exec("UPDATE inventory_operation_results SET claim_token = 'other-worker', lease_until = unixepoch()+300")
+  db.prepare('INSERT INTO image_generations (telegram_id,character_id,model) VALUES (?,?,?)')
+    .run(USER, CHARACTER, 'pending:operation:' + operationId)
+  db.prepare('INSERT INTO image_generations (telegram_id,character_id,model) VALUES (?,?,?)')
+    .run(USER, CHARACTER, 'pending')
+  db.prepare('INSERT INTO image_generations (telegram_id,character_id,model) VALUES (?,?,?)')
+    .run(OTHER_USER, CHARACTER, 'pending:operation:' + operationId)
+  return { db, requestId, operationId }
+}
+
+test('S32-06 stale never-invoked operation refunds once, releases only its linked quota and fences provider start', async t => {
+  const { db, requestId, operationId } = await recoveryFixture(t)
+  for (let repeat = 0; repeat < 2; repeat++) {
+    const result = await http.reconcileTokenImageOperation({ telegramId: USER, characterId: CHARACTER, requestId })
+    assert.equal(result.body.error, 'operation_failed')
+    assert.equal(result.body.refunded, true)
+  }
+  assert.equal(tokens(db), 1)
+  assert.equal(db.prepare('SELECT item_key FROM user_inventory').get().item_key, ' exact-key ')
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 2)
+  assert.equal(db.prepare('SELECT status FROM inventory_consumption_reservations').get().status, 'refunded')
+  await assert.rejects(http.beginProviderAttempt(operationId), /provider_not_startable/)
+})
+
+for (const scenario of ['started', 'recent', 'lease', 'inconsistent']) {
+  test('S32-06 never releases stock/quota for ' + scenario + ' operation', async t => {
+    const options = scenario === 'started' ? { started: true }
+      : scenario === 'recent' ? { stale: false } : scenario === 'lease' ? { lease: true } : {}
+    const { db, requestId } = await recoveryFixture(t, options)
+    if (scenario === 'inconsistent') db.exec('UPDATE inventory_operation_results SET generated_at = unixepoch()')
+    const result = await http.reconcileTokenImageOperation({ telegramId: USER, characterId: CHARACTER, requestId })
+    assert.equal(result.body.error, scenario === 'started' || scenario === 'inconsistent'
+      ? 'operation_under_review' : 'operation_in_progress')
+    assert.equal(tokens(db), 0)
+    assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 3)
+    assert.equal(db.prepare('SELECT status FROM inventory_consumption_reservations').get().status, 'pending')
+  })
+}
+
+test('S32-06 failed quota cleanup cannot roll back refund, later reconciliation retries only cleanup', async t => {
+  const { db, requestId } = await recoveryFixture(t)
+  db.exec("CREATE TRIGGER synthetic_cleanup_failure BEFORE DELETE ON image_generations BEGIN SELECT RAISE(ABORT,'cleanup failed'); END")
+  const first = await http.reconcileTokenImageOperation({ telegramId: USER, characterId: CHARACTER, requestId })
+  assert.equal(first.body.refunded, true)
+  assert.equal(tokens(db), 1)
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 3)
+  db.exec('DROP TRIGGER synthetic_cleanup_failure')
+  const second = await http.reconcileTokenImageOperation({ telegramId: USER, characterId: CHARACTER, requestId })
+  assert.equal(second.body.refunded, true)
+  assert.equal(tokens(db), 1)
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 2)
+})
+
+test('S32-06 recovered live request cannot admit new quota or invoke provider later', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const h = routeHarness(db, { subscriptionFailure: false, recoverDuringRequest: true })
+  const response = await h.post(randomUUID())
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).error, 'operation_failed')
+  assert.equal(h.calls.provider, 0)
+  assert.equal(h.calls.economic, 0)
+  assert.equal(tokens(db), 1)
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 0)
+})
+
+test('S32-06 provider failure retains its context quota for review', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const h = routeHarness(db, { subscriptionFailure: false })
+  assert.equal((await h.post(randomUUID())).status, 500)
+  assert.equal(db.prepare('SELECT status FROM inventory_operation_results').get().status, 'review')
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 1)
+  assert.equal(tokens(db), 0)
+})
+test('S32-04 successful replay uses persisted result without reselecting level/outfit', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const options = { subscriptionFailure: false, crashIfLevelRecomputed: true,
+    character: { gender: 'female', archetype: 'model', character_name: 'Changed', equipped_outfit: 'new-outfit' } }
+  const h = routeHarness(db, options)
+  const requestId = randomUUID()
+  const fingerprint = operations.buildRequestFingerprint(['image-intent-v2', CHARACTER, '', false, false, false, []])
+  const prepared = await prepare(db, requestId, { fingerprint })
+  await beginAndGenerate(prepared.operationId)
+  const published = await http.publishPreparedImageOperation(publishInput(prepared.operationId))
+  const response = await h.post(requestId)
+  assert.equal(response.status, 200)
+  const data = await response.json()
+  assert.equal(data.replay, true)
+  assert.equal(data.message_id, published.messageId)
+  assert.equal(data.image_url, BASE + '/o.webp')
+  assert.equal(data.remaining_gems, undefined)
+  assert.equal(h.calls.subscription, 0)
+  assert.equal(h.calls.provider, 0)
+  assert.equal(h.calls.economic, 0)
+})
+
+test('S32-06 confirmed failed/refunded operation can retry quota cleanup without waiting 900 seconds', async t => {
+  const { db, requestId, operationId } = await recoveryFixture(t, { stale: false })
+  assert.equal(await http.resolveOperationFailure(operationId), 'refunded')
+  const response = await http.reconcileTokenImageOperation({ telegramId: USER, characterId: CHARACTER, requestId })
+  assert.equal(response.body.error, 'operation_failed')
+  assert.equal(response.body.refunded, true)
+  assert.equal(tokens(db), 1)
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 2)
+})
+
+test('S32-06 provider writer wins a real SQLite race: recovery must retain stock and quota', async t => {
+  const { db, requestId, operationId } = await recoveryFixture(t)
+  const { mkdtempSync } = require('node:fs')
+  const { rm } = require('node:fs/promises')
+  const dir = mkdtempSync(path.join(require('node:os').tmpdir(), 's32-recovery-race-'))
+  const file = path.join(dir, 'race.db')
+  db.prepare('VACUUM INTO ?').run(file)
+  const provider = new DatabaseSync(file)
+  const recovery = new DatabaseSync(file)
+  t.after(async () => {
+    provider.close(); recovery.close()
+    await rm(dir, { recursive: true, force: true })
+  })
+  active = recovery
+  provider.exec('BEGIN IMMEDIATE')
+  try {
+    await operations.markProviderStarted(adapter(provider), operationId)
+    await assert.rejects(http.recoverStaleTokenImageOperation(operationId), /locked|busy/i)
+    provider.exec('COMMIT')
+  } catch (error) { provider.exec('ROLLBACK'); throw error }
+  const result = await http.reconcileTokenImageOperation({ telegramId: USER, characterId: CHARACTER, requestId })
+  assert.equal(result.body.error, 'operation_under_review')
+  assert.equal(tokens(recovery), 0)
+  assert.equal(count(recovery, 'SELECT COUNT(*) AS c FROM image_generations'), 3)
+})
+test('S32 compatibility stale reconciliation action is rejected before all economic work', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const h = routeHarness(db)
+  const before = db.prepare('SELECT * FROM user_inventory').all()
+  const response = await h.post(randomUUID(), { action: 'reconcile_operation', is_direct_request: true })
+  assert.equal(response.status, 410)
+  assert.deepEqual(await response.json(), { error: 'reconciliation_endpoint_moved' })
+  assert.deepEqual(db.prepare('SELECT * FROM user_inventory').all(), before)
+  assert.equal(operationRows(db), 0)
+  assert.equal(count(db, 'SELECT COUNT(*) AS c FROM image_generations'), 0)
+  assert.deepEqual(h.calls, { resolution: 0, provider: 0, storage: 0, subscription: 0, economic: 0 })
+})
+test('S32 compatibility dedicated endpoint enforces real operation ownership without consuming other stock', async t => {
+  const { db } = room(t)
+  activate(db); addToken(db)
+  const h = routeHarness(db)
+  const id = randomUUID()
+  const first = await prepare(db, id)
+  assert.equal(first.kind, 'consumed')
+  addToken(db, 'remaining-stock')
+  const inventory = db.prepare('SELECT * FROM user_inventory ORDER BY id').all()
+  const reservation = db.prepare('SELECT * FROM inventory_consumption_reservations').all()
+  const foreignUser = await h.reconcile(id, { userId: OTHER_USER })
+  assert.equal(foreignUser.status, 409)
+  assert.equal((await foreignUser.json()).error, 'operation_unknown')
+  const foreignCharacter = await h.reconcile(id, { characterId: FOREIGN_CHARACTER })
+  assert.equal(foreignCharacter.status, 409)
+  assert.equal((await foreignCharacter.json()).error, 'idempotency_conflict')
+  const owner = await h.reconcile(id)
+  assert.equal(owner.status, 409)
+  assert.equal((await owner.json()).error, 'operation_in_progress')
+  assert.deepEqual(db.prepare('SELECT * FROM user_inventory ORDER BY id').all(), inventory)
+  assert.deepEqual(db.prepare('SELECT * FROM inventory_consumption_reservations').all(), reservation)
+  assert.equal(operationRows(db), 1)
+  assert.deepEqual(h.calls, { resolution: 0, provider: 0, storage: 0, subscription: 0, economic: 0 })
 })

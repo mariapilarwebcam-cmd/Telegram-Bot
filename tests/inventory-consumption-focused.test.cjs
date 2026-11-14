@@ -243,12 +243,14 @@ test('retries consume the restored unit once and never duplicate it', async () =
   assert.deepEqual(h.removed, [11, 100])
 })
 
-test('documented limitation: an unhandled failure after consumption loses the token', async () => {
+test('S32-01 subscription failure after consumption restores the exact token once', async () => {
   const h = imageHarness({ tokens: [{ id: 11, item_key: 'level_34' }], dbFailure: true })
   assert.equal((await h.post(request({ character_id: CHAR }))).status, 500)
   assert.deepEqual(h.removed, [11])
-  assert.equal(h.inventory.size, 0)
-  assert.equal(h.refunds.length, 0)
+  assert.equal(h.inventory.size, 1)
+  assert.equal(h.refunds.length, 1)
+  assert.deepEqual([...h.refunds[0].args], [TID, 'level_34'])
+  assert.equal([...h.inventory.values()][0].item_key, 'level_34')
 })
 
 test('E2: audio refund keeps the original item_key', async () => {
