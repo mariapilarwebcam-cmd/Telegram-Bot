@@ -10,7 +10,7 @@ import {
   getActiveSubscription,      // ✅ NUEVO
   countVipMessagesToday,      // ✅ NUEVO
 } from '@/lib/db-queries'
-import { queryOne } from '@/lib/turso'
+import { db,queryOne } from '@/lib/turso'
 
 export const dynamic = 'force-dynamic'
 
@@ -62,7 +62,13 @@ export async function GET(
 
     const isVip = !!vipSub
 
+    let commercialEventsEnabled=false
+    try{commercialEventsEnabled=!!await (await import('@/lib/commercial-events')).commercialEpoch(db)}catch{/* History remains readable during partial rollout. */}
+    let commercialState={}
+    try{commercialState=await (await import('@/lib/commercial-opportunities')).activeCommercialState(db,tid,characterId)}catch{/* Commercial calls fail closed, history remains available. */}
     return NextResponse.json({
+      ...commercialState,
+      commercial_events_enabled:commercialEventsEnabled,
       character,
       messages: messages || [],
       user_message_count: count,

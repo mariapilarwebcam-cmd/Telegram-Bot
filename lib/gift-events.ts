@@ -293,7 +293,10 @@ export function createGiftEventService(db: DB, options: {
           // No open DB transaction during generation or storage.
           const a = await options.generate(s.context)
           if (!a || !text(a.r2Key, 1000) || !text(a.blurR2Key, 1000) || !text(a.promptUsed, 30000) ||
-              !text(a.imageUrl, 4000) || !/^https:\/\/[^\s)]+$/.test(a.imageUrl) || !id(a.level) || a.level > 5) stop('invalid_artifact')
+              !text(a.imageUrl, 4000) || !(/^https:\/\/[^\s)]+$/.test(a.imageUrl) ||
+                (a.r2Key.startsWith('private-photos/v1/original/') &&
+                  a.imageUrl==='/api/photos/content?photo_id='+a.r2Key.slice('private-photos/v1/original/'.length,-5)+'&variant=original' &&
+                  /^\/api\/photos\/content\?photo_id=[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}&variant=original$/.test(a.imageUrl))) || !id(a.level) || a.level > 5) stop('invalid_artifact')
           s.artifact = Object.freeze({ r2Key: a.r2Key, blurR2Key: a.blurR2Key, imageUrl: a.imageUrl, promptUsed: a.promptUsed, level: a.level })
           s.phase = 'generated'
         } catch (original) {
@@ -324,6 +327,8 @@ export function createGiftEventService(db: DB, options: {
             lease_until=NULL,image_id=?,photo_message_id=?,completed_at=unixepoch(),last_error=NULL,
             updated_at=CURRENT_TIMESTAMP WHERE ${live} RETURNING *`, args: [imageId, photoId, ...args(s)] })
           if (!updated.rows[0]) stop('claim_lost')
+          await (await import('@/lib/photo-rights')).registerPublishedPhoto(tx,{
+            imageId,userId:s.identity.userId,characterId:s.identity.characterId,messageId:photoId,unlocked:true,source:'gift',classification:'exclusive'})
           return view(updated.rows[0])
         })
         s.phase = 'closed'

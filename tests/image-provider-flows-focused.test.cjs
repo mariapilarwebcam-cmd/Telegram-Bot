@@ -12,6 +12,8 @@ function loader(dependencies, env = {}, globals = {}) {
   const cache = new Map()
   return function load(name) {
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
+    if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
+    if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
     if (cache.has(name)) return cache.get(name)
     assert.ok(name.startsWith('@/'), `Unexpected dependency ${name}`)
     const exports = {}
@@ -91,7 +93,9 @@ function normal(options = {}) {
     '@/lib/image-storage': { storeGeneratedImage: spy('storage', (url, signal) => {
       assert.equal(signal.aborted, false)
       if (options.storageFailure) throw new Error('synthetic storage failure')
-      return stored
+      return options.privatePhotos ? {r2Key:'private-photos/v1/original/11111111-1111-4111-8111-111111111111.webp',
+        blurR2Key:'private-photos/v1/preview/separate.webp',
+        imageUrl:'/api/photos/content?photo_id=11111111-1111-4111-8111-111111111111&variant=original'} : stored
     }) },
     '@/lib/turso': {
       queryOne: spy('queryOne', sql => {
@@ -142,7 +146,16 @@ function normal(options = {}) {
       provider: { generate() { assert.fail('Mismatched selection must not generate') } },
     })) }
   }
-  const load = loader(deps, { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
+  if(options.privatePhotos){
+    deps['@/lib/photo-r2']={privatePhotoStorageReady:()=>true}
+    deps['@/lib/photo-catalog']={requirePhotoSchema:spy('photoSchema',()=>{}),linkPhotoDelivery:spy('photoGrant',()=>{})}
+    // Complete 013 contract: private generation publishes through the canonical transaction hook, not the retired no-rights bridge.
+    deps['@/lib/photo-rights']={photoRightsSchemaPresent:async()=>true,registerPublishedPhoto:async(_tx,input)=>{calls.push({name:'photoGrant',args:[input]})}}
+    deps['@/lib/photo-pool-delivery']={findReusablePhoto:async()=>null}
+    deps['@/lib/turso'].db={transaction:async()=>({execute:async q=>{assert(q.sql.includes('INSERT INTO conversation_history'));calls.push({name:'insertMessage',args:[{content:q.args[2]}]});return {rows:[{id:91}],rowsAffected:1}},commit:async()=>{},rollback:async()=>{}})}
+
+  }
+  const load = loader(deps, { ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
     ...(options.turbo ? { IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: 'synthetic',
       CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_best_friends_gf' } : {}),
   }, options.turbo ? { async fetch(url, settings) {
@@ -502,10 +515,13 @@ function giftHarness(db, options = {}) {
       calls.push({ name: 'storage', signal })
       assert.equal(signal.aborted, false)
       if (options.storageFailure) throw new Error('synthetic storage failure')
-      return stored
+      return options.privatePhotos ? {r2Key:'private-photos/v1/original/11111111-1111-4111-8111-111111111111.webp',
+        blurR2Key:'private-photos/v1/preview/separate.webp',
+        imageUrl:'/api/photos/content?photo_id=11111111-1111-4111-8111-111111111111&variant=original'} : stored
     } },
   }
-  const load = loader(deps, { GIFT_EVENTS_ENABLED: options.disabled ? 'false' : 'true' })
+  if(options.privatePhotos){deps['@/lib/photo-r2']={privatePhotoStorageReady:()=>true};deps['@/lib/photo-catalog']={requirePhotoSchema:async()=>{}}}
+  const load = loader(deps, { GIFT_EVENTS_ENABLED: options.disabled ? 'false' : 'true',...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}) })
   return { calls, core: load('@/lib/gift-events').createGiftEventService(db, {
     env: { GIFT_EVENTS_ENABLED: 'true' }, generate: async () => { throw new Error('Fixture must use real worker') },
   }),
@@ -654,4 +670,27 @@ test('real sharp converts synthetic JPEG, PNG and WebP into matching WebP bytes/
     assert.equal(blurred.width, 24)
     assert.equal(blurred.height, 35)
   }
+})
+
+for(const direct of [false,true])test('commercial stage 1 private generated result uses internal references and correct access linkage direct='+direct,async()=>{
+ const h=normal({privatePhotos:true}),r=await h.post({photo_protocol:1,is_direct_request:direct}),data=await r.json()
+ assert.equal(r.status,200)
+ assert.equal(data.is_locked,!direct)
+ const reference=direct?data.image_url:data.blur_url
+ assert.match(reference,/^\/api\/photos\/content\?photo_id=/)
+ assert.equal(reference.endsWith(direct?'variant=original':'variant=preview'),true)
+ assert(!JSON.stringify(data).includes('private-photos/'))
+ const grant=h.calls.find(c=>c.name==='photoGrant');assert(grant);assert.equal(grant.args[0].unlocked,direct)
+ const message=h.calls.find(c=>c.name==='insertMessage');assert(message);assert(!message.args[0].content.includes('https://images.invalid'))
+ assert.equal(h.calls.filter(c=>c.name==='provider').length,1)
+ assert.equal(h.calls.filter(c=>c.name==='storage').length,1)
+})
+test('commercial stage 1 gift private publication and ready replay preserve B1 schema and do not regenerate',async t=>{
+ const h=await giftFixture(t,{privatePhotos:true})
+ const result=await h.worker.process(h.identity);assert.equal(result.kind,'ready')
+ const message=h.db.native.prepare("SELECT content FROM conversation_history WHERE id=(SELECT photo_message_id FROM gift_events WHERE id=1)").get()
+ assert.match(message.content,/\/api\/photos\/content\?photo_id=/)
+ const before=h.calls.filter(c=>c.name==='storage').length
+ assert.equal((await h.worker.process(h.identity)).kind,'ready')
+ assert.equal(h.calls.filter(c=>c.name==='storage').length,before)
 })

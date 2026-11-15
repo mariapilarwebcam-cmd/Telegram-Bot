@@ -35,14 +35,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'offer_id inválido o faltante' }, { status: 400 })
     }
 
+    await (await import('@/lib/commercial-runtime')).recordUnlockAttempt(tid,offer_id,body?.attempt_id)
     const result = await unlockOffer(tid, offer_id)
 
     // ✅ FIX #3: Construir la URL pública de forma robusta
     // Si r2_key ya es una URL absoluta, no le añadimos la base.
     const base = (process.env.NEXT_PUBLIC_R2_PUBLIC_URL || '').replace(/\/$/, '')
-    const imageUrl = result.r2_key.startsWith('http')
+    const privateReference=result.r2_key.startsWith('private-photos/')
+      ? (await import('@/lib/photo-contracts')).privatePhotoReferenceForKey(result.r2_key) : null
+    if(result.r2_key.startsWith('private-photos/') && !privateReference && !result.image_url)throw new Error('invalid_private_photo')
+    const imageUrl = result.image_url ?? privateReference ?? (result.r2_key.startsWith('http')
       ? result.r2_key
-      : `${base}/${result.r2_key}`
+      : `${base}/${result.r2_key}`)
 
     return NextResponse.json({
       success: true,

@@ -43,7 +43,9 @@ export function replayForOperation(operation: InventoryOperationRow): HttpRespon
   if (operation.status === 'succeeded') {
     if (operation.operation_kind === 'image') {
       const locked = operation.locked === 1
-      const blurUrl = operation.blur_r2_key ? publicUrl(operation.blur_r2_key) : null
+      const blurUrl = operation.image_url?.startsWith('/api/photos/content?')
+        ? operation.image_url.replace('&variant=original','&variant=preview')
+        : operation.blur_r2_key ? publicUrl(operation.blur_r2_key) : null
       return {
         status: 200,
         body: {
@@ -221,6 +223,8 @@ export async function publishImageOperation(tx: InventoryOperationTx, input: Ima
   // ocurriera, el llamador debe revertir para no duplicar artefactos.
   if (published.kind === 'already_published') throw new Error('publication_race')
 
+  await (await import('@/lib/photo-rights')).registerPublishedPhoto(tx,{
+    imageId,userId:input.telegramId,characterId:input.characterId,messageId,unlocked:!locked,source:'inventory_operation',classification:'exclusive',mode:'inventory',operationId:input.operationId})
   return { kind: 'published', imageId, offerId, messageId, locked }
 }
 

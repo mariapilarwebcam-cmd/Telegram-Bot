@@ -40,6 +40,12 @@ export function createGiftPhotoGenerator(
       'natural pose, soft lighting, safe for work, no nudity, no explicit content',
     ].join(', ')
 
+    const privateContext={characterKey:`${context.gender}_${context.archetype}`,category:'exclusive' as const,
+      metadata:{provenance:'gift',eventId:context.eventId,outfit:context.outfitKey,level}}
+    if(process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'){
+      if(!(await import('@/lib/photo-r2')).privatePhotoStorageReady())throw new GiftError('photo_storage_unavailable')
+      await (await import('@/lib/photo-catalog')).requirePhotoSchema()
+    }
     const generated = await provider.generate({
       prompt,
       referenceImageUrl,
@@ -51,14 +57,14 @@ export function createGiftPhotoGenerator(
     }
 
     const stored = await (async () => {
-      if (!options) return storeGeneratedImage(generated.imageUrl)
+      if (!options) return storeGeneratedImage(generated.imageUrl, undefined, privateContext)
       const storage = createOperationBudget(
         Math.min(options.deadlineAt, Date.now() + 30_000),
         options.signal
       )
       try {
         storage.check()
-        const result = await storeGeneratedImage(generated.imageUrl, storage.signal)
+        const result = await storeGeneratedImage(generated.imageUrl, storage.signal, privateContext)
         storage.check()
         return result
       } finally {

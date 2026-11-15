@@ -7,6 +7,9 @@ import { tgFetch } from '@/lib/telegram-fetch'
 import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
+import { loadAuthorizedPhoto } from '@/lib/photo-playback'
+import { parsePhotoReference } from '@/lib/photo-contracts'
+import { observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
 import {
   GEM_COSTS,
   getDisplayName,
@@ -109,6 +112,50 @@ export default function ChatPage() {
 
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [commercialEnabled,setCommercialEnabled]=useState(false)
+  const [commercialOffer,setCommercialOffer]=useState<{id:string;mode:string;invitation:string;message_id:number}|null>(null)
+  const [commercialReminders,setCommercialReminders]=useState<Record<number,number>>({})
+  const [commercialOpportunity,setCommercialOpportunity]=useState<number|undefined>()
+  const commercialRoot=useRef<HTMLDivElement>(null),commercialSeen=useRef(new Set<string>())
+  const unlockAttempts=useRef<Record<number,string>>({})
+  const [photoBlobs,setPhotoBlobs]=useState<Record<string,string>>({})
+  const [photoReload,setPhotoReload]=useState(0)
+  const photoRequestSignature=messages.flatMap(m=>[...m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)|locked:[1-9][0-9]*@/g)].map(x=>x[0])).join('|')
+  const [offerMetadata,setOfferMetadata]=useState<Record<string,{price_gems:number;state:string;image_url?:string}>>({})
+  useEffect(()=>{
+    const controller=new AbortController(),objects:string[]=[]
+    const references=new Set<string>(),offers=new Set<string>()
+    for(const m of messages){
+      for(const match of m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)/g))
+        if(parsePhotoReference(match[0]))references.add(match[0])
+      for(const match of m.content.matchAll(/locked:([1-9][0-9]*)@/g))offers.add(match[1])
+    }
+    setPhotoBlobs({})
+    setOfferMetadata({})
+    void Promise.allSettled([...offers].map(async id=>{
+      const response=await tgFetch('/api/photos/offers?offer_id='+id,{signal:controller.signal,cache:'no-store',redirect:'error'})
+      const data=await response.json()
+      if(response.ok && Number.isSafeInteger(data.price_gems)&&data.price_gems>=0&&!controller.signal.aborted){
+        setOfferMetadata(prev=>({...prev,[id]:data}))
+        if(data.image_url&&parsePhotoReference(data.image_url)){
+          const blob=await loadAuthorizedPhoto(data.image_url,tgFetch,controller.signal)
+          if(controller.signal.aborted)return
+          const url=URL.createObjectURL(blob);objects.push(url);setPhotoBlobs(prev=>({...prev,[data.image_url]:url}))
+        }
+      }
+    }))
+    void Promise.allSettled([...references].map(async ref=>{
+      const blob=await loadAuthorizedPhoto(ref,tgFetch,controller.signal)
+      if(controller.signal.aborted)return
+      const url=URL.createObjectURL(blob);objects.push(url);setPhotoBlobs(prev=>({...prev,[ref]:url}))
+    }))
+    return ()=>{controller.abort();for(const url of objects)URL.revokeObjectURL(url)}
+  },[photoRequestSignature,photoReload,user?.telegram_id,characterId])
+  useEffect(()=>{
+    if(!commercialEnabled||!commercialRoot.current)return
+    return observeCommercialPhotos(commercialRoot.current.parentElement??commercialRoot.current,tgFetch,commercialSeen.current)
+  },[commercialEnabled,messages,photoBlobs,offerMetadata,commercialOpportunity,commercialReminders])
+  useEffect(()=>{commercialSeen.current.clear()},[user?.telegram_id,characterId])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [isPremium, setIsPremium] = useState(false)
@@ -268,6 +315,11 @@ export default function ChatPage() {
 
         if (data.character) {
           setCharacter(data.character)
+          setCommercialEnabled(data.commercial_events_enabled===true)
+          setCommercialOffer(data.commercial_offer??null)
+          setCommercialOpportunity(data.commercial_offer?.message_id)
+          setPhotoOfferActive(!!data.commercial_offer)
+          setCommercialReminders(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.offer_id])))
           setNewName(getDisplayName(data.character))
         }
 
@@ -533,6 +585,9 @@ export default function ChatPage() {
           }
           
           setPhotoOfferActive(!!data.photo_offer_available)
+      setCommercialOpportunity(data.commercial_opportunity_message_id)
+      setCommercialOffer(data.commercial_offer??null)
+      if(data.commercial_reminder)setCommercialReminders(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.offer_id}))
           setLowGemsWarning(!!data.low_gems_warning)
           setLowGemsCount(data.low_gems_count || 0)
 
@@ -902,7 +957,7 @@ export default function ChatPage() {
     finally {audioRequestInFlight.current=false;if(isCurrent())setGeneratingAudio(false)}
   }
 
-  const generateImage = async (isDirect: boolean = true) => {
+  const generateImage = async (isDirect: boolean = true, opportunityId?:string) => {
     if (!user || !character || generatingImage) return
 
     const isFirstImage = seenImageCount === 0
@@ -932,7 +987,7 @@ export default function ChatPage() {
         .filter((t) => t.length > 0)
 
       const res = await requestPhoto({
-        character_id: characterId, recent_messages: recentMessages, is_direct_request: isDirect,
+        character_id: characterId, recent_messages: recentMessages, is_direct_request: isDirect, photo_protocol:1, ...(opportunityId?{commercial_opportunity_id:opportunityId}:{}),
       })
       const data = await res.json()
       if (res.ok) {
@@ -987,6 +1042,7 @@ export default function ChatPage() {
 
   const handleUnlockPhoto = async (offerId: number, price: number) => {
     if (!user || unlockingPhoto) return
+    if(!Number.isSafeInteger(offerMetadata[String(offerId)]?.price_gems)){setPhotoReload(n=>n+1);return}
 
     // ✅ FIX #1: Eliminado el bloqueo en cliente basado en currentImageCost.
     // El backend validará el precio real del offer en la base de datos.
@@ -997,11 +1053,12 @@ export default function ChatPage() {
       const res = await tgFetch('/api/unlock-photo', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ offer_id: offerId }),
+        body: JSON.stringify({ offer_id: offerId,attempt_id:unlockAttempts.current[offerId]??(unlockAttempts.current[offerId]=crypto.randomUUID()) }),
       })
       const data = await res.json()
 
       if (res.ok && data.image_url) {
+        delete unlockAttempts.current[offerId]
         setMessages((prev) => 
           prev.map((msg) => {
             if (msg.content.includes(`locked:${offerId}@`)) {
@@ -1085,7 +1142,7 @@ export default function ChatPage() {
   }
 
   const handleBannerTap = () => {
-    generateImage(false) 
+    if(commercialOffer)void generateImage(false,commercialOffer.id)
   }
 
   const handleCameraTap = () => {
@@ -1219,16 +1276,25 @@ export default function ChatPage() {
           .replace(/>/g, '&gt;')
         
         if (url.startsWith('locked:')) {
-          const match = url.match(/^locked:(\d+)@(https?:\/\/.+)$/)
+          const match = url.match(/^locked:(\d+)@(.+)$/)
           if (!match) return '@@INVALID@@'
           
-          const [, offerId, blurUrl] = match
-          const price = currentImageCost
+          const [, offerId, rawBlurUrl] = match
+          const metadata=offerMetadata[offerId]
+          if(metadata?.state==='unlocked' && metadata.image_url){
+            const recovered=parsePhotoReference(metadata.image_url)?photoBlobs[metadata.image_url]
+              : /^https?:\/\/[^\s'"<>]+$/.test(metadata.image_url)?encodeURI(metadata.image_url):null
+            if(!recovered)return '<button type="button" data-photo-retry="1">Recuperar foto</button>'
+            images.push(`<div data-image-url="${recovered}" role="img" aria-label="${safeAlt}" style="width:100%;aspect-ratio:832/1216;background-image:url('${recovered}');background-size:cover;border-radius:16px"></div>`)
+            return `@@IMG${idx}@@`
+          }
+          const blurUrl=parsePhotoReference(rawBlurUrl)?photoBlobs[rawBlurUrl]??'':/^https?:\/\/[^\s'"<>]+$/.test(rawBlurUrl)?rawBlurUrl:''
+          const price=metadata?.price_gems
           
           images.push(
             `<div 
               data-locked-id="${offerId}"
-              data-unlock-price="${price}"
+              data-unlock-price="${price ?? ''}"
               role="button"
               style="
                 position: relative;
@@ -1268,14 +1334,17 @@ export default function ChatPage() {
                   pointer-events: none;
                 ">
                   <span style="font-size: 18px;">💎</span>
-                  Desbloquear por ${price}
+                  ${price === undefined ? 'Consultar precio' : `Desbloquear por ${price}`}
+                  ${commercialEnabled?`<button type="button" data-commercial-reject="${offerId}" style="pointer-events:auto">Ahora no</button><button type="button" data-commercial-interest="${offerId}" style="pointer-events:auto">Me gusta este estilo</button>`:''}
                 </div>
               </div>
             </div>`
           )
         } else {
-          if (!url.match(/^https?:\/\//)) return '@@INVALID@@'
-          const safeUrl = encodeURI(url).replace(/"/g, '&quot;')
+          const privateReference=parsePhotoReference(url)
+          if (!privateReference && !url.match(/^https?:\/\//)) return '@@INVALID@@'
+          if(privateReference&&!photoBlobs[url])return '<button type="button" data-photo-retry="1">Recuperar foto</button>'
+          const safeUrl = privateReference?photoBlobs[url]:encodeURI(url).replace(/"/g, '&quot;')
 
           const isRecentlyUnlocked = url === recentlyUnlocked
           const animStyle = isRecentlyUnlocked ? 'animation: unlockReveal 0.8s ease-out;' : ''
@@ -1675,7 +1744,7 @@ export default function ChatPage() {
       </header>
 
       <div 
-        className="chat-messages"
+        className="chat-messages" ref={commercialRoot}
         onClick={(e) => {
           if (longPressFired.current) { 
             longPressFired.current = false; 
@@ -1683,6 +1752,11 @@ export default function ChatPage() {
           }
           const target = e.target as HTMLElement
           
+          if(target.closest('[data-photo-retry]')){setPhotoReload(n=>n+1);return}
+          const interested=target.closest('[data-commercial-interest]')
+          if(interested){void sendCommercialObservation(tgFetch,{kind:'interest_expressed',offer_id:Number(interested.getAttribute('data-commercial-interest'))});return}
+          const rejected=target.closest('[data-commercial-reject]')
+          if(rejected){void sendCommercialObservation(tgFetch,{kind:'explicit_rejection',offer_id:Number(rejected.getAttribute('data-commercial-reject'))});return}
           const lockedTarget = target.closest('[data-locked-id]')
           if (lockedTarget) {
             const lockedId = parseInt(lockedTarget.getAttribute('data-locked-id') || '0')
@@ -1730,7 +1804,7 @@ export default function ChatPage() {
           const isUser = m.role === 'user'
           return (
             <div
-              key={m.id ?? `tmp-${i}`}
+              key={m.id ?? `tmp-${i}`} data-commercial-message-id={m.id} data-commercial-reminder-offer-id={m.id?commercialReminders[m.id]:undefined}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -1882,7 +1956,7 @@ export default function ChatPage() {
 
         {photoOfferActive && !hasFantasyPass && (
           <div
-            onClick={handleBannerTap}
+            onClick={handleBannerTap} data-commercial-opportunity-message-id={commercialEnabled?commercialOpportunity:undefined}
             style={{
               position: 'relative',
               marginBottom: 12,
@@ -1948,9 +2022,7 @@ export default function ChatPage() {
                   textShadow: '0 2px 10px rgba(0,0,0,0.8)',
                   lineHeight: 1.2,
                 }}>
-                  {isFirstImage 
-                    ? (lang === 'es' ? '¡Regalo de bienvenida!' : 'Welcome gift!')
-                    : (lang === 'es' ? `${displayName} te envió una foto` : `${displayName} sent you a photo`)}
+                  {commercialOffer?.invitation ?? (lang==='es'?'Consultar fotografia':'View photo option')}
                 </p>
                 <p style={{
                   fontSize: 13,
@@ -1959,9 +2031,7 @@ export default function ChatPage() {
                   fontWeight: 600,
                   textShadow: '0 1px 4px rgba(0,0,0,0.6)',
                 }}>
-                  {isFirstImage 
-                    ? (lang === 'es' ? 'Reclama tu foto gratis ahora' : 'Claim your free photo now')
-                    : (lang === 'es' ? 'Contenido exclusivo esperando' : 'Exclusive content waiting')}
+                  {commercialOffer?.mode==='pool'?(lang==='es'?'Fotografia disponible':'Available photo'):(lang==='es'?'Propuesta de foto nueva':'New photo proposal')}
                 </p>
               </div>
 
@@ -1983,15 +2053,7 @@ export default function ChatPage() {
                 gap: 8,
                 pointerEvents: 'none',
               }}>
-                {isFirstImage ? (
-                  <>{lang === 'es' ? 'Reclamar Gratis' : 'Claim Free'}</>
-                ) : (
-                  <>
-                    <span>💎 {currentImageCost}</span>
-                    <span style={{ opacity: 0.6 }}>|</span>
-                    <span>{lang === 'es' ? 'Desbloquear' : 'Unlock'}</span>
-                  </>
-                )}
+                {lang==='es'?'Ver opcion de foto':'View photo option'}
               </div>
             </div>
           </div>

@@ -482,22 +482,11 @@ export async function insertMessages(
 // ═══════════════════════════════════════════════════════════════
 
 export async function insertGemTransaction(data: {
-  telegram_id: string
-  amount: number
-  transaction_type: string
-  description?: string
-}) {
-  return execute(
-    `INSERT INTO gem_transactions
-      (telegram_id, amount, transaction_type, description)
-     VALUES (?, ?, ?, ?)`,
-    [
-      data.telegram_id,
-      data.amount,
-      data.transaction_type,
-      data.description || '',
-    ]
-  )
+  telegram_id:string;amount:number;transaction_type:string;description?:string
+},tx?:import('@/lib/photo-rights').PhotoSQL) {
+  const sql=`INSERT INTO gem_transactions (telegram_id,amount,transaction_type,description) VALUES(?,?,?,?)`
+  const args=[data.telegram_id,data.amount,data.transaction_type,data.description||'']
+  return tx?tx.execute({sql,args}):execute(sql,args)
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -2297,6 +2286,10 @@ export async function getAvailablePoolImage(
     `SELECT gi.* FROM generated_images gi
      WHERE gi.tag_key = ?
        AND gi.status = 'active'
+       AND ${process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'
+         ? `EXISTS(SELECT 1 FROM photo_assets pa WHERE pa.original_key=gi.r2_key AND pa.storage_access='private'
+             AND pa.category='reusable' AND pa.character_key=gi.gender||'_'||gi.archetype AND pa.storage_namespace=?)`
+         : `gi.r2_key NOT LIKE 'private-photos/%'`}
        AND NOT EXISTS (
          SELECT 1 FROM pool_image_views piv
          WHERE piv.pool_image_id = gi.id
@@ -2304,7 +2297,7 @@ export async function getAvailablePoolImage(
        )
      ORDER BY gi.times_used ASC, gi.created_at ASC
      LIMIT 1`,
-    [tag_key, telegram_id]
+    [tag_key, ...(process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true' ? [process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME] : []), telegram_id]
   )
 }
 
@@ -2316,9 +2309,13 @@ export async function getAvailableTurboPoolImage(
   return queryOne<PoolImageRow>(
     `SELECT gi.* FROM generated_images gi
      WHERE gi.tag_key = ? AND gi.character_key = ? AND gi.max_level = ? AND gi.status = 'active'
+       AND ${process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'
+         ? `EXISTS(SELECT 1 FROM photo_assets pa WHERE pa.original_key=gi.r2_key AND pa.storage_access='private'
+             AND pa.category='reusable' AND pa.character_key=gi.gender||'_'||gi.archetype AND pa.storage_namespace=?)`
+         : `gi.r2_key NOT LIKE 'private-photos/%'`}
        AND NOT EXISTS (SELECT 1 FROM pool_image_views piv WHERE piv.pool_image_id = gi.id AND piv.telegram_id = ?)
      ORDER BY gi.times_used ASC, gi.created_at ASC LIMIT 1`,
-    [tagKey, characterKey, level, telegramId]
+    [tagKey, characterKey, level, ...(process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true' ? [process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME] : []), telegramId]
   )
 }
 
@@ -2445,22 +2442,13 @@ export async function getPoolStats(): Promise<{
 // ═══════════════════════════════════════════════════════════════
 
 export async function insertImageGeneration(data: {
-  telegram_id: string
-  character_id: number
-  tag_key: string
-  model: 'r2' | 'pool' | 'wiro' // ✅ RUNWARE ELIMINADO
-  level: number
-}): Promise<void> {
+  telegram_id:string;character_id:number;tag_key:string;model:'r2'|'pool'|'wiro';level:number
+},tx?:import('@/lib/photo-rights').PhotoSQL):Promise<void> {
   try {
-    await execute(
-      `INSERT INTO image_generations
-        (telegram_id, character_id, tag_key, model, level)
-       VALUES (?, ?, ?, ?, ?)`,
-      [data.telegram_id, data.character_id, data.tag_key, data.model, data.level]
-    )
-  } catch (e) {
-    console.warn('[image_generations] insert failed:', e)
-  }
+    const sql=`INSERT INTO image_generations (telegram_id,character_id,tag_key,model,level) VALUES(?,?,?,?,?)`
+    const args=[data.telegram_id,data.character_id,data.tag_key,data.model,data.level]
+    if(tx)await tx.execute({sql,args});else await execute(sql,args)
+  }catch(e){if(tx)throw e;console.warn('[image_generations] insert failed:',e)}
 }
 
 export async function countUserGenerationsForTag(

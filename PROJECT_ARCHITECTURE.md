@@ -155,7 +155,7 @@ La fábrica selecciona Runware o Wiro. Un perfil de identidad habilitado utiliza
 
 Runware correlaciona taskUUID, limita respuesta y host de salida; Wiro separa inicio y espera. No se comprobaron permisos remotos ni comportamiento interno del SDK.
 
-storeGeneratedImage descarga, convierte a WebP y produce original y blur. Los sube a R2 y devuelve claves y URL. Esto ocurre fuera de las transacciones SQL.
+storeGeneratedImage descarga, convierte a WebP y produce original y blur. En modo legacy devuelve URL publica; el modo privado comercial de la seccion 13 devuelve una referencia autenticada. Almacenamiento y catalogacion no forman parte de la transaccion economica.
 
 La publicación de fotos con operación agrupa imagen, oferta, mensaje y resolución de operación/reserva. No abarca las escrituras R2 ni toda la vida de image_generations.
 
@@ -229,3 +229,87 @@ Se contrastó el código integrado y se registraron las ejecuciones locales ya o
 Siguen sin verificarse producción, valores de entorno/secretos, migraciones realmente aplicadas, activación, respuestas actuales de proveedores, comportamiento remoto del SDK Wiro, CI y E2E global. La prueba nativa sharp local no verifica su tracing o empaquetado Vercel (MED-08). No hay certificación de todos los módulos ni del lanzamiento.
 
 Los diagnósticos de riesgo y la secuencia pendiente se mantienen en PROJECT_RISKS.md y PROJECT_STATE.md, respectivamente. No reabrir S32 ni repetir el análisis integral por referencias de la auditoría histórica. La entrega audio_token 3.3 y su privacidad estan terminadas y aprobadas localmente; commit unico autorizado el 2026-11-14. Configuracion privada R2, migraciones y E2E siguen pendientes antes de produccion. VIP/gemas legacy no estan cubiertos. Despues se auditara y perfeccionara el sistema comercial de fotografias ya existente; auditoria de consumo R2 al final de los pendientes actuales. Diseno, alcance y decisiones centralizados en PROJECT_STATE.md, secciones 6/7.
+
+## 13. Contratos comerciales de fotografia - etapa 1 local
+
+Implementado sobre main f512138, sin activar ni desplegar. Detalle de pruebas, permisos y siguiente tarea en PROJECT_STATE.md seccion 9.
+
+- Catalogo canonico y aliases en tablas asociadas de 013; no se cambia generated_images ni su DDL vigilado por regalos. Namespace distingue almacenamiento fisico; SHA-256 de bytes finales deduplica identidad dentro de personaje. No se presupone identidad por similitud visual ni se heredan derechos solo por seleccion.
+- photo_access_grants conserva acceso autorizado al resultado; photo_offers sigue siendo el contrato economico y fuente del precio. Etapa 2 implementa comprobacion y concesion transaccionales para contenido existente verificable; ver seccion 14. No implica idempotencia global de generacion legacy.
+- Clasificacion historica gradual mediante funciones puras: curated static verificado conserva categoria reutilizable, evidencia exclusiva/privada la restringe y ausencia de evidencia queda pendiente. No hay backfill ni conversion remota automatica. Publico legacy no equivale a protegido aunque sea reutilizable.
+- Nuevo almacenamiento PHOTO_R2_* dedicado con confirmacion privada explicita, subida original/preview por separado y referencia /api/photos/content?photo_id=<uuid>&variant=original|preview. No se serializan claves ni credenciales nuevas. Acceso via firma Telegram y pruebas SQL de derechos, oferta, operacion S32 o regalo. Bloqueada permite exclusivamente preview; errores no regeneran ni cobran. No hay fallback al bucket publico.
+- GET /api/photos/offers devuelve precio/estado persistidos al propietario y permite rehidratar una oferta desbloqueada. Cliente descarga referencias privadas via tgFetch y Blob; consultas y reproduccion son solo GET. Los objetos historicos publicos conservan su condicion legacy hasta la transicion autorizada.
+- Gate apagado por defecto. Gate activo exige protocolo 1 y preflight de configuracion/esquema anterior a efectos economicos. Replay publicado precede preflight; la consulta no inicia generacion. El coordinador mantiene pendientes ambiguas y no cae al endpoint de generacion al faltar reconciliacion.
+- Pool privado exige categoria reutilizable, identidad visual y namespace compatibles; legacy apagado no consume entradas privadas. Ranking contextual, compras canonicas entre ofertas, eventos y recordatorios quedan en etapas 2-5. La eleccion existente aun ocurre despues de la invitacion generica; no se afirma completado el rediseño comercial.
+- Flujos objetivo separados: contenido ya disponible admite seleccion e invitacion verificable sin proveedor; propuesta de contenido nuevo no afirma disponibilidad y solo comienza tras gesto compatible con la modalidad. Ningun fallback de consulta inicia otra generacion ante ambiguedad.
+
+Reutilizacion y coste estimado se incorporaran al ranking tras filtros de seguridad/relevancia, no cambiaran precios o modalidades que prometen novedad. Recordatorios se mediran por compras incrementales y fatiga, con limites, rechazo y cese por desbloqueo/expiracion; aun pendientes.
+## 14. Derechos canonicos y pool - etapa 2 local
+
+photo-rights.ts es un adaptador SQL sin cliente remoto propio ni proveedor. Trabaja dentro de la transaccion del llamador y reutiliza el contrato minimo InventoryOperationTx. Usa exclusivamente las tablas asociadas 013. Ausencia completa mantiene legacy; instalacion parcial se rechaza. No activa 008 ni modifica esquemas vigilados.
+
+unlockOffer conserva su motor y prioridades. Antes de consumo comprueba identidad/personaje y derechos por usuario/fotografia; pago, oferta y nuevo derecho comparten commit. Evidencias historicas verificadas pueden convertirse en derecho dentro de esa transaccion; no se concede propiedad por atribucion o texto de chat. Replay sin nuevos ledgers ni aprendizaje duplicado.
+
+photo-pool-delivery.ts selecciona estaticos/pool antes de la ruta economica y revalida bajo escritura. Agrupa consumo aplicable, mensaje, derecho y registro del resultado; reutiliza callbacks de cuota VIP y escritores existentes con tx opcional. No se abre una transaccion SQL durante proveedor/R2. Una perdida de confirmacion SQL no inicia generacion alternativa.
+
+findReusablePhoto limita por catalogo verificado, identidad, nivel, outfit y namespace; Turbo requiere poolKey exacta. Excluye derechos, ofertas previas y primera atribucion de usuario. Desconocido no se vuelve compartible automaticamente. No se introdujo ranking aprendido ni cambio de precios. El catalogo compartido no concede acceso a originales a quien no tiene derecho.
+
+Publicacion: registerPublishedPhoto integra alias y derecho del primer receptor en el commit de mensaje/operacion S32, regalo o resultado legacy. Solo una publicacion desbloqueada concede original; preview no. La categoria privada/exclusiva del producto se preserva. El coste externo y los debitos anteriores del generador legacy NO pasan a ser globalmente atomicos por añadir este hook.
+
+Consulta de oferta: GET /api/photos/offers proyecta derechos ya existentes sin writes. La referencia privada usa photo_assets.id y no depende del UUID fisico del archivo. Cambios de nivel o outfit no eliminan derechos adquiridos. Una generacion nueva sigue siendo una intencion nueva, no una recuperacion economica.
+
+No hay nueva migracion ni variable de configuracion en etapa 2. Aplicar 013 habilita controles aun con PHOTO_PRIVATE_DELIVERY_ENABLED apagado; preparar stock/aliases y probar rollout antes de produccion. Una reversion a escritores que ignoren esos derechos requiere pausa operativa o mantener adaptadores compatibles. Resultados y limites de cobertura: PROJECT_STATE.md seccion 10.
+## 15. Comercial etapa 3 - eventos y preferencias (local)
+
+Actualiza los pendientes de eventos de secciones 13/14. La decision del propietario sobre la copia de pruebas prevalece sobre la inferencia historica de etapa 2: con 014 activa no se acredita propiedad ni aprendizaje con filas anteriores a la cohorte.
+
+commercial-events.ts es adaptador SQL sin conexion propia. Descubre ausencia completa (compatibilidad), parcial (error) o esquema completo 014. commercial_epoch fija cortes de IDs y token de metadatos; commercial_events es ledger inmutable de hechos nuevos; commercial_preferences guarda muestras por usuario/personaje/etiqueta/modalidad; commercial_event_receipts permite reprocesar sin duplicar. No hay backfill ni importacion de scores/triggers historicos.
+
+Desbloqueo y entrega del pool agregan eventos dentro de la transaccion existente de consumo/derecho/publicacion. Nuevos debitos/reembolsos legacy usan escritor transaccional con el ledger existente; consumo/restauracion VIP registra el hecho en su propia transaccion. No se mantiene SQL abierto durante proveedor/R2, ni se añade idempotencia global a generadores legacy. Publicacion S32/regalo conserva su commit y marca primer receptor; audio no participa en eventos comerciales de fotografia.
+
+commercial-observations.ts separa ACK de oferta/preview/entrega, rechazo explicito e interes de los efectos economicos. POST /api/photos/events autentica Telegram, verifica contexto/propiedad y permite recuperacion limitada al personaje propio. commercial-client.ts observa visibilidad >=60% y decode, deduplica durante sesion; el servidor deduplica entre sesiones. El transporte de observacion no contiene fallback de generacion. Intentos de desbloqueo y vista previa consultada no son compras ni exposicion acreditada.
+
+Metadatos nuevos reutilizan content_tags y escena/outfit solo de cohorte verificable. Las preferencias son proyeccion recuperable postcommit, no un nuevo selector. commercialMetrics diferencia gemas, modalidades, conversion por oferta, recurrencia madura y cobertura de coste; dinero real/beneficio desconocidos son null. reminder_prepared/reminder_shown requieren futuras publicaciones estructuradas, no se infieren del prompt LLM.
+
+Orden manual y comparacion de esquema real en PROJECT_STATE.md seccion 11. 013_image_generation_operation_link es reparacion de prerequisito S32 detectado, one-shot con PRAGMA; 013 catalogo/014 son reejecutables. Ninguna migracion aplicada a produccion. Plan de rollout/reversion conserva lectores privados/derechos y cohorte; retroceder escritores requiere pausa o compatibilidad. Etapa 4 y auditoria general R2 siguen pendientes.
+
+## 16. Comercial etapa 4 - oportunidades persistidas y recordatorios
+
+commercial-opportunities.ts usa SQL del llamador, filtros compartidos listReusablePhotos y hechos 014. 015 agrega cuatro sidecars con marcador al final. Ausencia completa desactiva invitaciones automaticas; esquema parcial impide aceptar nuevas oportunidades. Chat conserva su flujo economico y publica ofertas solo tras una seleccion/contexto verificable.
+
+prepareCommercialOpportunity serializa por transaccion: consentimiento/frecuencia -> busqueda contextual -> modalidad/fotografia canonica -> invitacion persistida + opportunity_detected + mensaje. Contexto prioriza el ultimo turno explicito del usuario y luego historial de usuario persistido; nunca aprende de afirmaciones del asistente. Ranking acotado exige relevancia antes de desempatar por coste conocido/reutilizacion; no hay nuevo modelo ni precios nuevos.
+
+Aceptacion tiene ruta propia /api/photos/opportunities/accept, autenticacion Telegram y cuerpo reconstruido. Reutiliza generate-image y deliverExistingPhoto, con beforeDelivery para revalidar dentro del bloqueo y onPublication para persistir resultado en el MISMO commit. Camara directa y modos S32/regalos no cambian. Si el inventario cambia, no se sustituye un producto nuevo por stock; si el derecho ya existe, entrega gratuita.
+
+Generacion propuesta se marca started con request_id antes de efectos; no cambia a pool al aceptarla. Reconciliacion separada devuelve el resultado o delega recuperacion S32 existente, nunca inicia otro proveedor. Legacy sin resultado persistido suficiente permanece pendiente/revision. Cliente image-request-client conserva su pendiente de sesion y usa endpoints de oportunidad solo para esa intencion; 404/rollback no vuelve al generador economico.
+
+Recordatorios son publicaciones persistidas, no ordenes libres al LLM. commercial_reminders limita uno por oferta; commercial_controls aplica bloqueo/frecuencia. Cliente observa el bloque y envia reminder_shown; servidor revalida vigencia, bloqueo, estado locked y ausencia de compra/rechazo. GET personaje recupera invitacion/recordatorios propios al recargar. Limites y pruebas exactos: PROJECT_STATE.md seccion 12; riesgos residuales: PROJECT_RISKS.md seccion 14.
+
+Orden manual: verificar 007/008 -> 009/012 -> PRAGMA y 013_image_generation_operation_link one-shot si falta columna -> 013_photo_catalog_rights -> 014 -> 015. No confundir ambos 013. Solo fixtures SQLite locales; activacion, E2E y reversion compatible pendientes. Etapa 5 no implementada.
+
+## 17. Comercial etapa 5 - evidencia compartida, ranking gradual y experimentos
+
+commercial-events.ts exporta commercialEvidenceSQL: CTE verificadas/evidence reutilizadas por recuperacion, commercialMetrics, commercial-learning y commercial-analytics. Filtros 014, identidad/alias, derecho y ledger (gems) preceden a cualquier muestra o conversion; adquisicion canonica se deduplica. Las funciones son de lectura/proyeccion, no introducen un motor economico nuevo.
+
+commercial-learning.ts produce evidencia por usuario/personaje/etiqueta: interes/rechazo explicitos, modalidades separadas y exposiciones. commercial_preferences sigue siendo proyeccion recuperable, contrastada con hechos, no fuente de compras por si sola. Afinidad versionada usa contenidos independientes, shrinkage y pesos de seleccion (sin tocar importes); contexto y veto preceden afinidad/coste. Multiples tags no suman confianza. Coste de reutilizacion exige importe y base fiable distintos del coste hundido de generacion.
+
+commercial-opportunities persiste decision (version, afinidad, preferencia explicita, calidad de proyeccion y experimento) dentro del contexto JSON/evento ya existentes. Validadores separan metadatos de decision de identidad visual: replay mantiene fotografia/modalidad/invitacion/variante originales. UI de interes de estilo usa el endpoint autenticado existente y no desbloquea.
+
+commercial-analytics.ts ofrece funciones INTERNAS, sin endpoint publico, para rendimiento y experimentos. Conversion usa exposicion anterior por ID/tiempo; atribucion experimental es ultima exposicion elegible por oferta, unica para compra/rechazo. Recurrencia y ventanas de recordatorio esperan madurez. Caja/beneficio desconocidos quedan null. Usar transaccion de lectura del llamador para informe coherente.
+
+Experimentos default OFF: configuracion explicita enabled/id/allowlist <=100. copy-v1 varia solo texto/CTA; reminder-holdout-v1 registra elegibilidad y asignacion inmutable de omitir/enviar unico recordatorio permitido. No se amplia frecuencia ni cambia economia. Asignacion por hash estable de experimento/version/usuario/personaje. Informes holdout usan intencion de tratar; no hay aprendizaje de modelos, proveedor nuevo, base vectorial ni auto-promocion de variantes.
+
+No requiere nueva migracion: JSON de 014/015 admite decision/asignacion, sin alterar eventos existentes. Orden manual de ambos 013/014/015 y condiciones de activacion en PROJECT_STATE.md seccion 13. Limites y riesgos estadisticos/legacy/privacidad en PROJECT_RISKS.md seccion 15. Implementacion comercial cerrada localmente, produccion y auditoria general R2 aun pendientes.
+
+## 18. Contratos de integracion comercial auditados
+
+Estado/operacion: PROJECT_STATE.md seccion 14. Riesgos: PROJECT_RISKS.md seccion 16.
+
+- photo_assets.id es identidad logica independiente de r2_key/UUID fisico. Almacenamiento entrega referencia canonica privada conservada por HTTP, mensaje, preview y replay. Lectura autenticada verifica derechos; no reconstruir identidad del path.
+- Hash verificado solo restringe clasificacion: exclusive > private > reusable/unclassified. Conserva objetos/derechos previos, sin presumir revocacion de copias historicas.
+- Adquisicion pool revalida seleccion bajo transaccion con outfit/personaje/perfil/nivel/clasificacion. Derecho existente precede coste; unlocked sin adquisicion verificable bajo 014 requiere reconciliacion.
+- Gates requieren columnas/marcadores completos; privacidad sin derechos validos bloquea proveedor/token. Metricas opcionales fallidas suprimen recomendacion sin interrumpir chat o volver a historico contaminado.
+- Ranking agrupa etiquetas y excluye learned_triggers legacy en comercio activo. Recomendacion VIP exige evidencia nueva para gastos de imagen, sin modificar reglas/contadores economicos. 100 candidatos/48 SQL en SQLite, latencia remota pendiente.
+- Accept comercial usa limite imagen 5/min y nodejs/maxDuration=60; reconciliacion independiente. Rate-limit remoto conserva politica fail-open previa.
+- Orden: 007 -> 008 -> 009 -> 012 -> 013 enlace condicional -> 013 catalogo -> 014 -> 015. Sin migracion adicional ni backfill de historicos durante auditoria.
+- Reversion compatible mantiene esquema/epoca/derechos/lectura privada y pausa escritores. Flag privado false no es rollback seguro. No se declara idempotencia global VIP/gemas ni novedad garantizada del proveedor al generar.

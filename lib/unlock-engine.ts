@@ -1,6 +1,8 @@
 // lib/unlock-engine.ts
 import { db } from '@/lib/turso'
 import { updateSpendState, rewardUserTags } from '@/lib/db-queries'
+import { commercialEpoch,commercialMoney,acquiredCommercialPhoto,recoverCommercialPreferences } from '@/lib/commercial-events'
+import { photoRightsSchemaPresent,resolveCanonicalPhoto,assertPhotoCharacter,hasPhotoRight,grantPhotoRight,assertPhotoOfferEligibility,photoDeliveryReference } from '@/lib/photo-rights'
 
 export class HttpError extends Error {
   constructor(public status: number, public code: string) {
@@ -53,7 +55,7 @@ export async function unlockOffer(userId: string, offerId: number) {
   try {
     // 1. Obtener la oferta y verificar que pertenece al usuario
     const offerRes = await tx.execute({
-      sql: `SELECT o.id, o.image_id, o.price_gems, o.state
+      sql: `SELECT o.id, o.image_id, o.price_gems, o.state, o.character_id
             FROM photo_offers o
             WHERE o.id = ? AND o.user_id = ?`,
       args: [offerId, userId]
@@ -66,9 +68,23 @@ export async function unlockOffer(userId: string, offerId: number) {
     }
 
     const offerImageId = offer.image_id ? Number(offer.image_id) : null
-    pricePaid = Number(offer.price_gems || 0)
+    const commercialState=await commercialEpoch(tx)
+    pricePaid = Number(offer.price_gems)
+    const rightsActive=await photoRightsSchemaPresent(tx)
+    const canonical=rightsActive && offerImageId ? await resolveCanonicalPhoto(tx,offerImageId) : null
+    const canonicalReference=canonical?photoDeliveryReference(canonical):undefined
+    if(canonical){
+      await assertPhotoCharacter(tx,userId,Number(offer.character_id),canonical)
+      if(await hasPhotoRight(tx,userId,canonical)){
+        await tx.execute({sql:"UPDATE photo_offers SET state='unlocked',unlocked_at=COALESCE(unlocked_at,unixepoch()) WHERE id=?",args:[offerId]})
+        await tx.commit()
+        return {already_unlocked:true,canonical_replay:true,r2_key:canonical.original_key,image_url:canonicalReference}
+      }
+      await assertPhotoOfferEligibility(tx,userId,offerImageId!,canonical)
+    }
 
     // ✅ FIX #1: Manejo robusto del caso "ya desbloqueada" con image_id null
+    if(commercialState&&canonical&&offer.state==='unlocked'){await tx.rollback();throw new HttpError(409,'photo_delivery_requires_reconciliation')}
     if (offer.state === 'unlocked') {
       if (!offerImageId) {
         await tx.rollback()
@@ -94,6 +110,7 @@ export async function unlockOffer(userId: string, offerId: number) {
       throw new HttpError(500, 'corrupted_offer')
     }
 
+    if(offer.price_gems===null||offer.price_gems===undefined||!['number','bigint'].includes(typeof offer.price_gems)||!Number.isSafeInteger(pricePaid)||pricePaid<0){await tx.rollback();throw new HttpError(503,'invalid_offer_price')}
     imageIdToReward = offerImageId
     const price = pricePaid
     let paidWith: 'free' | 'token' | 'gems' = 'gems'
@@ -150,12 +167,13 @@ export async function unlockOffer(userId: string, offerId: number) {
     // ✅ FIX #2: Registrar TAMBIÉN en gem_transactions (tabla principal del historial del usuario)
     // Esto permite que el usuario vea el gasto en su historial y que las analíticas lo cuenten.
     if (paidWith === 'gems' && price > 0) {
-      await tx.execute({
+      const debitLedger=await tx.execute({
         sql: `INSERT INTO gem_transactions
               (telegram_id, amount, transaction_type, description)
               VALUES (?, ?, 'unlock_photo', ?)`,
         args: [userId, -price, `Desbloqueo de foto (oferta:${offerId})`]
       })
+      await commercialMoney(tx,{userId,characterId:Number(offer.character_id),ledgerId:Number(debitLedger.lastInsertRowid),delta:-price,offerId,imageId:offerImageId!,photoId:canonical?.id})
     } else if (paidWith === 'token') {
       await tx.execute({
         sql: `INSERT INTO gem_transactions
@@ -173,6 +191,10 @@ export async function unlockOffer(userId: string, offerId: number) {
       })
     }
 
+    if(canonical){
+      await grantPhotoRight(tx,userId,canonical,'unlock_'+paidWith,'offer:'+offerId)
+      await acquiredCommercialPhoto(tx,{userId,characterId:Number(offer.character_id),photoId:canonical.id,imageId:offerImageId!,offerId,mode:paidWith==='token'?'vip':paidWith,source:'unlock'})
+    }
     await tx.commit()
 
     // 6. Efectos secundarios post-compra (fuera de la transacción, no críticos)
@@ -181,12 +203,13 @@ export async function unlockOffer(userId: string, offerId: number) {
         await updateSpendState(userId, pricePaid)
       }
       // El bot aprende de la foto (le sumamos 3 puntos a sus gustos)
-      await rewardUserTags(userId, imageIdToReward, 3)
+      if(!await commercialEpoch(db))await rewardUserTags(userId, imageIdToReward, 3)
     } catch (postErr) {
       console.warn('[unlock-engine] Error en efectos secundarios post-compra:', postErr)
     }
 
     // ✅ FIX #3: SELECT final con optional chaining para no explotar si la imagen fue borrada
+    if(commercialState){try{await recoverCommercialPreferences(db,50,{userId,characterId:Number(offer.character_id)})}catch{/* Durable events remain available for scoped recovery. */}}
     const imgRes = await db.execute({
       sql: 'SELECT r2_key FROM generated_images WHERE id = ?',
       args: [imageIdToReward]
@@ -201,7 +224,8 @@ export async function unlockOffer(userId: string, offerId: number) {
 
     return {
       already_unlocked: false,
-      r2_key: String(finalRow.r2_key),
+      r2_key: canonical?.original_key ?? String(finalRow.r2_key),
+      image_url: canonicalReference,
       paid_with: paidWith
     }
 

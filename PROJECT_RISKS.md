@@ -207,3 +207,106 @@ Los escenarios locales S32-01 a S32-06 ya tienen cierre y no deben reaparecer co
 11. CI, regresión global y restantes arneses/módulos transversales; las validaciones locales S32 no cierran todo el repositorio.
 
 No ejecutar estas verificaciones ni corregir otros hallazgos sin autorización expresa. Esta actualización documenta el cierre local aprobado y conserva los demás riesgos; no habilita producción ni nuevas políticas económicas.
+
+## 11. Fase comercial - etapa 1 local
+
+Este bloque no cierra riesgos generales por aprobar S32/audio. Implementacion en main sobre f512138, sin commit ni activacion. Validacion y matriz exacta: PROJECT_STATE.md seccion 9.
+
+| ID | Estado local | Riesgo y limite |
+| --- | --- | --- |
+| COM-01 / MED-02 | Mitigado para NUEVOS resultados del modo privado; historico abierto | Original/preview separados, bucket privado dedicado y acceso autenticado por derecho/oferta/operacion/regalo. No se privatizan ni revocan URLs publicas/caches historicas; configuracion real y E2E no comprobados. Gate sigue desactivado. |
+| COM-02 | Contrato preparado; tratamiento historico pendiente | Canonicalidad por objeto/namespace y hash, aliases y clasificacion gradual. No se desactivo stock real ni se presupuso privado todo contenido conversacional. Importacion/revision y traslado de stock protegido requieren validacion posterior. |
+| COM-03 | MITIGADO LOCALMENTE en etapa 2 para identidad/adquisicion verificables; residuales en seccion 12 | Una misma fotografia puede tener multiples ofertas/registros historicos. La comprobacion canonica transaccional anterior al debito esta implementada para contenido existente verificable. Replay por oferta y S32 se conservan; VIP/gemas legacy no ganan idempotencia global. No confundir adquisicion canonica con idempotencia global de generacion. |
+| COM-04 | Mitigado localmente | Cliente obtiene price_gems persistido por consulta autenticada; no usa nivel actual para el precio historico. Falta de metadatos no inicia desbloqueo y permite reintentar consulta. Verificacion HTTP/Telegram real pendiente. |
+| COM-05 / MED-01 | ABIERTO | R2 y catalogo no comparten transaccion con el pago/publicacion. Upload parcial, SQL fallido o bytes duplicados pueden dejar objetos huerfanos. Sin borrado ni reembolso automatico nuevo; no inferir ausencia de efecto de un timeout. |
+| COM-06 | ABIERTO, gate de activacion | Se necesita esquema comercial base real, 007/008/009 y 013 compatibles; 012 se probo en coexistencia, no es dependencia de fotografia. No hay runner ni backfill remoto ejecutado. Tablas asociadas mantienen gate DDL de regalos en fixtures. |
+| COM-07 | ABIERTO, reversion | Versiones previas no conocen almacenamiento privado ni precio consultado. Mantener un lector compatible y pausar nuevos escritores privados antes de reversion; no retirar bucket/esquema mientras haya derechos o operaciones pendientes. Respuestas ambiguas no autorizan regeneracion. |
+| COM-08 | ABIERTO para etapas 3-5 | Atribucion fiable, aislamiento de preferencias, ranking por relevancia/coste y medicion de recordatorios/fatiga aun pendientes. No interpretar silencio, falta de saldo o fallo como rechazo. Invitaciones genericas y seguimiento actual no se consideran corregidos aqui. |
+
+PHOTO_R2_PRIVATE_CONFIRMED es una declaracion operativa explicita, no una comprobacion remota de permisos. No activar el gate sin verificar acceso publico denegado y descargar como propietario/no propietario en E2E autorizado. Las pruebas usan credenciales sinteticas y servicios simulados.
+
+No se modificaron precios, beneficios VIP, inventario ni politicas de reembolso. Casos externos inciertos y deuda legacy conservan las restricciones anteriores. Auditoria general de consumo/costes Cloudflare R2 permanece al final de pendientes.
+## 12. Cierre local comercial etapa 2
+
+COM-03: implementados derechos canonicos por usuario y comprobacion dentro del mismo bloqueo SQL que consumo/publicacion de contenido existente. Pruebas locales cubren dos ofertas, filas legacy/Turbo equivalentes, estaticos duplicados y dos conexiones SQLite con trabajadores competidores. No se presenta como proteccion global de cualquier flujo economico.
+
+| Riesgo | Estado y frontera |
+| --- | --- |
+| Cobro repetido entre ofertas verificables | Mitigado localmente con 013: derecho antes de gemas/VIP, grant y ledger atomicos; replay sin nuevos asientos. |
+| Primer receptor y aislamiento | Mensaje y derecho atomicos en publicacion S32, regalos y resultados nuevos. Ofertas bloqueadas no conceden original. Privado/exclusivo no se vende a otro destinatario ni entra en pool compartido. |
+| Historicos incompletos | ABIERTO: no inferir compra de first_user_id ni de Markdown; diferentes objetos sin hash/alias verificado no se fusionan. Datos sin evidencia suficiente requieren revision. No se repararon ni eliminaron filas reales. |
+| Clasificacion/volumen de stock | ABIERTO operativo: con 013 el nuevo selector comparte solo stock catalogado y verificado. Preparar clasificacion gradual antes de rollout para evitar misses y mayor uso del proveedor. No desactivar ni convertir masivamente el historico ambiguo; mantener utilidad del stock verificado. |
+| Generacion nueva y resultados externos | Fuera de la garantia de fotografia existente: hash final desconocido antes de proveedor. No hay idempotencia global VIP/gemas ni nueva politica de reembolso ante incertidumbre o duplicacion externa. Se conservan modalidades y deuda legacy. |
+| Respuesta perdida legacy | Derecho/resultado existente recuperable por oferta/contenido publicado; request_id de generadores VIP/gemas puede seguir sin registro. Cliente conserva ambiguedad y no inicia otra generacion automaticamente. |
+| Despliegue/reversion | ABIERTO: 013 presente habilita controles independientemente del gate privado. Revertir a un escritor antiguo que ignore derechos puede reintroducir cargos duplicados; pausar escritores o mantener controles compatibles. No borrar grants/aliases al revertir codigo. |
+| Infraestructura y privacidad historica | COM-01/MED-02 y COM-05 permanecen: URLs/caches publicas antiguas no revocadas; R2 fuera de SQL, posibles huerfanos, configuracion/bucket/esquema/E2E reales pendientes. |
+| Efectos postpago y aprendizaje | Etapa 3 pendiente: spend_state/rewardUserTags todavia pueden perderse despues del commit. Replay canonico no debe inventar otra compra ni sumar etiquetas para reparar a ciegas. |
+
+313/313 pruebas enfocadas y TypeScript exit 0 en este bloque; no sustituye validacion de produccion. No hubo nuevas migraciones, precios, activacion real, credenciales, commits ni despliegues. S32/audio conservan su cobertura y limites anteriores. Auditoria general de consumo R2 diferida.
+## 13. Comercial etapa 3 - integridad y riesgos residuales
+
+Estado local validado; este apartado actualiza el pendiente de aprendizaje/eventos de COM-08 y seccion 12. No equivale a activacion real.
+
+- Mitigado localmente: evento financiero omitido despues de pago SQL, doble contabilizacion por replay canonico, preferencias perdidas tras commit y mezcla de modalidades. Eventos economicos comparten transaccion con su escritor; recibos y contadores de preferencias se recuperan atomicamente. 344/344 pruebas enfocadas y TypeScript exit 0; no prueba E2E real.
+- Historico de referencia declarado fallido: excluido por cohorte 014, sin backfill de derechos/metricas/preferencias ni borrado de datos. No aplicar esta politica a un catalogo comercial legitimo sin revisar su procedencia. Mantener saldos y consumos legacy no representa reconocer compras de prueba; no se autorizo limpieza economica. Stock anterior al corte queda no elegible en el nuevo camino y requiere reposicion/revision operativa antes de activar, para evitar falta de ofertas o mayor generacion.
+- Esquema real pendiente: referencia tiene 007/008, carece de 009/012/013 y de image_generations.inventory_operation_id. Prerequisito manual 013_image_generation_operation_link es one-shot tras PRAGMA; no correr ambos 013 con un runner ciego. 014 requiere 013 completa; partial failclosed. Aplicacion manual autorizada, pausa de escritores y verificacion de gate de regalos pendientes.
+- Idempotencia: hechos nuevos por ledger/canonico y publicaciones S32 se deduplican; UUID de intento y ACK del cliente no convierten VIP/gemas legacy en operaciones globalmente idempotentes. Ante proveedor/commit ambiguo conservar reconciliacion; no inventar otro pago para recuperar aprendizaje ni modificar compensaciones legacy.
+- Observaciones: ACK autenticado acredita render/decode declarado por cliente, no demuestra atencion humana. Descarga privada no acredita oferta vista. Silencio/falta de saldo/error no son rechazo. Nuevos clientes no emiten nada si falta gate; 404 de observacion nunca cae a generacion. Ventanas de cliente cerrado pueden dejar visualizaciones sin observar; no inferirlas retrospectivamente.
+- Preferencias son muestras factuales por modalidad/personaje, no scores nuevos ni ranking activo. Recuperacion por lotes autenticados/hooks best effort deja backlog durable durante fallos; programacion operativa y supervision pendientes. No se leen preferencias legacy contaminadas cuando 014 esta activa.
+- Costes/ingresos: costes desconocidos y beneficio monetario permanecen null. Gemas no son caja ni margen. Atribucion de ingreso real, cotizaciones fiables, costes de almacenamiento/egreso y evaluacion de rentabilidad pendientes; auditoria general R2 al final. No producir ROI ficticio.
+- Recordatorios: eventos preparados, sin productor estructurado de reminder_prepared ni nuevo limite de frecuencia. Prompt LLM no prueba exposicion; medicion de incremento/fatiga y politica contextual pertenecen a etapa 4, sin implementacion aqui.
+- Privacidad: eventos identificados por usuario/personaje son datos personales; no guardan texto de chat, URLs ni credenciales. Retencion/exportacion/borrado requiere diseno operativo compatible con inmutabilidad del ledger (sin nueva politica implementada). No desplegar un endpoint publico de metricas o reutilizar datos entre usuarios. URLs publicas historicas siguen sin revocacion retroactiva.
+- Rollback: mantener lectores privados, derechos, marcador y escritores que respeten cohorte/eventos; pausar generacion/ventas si se revierte a codigo que ignora 013/014. No borrar sidecars ni liberar recursos automaticamente por ausencia de telemetria. R2 permanece fuera de transaccion SQL; huerfanos/reconciliacion y E2E privado siguen abiertos.
+
+No se modificaron precios, reglas VIP/gemas, permisos comerciales ni politicas de reembolso. No hubo conexion a Turso/Vercel ni alteracion de la base original.
+
+## 14. Comercial etapa 4 - seleccion y fatiga (local)
+
+Actualiza los pendientes de contexto/recordatorios de COM-08 y seccion 13: seleccion persistida, invitaciones veraces y recordatorios instrumentados implementados localmente. No representa resultados de conversion reales ni rollout.
+
+| Riesgo | Cobertura y limite |
+| --- | --- |
+| Imagen inexistente o invitacion contradictoria | Mitigado con modalidad persistida antes de invitacion; pool verificado frente a propuesta nueva explicita. Revalidacion de personaje, outfit, nivel, perfil Turbo, alias, escena y cohorte dentro de entrega. Si algo cambia, conflicto sin sustitucion/cobro. Disponibilidad fisica del objeto R2 aun requiere E2E/operacion real. |
+| Fatiga, negaciones y rechazos | Bloqueo persistente ES/EN; ofertas 6 mensajes+1h; recordatorios maximo uno por oferta y por personaje/24h, con vigencia y cese por compra/rechazo. Contexto/negacion usa lexicos acotados y puede omitir matices, sarcasmo o idiomas adicionales; no se presenta como comprension semantica completa. No interpreta silencio o error como rechazo. |
+| Seleccion y preferencias | Solo nuevas etiquetas/verificacion 014 y preferencias propias; filtros estrictos y 100 candidatos maximo. Ranking determinista y conservador, sin nuevo modelo. Puede no hallar stock relevante fuera del limite o vocabulario; no garantiza optimo comercial ni mejoras de conversion. Costes desconocidos no se sustituyen por cero. |
+| Inventario sobrevenido | Invitacion pool rechazada si aparece token/pase antes de aceptarla; no consume inventario ni cambia silenciosamente prioridad. Modalidades que prometen novedad siguen generacion nueva. |
+| Concurrencia/replay pool | Resultado, mensaje, derecho y oferta quedan en la misma tx. Otra oferta adquirida produce replay gratuito. No se extiende la afirmacion a cualquier generador legacy. |
+| Generacion incierta | started impide reinicio automatico y conserva request_id. S32 reconcilia con sus garantias previas. Legacy VIP/gemas no obtiene idempotencia global; publicacion seguida de fallo al finalizar oportunidad y claims con preflight posterior fallido pueden exigir revision manual conservadora. No hay reembolso/liberacion nuevos por telemetria incompleta. |
+| Reversion/cliente abierto | Aceptacion y reconciliacion usan endpoints independientes autenticados. 404 no cae a generacion; pendiente por sesion permanece. Conservar lectores/derechos/esquema/controles compatibles o pausar escritores al revertir. No borrar sidecars para desbloquear solicitudes ambiguas. |
+| Migracion/servicios ausentes | Sin 015 o privado no listo se suprime invitacion automatica no verificable, sin romper historial/chat; acciones previas mantienen gates. Orden manual de ambos 013, 014 y 015, configuracion privada y E2E siguen pendientes. No activar con migracion parcial. |
+| Privacidad/medicion | ACK de visibilidad no prueba atencion humana ni causalidad comercial. Retencion/borrado y accesos operativos siguen por definir; no se almacena texto conversacional en oportunidades (solo escena/contexto acotado e invitacion). Las URLs publicas historicas conservan riesgos anteriores. |
+
+396/396 pruebas enfocadas, TypeScript y diff check correctos; revision independiente estatica sin bloqueantes adicionales. No se modificaron precios, beneficios VIP, gemas, S32, regalos ni politicas de reembolso. Etapa 5 no iniciada; auditoria de costes R2 al final.
+
+## 15. Comercial etapa 5 - aprendizaje y medicion (local)
+
+Actualiza el pendiente de optimizacion de secciones 13/14. Implementacion local y 424/424 pruebas enfocadas; no mejora de conversion/rentabilidad acreditada con usuarios reales.
+
+- Integridad mitigada: fuente compartida de proyeccion/ranking/informes excluye historico de pruebas y valida propietario/alias/derecho/ledger. No usar contadores huerfanos como preferencia; proyeccion atrasada/inconsistente se informa y solo hechos verificados influyen. No reparar balances, conceder derechos o limpiar datos para corregir telemetria.
+- Sobreajuste mitigado por confianza gradual, minimo 3 contenidos independientes y pesos separados por modalidad; etiquetas/exposiciones repetidas no fabrican evidencia. Interes explicito tiene mas peso que observacion; descargas/silencio/errores no son rechazo. Pesos son heuristicas versionadas, aun requieren evaluar sesgo, vocabulario y calidad con datos nuevos consentidos.
+- Renovacion de estilo: las senales explicitas siguen deduplicadas por oferta. Un nuevo click de interes sobre la MISMA oferta despues de rechazo posterior no crea una intencion nueva; renovacion requiere otra evidencia explicita nueva verificable. No prometer un toggle reversible ni reenviar una senal vieja para superar veto. No se redisenaron IDs de senales sin consenso.
+- Atribucion mitigada: exposicion debe preceder compra aun en mismo segundo. Compras/rechazos de una oferta compartida por varias oportunidades tienen atribucion unica. El diagnostico de excluidos no representa ventas ni preferencias del historico.
+- Rentabilidad incompleta: gasto en gemas no es ingreso monetario; coste original es hundido y no sirve como coste de entrega. Sin cotizacion fiable de reutilizacion/generacion, null. No existe margen/ROI real calculable con datos actuales; costes R2/egreso y atribucion monetaria siguen pendientes, auditoria general R2 al final.
+- Experimentos OFF y manuales: solo copy-v1/reminder-holdout-v1, allowlist <=100 y tres variables explicitas, sin auto-promocion. Mantener esquema 015 completo. Decisiones persistidas no cambian por replay/reversion ni al apagar configuracion; solo futuras asignaciones cambian. Ningun brazo altera precios, derechos, beneficios o aumenta presion/frecuencia.
+- Estadistica: asociacion temporal de recordatorios no prueba incremento. Holdout aleatorizado se mide por elegibilidad, no solo quienes vieron el recordatorio; diferencia tras minimo 20 usuarios distintos maduros/brazo sin solapamiento sigue requiriendo revision estadistica, ventanas/segmentos/sesgos y pruebas adicionales. No desplegar ganador automaticamente ni afirmar significancia por ese umbral.
+- Informes internos sin endpoint nuevo. Llamadores operativos deben usar transaccion de lectura para snapshot coherente; cargas/latencia SQL sobre servicio real, acceso administrativo, retencion/borrado y E2E pendientes. No compartir preferencias entre personajes/usuarios ni registrar texto de chat/URLs/credenciales como aprendizaje.
+- Garantias previas se conservan: filtros del pool, seleccion persistida, derechos/replay, S32, regalos/audio y limites. VIP/gemas legacy no tienen idempotencia global; huecos de publicacion/finalizacion y resultado externo incierto permanecen para reconciliacion/revision, sin reembolso/liberacion nuevos.
+
+Sin migracion adicional ni cambios economicos. Orden manual y pruebas exactas: PROJECT_STATE.md seccion 13. Produccion/configuracion privada/migraciones/reversion siguen pendientes; no activados por la entrega local.
+
+## 16. Auditoria final comercial: riesgos residuales
+
+Correcciones/validaciones: PROJECT_STATE.md seccion 14. TypeScript salida 0, 773/773 en 34 archivos; revision estatica independiente sin bloqueantes locales finales. APTO para preparar despliegue condicionado, NO produccion validada.
+
+- Altos corregidos: relajacion de privacidad por hash, precio invalido/transaccion abierta, carrera de seleccion pool, identidad canonica confundida con objeto fisico. Oferta unlocked sin adquisicion verificable exige reconciliacion; gate privado incompleto bloquea consumo/proveedor.
+- Medios corregidos: esquema parcial por columnas, aprendizaje/recomendacion contaminados por historicos, N+1 de etiquetas, presupuesto/limitador de accept. No se cambiaron reglas economicas.
+- Privacidad operativa: PHOTO_R2_PRIVATE_CONFIRMED es declaracion del operador, no inspeccion de Cloudflare. Verificar bucket sin r2.dev/dominios. Copias publicas/cacheadas/descargadas no se revocan; derechos previos se conservan al restringir clasificacion.
+- Stock: identidad verificable no inspecciona semanticamente pixeles. Historico ambiguo no se comparte/aprende/otorga derechos; revisar procedencia/etiquetas/outfit/modalidad/LoRAs. No hubo limpieza de saldos/spend_state/contadores economicos historicos.
+- Economia residual: contenido conocido con derecho canonico tiene replay gratuito. Generacion NUEVA puede producir mismo contenido tras consumo legacy VIP/gemas. No hay garantia universal de novedad, compensacion nueva ni idempotencia global legacy. Estados iniciados, resultado externo incierto o hueco publicacion/finalizacion requieren reconciliacion manual sin reembolso automatico.
+- Rendimiento: indices cubren derechos/eventos/personaje; generated_images.r2_key hace SCAN y pool usa ordenacion temporal. Limite de 100 candidatos/48 consultas requiere medicion remota/canary. Sin indice/migracion especulativa que altere gate de regalos.
+- Preexistente fuera de comercio: /api/audio-operations/generate usa limite generico 150/min frente a legacy audio 10/min. Revisar antes de activar audio. Upstash ausente/con fallo mantiene fail-open previo: verificar gateway/limitador operativo.
+- Copia offline no acredita schema/latencia Turso real. Ambos 013 requieren orden y ALTER condicional; verificar aplicacion parcial con escritores pausados. Sin migraciones reales.
+- Metricas sin coste/ingreso fiable mantienen null. Observacion no prueba causalidad; experimentos OFF sin autopromocion. Minimo de 20 usuarios maduros por brazo no prueba significancia. Costes generales R2 siguen pendientes al final.
+- Reversion: false en PHOTO_PRIVATE_DELIVERY_ENABLED conduce a legacy publico, no es kill-switch. Pausar escritores y mantener lectores privados/derechos/tablas. Restaurar respaldo previo despues de nuevas transacciones puede perder saldos/derechos; exige reconciliacion, no rollback ciego.
+
+E2E, configuracion privada, catalogo y controles operativos siguen pendientes. Sin acceso a produccion, secretos, commit o despliegue.

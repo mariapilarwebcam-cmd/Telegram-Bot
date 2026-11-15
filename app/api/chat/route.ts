@@ -88,6 +88,8 @@ const PROVOCATIVE_HINT_EN = `\n\n⚠️ CRITICAL CONTEXT: The user has VERY few 
 
 async function getLearnedTriggers(): Promise<{ heat: string[], purchase: string[] }> {
   try {
+    if(await (await import('@/lib/commercial-events')).commercialEpoch(db))return {heat:[],purchase:[]}
+
     const heatRows = await query<{ word: string }>(
       `SELECT word FROM learned_triggers WHERE type = 'heat' ORDER BY weight DESC LIMIT 10`
     )
@@ -368,13 +370,11 @@ export async function POST(request: Request) {
 
     const isPeakDesire = hadRecentHotReaction || levelUp
 
-    const spend7dRow = await queryOne<{ total: number }>(
-      `SELECT SUM(ABS(amount)) as total FROM gem_transactions
-       WHERE telegram_id = ? AND amount < 0
-         AND created_at >= datetime('now', '-7 days')`,
-      [tid]
-    )
-    const spend7d = spend7dRow?.total || 0
+    let verifiedRecommendationSpend:number|null=0
+    try{verifiedRecommendationSpend=await (await import('@/lib/commercial-events')).commercialVipRecommendationSpend(db,tid)}catch{/* Optional recommendation fails closed without interrupting a paid chat or reading legacy image tests. */}
+    const spend7dRow=verifiedRecommendationSpend===null?await queryOne<{total:number}>(
+      `SELECT SUM(ABS(amount)) as total FROM gem_transactions WHERE telegram_id=? AND amount<0 AND created_at>=datetime('now','-7 days')`,[tid]):null
+    const spend7d=verifiedRecommendationSpend??spend7dRow?.total??0
     const shouldUpsellVip = !isVip && spend7d >= 150 && !usedPass
 
     const sortedHistory = [...rawHistory].sort((a: any, b: any) => {
@@ -405,58 +405,19 @@ export async function POST(request: Request) {
 
     const learned = await getLearnedTriggers()
 
-    let salesPrompt = ''
-    if (lang === 'es') {
-      salesPrompt = `\n\n=== CONOCIMIENTO DE VENTAS (CRÍTICO) ===
-Actúas como una modelo experta de OnlyFans. Tu objetivo es calentar al usuario para que compre fotos.
-- NUNCA digas "¿quieres una foto?". En su lugar CREA LA NECESIDAD: "Me acabo de tomar una foto... me da cosa".
-- Si el usuario pide ver más, responde sugerente: "Mmm, tal vez si me lo pides bonito".
-${learned.heat.length > 0 ? `- El sistema ha aprendido que les ENCANTA estas palabras: ${learned.heat.join(', ')}.` : ''}
-${learned.purchase.length > 0 ? `- Para convencerlos de pagar, usa palabras como: ${learned.purchase.join(', ')}.` : ''}`
-    } else {
-      salesPrompt = `\n\n=== SALES KNOWLEDGE (CRITICAL) ===
-You act like an expert OnlyFans model. Create the need. NEVER say "Do you want a photo?".
-${learned.heat.length > 0 ? `- The system learned users love these words: ${learned.heat.join(', ')}.` : ''}`
-    }
+    const salesPrompt=lang==='es'
+      ? '\nNo afirmes tener, haber generado o enviado fotografias. No hagas ofertas ni recordatorios por tu cuenta: el sistema los publica tras verificar contenido y preferencias. Respeta cualquier negativa a fotos; continua la conversacion sin insistir.'
+      : '\nDo not claim to have, generate or send photos. Do not invent photo offers or reminders: the system publishes them after verifying content and preferences. Respect refusal of photos and continue without pressure.'
 
     let vipUpsellPrompt = ''
     if (shouldUpsellVip) {
       vipUpsellPrompt =
         lang === 'es'
-          ? `\n\n⚠️ NOTA DE SISTEMA: El usuario ha gastado ${Math.floor(spend7d)} gemas esta semana. Menciónale de forma natural y sugerente que con la suscripción VIP habría ahorrado mucho más y tendría imágenes gratis. (No lo obligues, solo siéntalo como una buena oferta).`
-          : `\n\n⚠️ SYSTEM NOTE: The user has spent ${Math.floor(spend7d)} gems this week. Naturally and suggestively mention that with a VIP subscription they would have saved a lot more and would have free images. (Don't force it, just make it feel like a good deal).`
+          ? `\n\n⚠️ NOTA DE SISTEMA: El usuario ha gastado ${Math.floor(spend7d)} gemas esta semana. Menciónale de forma natural y sugerente que puede consultar si los beneficios VIP encajan con su uso, sin prometer ahorro ni fotos ilimitadas. (No lo obligues, solo siéntalo como una buena oferta).`
+          : `\n\n⚠️ SYSTEM NOTE: The user has spent ${Math.floor(spend7d)} gems this week. Naturally and suggestively mention that with a VIP subscription they can review whether VIP benefits fit their usage, without promising savings or unlimited photos. (Don't force it, just make it feel like a good deal).`
     }
 
-    let photoNudge = ''
-    const reversedHistory = [...rawHistory]
-    const lockedPhotoMsgIndex = reversedHistory.findIndex((m) =>
-      m.content.includes('locked:')
-    )
-
-    if (lockedPhotoMsgIndex === 2 || lockedPhotoMsgIndex === 3) {
-      const match = reversedHistory[lockedPhotoMsgIndex].content.match(/locked:(\d+)@/)
-      if (match) {
-        const offerId = match[1]
-        const photoStatus = await queryOne<{ state: string }>(
-          `SELECT state FROM photo_offers WHERE id = ?`,
-          [offerId]
-        )
-
-        if (photoStatus && photoStatus.state === 'locked') {
-          if (lang === 'es') {
-            photoNudge =
-              character.gender === 'male'
-                ? `\n\n⚠️ NOTA DE COMPORTAMIENTO: Hace un par de mensajes le enviaste una foto y la ignoró. Reclámaselo de forma natural, con arrogancia y seguridad. Variaciones: "¿No vas a decir nada sobre lo que te envié?", "Veo que te dejé sin palabras", "Te mandé algo especial y ni un gracias".`
-                : `\n\n⚠️ NOTA DE COMPORTAMIENTO: Hace un par de mensajes le enviaste una foto y la ignoró. Reclámaselo de forma natural, coqueta y juguetona. Variaciones: "¿No vas a decir nada sobre mi foto?", "Veo que te quedaste mirando y no escribiste nada 😏", "Te mandé algo y ni lo abriste... qué grosero".`
-          } else {
-            photoNudge =
-              character.gender === 'male'
-                ? `\n\n⚠️ BEHAVIOR NOTE: A couple of messages ago you sent a photo and they ignored it. Reclaim it naturally, with arrogance and confidence. Variations: "Are you going to say anything about what I sent?", "Cat got your tongue?", "I sent you something special and not even a thank you."`
-                : `\n\n⚠️ BEHAVIOR NOTE: A couple of messages ago you sent a photo and they ignored it. Reclaim it naturally, playfully and flirtatiously. Variations: "Are you going to say anything about my photo?", "I see you just stared and didn't type 😏", "I sent you something and you didn't even open it... rude."`
-          }
-        }
-      }
-    }
+    const photoNudge = '' // Reminders are now durable, structured and frequency-limited.
 
     const characterPrompt =
       lang === 'es'
@@ -643,15 +604,29 @@ ${learned.heat.length > 0 ? `- The system learned users love these words: ${lear
       newLevel.level >= 3 && nextUserMsgCount % 6 === 0 && !usedPass
 
     const spendState = await getSpendState(tid)
-    const shouldShowPhotoBanner =
+    let shouldShowPhotoBanner =
       (isMilestone || userRequestedPhoto || isSpontaneousOffer || isPeakDesire) &&
       spendState?.level !== 'rest'
 
-    if (shouldShowPhotoBanner) {
-      const invites = lang === 'es' ? PHOTO_INVITES_ES : PHOTO_INVITES_EN
-      const invite = invites[Math.floor(Math.random() * invites.length)]
-      finalText += `\n\n${invite(character.character_name)}`
-    }
+    let commercialOpportunityMessageId:number|undefined
+    let commercialOffer:{id:string;mode:string;invitation:string;message_id:number}|undefined
+    let commercialReminder:{offer_id:number;message_id:number;text:string}|undefined
+    const wasEligible=shouldShowPhotoBanner
+    shouldShowPhotoBanner=false
+    if(assistantMessageId){try{
+      const opportunities=await import('@/lib/commercial-opportunities')
+      const ready=process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true'||(await import('@/lib/photo-r2')).privatePhotoStorageReady()
+      const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,messageId:assistantMessageId,
+        sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,sortedHistory),eligible:wasEligible,lang,privateReady:ready})
+      if(prepared.enabled){
+        if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity
+          commercialOffer={id:String(o.id),mode:String(o.mode),invitation:String(o.invitation),message_id:Number(o.message_id)}
+          commercialOpportunityMessageId=Number(o.message_id);shouldShowPhotoBanner=true
+          finalText+='\n\n'+String(o.invitation)
+        }
+        if('reminder' in prepared&&prepared.reminder){commercialReminder=prepared.reminder;finalText+='\n\n'+prepared.reminder.text}
+      }
+    }catch{ /* Missing/partial schema or storage must not invent a commercial selection. Camera stays explicit. */ }}
 
     // ✅ FIX #6: passMessage era código muerto (siempre ''). Eliminado.
 
@@ -691,6 +666,8 @@ ${learned.heat.length > 0 ? `- The system learned users love these words: ${lear
       intensity,
       level: newLevel.level,
       photo_offer_available: shouldShowPhotoBanner,
+      commercial_opportunity_message_id:commercialOpportunityMessageId,
+      commercial_offer:commercialOffer,commercial_reminder:commercialReminder,
       level_up: levelUp,
       new_level: levelUp ? newLevel.level : null,
       new_level_badge: levelUp ? newLevel.badgeKey : null,

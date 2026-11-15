@@ -2,7 +2,7 @@
 
 Actualización: 2026-11-14. Responsable de esta consolidación: Codex.
 Ámbito vigente: C:/Users/user/Telegram-Bot, rama main.
-Audio 3.3 y su privacidad: implementacion local terminada y aprobada por el propietario. Un unico commit local autorizado el 2026-11-14. Produccion pendiente de configuracion privada R2, migraciones y E2E; VIP/gemas legacy fuera de la nueva cobertura. No iniciar la fase comercial.
+Audio 3.3 y su privacidad: implementacion local terminada y aprobada por el propietario. Un unico commit local autorizado el 2026-11-14. Produccion pendiente de configuracion privada R2, migraciones y E2E; VIP/gemas legacy fuera de la nueva cobertura. El alcance comercial vigente figura en la seccion 10.
 
 ## 1. Estado oficial
 
@@ -93,7 +93,7 @@ La prioridad comercial busca recomendaciones naturales que mejoren conversion y 
 - Catalogo de fotos por personaje/LoRA y metadatos contextuales; reutilizacion cuando corresponda, sin regeneracion innecesaria ni cobros duplicados; respetar compras y permisos.
 - Auditoria de estrategias y mecanismos existentes antes de proponer cambios; metricas de conversion, compras recurrentes, satisfaccion, reutilizacion y costes, con experimentos controlados y criterios de parada.
 
-Esta fase comercial esta planificada, sin auditoria ni implementacion iniciadas. Su alcance y sus metricas se concretaran despues de audio. No cambia precios, acceso ni reglas de cobro por quedar anotada. La auditoria de consumo R2 diferida no sustituye las decisiones de almacenamiento/acceso necesarias para audio; tampoco cierra MED-01/MED-08 u otros riesgos existentes.
+Auditoria comercial realizada en modo local de solo lectura tras el cierre de audio f512138cd1cddfafc9165f2911462dd02fb44fd3. Diseno de cinco etapas aprobado posteriormente; etapa 1 implementada localmente segun seccion 9. Etapas 2-5 pendientes. No cambia precios, acceso ni reglas de cobro por quedar anotada. La auditoria de consumo R2 diferida no sustituye las decisiones de almacenamiento/acceso necesarias para audio; tampoco cierra MED-01/MED-08 u otros riesgos existentes.
 
 | Área | Estado acreditado | Pendiente |
 | --- | --- | --- |
@@ -109,7 +109,7 @@ No se han cerrado los demás riesgos por cerrar S32. Ver PROJECT_RISKS.md para d
 
 ## 7. Fase 3.3 - Audio persistido: entrega audio_token
 
-**Implementacion local y correccion de privacidad TERMINADAS Y APROBADAS. Commit local unico autorizado el 2026-11-14; sin autorizacion de produccion o siguiente fase.**
+**Implementacion local y correccion de privacidad TERMINADAS Y APROBADAS. Commit local unico autorizado el 2026-11-14; sin autorizacion de produccion; la autorizacion comercial posterior figura en la seccion 9.**
 La primera entrega cubre audio_token cuando esta activo el gate existente de operaciones de inventario. VIP/gemas siguen legacy: no se consideran protegidos por la nueva idempotencia, ni se han cambiado sus precios, recarga, prioridades o compensaciones. El cierre S32 anterior permanece vigente.
 
 ### Implementacion y decisiones aplicadas
@@ -165,7 +165,7 @@ Configuracion necesaria, solo nombres (no se han creado valores ni archivos de e
 
 Condicion operativa anterior a habilitar en destino: un operador autorizado debe preparar/verificar un bucket dedicado realmente privado, sin r2.dev ni dominio publico, con acceso S3 de lectura/escritura limitado a audio. La validacion local no certifica politicas remotas. No se ha creado o alterado ningun bucket ni consultado credenciales/servicios de produccion. R2_BUCKET_NAME y la configuracion publica de imagenes permanecen intactos.
 
-No hace falta otra migracion por privacidad: 012 y el campo audio_r2_key existente admiten referencias internas. Se conservan las dependencias 007/008/009/012 y el gate existente. Provisionamiento/validacion de ese bucket no equivale a la auditoria general de consumo R2, que sigue al final del orden aprobado. La fase comercial no se ha iniciado.
+No hace falta otra migracion por privacidad: 012 y el campo audio_r2_key existente admiten referencias internas. Se conservan las dependencias 007/008/009/012 y el gate existente. Provisionamiento/validacion de ese bucket no equivale a la auditoria general de consumo R2, que sigue al final del orden aprobado. La fase comercial fue autorizada posteriormente; ver seccion 9.
 
 ### Validacion ejecutada
 
@@ -182,7 +182,7 @@ Resultados externos inciertos y subidas sin confirmacion SQL siguen necesitando 
 
 Cliente/servidor mezclados fallan de forma cerrada en los endpoints nuevos. Esto no vuelve idempotentes las peticiones de clientes antiguos sin ID estable. La compatibilidad WAV real del proveedor, politicas reales del bucket privado/retencion, servicios, esquema remoto y E2E del navegador permanecen sin verificar; el control de acceso de aplicacion y rechazo de URLs publicas si estan probados localmente. APP-10 de genero/voz no se modifico.
 
-Conclusion: **CIERRE DE IMPLEMENTACION LOCAL APROBADO**, incluida privacidad de audio_token. Se autoriza un unico commit local en main con los 28 archivos siguientes. Configuracion privada de R2, migraciones y E2E siguen pendientes antes de produccion; no se autoriza despliegue. No comenzar la fase comercial. Despues de cerrar audio con el propietario, auditar el sistema comercial existente; auditoria de consumo Cloudflare R2 al final.
+Conclusion: **CIERRE DE IMPLEMENTACION LOCAL APROBADO**, incluida privacidad de audio_token. Se autoriza un unico commit local en main con los 28 archivos siguientes. Configuracion privada de R2, migraciones y E2E siguen pendientes antes de produccion; no se autoriza despliegue. El permiso comercial posterior y sus resultados figuran en seccion 9; auditoria de consumo Cloudflare R2 al final.
 
 
 ### Archivos del commit local autorizado (28)
@@ -226,4 +226,273 @@ Estado/validaciones: este documento. Riesgos: PROJECT_RISKS.md. Arquitectura efe
 
 Se preserva AGENTS.md como instrucciones permanentes; su sección de estado congelado corresponde al arranque histórico de la auditoría. La instrucción actual del propietario y este cierre aprobado determinan el estado vigente; no reabrir S32 ni repetir auditorías por esa referencia histórica. README y el documento de pagos VIP no son el registro de cierre de S32 y no se modifican en este bloque.
 
-Tras registrar el commit local autorizado, detenerse y esperar instrucciones. La implementacion local 3.3 queda terminada; R2 privado, migraciones y E2E reales requieren autorizacion propia antes de produccion. No comenzar la fase comercial ni la auditoria de consumo Cloudflare R2 por este cierre; su orden aprobado se conserva.
+Tras registrar el commit local autorizado, detenerse y esperar instrucciones. La implementacion local 3.3 queda terminada; R2 privado, migraciones y E2E reales requieren autorizacion propia antes de produccion. El cierre de audio no habilito produccion. La autorizacion comercial actual y su entrega de etapa 2 figuran en seccion 10; la auditoria de consumo Cloudflare R2 sigue diferida.
+
+## 9. Fase comercial - etapa 1: seguridad y contratos
+
+Registro del bloque anterior: diseno general y etapas 1-5 aprobados; se autorizo y entrego solo etapa 1. La autorizacion posterior de etapa 2 figura en seccion 10. Base main f512138cd1cddfafc9165f2911462dd02fb44fd3. Sin commit, despliegue, migracion real, bucket real ni configuracion de secretos. S32 y audio conservan sus cierres locales.
+
+### Resultado local
+
+- 013_photo_catalog_rights.sql preparada: photo_assets, photo_asset_aliases, photo_access_grants, photo_offer_details y version 13. Tablas asociadas aditivas; sin ALTER, backfill automatico ni objetos sobre tablas vigiladas. Reaplicacion y checkGiftSchema probados en SQLite aislado junto a 007/008/009/012. 012 no es dependencia funcional de fotografia; se comprobo coexistencia con audio.
+- Identidad nueva mediante UUID interno, SHA-256 de bytes finales y ubicacion con namespace. Hash repetido para el mismo personaje conserva referencia y clasificacion existentes; no promociona contenido privado/exclusivo a reutilizable. Original y preview tienen claves diferentes. Una colision de alias no sobrescribe el historico ni concede derechos.
+- Clasificacion gradual del historico mediante planHistoricalPhoto: conserva utilidad de estaticos curados con identidad/procedencia verificables, distingue evidencia privada/exclusiva y deja sin clasificar lo ambiguo. No se reescribio ni desactivo el catalogo real. Clasificacion reutilizable y almacenamiento protegido son propiedades diferentes: el historico publico necesita transicion autorizada antes de tratarlo como original protegido.
+- PHOTO_PRIVATE_DELIVERY_ENABLED=true habilita almacenamiento privado para nuevos resultados y filtros del pool por categoria reutilizable, identidad y namespace. Sin gate se conserva el comportamiento legacy y se excluyen claves privadas de sus selectores. No se activo el gate. El camino privado no entrega estaticos publicos como teasers de pago protegidos.
+- Con gate activo: photo_protocol=1, configuracion dedicada y esquema completo se comprueban antes de reservar, consumir o llamar al proveedor. Un replay existente precede la admision y conserva su referencia privada aun si se desactiva el gate. Regalos mantienen su clasificacion exclusiva y su publicacion/replay existentes.
+- GET /api/photos/content: firma Telegram directa, acceso por derecho concedido o evidencia de oferta desbloqueada/operacion publicada/regalo listo, con asociaciones de usuario/personaje verificadas. Una oferta bloqueada solo autoriza preview; no autoriza original. Sin claves aceptadas del cliente, sin redirect publico ni cache publica; errores genericos y descargas WebP acotadas.
+- GET /api/photos/offers: consulta autenticada y de solo lectura para precio persistido y estado. Cliente muestra ese precio, no el nivel actual; si no puede consultarlo, reintenta lectura sin iniciar desbloqueo. Rehidrata el acceso de ofertas ya desbloqueadas. Referencias privadas se recuperan con tgFetch y Blob local; recuperacion explicita nunca llama a generacion. Texto nuevo sin cambios multimedia no fuerza recarga de las fotografias.
+- El coordinador mantiene request_id y pendiente ante ambiguedad/404 de reconciliacion; solo cierra rechazos inequivocos de admision anteriores al consumo. No se amplio la idempotencia de generacion VIP/gemas ni se cambiaron precios, beneficios, prioridades o compensaciones legacy.
+
+### Precisiones comerciales aprobadas y frontera de etapas
+
+1. Pool disponible: seleccionar contenido existente elegible; invitar describiendo solo metadatos verificados; mostrar precio persistido; acceso conforme a derechos. La optimizacion contextual y prevencion transaccional de reventa entre ofertas corresponden a etapa 2, no se declaran terminadas aqui.
+2. Generacion nueva: propuesta diferenciada, sin afirmar que existe el archivo; generar solo tras la accion prevista por la modalidad. Ante respuesta ambigua, conservar intencion y reconciliar; no generar ni cobrar otra vez automaticamente. La seleccion antes de invitacion y eliminacion de promesas genericas actuales corresponden a etapa 4.
+3. Relevancia y preferencias preceden a ahorro de costes: reutilizar cuando la fotografia sea suficientemente adecuada, respetando compras, personaje, outfit y modalidad. Coste estimado y reutilizacion seran criterios de ordenacion, nunca justificacion para contenido incompatible. Aprendizaje, atribucion y rentabilidad pendientes de etapas 2/3/5; sin cambios de precio.
+4. Recordatorios se conservaran con limites y cese por compra, expiracion o rechazo. Se medira compra incremental y fatiga mediante eventos atribuibles y experimentos por usuario; implementacion pendiente de etapas 3/4/5. No se presenta este seguimiento como corregido en etapa 1.
+
+### Configuracion y transicion operativa pendientes
+
+Variables requeridas por el nuevo modo, SIN VALORES registrados: PHOTO_PRIVATE_DELIVERY_ENABLED, PHOTO_R2_ACCOUNT_ID, PHOTO_R2_ACCESS_KEY_ID, PHOTO_R2_SECRET_ACCESS_KEY, PHOTO_R2_BUCKET_NAME, PHOTO_R2_PRIVATE_CONFIRMED. Sin fallback a credenciales/bucket de imagenes publicas o audio. Confirmacion privada explicita obligatoria y nombres de bucket separados. El codigo no verifica permisos remotos: dicha confirmacion exige validacion operativa autorizada.
+
+No activar hasta verificar esquema real, bucket privado, protocolo cliente, transicion del stock reutilizable y E2E. Las URLs historicas publicas/caches no quedan revocadas por un endpoint. Preparar su transicion no destructiva requiere permisos operativos posteriores. Los uploads/catalogo siguen fuera de la transaccion economica; fallos parciales o duplicados de hash pueden dejar objetos huerfanos. No hay limpieza destructiva automatica.
+
+### Verificacion ejecutada en este bloque
+
+- node node_modules/typescript/bin/tsc --noEmit --incremental false: exit 0.
+- Matriz enfocada de ocho archivos: 241/241, cero fallos y cero omitidos, exit 0. Incluye 34 pruebas nuevas de etapa 1, ampliacion del arnes de proveedores y regresiones de S32, coordinador, desbloqueo y privacidad de audio. Incluye caso real sharp con archivos sinteticos; no es la bateria global del repositorio.
+- Archivos: tests/photo-commercial-stage1-focused.test.cjs, tests/image-provider-flows-focused.test.cjs, tests/image-request-client-focused.test.cjs, tests/image-route-operations-focused.test.cjs, tests/image-reconciliation-endpoint-focused.test.cjs, tests/api-unlock-photo.test.cjs, tests/photo-token-atomic-focused.test.cjs, tests/audio-privacy-focused.test.cjs.
+- Proveedores/R2 simulados, firmas sinteticas, SQLite local. TEMP/TMP de arneses acotados a .commercial-test-tmp dentro del original y eliminados al finalizar. La primera ejecucion restringida tuvo EPERM fuera del repositorio y se corrigio el entorno; no se considera resultado verde de esa ejecucion. No se leyeron .env ni credenciales.
+- git diff --check: exit 0. Los 370 archivos sin seguimiento preexistentes conservan sus SHA-256; ocho archivos nuevos pertenecen exclusivamente a esta etapa. Sin staging ni commit.
+
+Conclusion: ETAPA 1 VALIDADA LOCALMENTE; no certifica produccion ni las garantias de etapas posteriores. Detenerse y entregar resultado. Siguiente bloque: etapa 2 de pool y derechos, solo tras instrucciones del propietario. Migraciones 014/015 aprobadas en diseno pero aun no creadas. Auditoria general de consumo R2 al final.
+
+### Archivos del bloque comercial 1 (21)
+
+app/api/generate-image/route.ts
+app/api/unlock-photo/route.ts
+app/api/photos/content/route.ts
+app/api/photos/offers/route.ts
+app/chat/[id]/page.tsx
+lib/db-queries.ts
+lib/gift-events.ts
+lib/gift-photo-generator.ts
+lib/image-request-client.ts
+lib/image-storage.ts
+lib/inventory-operations-http.ts
+lib/photo-catalog.ts
+lib/photo-contracts.ts
+lib/photo-playback.ts
+lib/photo-r2.ts
+migrations/013_photo_catalog_rights.sql
+tests/image-provider-flows-focused.test.cjs
+tests/photo-commercial-stage1-focused.test.cjs
+PROJECT_STATE.md
+PROJECT_RISKS.md
+PROJECT_ARCHITECTURE.md
+
+## 10. Fase comercial - etapa 2: derechos canonicos y reutilizacion
+
+Etapa 1 aprobada provisionalmente por el propietario. Etapa 2 autorizada e IMPLEMENTADA LOCALMENTE sobre main f512138cd1cddfafc9165f2911462dd02fb44fd3, conservando los cambios no confirmados de etapa 1. No hay commit, migracion real, activacion de inventario, despliegue ni acceso a produccion. DETENERSE al entregar este bloque; etapa 3 aun no iniciada.
+
+### Garantias implementadas
+
+- photo-rights.ts resuelve la misma fotografia mediante alias 013 y ubicaciones verificables. Normaliza unicamente el cache-buster v=8 revisado de estaticos; admite clave relativa/URL absoluta del dominio configurado. No descarga archivos, fusiona por palabras, interpreta URLs externas ni infiere identidad por similitud visual. Legacy/Turbo pueden apuntar al mismo contenido acreditado. Conflictos de identidad, alias o namespace fallan antes del cobro.
+- unlockOffer conserva su transaccion de escritura: resuelve contenido y pertenencia, comprueba derechos y evidencia historica ANTES de recargar/consumir VIP o debitar gemas; concede el derecho en el mismo commit que oferta y ledger. Dos ofertas distintas para la misma foto producen como maximo una adquisicion por usuario. Un replay no crea otro asiento, gasto, cuota ni recompensa de etiquetas. Se conserva la prioridad gratis > VIP > gemas y el precio persistido de cada oferta.
+- Evidencia historica admitida: oferta desbloqueada del usuario/personaje, operacion S32 publicada no reembolsada con mensaje propio y regalo listo con mensaje propio. first_user_id, seleccion y Markdown por si solos NO acreditan adquisicion. No se inventan derechos ni se limpian historicos.
+- En /api/generate-image, con 013 completa, la seleccion de una fotografia existente precede el consumo economico correspondiente. photo-pool-delivery.ts revalida bajo el bloqueo SQL y agrupa derecho, debito/cuota aplicable, mensaje y contabilizacion del resultado. Si ya existe derecho, devuelve acceso con coste cero. Una respuesta/commit perdido no cae hacia generacion; el cliente conserva la pendiente conforme a S32.
+- Primer receptor: mensaje + alias + derecho se publican en la misma transaccion para S32, regalos y la publicacion de resultados legacy nuevos. Una foto bloqueada solo acredita oferta/preview; no concede el original. La seleccion deja de registrarse como vista en el nuevo camino: exposiciones reales y eventos corresponden a etapa 3.
+- Pool: solo stock catalogado como reutilizable, personaje compatible, nivel permitido, namespace/modo de almacenamiento y outfit compatibles. Turbo exige la clave de perfil/contexto registrada. Se excluyen adquisiciones, ofertas pendientes y el primer receptor historico de la fila, evitando volver a venderle su generacion cuando falta evidencia suficiente. El mismo contenido reutilizable sigue disponible para otros usuarios del mismo personaje.
+- Contenido privado/exclusivo no entra al pool. Una oferta privada/exclusiva tampoco permite vender a otro destinatario; se admite adquisicion del destinatario original cuando la modalidad la requiere y replay de derechos existentes. Los tokens/pases que prometen generacion NUEVA siguen ese producto, no se sustituyen por pool ni se alteran sus compensaciones.
+- GET /api/photos/offers proyecta el derecho canónico como unlocked aunque otra oferta de esa foto conserve estado locked; es solo SELECT y no cobra, concede, migra ni modifica la oferta. Cliente recupera la referencia existente sin presentar otra compra. Desbloqueo usa el ID canonico privado independiente del nombre del objeto R2.
+
+### Compatibilidad y cobertura real
+
+No se necesita otra migracion: se reutiliza 013, cuyo archivo no se modifico en etapa 2. 014/015 no se han creado. Sin las tablas 013 y con gate privado apagado se conserva el flujo legacy; una instalacion parcial falla cerrada. Con 013 completa, derechos canonicos funcionan TAMBIEN con gate privado apagado. La presencia de 013 habilita estos controles, por lo que el rollout debe planificar clasificacion/aliases del stock antes de promover escritores.
+
+La comprobacion previa al consumo se aplica a fotografias EXISTENTES identificables. Generaciones nuevas mantienen la modalidad acordada: no se conoce su hash final antes del proveedor. No se promete idempotencia global VIP/gemas, recuperacion automatica por request_id de esos generadores legacy ni devolucion de recursos por un resultado externo incierto. Los cargos nuevos de proveedor en intenciones nuevas y las compensaciones legacy no se redisenaron.
+
+La cobertura es verificable, no retroactiva sobre datos perdidos: diferentes objetos sin hash/alias acreditado y adquisiciones sin evidencia suficiente requieren revision. El nuevo pool no comparte automaticamente stock legacy ambiguo; se conservan filas y stock positivamente reutilizable, pero falta clasificacion operativa del historico antes de activacion. No se deducen preferencias comerciales ni rechazos en este bloque.
+
+### Validacion observada
+
+- TypeScript: node node_modules/typescript/bin/tsc --noEmit --incremental false, exit 0.
+- Matriz enfocada final de 12 archivos: 313/313, cero fallos/omitidos, exit 0. Incluye 27 pruebas de derechos canonicos: ofertas duplicadas, estaticos, legacy/Turbo, dos trabajadores/conexiones SQLite concurrentes, respuesta/commit perdido, rollback SQL, cuotas, primer receptor, POST real, S32 activo con 013, regalos, clasificaciones y recuperacion de solo lectura.
+- Archivos: photo-canonical-rights-focused, photo-commercial-stage1-focused, image-request-client-focused, image-provider-flows-focused, image-route-operations-focused, image-reconciliation-endpoint-focused, api-unlock-photo, photo-token-atomic-focused, audio-privacy-focused, inventory-operations-http-focused, gift-photo-security-suspension e inventory-consumption-focused (todos tests/*.test.cjs).
+- SQLite exclusivamente temporal dentro del repositorio; proveedores/R2 simulados y firmas sinteticas de las regresiones. No es E2E Telegram ni validacion de servicios reales, ni la bateria general. Los arneses anteriores declaran explicitamente la ausencia de 013; los nuevos ejercen los modulos reales con 013.
+- git diff --check y whitespace de nuevos archivos: correctos, exit 0. Los 370 archivos preexistentes sin seguimiento conservan sus SHA-256. Sin archivos inesperados ni temporales restantes; sin staging ni commit. Acumulado etapas 1+2: 19 archivos versionados modificados y 12 nuevos, todos dentro del alcance aprobado.
+
+### Archivos afectados por etapa 2 (21)
+
+- app/api/generate-image/route.ts; app/api/unlock-photo/route.ts; app/api/photos/offers/route.ts.
+- lib/unlock-engine.ts; lib/db-queries.ts; lib/gift-events.ts; lib/inventory-operations-http.ts.
+- Nuevos: lib/photo-rights.ts; lib/photo-pool-delivery.ts; tests/photo-canonical-rights-focused.test.cjs; tests/helpers/photo-rights-harness.cjs.
+- Arneses: tests/photo-commercial-stage1-focused.test.cjs; tests/image-provider-flows-focused.test.cjs; tests/image-route-operations-focused.test.cjs; tests/inventory-operations-http-focused.test.cjs; tests/photo-token-atomic-focused.test.cjs; tests/gift-photo-security-suspension.test.cjs; tests/inventory-consumption-focused.test.cjs.
+- PROJECT_STATE.md; PROJECT_RISKS.md; PROJECT_ARCHITECTURE.md.
+
+Conclusion: ETAPA 2 VALIDADA LOCALMENTE. Pendientes de produccion: clasificacion/transicion del historico, esquema real, bucket privado, E2E y plan de reversion con lectores y controles economicos compatibles. Siguiente bloque pendiente: etapa 3 de eventos/trazabilidad, solo tras nuevas instrucciones. Auditoria general de consumo R2 permanece al final.
+## 11. Fase comercial - etapa 3: eventos y preferencias recuperables
+
+IMPLEMENTADA Y VALIDADA LOCALMENTE por autorizacion de la solicitud adjunta de etapa 3. Este apartado sustituye el pendiente de etapa 3 registrado al cerrar la seccion 10. Se conservan las etapas 1/2 no confirmadas. Rama main, HEAD f512138cd1cddfafc9165f2911462dd02fb44fd3; sin staging, commit, produccion ni activacion real. Etapa 4 NO iniciada.
+
+### Esquema contrastado y datos de prueba
+
+La base proporcionada taboo-realm (4).db se utilizo SOLO como referencia: copia desechable local, nunca conexion a Turso. SHA-256 del original: 7afe5bf978841b26addf9bcc940ff81a1724a441d922d2771c8b020ea69c73bb. Contiene 43 tablas. 007/008 y gate de regalos presentes/compatibles; faltan 009 inventory_operation_results, 012 inventory_audio_details y sidecars 013. image_generations tampoco contiene inventory_operation_id, que S32 ya consulta y 009 no agrega. photo_offers usa created_at entero, UNIQUE(user_id,image_id); image_generations exige model/level. Se reutilizan content_tags, ledger, ofertas, mensajes y catalogo; no se duplican tablas legacy locked_photos, preferencias ni pool para reemplazar su funcionalidad.
+
+Las imagenes/ofertas/compras de esa copia son pruebas fallidas por declaracion del propietario. Con 014, commercial_epoch captura exclusivamente limites de IDs y una identidad de cohorte nueva: no crea compras, derechos, preferencias ni ingresos historicos. Los lectores y escritores comerciales rechazan imagenes/ofertas anteriores al corte; derechos y entrega privados requieren adquisicion NUEVA verificable. user_tag_scores, learned_triggers y etiquetas de aliases antiguos no inicializan aprendizaje. No se borran filas, gemas, inventario, conversaciones, saldos ni contadores legacy; tampoco se presume que toda transaccion de gemas sea prueba. Esta exclusion es especifica del historico declarado de prueba, no una clasificacion general del catalogo de produccion.
+
+### Implementacion y cobertura
+
+- 014 crea commercial_epoch, commercial_events inmutables, commercial_preferences por usuario/personaje/etiqueta/tipo de adquisicion y commercial_event_receipts. Eventos y operaciones economicas SQL correspondientes comparten transaccion; procesamiento de preferencias y recibo comparten otra, recuperable sin repetir pagos. Sin 014 se conserva compatibilidad previa; instalacion parcial falla cerrada antes de consumo de imagenes.
+- Eventos separados de oportunidad detectada/mostrada, oferta creada/mostrada, preview consultado/mostrado, intento, adquisicion gemas/VIP/gratis/inventario, resultado publicado/servido/entregado, rechazo explicito, reutilizacion y generacion. Debito/reembolso de gemas y consumo/restauracion VIP reflejan los escritores existentes sin cambiar importes, prioridad ni compensaciones. Replay canonico no crea una compra nueva. request_id S32 conserva sus garantias; NO se declara idempotencia global VIP/gemas legacy.
+- POST /api/photos/events autentica Telegram y valida contexto/propiedad. Cliente no puede enviar dinero/costes. ACK de visibilidad usa IntersectionObserver y decode de imagen; descarga HTTP no se confunde con visualizacion. 404/HTML/error del endpoint nunca inicia generacion ni pago. La accion "Ahora no" es rechazo explicito; silencio, falta de saldo y errores no lo son. UUID de intento del cliente es observabilidad por sesion, no nueva idempotencia economica.
+- Preferencias son contadores factuales nuevos, separados por modalidad, recuperables por lotes y aislamiento de usuario/personaje. Se reutilizan etiquetas verificadas; no hay modelo, proveedor nuevo ni pesos/ranking experimentales activos. Recuperacion autenticada limitada al personaje propio y hooks postcommit best effort; backlog pendiente no dispara cobros.
+- Metricas consultables de gemas gastadas/devueltas/netas, adquisiciones por modalidad, conversion de la MISMA oferta mostrada, reutilizacion, generacion, rechazo y recurrencia 7/30 dias (null antes de madurez). Ingreso monetario y beneficio permanecen null: gemas no equivalen a dinero. Estimaciones solo admiten importe y base fiable desde servidor; proveedores actuales sin cotizacion fiable permanecen null y se informa falta de cobertura.
+- Infraestructura de reminder_prepared/reminder_shown preparada, pero no se inventa exposicion a partir de un prompt LLM. No hay productor estructurado de recordatorios ni nueva frecuencia/limites comerciales: instrumentacion efectiva de recordatorios y fatiga pendiente de etapa 4. Interes explicito admite evento validado, sin nuevo algoritmo de inferencia.
+
+### Migraciones manuales pendientes (NO ejecutadas en servicios reales)
+
+1. Verificar 007 y despues 008 con gate de regalos compatible; no activar inventario por aplicar esquema.
+2. 009_inventory_operation_results.sql y 012_audio_operation_details.sql segun dependencias de S32/audio.
+3. 013_image_generation_operation_link.sql: prerequisito manual adicional detectado en referencia; revisar PRAGMA table_info(image_generations) y ejecutar ALTER SOLO si falta inventory_operation_id. Es one-shot, no repetir a ciegas. No hay runner automatico; los dos archivos 013 tienen funciones distintas.
+4. 013_photo_catalog_rights.sql crea catalogo/aliases/derechos y marcador 13; es reejecutable. Planificar stock antes de activar escritores.
+5. 014_commercial_events_preferences.sql tras 013 completa; reejecutable sin reiniciar cohorte. Instalar con escritores pausados y validar marcador/tablas/constraints antes de continuar. No ejecutar parcialmente con trafico ni borrar marcador al revertir.
+
+Se aplicaron 007/008/009/012/013 sobre COPIA DESECHABLE; se reejecuto 013 catalogo, se agrego prerequisito de columna y se aplico 014 DOS veces. Conteos de tablas existentes intactos, tablas nuevas de eventos/preferencias/recibos/derechos vacias; gate de regalos compatible. Fixture tests/fixtures/commercial-reference-schema.sql contiene solo DDL real, sin filas personales. La copia temporal se elimina al terminar; el original se comprueba por hash.
+
+### Validacion final
+
+- TypeScript: node node_modules/typescript/bin/tsc --noEmit --incremental false, exit 0.
+- Matriz enfocada de 14 archivos: 344/344, 0 fallos, 0 omitidos, exit 0 (313 regresiones + 31 pruebas nuevas). No se ejecuto la bateria general ni servicios reales.
+- Nuevos: commercial-events-focused y commercial-client-focused. Regresiones: photo-canonical-rights-focused, photo-commercial-stage1-focused, image-request-client-focused, image-provider-flows-focused, image-route-operations-focused, image-reconciliation-endpoint-focused, api-unlock-photo, photo-token-atomic-focused, audio-privacy-focused, inventory-operations-http-focused, gift-photo-security-suspension, inventory-consumption-focused (tests/*.test.cjs).
+- Cubre SQL rollback economico, dos conexiones SQLite competidoras, commit confirmado con respuesta perdida, consumidor fallido/recuperado, deduplicacion, pago/VIP/gratis/inventario, aislamiento, esquema real/parcial, ACK autenticado/forjado, decode/visibilidad, 404 sin fallback, proveedor fallido y compensacion legacy, S32/regalos/audio.
+- git diff --check y whitespace de nuevos archivos verificados al cierre. Los 370 archivos preexistentes se conservan por SHA-256. Sin dependencias, credenciales, migraciones reales ni commits.
+
+### Archivos tocados en etapa 3 (ademas de conservar etapas 1/2)
+
+- app/api/character/[id]/route.ts; app/api/chat/route.ts; app/api/generate-image/route.ts; app/api/unlock-photo/route.ts; app/api/photos/content/route.ts; app/api/photos/offers/route.ts; app/chat/[id]/page.tsx.
+- Nuevos: app/api/photos/events/route.ts; lib/commercial-events.ts; lib/commercial-observations.ts; lib/commercial-runtime.ts; lib/commercial-client.ts; migrations/014_commercial_events_preferences.sql; migrations/013_image_generation_operation_link.sql; tests/commercial-events-focused.test.cjs; tests/commercial-client-focused.test.cjs; tests/fixtures/commercial-reference-schema.sql; tests/helpers/commercial-disabled.cjs.
+- lib/photo-rights.ts; lib/photo-catalog.ts; lib/photo-pool-delivery.ts; lib/unlock-engine.ts; lib/inventory-operations-http.ts.
+- Arneses: tests/helpers/photo-rights-harness.cjs; tests/photo-canonical-rights-focused.test.cjs; tests/photo-commercial-stage1-focused.test.cjs; tests/api-unlock-photo.test.cjs; tests/image-provider-flows-focused.test.cjs; tests/image-route-operations-focused.test.cjs; tests/inventory-operations-http-focused.test.cjs; tests/photo-token-atomic-focused.test.cjs; tests/inventory-consumption-focused.test.cjs; tests/gift-photo-security-suspension.test.cjs.
+- PROJECT_STATE.md; PROJECT_RISKS.md; PROJECT_ARCHITECTURE.md.
+
+Conclusion: ETAPA 3 VALIDADA LOCALMENTE; no habilitada en produccion. Pendiente autorizacion de etapa 4 para seleccion/oferta contextual y recordatorios medibles, despues etapa 5 de optimizacion. Configuracion privada, rollout de esquema/stock, E2E real y reversion compatible siguen abiertos. Auditoria general de costes R2 permanece al final.
+
+## 12. Fase comercial - etapa 4: seleccion contextual y ofertas inteligentes
+
+IMPLEMENTADA Y VALIDADA LOCALMENTE sobre main f512138cd1cddfafc9165f2911462dd02fb44fd3, preservando etapas 1/2/3 sin commit. Autorizacion explicita de etapa 4 sustituye el pendiente de la seccion 11. No se inicio etapa 5, no se aplicaron migraciones reales ni hubo conexiones a Turso/Vercel, commits o despliegues.
+
+### Comportamiento implementado
+
+- commercial-opportunities.ts reutiliza filtros del pool, derechos y eventos 013/014. Toma la escena explicita del ultimo turno del usuario o de sus turnos recientes PERSISTIDOS (no afirmaciones del asistente ni contexto arbitrario del cliente), personaje, nivel y outfit. Preferencias verificables del mismo usuario/personaje ayudan si no hay escena explicita; rechazo de etiquetas excluye candidatos. No se entrenan modelos ni se agregan proveedores.
+- Catalogo: primero se enumeran hasta 100 candidatos con identidad/personaje, categoria reusable, estado active, namespace/acceso, outfit, nivel y perfil Turbo exactos. Se excluyen adquiridos, ofertas anteriores y primer receptor; metadatos de escena deben pertenecer a la cohorte 014. Escena explicita incompatible nunca gana por coste. Preferencias son conteos acotados, no inference de caja; coste conocido solo desempata relevancia comparable y desconocidos no se inventan. Stock privado/exclusivo/ambiguo no se comparte.
+- Se persiste oportunidad con fotografia canonica/alias, modalidad pool/generate, contexto, invitacion y caducidad ANTES de exponer invitacion. Todo comparte transaccion con control de frecuencia, texto del mensaje y opportunity_detected. Pool disponible se describe como disponible, nunca como exclusivo o ya enviado; propuesta nueva aclara que TODAVIA NO esta generada. Sin candidato adecuado se conserva generacion nueva, nunca se sustituye silenciosamente la seleccion aceptada.
+- Aceptacion usa /api/photos/opportunities/accept con autenticacion Telegram directa; reconstruye identidad/cuerpo seguro y reutiliza el motor de imagenes. Pool se revalida dentro de la transaccion ANTES de cualquier recurso: propietario, contexto/personaje actual, outfit/nivel/perfil, categoria/estado/namespace, alias canonico, escena/cohorte e inventario llegado despues de la invitacion. Cambio produce conflicto sin reemplazar ni consumir. Si compro por otra oferta, obtiene replay canonico gratuito. Publicacion, derechos, oferta aplicable y resultado de la oportunidad comparten commit. Reintentos concurrentes devuelven el mismo mensaje.
+- Si hay tokens/pases, no se propone sustituir ese producto por pool: se conserva modalidad nueva. Un token/pase adquirido despues invalida la oportunidad pool sin tocar inventario ni prioridades. Camara directa, regalos, pases y precios/VIP/gemas existentes no se redisenaron. Un nuevo proposal no vuelve al pool/estatico durante aceptacion.
+- Generacion nueva enlaza un request_id mediante estado started antes de efectos. Un segundo intento no inicia otro proveedor. S32 conserva su registro y reconciliacion. Para VIP/gemas legacy, started NO equivale a idempotencia global ni a autorizacion para reiniciar: un hueco entre publicacion y finalizacion, o fallo de preflight posterior al claim, puede requerir revision conservadora. No se libera ni reembolsa por incertidumbre.
+- /api/photos/opportunities/reconcile comprueba autenticacion/propiedad, devuelve resultado persistido, o delega recuperacion S32 existente si corresponde. No inicia generacion ni nuevo consumo; S32 puede realizar su recuperacion segura ya autorizada. Nunca se describe como SELECT puro en ese caso. Cliente conserva oportunidad y request_id en la pendiente de sesion; recarga/respuesta perdida/404 de servidor revertido consultan este endpoint sin fallback a generacion. Si falta aceptacion en servidor antiguo, tampoco se llama al generador legacy.
+- Negaciones ES/EN como no quiero fotos, deja de mandarme fotos y not interested in photos bloquean ofertas/recordatorios persistentemente hasta interes explicito renovado. Silencio, falta de saldo o fallo tecnico NO son rechazo. Rechazo de oferta mantiene supresion de ese contenido y pausa comercial de 24h salvo interes explicito, sin alterar politica economica.
+- Limites persistidos conservadores: oferta nueva exige al menos 6 mensajes de usuario y 1h desde la anterior; oportunidad expira en 24h. Recordatorio: oferta locked realmente mostrada, al menos 24h de antiguedad y menos de 7 dias, minimo 6 mensajes desde ultima salida, maximo UNO por oferta y uno por personaje/24h. Publicacion reminder_prepared y texto son atomicos; ACK reminder_shown se registra al observar su bloque visible y valida expiracion 24h, bloqueo, oferta locked y ausencia de compra/rechazo. Recarga recupera estados; no reemite ni renueva expiracion. Prompt LLM insistente sin estado retirado, y el prompt actual prohibe inventar fotos/ofertas/recordatorios.
+- Sin 015 completa o servicio privado configurado, no se publican nuevas invitaciones automaticas sin seleccion verificable: chat e historial siguen disponibles; acciones explicitas previas conservan sus gates. Una instalacion parcial falla cerrada. Lectura de personaje recupera invitacion y recordatorios propios vigentes, sin consumir.
+
+### Esquema, validacion y revision
+
+015_commercial_opportunities.sql agrega solo sidecars: commercial_opportunity_schema, commercial_controls, commercial_opportunities y commercial_reminders. Es reejecutable y no modifica tablas vigiladas del gate de regalos. Orden MANUAL: 007 -> 008 -> 009 -> 012; comprobar image_generations con PRAGMA y aplicar 013_image_generation_operation_link SOLO si falta columna (one-shot); despues 013_photo_catalog_rights -> 014 -> 015. Los dos prefijos 013 no son intercambiables ni deben ejecutarse con un runner ciego. Marcador 015 se inserta al final; pausar escritores durante instalacion. NO hubo aplicacion en una base real.
+
+- TypeScript --noEmit --incremental false: exit 0.
+- Matriz enfocada final de 16 archivos: 396/396, 0 fallos/omitidos, exit 0. Incluye etapas 1/2/3, cliente, concurrencia con trabajadores/conexiones SQLite reales, alias/escena cambiados, rollback SQL, perfil Turbo, ausencia de servicio/esquema, endpoint real de chat con modelo simulado, precios/derechos, S32, regalos, audio y recompensa de referidos. No es bateria general ni E2E de servicios reales.
+- Archivos tests: commercial-opportunities-focused, commercial-events-focused, commercial-client-focused, photo-canonical-rights-focused, photo-commercial-stage1-focused, image-request-client-focused, image-provider-flows-focused, image-route-operations-focused, image-reconciliation-endpoint-focused, api-unlock-photo, photo-token-atomic-focused, audio-privacy-focused, inventory-operations-http-focused, gift-photo-security-suspension, inventory-consumption-focused, chat-referral-reward-atomic (todos *.test.cjs).
+- Cadena 007/008/009/012/ambos 013/014/015 validada tambien con DDL de referencia SIN datos en SQLite en memoria; 015 ejecutada dos veces, version 15 y gate de regalos compatible. Sin acceso al archivo de base original en esta etapa.
+- Revision estatica independiente completada por agente auditor de solo lectura. Hallazgos resueltos con pruebas: inventario sobrevenido, replay adquirido por otra oferta, ACK tardio, contexto de usuario persistido y revalidacion de identidad/escena. Auditor no ejecuto una bateria independiente; resultados anteriores corresponden al programador.
+- git diff --check/whitespace verificados al cierre, temporales retirados y 370 archivos preexistentes sin seguimiento preservados mediante SHA-256. Sin staging/commit.
+
+### Archivos de este bloque (20)
+
+Nuevos (6): lib/commercial-opportunities.ts; migrations/015_commercial_opportunities.sql; app/api/photos/opportunities/accept/route.ts; app/api/photos/opportunities/reconcile/route.ts; tests/commercial-opportunities-focused.test.cjs; tests/helpers/commercial-opportunities-harness.cjs.
+
+Modificados (14): app/api/chat/route.ts; app/api/generate-image/route.ts; app/api/character/[id]/route.ts; app/chat/[id]/page.tsx; lib/photo-pool-delivery.ts; lib/commercial-client.ts; lib/commercial-observations.ts; lib/image-request-client.ts; tests/helpers/photo-rights-harness.cjs; tests/image-request-client-focused.test.cjs; tests/commercial-client-focused.test.cjs; PROJECT_STATE.md; PROJECT_RISKS.md; PROJECT_ARCHITECTURE.md.
+
+Conclusion: ETAPA 4 VALIDADA LOCALMENTE. Riesgos abiertos: lexicos de idioma/escena acotados, 100 candidatos maximo, disponibilidad real del stock/R2, hueco legacy conservador, retencion de datos y rollout/reversion/E2E. Siguiente bloque requiere autorizacion de etapa 5 (optimizacion/experimentos/metricas), sin cambios economicos implicitos. Auditoria general de consumo Cloudflare R2 permanece al final.
+
+## 13. Fase comercial - etapa 5: aprendizaje progresivo y rentabilidad
+
+IMPLEMENTADA Y VALIDADA LOCALMENTE en main, HEAD f512138cd1cddfafc9165f2911462dd02fb44fd3. Autorizacion de etapa 5 sustituye el pendiente de seccion 12. Se preservan cambios no confirmados de etapas 1-4; sin commits, activacion real, servicios externos, Turso/Vercel o despliegue.
+
+### Evidencia y aprendizaje
+
+commercialEvidenceSQL en commercial-events.ts es la frontera compartida de proyeccion, ranking e informes: solo hechos posteriores a limites 014, personaje propio, alias/identidad consistentes y adquisicion respaldada por derecho canonico. Gemas requieren debito previo, correlacion por oferta/fotografia/operacion y gem_transactions concordante (usuario, importe e ID del ledger). Debitos/reembolsos usados en metricas tambien requieren ledger concordante. Se deduplica adquisicion por usuario/fotografia antes de proyectar/medir. No se infieren derechos ni se toca economia al validar hechos.
+
+commercial-learning.ts reutiliza eventos y commercial_preferences. Los contadores persistidos se contrastan con hechos; un contador huerfano no acredita compra/gusto. Si proyeccion esta atrasada/inconsistente, se informa y se usan exclusivamente hechos verificables, sin reparaciones economicas o limpieza automatica. Recuperacion de contadores/recibos usa la misma evidencia; eventos excluidos no se reprocesan como pagos ni se convierten en derechos. Historico de pruebas, filas bajo corte, fechas futuras y etiquetas no verificables no inician aprendizaje.
+
+Se separan interes explicito, rechazo explicito, gemas, VIP, gratis, inventario y exposiciones. Boton Me gusta este estilo en preview registra interes autenticado sin desbloquear ni cobrar. Exposicion/descarga/silencio no suman gusto ni rechazo. No se leen scores/triggers legacy ni se comparten preferencias entre usuarios/personajes.
+
+Afinidad determinista version 1: por lo menos 3 fotografias independientes para influencia estadistica; confianza n/(n+8). Pesos relativos de adquisicion: gemas 1, VIP 0.3, inventario 0.15, gratuidad 0.1; evidencia de adquisicion de mas de 30 dias pesa la mitad. Son pesos de seleccion, NO importes ni nuevas condiciones economicas. Interes explicito verificable puede orientar desde una muestra (base 0.8); rechazo posterior veta etiquetas hasta nueva evidencia explicita valida. No se suman etiquetas para fabricar muestras: confianza por contenido independiente y maximo de afinidades, no suma de labels. No se entrenan modelos ni se añaden proveedores/bases vectoriales.
+
+### Seleccion y presentacion
+
+Se conservan filtros estrictos de etapa 4, derechos adquiridos, productos nuevos S32/pases y limites. Contexto explicito adecuado tiene prioridad; afinidad solo ordena candidatos compatibles. Sin contexto explicito, afinidad minima 0.03 evita vender pool por pocas señales debiles. Pool suficientemente relevante precede generacion nueva; no se sacrifica relevancia por coste. Un estilo vetado tampoco se propone por fallback de generacion. Presentacion puede reconocer SOLO interes declarado, conserva personalidad/nombre y disponibilidad real, sin prometer exclusividad ni foto ya generada cuando es propuesta.
+
+Coste de generacion historica es hundido: no equivale a servir una imagen existente. Desempate de pool admite solo estimated_reuse_cost_microusd entero no negativo junto con reuse_cost_basis fiable del servidor. Sin cotizacion, null; no se fabrica coste cero, ingreso o margen. Decision de ranking/politica/experimento se persiste en contexto JSON y evento de oportunidad junto con invitacion. Replay no recalcula ni reasigna variantes; validadores de contexto separan estos metadatos de identidad visual.
+
+### Metricas y experimentos preparados (DEFAULT OFF)
+
+- commercialMetrics y commercialPerformanceReport: adquisiciones verificadas por modalidad, gemas gastadas/devueltas/netas, conversion por MISMA oferta efectivamente mostrada ANTES de compra (ID desempata el mismo segundo), recurrencia 7/30 dias cuando madura, pool/generacion, cobertura de coste y diagnostico de eventos excluidos. Gemas no son caja; cash_revenue/profit permanecen null. Informes son funciones internas sin nuevo endpoint publico; usar transaccion SQL de lectura del llamador para snapshot coherente.
+- Recordatorios: exposiciones confirmadas maduras, compras/rechazos posteriores en ventana de 24h y tasas. reminder_prepared no es exposicion. Comparacion observacional informa asociacion temporal y deja incremental_lift null, sin declarar causalidad.
+- copy-v1: variante de redaccion/CTA veraz y sin presion; mismas condiciones, seleccion y limites. Medicion por oportunidad mostrada; si varias oportunidades llevan a misma oferta, compra/rechazo se atribuye SOLO a ultima exposicion elegible previa, sin doble conteo. No se interpreta automaticamente como efecto causal.
+- reminder-holdout-v1: asignacion estable por usuario/personaje entre omitir recordatorio elegible o enviar el unico permitido. Elegibilidad y variante se registran una vez por oferta; ambas ramas conservan mismo presupuesto de frecuencia. Se mide intencion de tratar sobre cohorte madura 24h, incluida compra natural del grupo sin recordatorio. Diferencia de tasas se devuelve solo con >=20 usuarios distintos con unidades maduras por brazo, sin usuarios presentes en ambos brazos; es estimacion que requiere revision estadistica humana, no significancia probada ni regla de activacion.
+- Ambos requieren manualmente COMMERCIAL_EXPERIMENT_ENABLED=true, COMMERCIAL_EXPERIMENT_ID exactamente copy-v1 o reminder-holdout-v1 y COMMERCIAL_EXPERIMENT_USERS con lista explicita de hasta 100 usuarios. Sin las tres condiciones, o sin 015 completa, OFF. No se modificaron variables reales/configuraciones. No hay activacion/promocion automatica ni variantes de precios, derechos, gemas/VIP o frecuencia aumentada. Apagarlos afecta futuras asignaciones; decisiones ya persistidas se conservan, no se reenvian recordatorios de control ni se cambia replay.
+
+### Validacion, archivos y migraciones
+
+- TypeScript: node node_modules/typescript/bin/tsc --noEmit --incremental false, exit 0.
+- Matriz enfocada de 17 archivos: 424/424, 0 fallos/omitidos, exit 0. 28 casos nuevos de aprendizaje/analitica mas las 396 regresiones, incluyendo concurrencia SQLite real, S32, derechos, regalos, audio, cliente, recordatorios y economia existente. Datos sinteticos/modelos/R2 simulados; no bateria general ni E2E de produccion.
+- Nuevos: lib/commercial-learning.ts; lib/commercial-analytics.ts; tests/commercial-learning-focused.test.cjs.
+- Modificados: lib/commercial-events.ts; lib/commercial-opportunities.ts; app/chat/[id]/page.tsx; tests/helpers/commercial-opportunities-harness.cjs; tests/commercial-opportunities-focused.test.cjs; PROJECT_STATE.md; PROJECT_RISKS.md; PROJECT_ARCHITECTURE.md. Total del bloque: 11 archivos. Fixtures de etapa 4 ahora usan interes verificable y coste de reutilizacion con base, en vez de contador huerfano/coste hundido.
+- Revision independiente estatica sin bloqueantes finales. Se resolvieron atribucion doble, validacion divergente entre ranking/informes y gate parcial, con pruebas. Auditor no ejecuto pruebas independientes; resultados son ejecucion del programador.
+- git diff --check/whitespace correctos al cierre; 370 archivos preexistentes conservados por SHA-256; temporales retirados; sin staging/commit.
+
+NO hay migracion nueva: se reutilizan JSON de eventos/oportunidades y tablas 013/014/015. Orden definitivo MANUAL pendiente: verificar 007_inventory_gift_ledger -> 008_inventory_consumption_reservations -> 009_inventory_operation_results -> 012_audio_operation_details; PRAGMA table_info(image_generations), ejecutar 013_image_generation_operation_link SOLO si falta inventory_operation_id (one-shot, no runner ciego); 013_photo_catalog_rights -> 014_commercial_events_preferences -> 015_commercial_opportunities. Comprobar marcadores/esquemas/gate de regalos y pausar escritores durante aplicacion. No ejecutar ningun SQL real sin autorizacion posterior.
+
+Conclusion: ETAPA 5 VALIDADA LOCALMENTE; bloque comercial implementado, aun pendiente revision de integracion, configuracion privada, migraciones manuales y E2E antes de produccion. Limites: heuristicas/100 candidatos, sesgo observacional, evidencia inicial escasa, SQL/latencia real sin medir, retencion, incertidumbre VIP/gemas legacy y dedup de renovacion de interes en misma oferta. No se declara idempotencia global legacy. No comienza ningun despliegue/activacion ni trabajo siguiente. Auditoria general de consumo Cloudflare R2 permanece al final de pendientes.
+
+## 14. Auditoria final de integracion comercial: etapas 1 a 5
+
+APTO PARA PREPARAR DESPLIEGUE, condicionado; NO autoriza activar produccion. Rama main, base f512138cd1cddfafc9165f2911462dd02fb44fd3. Bloque comercial sin commit ni staging.
+
+### Correcciones comprobadas
+
+- Altas: colisiones de hash ahora restringen clasificacion (exclusive > private > reusable/unclassified), sin relajar privacidad ni perder derechos; photo-catalog/photo-rights.
+- Altas: precios persistidos invalidos se rechazan con rollback antes del consumo; derechos adquiridos mantienen replay gratuito. Oferta unlocked sin adquisicion verificable bajo 014 exige reconciliacion, sin inventar derecho ni cobrar otra vez; unlock-engine/photo-pool-delivery/photos/offers.
+- Alta: seleccion pool se revalida dentro de transaccion contra personaje, clasificacion, outfit actual, nivel y perfil Turbo. Conserva precio acordado y prioridad gratuita frente a VIP; no sustituye silenciosamente la foto.
+- Alta: respuesta inicial, mensaje, preview y replay conservan referencia canonica de almacenamiento aunque difiera del UUID fisico R2. Privacidad activa sin esquema de derechos completo falla antes de token/proveedor; generate-image.
+- Medias: gates verifican columnas y marcadores; comercio activo no lee/escribe learned_triggers legacy. Recomendacion VIP excluye gastos de imagen historicos sin evidencia canonica nueva y conserva gastos legitimos de otras modalidades. Fallo de metrica opcional suprime upsell sin romper chat; no cambia saldos, spend_state ni contadores economicos.
+- Operacion: etiquetas en lote evita N+1; 100 candidatos/48 consultas dentro de oportunidad en SQLite, no benchmark remoto. Accept comercial usa limite imagen 5/min, nodejs/maxDuration=60. Fixtures privados actualizados al esquema real.
+- Revision estatica independiente de las correcciones sin bloqueantes finales; no equivale a segunda ejecucion independiente de toda la matriz.
+
+### Validaciones
+
+- TypeScript: node node_modules/typescript/bin/tsc --noEmit --incremental false, salida 0.
+- Matriz de 34 archivos: 773/773, cero fallos/canceladas/omitidas, salida 0. Incluye comercio, concurrencia SQLite, derechos, eventos, ranking, recordatorios, S32, regalos, VIP, audio y sharp local. 33 casos dedicados de auditoria y una regresion adicional de chat. No bateria general, build ni E2E real.
+- Pruebas con entorno minimo, bloqueo de red y proveedores/R2 simulados. No servicios reales.
+- Copia desechable de taboo-realm (4).db: 684032 bytes; SHA-256 7afe5bf978841b26addf9bcc940ff81a1724a441d922d2771c8b020ea69c73bb. Fuente solo copiada, nunca abierta con SQLite. Cadena ensayada, integrity_check=ok; 43 tablas originales sin cambios de recuento. Enlace faltante agregado con NULL. Nuevas tablas de derechos/eventos/preferencias/recibos/oportunidades/controles/recordatorios vacias, sin backfill.
+- Catalogo 013, 014 y 015 reaplicados dos veces sin duplicacion. Esquemas parciales fallan con photo_schema_incomplete, commercial_schema_incomplete y commercial_opportunities_unavailable.
+- Git diff --check correcto. Verificacion SHA-256 de los 370 archivos preexistentes y retirada de temporales al cierre; sin staging ni commit.
+
+### Orden manual y configuracion pendientes
+
+007_inventory_gift_ledger.sql -> 008_inventory_consumption_reservations.sql -> 009_inventory_operation_results.sql -> 012_audio_operation_details.sql -> 013_image_generation_operation_link.sql -> 013_photo_catalog_rights.sql -> 014_commercial_events_preferences.sql -> 015_commercial_opportunities.sql.
+
+Primer 013 es ALTER one-shot: comprobar PRAGMA table_info(image_generations) y ejecutarlo SOLO si falta inventory_operation_id. Si existe, omitir ALTER y verificar indice aparte. No runner ciego por prefijo. Verificar drift/esquema/gate de regalos con escritores pausados. No nueva migracion durante auditoria.
+
+Fotos: PHOTO_PRIVATE_DELIVERY_ENABLED=true; PHOTO_R2_ACCOUNT_ID, PHOTO_R2_ACCESS_KEY_ID, PHOTO_R2_SECRET_ACCESS_KEY, PHOTO_R2_BUCKET_NAME, PHOTO_R2_PRIVATE_CONFIRMED=true SOLO tras comprobar bucket privado sin r2.dev/dominio publico. Bucket separado de publico y audio. Flag privado false activa fallback PUBLICO legacy: NO es kill-switch.
+Audio independiente: AUDIO_R2_ACCOUNT_ID, AUDIO_R2_ACCESS_KEY_ID, AUDIO_R2_SECRET_ACCESS_KEY, AUDIO_R2_BUCKET_NAME. No cambiar R2 publico/NEXT_PUBLIC_R2_PUBLIC_URL. Mantener autenticacion Telegram/Turso/proveedor existente sin secretos en Git. Comprobar Upstash/gateway: ausencia/fallo mantiene fail-open previo. No activar regalos/inventario/perfiles como efecto de migrar.
+Experimentos OFF: COMMERCIAL_EXPERIMENT_ENABLED ausente/false; COMMERCIAL_EXPERIMENT_ID y COMMERCIAL_EXPERIMENT_USERS sin activar. Solo futura habilitacion manual revisada.
+
+### Activacion y reversion recomendadas
+
+1. Respaldo consistente de BD/referencias R2 y pausa de escritores. Revision/autorizacion de commit separada.
+2. Inspeccionar esquema destino; aplicar cadena manual autorizada, verificar epoca, derechos y gate de regalos. Configurar privacidad antes de abrir escritores.
+3. Servidor compatible con derechos/replay/reconciliacion/lectura privada antes del cliente. E2E staging: propietario/tercero/sin auth, preview/original, gemas/VIP/token/regalo/audio, respuesta perdida y endpoint ausente. Revisar catalogo/LoRAs sin sembrar derechos de pruebas.
+4. Canary limitado con latencia SQL, consumo y errores; experimentos OFF. Activacion requiere autorizacion posterior.
+5. Reversion: pausar escritores, conservar esquema/epoca/eventos/derechos/buckets y lectores privados. Build compatible de solo lectura o fix-forward. No volver directamente al servidor precomercial ni desactivar privacidad para seguir cobrando. No restaurar BD antigua si hubo operaciones posteriores: reconciliacion manual para preservar saldos/derechos.
+
+Pendientes: configuracion privada, migraciones destino, E2E, rendimiento remoto y revision stock. Sin idempotencia global VIP/gemas legacy ni garantia de novedad de salida: proveedor puede devolver contenido adquirido tras consumo de generacion nueva. Nueva compensacion requiere decision economica; incertidumbre externa permanece para revision manual sin reembolso/liberacion automatica. PROJECT_RISKS.md seccion 16. Auditoria general de consumo R2 permanece al final.

@@ -297,7 +297,7 @@ function extractTagsFromText(text: string): string[] {
   return Array.from(new Set(words)).filter(w => w.length > 3 && !STOP_WORDS.has(w)).slice(0, 4)
 }
 
-async function calculateDynamicHeatScore(messages: string[]): Promise<number> {
+async function calculateDynamicHeatScore(messages: string[], allowLegacyLearning=true): Promise<number> {
   if (!messages || messages.length === 0) return 0
   let score = 0
   const text = messages.join(' ').toLowerCase()
@@ -308,7 +308,7 @@ async function calculateDynamicHeatScore(messages: string[]): Promise<number> {
   score += (text.match(/\?/g) || []).length * 5
   if (text.length > 50) score += 5
   if (text.length > 150) score += 15
-  try {
+  if(allowLegacyLearning)try {
     const words = text.replace(/[^\w\sáéíóúñ]/g, '').split(/\s+/).filter(w => w.length > 2)
     if (words.length > 0) {
       const placeholders = words.map(() => '?').join(',')
@@ -389,10 +389,16 @@ function getContextLimitMessage(lang: 'es' | 'en', characterName: string): strin
 }
 
 // ✅ FIX #4: Función atómica para evitar race conditions en los tokens VIP
-async function consumeVipPhotoToken(tid: string): Promise<boolean> {
+async function consumeVipPhotoToken(tid: string, tx?:import('@/lib/photo-rights').PhotoSQL,characterId?:number,operationRef?:string): Promise<boolean> {
+  const events=await import('@/lib/commercial-events')
+  if(!tx&&characterId&&await events.commercialEpoch(db)){
+    const local=await db.transaction('write');try{const result=await consumeVipPhotoToken(tid,local,characterId,operationRef);await local.commit();return result}catch(error){await local.rollback().catch(()=>{});throw error}
+  }
+  const read=async(sql:string,args:any[])=>tx?(await tx.execute({sql,args})).rows[0] as any:queryOne<any>(sql,args)
+  const write=async(sql:string,args:any[])=>tx?tx.execute({sql,args}):execute(sql,args)
   const now = Math.floor(Date.now() / 1000)
   
-  const user = await queryOne<{ photo_tokens: number, photo_tokens_at: number }>(
+  const user = await read(
     `SELECT photo_tokens, photo_tokens_at FROM users WHERE telegram_id = ?`, [tid]
   )
   if (!user) return false
@@ -404,17 +410,18 @@ async function consumeVipPhotoToken(tid: string): Promise<boolean> {
   if (daysPassed > 0) {
     tokens = Math.min(5, tokens + daysPassed)
     lastAt = tokens >= 5 ? now : lastAt + (daysPassed * 86400)
-    await execute(`UPDATE users SET photo_tokens = ?, photo_tokens_at = ? WHERE telegram_id = ?`, [tokens, lastAt, tid])
+    await write(`UPDATE users SET photo_tokens = ?, photo_tokens_at = ? WHERE telegram_id = ?`, [tokens, lastAt, tid])
   }
 
   if (tokens < 1) return false
 
   // El WHERE photo_tokens > 0 asegura que no se reste si otra petición ya lo agotó
-  const res = await execute(
+  const res = await write(
     `UPDATE users SET photo_tokens = photo_tokens - 1 WHERE telegram_id = ? AND photo_tokens > 0 RETURNING photo_tokens`,
     [tid]
   )
   
+  if(res.rowsAffected>0&&tx&&characterId)await events.appendCommercialEvent(tx,{key:'quota:'+events.commercialNonce(),userId:tid,characterId,kind:'quota_consumed',mode:'vip',operationRef})
   return res.rowsAffected > 0
 }
 
@@ -432,8 +439,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'image_pilot_review_retired' }, { status: 410 })
     }
     const character_id = body?.character_id
-    const userHint = typeof body?.description === 'string' ? body.description.trim().slice(0, 200) : ''
-    const recent_messages: string[] = Array.isArray(body?.recent_messages)
+    let userHint = typeof body?.description === 'string' ? body.description.trim().slice(0, 200) : ''
+    let recent_messages: string[] = Array.isArray(body?.recent_messages)
       ? body.recent_messages.filter((m: any) => typeof m === 'string' && m.trim().length > 0).slice(-4)
       : []
 
@@ -456,7 +463,7 @@ export async function POST(request: Request) {
     // Hint normalization is exactly the prompt's normalization; no mutable server selection.
     const intentFingerprint = buildRequestFingerprint([
       'image-intent-v2', character_id, userHint, isDirectRequest,
-      isFantasyPass, isGiftPhoto, recent_messages,
+      isFantasyPass, isGiftPhoto, recent_messages, ...(body?.commercial_opportunity_id ? [body.commercial_opportunity_id] : []),
     ])
 
     // Suspendido hasta disponer de una recompensa acreditada por el servidor.
@@ -479,6 +486,14 @@ export async function POST(request: Request) {
     })
     if (existing) return NextResponse.json(existing.body, { status: existing.status })
 
+    const privatePhotos=process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'
+    if(privatePhotos){
+      if(body?.photo_protocol!==1)return NextResponse.json({error:'photo_client_update_required'},{status:409})
+      try {const {privatePhotoStorageReady}=await import('@/lib/photo-r2')
+        if(!privatePhotoStorageReady())return NextResponse.json({error:'photo_storage_unavailable'},{status:503})
+        const {requirePhotoSchema}=await import('@/lib/photo-catalog');await requirePhotoSchema()
+      } catch {return NextResponse.json({error:'photo_schema_unavailable'},{status:503})}
+    }
     const routing = resolveImageGenerationProfile(character)
     const turboSelection = routing.mode === 'identity_lora' ? routing : undefined
     if (turboSelection && !isCharacterImageDeliveryEnabled(turboSelection)) {
@@ -503,6 +518,59 @@ export async function POST(request: Request) {
     const isResting = spendState?.level === 'rest' && !isDirectRequest && !isFantasyPass
 
     // ✅ NEW: Revisar si tiene un Photo Token de la Ruleta ANTES de calcular costos
+    const rightsApi=await import('@/lib/photo-rights')
+    const rightsActive=await rightsApi.photoRightsSchemaPresent(db)
+    if(privatePhotos&&!rightsActive)return NextResponse.json({error:'photo_schema_unavailable'},{status:503})
+    const commerce=await import('@/lib/commercial-events')
+    const commercial=await commerce.commercialEpoch(db)
+    // Selected offers use a dedicated client endpoint. Revalidate and replay before ANY inventory consumption.
+    if(body?.commercial_opportunity_id){
+      const opportunities=await import('@/lib/commercial-opportunities'),id=body.commercial_opportunity_id
+      if(typeof id!=='string'||!requestId||isDirectRequest||isFantasyPass||isGiftPhoto||userHint)return NextResponse.json({error:'invalid_commercial_opportunity'},{status:400})
+      const selected=await opportunities.readOpportunity(db,tid,character_id,id)
+      if(selected.status==='published')return NextResponse.json(JSON.parse(String(selected.result_json)))
+      if(isResting)return NextResponse.json({error:'rest_mode'},{status:429})
+      if(selected.mode==='pool'){
+        const poolApi=await import('@/lib/photo-pool-delivery')
+        try{
+          const delivered=await poolApi.deliverExistingPhoto(db,{userId:tid,characterId:character_id,imageId:Number(selected.image_id),
+            characterName:character.character_name,direct:false,price:getImageCost(level.level),level:level.level,isVip:!!await getActiveSubscription(tid),
+            source:'pool',tagKey:'commercial:'+id,imageIndex:null,
+            poolSelection:{userId:tid,characterKey:JSON.parse(String(selected.context_json)).characterKey,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null,tagKey:JSON.parse(String(selected.context_json)).poolKey},
+            beforeDelivery:tx=>opportunities.validatePoolOpportunity(tx,tid,character,level.level,id),
+            onPublication:(tx,result)=>opportunities.finishOpportunity(tx,id,result),
+            consumeVipQuota:tx=>consumeVipPhotoToken(tid,tx,character_id,'opportunity:'+id),
+            recordDebit:tx=>insertGemTransaction({telegram_id:tid,amount:-getImageCost(level.level),transaction_type:'image',description:'Fotografia seleccionada'},tx),
+            recordGeneration:tx=>insertImageGeneration({telegram_id:tid,character_id,tag_key:'commercial:'+id,model:'pool',level:level.level},tx)})
+          return NextResponse.json(delivered)
+        }catch(error){
+          if(error instanceof Error&&error.message==='commercial_opportunity_published'){
+            const row=await opportunities.readOpportunity(db,tid,character_id,id);if(row.status==='published')return NextResponse.json(JSON.parse(String(row.result_json)))
+          }
+          if(error instanceof Error&&error.message==='insufficient_gems')return NextResponse.json({error:'insufficient_gems'},{status:402})
+          throw error
+        }
+      }
+      const claimed=await opportunities.claimGenerationOpportunity(db,tid,character,level.level,id,requestId)
+      const context=JSON.parse(String(claimed.context_json));userHint=context.scene??'';recent_messages=context.scene?[context.scene.replace(/_/g,' ')]:[]
+    }
+    const commercialIntent=commercial?'legacy:'+commerce.commercialNonce():undefined
+    let economicRef:string|undefined=commercialIntent
+    const restoreVipQuota=async()=>{
+      if(!commercial)return execute(`UPDATE users SET photo_tokens = photo_tokens + 1 WHERE telegram_id = ?`,[tid])
+      const tx=await db.transaction('write');try{
+        await tx.execute({sql:'UPDATE users SET photo_tokens=photo_tokens+1 WHERE telegram_id=?',args:[tid]})
+        await commerce.appendCommercialEvent(tx,{key:'quota-restored:'+commercialIntent,userId:tid,characterId:character_id,kind:'quota_restored',mode:'vip',operationRef:commercialIntent})
+        await tx.commit()
+      }catch(error){await tx.rollback().catch(()=>{});throw error}
+    }
+    const gemChange=async(delta:number,description:string)=>{
+      const result=await commerce.changeCommercialGems(db,{userId:tid,characterId:character_id,delta,operationRef:economicRef},
+        tx=>insertGemTransaction({telegram_id:tid,amount:delta,transaction_type:delta<0?'image':'refund',description},tx))
+      if(delta<0&&result)economicRef=result.commercialRef
+      return result
+    }
+
     let usedPhotoToken = false
     let consumedPhotoTokenKey: string | null = null
     let photoTokenRefunded = false
@@ -636,10 +704,11 @@ export async function POST(request: Request) {
     const genderKey = character.gender === 'male' ? 'male' : 'female'
     const characterKey = `${character.archetype}_${genderKey}`
     const r2Base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
-    const useR2Static = !turboSelection && !usedPhotoToken && r2Index !== null && !!r2Base && !isFantasyPass
+    const useR2Static = !body?.commercial_opportunity_id && !privatePhotos && !turboSelection && !usedPhotoToken && r2Index !== null && !!r2Base && !isFantasyPass
 
     let source: 'r2_static' | 'pool' | 'generated' = 'generated'
     let imageUrl: string = ''
+    let privateImageReference:string|null=null
     let blurUrl: string = ''
     let modelUsed: string = ''
     let providerUsed: 'runware' | 'wiro' | undefined
@@ -670,9 +739,9 @@ export async function POST(request: Request) {
     )
     const totalImagesSent = imgCountRow?.c || 0
 
-    const heatScore = await calculateDynamicHeatScore(recent_messages)
+    const heatScore = await calculateDynamicHeatScore(recent_messages,!commercial)
     
-    if (heatScore > 65 && recent_messages.length > 0) {
+    if (!commercial && heatScore > 65 && recent_messages.length > 0) {
       await learnHeatTriggers(recent_messages)
     }
     
@@ -686,43 +755,11 @@ export async function POST(request: Request) {
     let useVipQuota = false
     let gemsCharged = false
 
-    if (isFantasyPass || isGiftPhoto) {
-      isFree = true
-      useVipQuota = false
-    } else {
-      if (isVip && !isFree && !isDirectRequest) {
-        // ✅ FIX #4: Llamada atómica pasando solo el tid
-        const hasToken = await consumeVipPhotoToken(tid)
-        if (hasToken) {
-          useVipQuota = true
-        }
-      }
-
-      if (isDirectRequest && !isFree && !useVipQuota) {
-        const charged = await queryOne<{ purchased_gems: number, gems: number }>(
-          `UPDATE users SET purchased_gems = purchased_gems - ?, gems = gems - ? WHERE telegram_id = ? AND purchased_gems >= ? RETURNING purchased_gems, gems`,
-          [imageCost, imageCost, tid, imageCost]
-        )
-        
-        if (!charged) {
-          return NextResponse.json({ error: 'insufficient_gems', message: lang === 'es' ? `Necesitas ${imageCost} gemas compradas.` : `You need ${imageCost} purchased gems.` }, { status: 402 })
-        }
-        
-        gemsCharged = true
-        await insertGemTransaction({ telegram_id: tid, amount: -imageCost, transaction_type: 'image', description: `Generación directa nivel ${level.level}` })
-        await updateSpendState(tid, imageCost)
-        isFree = false 
-      } 
-      else if (!isDirectRequest && !isFree && !useVipQuota && (user.purchased_gems || 0) < imageCost) {
-         return NextResponse.json({ error: 'insufficient_gems', message: `Necesitas ${imageCost} gemas compradas.` }, { status: 402 })
-      }
-    }
-
     const mood = extractMoodFromMessages(recent_messages, heatScore)
     const levelBucket = getLevelBucket(level.level)
     const normalizedTagKey = buildTagKey(character.archetype, genderKey, mood || 'default', levelBucket)
 
-    const userTopTags = turboSelection ? [] : await getUserTopTags(tid, 3)
+    const userTopTags = turboSelection || commercial ? [] : await getUserTopTags(tid, 3)
     const userTopTagsPrompt = userTopTags.length > 0 ? `user favorite elements: ${userTopTags.join(', ')}` : ''
 
     let turboComposition: ReturnType<typeof composeTurboPrompt> | undefined
@@ -734,7 +771,7 @@ export async function POST(request: Request) {
         const outfit = character.equipped_outfit ? await queryOne<{ prompt_tag: string }>(
           `SELECT prompt_tag FROM gacha_outfits WHERE id = ?`, [character.equipped_outfit]
         ) : null
-        const preferences = await getTurboUserTopTags(tid, turboSelection.characterKey)
+        const preferences = commercial ? [] : await getTurboUserTopTags(tid, turboSelection.characterKey)
         checkTurboRequest()
         turboComposition = composeTurboPrompt({ characterKey: turboSelection.characterKey,
           profile: turboSelection.profile, gender: character.gender, level: level.level,
@@ -744,6 +781,65 @@ export async function POST(request: Request) {
           profile: turboSelection.profile, level: level.level })
       } catch (error) {
         turboPreparationError = error
+      }
+    }
+
+    if(!body?.commercial_opportunity_id && rightsActive && !usedPhotoToken && !isFantasyPass && !isGiftPhoto){
+      const poolApi=await import('@/lib/photo-pool-delivery')
+      const candidate=useR2Static
+        ? await poolApi.ensureStaticPhoto(db,{gender:genderKey,archetype:character.archetype,index:r2Index!,level:level.level,userId:tid})
+        : !userHint && mood && !turboPreparationError && (privatePhotos||r2Available)
+          ? await poolApi.findReusablePhoto(db,{tagKey:turboPoolKey??normalizedTagKey,userId:tid,
+              characterKey:`${genderKey}_${character.archetype}`,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null})
+          : null
+      if(candidate){
+        try {
+          const delivered=await poolApi.deliverExistingPhoto(db,{userId:tid,characterId:character_id,imageId:Number(candidate.id),
+            characterName:character.character_name,direct:isDirectRequest,price:imageCost,level:level.level,isVip,
+            source:useR2Static?'r2_static':'pool',tagKey:normalizedTagKey,imageIndex:useR2Static?r2Index:null,
+            poolSelection:{userId:tid,characterKey:`${genderKey}_${character.archetype}`,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null,tagKey:turboPoolKey??normalizedTagKey},
+            consumeVipQuota:tx=>consumeVipPhotoToken(tid,tx,character_id,commercialIntent),
+            recordDebit:tx=>insertGemTransaction({telegram_id:tid,amount:-imageCost,transaction_type:'image',description:`Generación directa nivel ${level.level}`},tx),
+            recordGeneration:tx=>insertImageGeneration({telegram_id:tid,character_id,tag_key:normalizedTagKey,model:useR2Static?'r2':'pool',level:level.level},tx)})
+          if(delivered.cost>0){try{await updateSpendState(tid,delivered.cost)}catch{console.warn('[photo] spend projection pending')}}
+          if(useR2Static){try{await markImageSeen(tid,character_id,r2Index!,false)}catch{}}
+          else if(!delivered.canonical_replay)incrementPoolImageUse(Number(candidate.id)).catch(()=>{})
+          return NextResponse.json({...delivered,face_visibility:faceVisibility,model:useR2Static?'r2':'pool'})
+        }catch(error){
+          if(error instanceof Error && error.message==='insufficient_gems')return NextResponse.json({error:'insufficient_gems'},{status:402})
+          throw error
+        }
+      }
+    }
+    if (isFantasyPass || isGiftPhoto) {
+      isFree = true
+      useVipQuota = false
+    } else {
+      if (isVip && !isFree && !isDirectRequest) {
+        // ✅ FIX #4: Llamada atómica pasando solo el tid
+        const hasToken = await consumeVipPhotoToken(tid,undefined,character_id,commercialIntent)
+        if (hasToken) {
+          useVipQuota = true
+        }
+      }
+
+      if (isDirectRequest && !isFree && !useVipQuota) {
+        const charged = commercial ? await gemChange(-imageCost,`Generación directa nivel ${level.level}`) : await queryOne<{ purchased_gems: number, gems: number }>(
+          `UPDATE users SET purchased_gems = purchased_gems - ?, gems = gems - ? WHERE telegram_id = ? AND purchased_gems >= ? RETURNING purchased_gems, gems`,
+          [imageCost, imageCost, tid, imageCost]
+        )
+        
+        if (!charged) {
+          return NextResponse.json({ error: 'insufficient_gems', message: lang === 'es' ? `Necesitas ${imageCost} gemas compradas.` : `You need ${imageCost} purchased gems.` }, { status: 402 })
+        }
+        
+        gemsCharged = true
+        if(!commercial)await insertGemTransaction({ telegram_id: tid, amount: -imageCost, transaction_type: 'image', description: `Generación directa nivel ${level.level}` })
+        await updateSpendState(tid, imageCost)
+        isFree = false 
+      } 
+      else if (!isDirectRequest && !isFree && !useVipQuota && (user.purchased_gems || 0) < imageCost) {
+         return NextResponse.json({ error: 'insufficient_gems', message: `Necesitas ${imageCost} gemas compradas.` }, { status: 402 })
       }
     }
 
@@ -781,7 +877,7 @@ export async function POST(request: Request) {
       try { await markImageSeen(tid, character_id, r2Index!, false) } catch (markErr) {}
     } else {
       let poolHit = false
-      const usePool = !userHint && !!mood && r2Available && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
+      const usePool = !body?.commercial_opportunity_id && !rightsActive && !userHint && !!mood && (privatePhotos || r2Available) && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
 
       if (usePool && !turboPreparationError) {
         try {
@@ -844,11 +940,13 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: 'context_limit_reached', message: getContextLimitMessage(lang, character.character_name) }, { status: 429 })
           }
           if (gemsCharged) {
+            if(commercial){await gemChange(imageCost,'Reembolso por límite de contexto')}else{
             await execute(`UPDATE users SET purchased_gems = purchased_gems + ?, gems = gems + ? WHERE telegram_id = ?`, [imageCost, imageCost, tid])
             await insertGemTransaction({ telegram_id: tid, amount: imageCost, transaction_type: 'refund', description: 'Reembolso por límite de contexto' })
+            }
           }
           if (useVipQuota) {
-            await execute(`UPDATE users SET photo_tokens = photo_tokens + 1 WHERE telegram_id = ?`, [tid])
+            await restoreVipQuota()
           }
           await refundPhotoToken()
           if (isFantasyPass && fantasyPassId) {
@@ -955,12 +1053,24 @@ export async function POST(request: Request) {
             await recordProviderFinished(operationId)
             await recordGenerated(operationId)
           }
-          const stored = await storeGeneratedImage(rawUrl, budget.signal)
+          const stored = await storeGeneratedImage(rawUrl, budget.signal, {
+            characterKey: `${genderKey}_${character.archetype}`,
+            category: isFantasyPass || usedPhotoToken ? 'exclusive' : userHint ? 'private' : turboComposition ? 'reusable' : 'unclassified',
+            metadata: {provenance:'generated',model:modelUsed,provider:providerUsed,level:level.level,
+              outfit:character.equipped_outfit ?? null,scene:turboComposition?.sceneKey ?? mood,
+              profileVersion:turboSelection?.profile.version ?? null,
+              poolKey:turboPoolKey ?? normalizedTagKey},
+          })
           budget.check()
           if (operationId !== null) {
             await recordStoredImage(operationId, {
               imageUrl: stored.imageUrl, r2Key: stored.r2Key, blurR2Key: stored.blurR2Key,
             })
+          }
+          if(privatePhotos){
+            const parsed=(await import('@/lib/photo-contracts')).parsePhotoReference(stored.imageUrl)
+            if(!parsed||parsed.variant!=='original')throw Error('private_photo_reference_required')
+            privateImageReference=stored.imageUrl
           }
           const origKey = stored.r2Key
           const blurKey = stored.blurR2Key
@@ -1019,6 +1129,8 @@ export async function POST(request: Request) {
           }
 
         } catch (imgError) {
+          if(commercial){try{await commerce.recordCommercialStandalone(db,{key:operationId?'failed-operation:'+operationId:'failed:'+commercialIntent,userId:tid,characterId:character_id,
+            operationId:operationId??undefined,operationRef:economicRef,kind:'operation_failed',payload:{provider_outcome:providerUsed?'uncertain':'not_confirmed_started'}})}catch{/* Financial/operation state remains the source of truth. */}}
           // ✅ FIX #2, #3: Reembolso robusto si falla la generación o R2
           try {
             if (operationId === null) {
@@ -1042,12 +1154,14 @@ export async function POST(request: Request) {
           }
           
           if (gemsCharged) {
+            if(commercial){await gemChange(imageCost,'Reembolso por fallo en generación')}else{
             await execute(`UPDATE users SET purchased_gems = purchased_gems + ?, gems = gems + ? WHERE telegram_id = ?`, [imageCost, imageCost, tid])
             await insertGemTransaction({ telegram_id: tid, amount: imageCost, transaction_type: 'refund', description: 'Reembolso por fallo en generación' })
+            }
           }
           
           if (useVipQuota) {
-            await execute(`UPDATE users SET photo_tokens = photo_tokens + 1 WHERE telegram_id = ?`, [tid])
+            await restoreVipQuota()
           }
 
           await refundPhotoToken()
@@ -1080,7 +1194,9 @@ export async function POST(request: Request) {
       const offerPrice = isFree || useVipQuota ? 0 : imageCost
       const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL || ''
       
-      publicBlurUrl = `${base.replace(/\/$/, '')}/${blurUrl}`
+      publicBlurUrl = privatePhotos
+        ? privateImageReference!.replace('&variant=original','&variant=preview')
+        : `${base.replace(/\/$/, '')}/${blurUrl}`
 
       await execute(
         `INSERT OR IGNORE INTO photo_offers (user_id, image_id, character_id, price_gems, source) VALUES (?, ?, ?, ?, ?)`,
@@ -1110,21 +1226,38 @@ export async function POST(request: Request) {
       await insertImageGeneration({ telegram_id: tid, character_id, tag_key: normalizedTagKey, model: source === 'r2_static' ? 'r2' : 'pool', level: level.level })
     }
 
+    if(privatePhotos && imageId && !rightsActive){
+      const {parsePhotoReference}=await import('@/lib/photo-contracts')
+      const ref=privateImageReference
+      if(!ref)throw new Error('private_photo_reference_required')
+      await (await import('@/lib/photo-catalog')).linkPhotoDelivery({imageId,photoId:parsePhotoReference(ref)!.photoId,
+        userId:tid,unlocked:!isLocked})
+    }
     let insertedMsgId: number | undefined = publishedMessageId ?? undefined
     try {
       if (operationId === null) {
       const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL || ''
-      const fullOrigUrl = `${base.replace(/\/$/, '')}/${imageUrl}`
+      const fullOrigUrl = privatePhotos
+        ? privateImageReference!
+        : `${base.replace(/\/$/, '')}/${imageUrl}`
       
       // ✅ FIX #1: Usar isLocked real en lugar de solo verificar offerId
       const imageMessageContent = isLocked
         ? `*${character.character_name} te envía una foto*\n\n![Selfie](locked:${offerId}@${publicBlurUrl})`
         : `*${character.character_name} te envía una foto*\n\n![Selfie](${fullOrigUrl})`
 
-      const inserted = await insertMessage({ telegram_id: tid, character_id, role: 'assistant', content: imageMessageContent })
+      const inserted = rightsActive && imageId ? await (async()=>{
+        const tx=await db.transaction('write')
+        try{
+          const message=await tx.execute({sql:"INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,'assistant',?) RETURNING id",args:[tid,character_id,imageMessageContent]})
+          const id=Number(message.rows[0].id)
+          await rightsApi.registerPublishedPhoto(tx,{imageId:imageId!,userId:tid,characterId:character_id,messageId:id,unlocked:!isLocked,source:'legacy_result',mode:gemsCharged?'gems':useVipQuota?'vip':usedPhotoToken||isFantasyPass?'inventory':'free',operationRef:economicRef,classification:usedPhotoToken||isFantasyPass?'exclusive':userHint?'private':undefined})
+          await tx.commit();return {id}
+        }catch(error){await tx.rollback().catch(()=>{});throw error}
+      })() : await insertMessage({ telegram_id: tid, character_id, role: 'assistant', content: imageMessageContent })
       insertedMsgId = inserted?.id
       }
-    } catch (persistErr) {}
+    } catch (persistErr) {if(rightsActive)throw persistErr}
 
     if (imageId && (!turboSelection || source === 'generated')) {
       const autoTags = turboComposition ? [...turboComposition.selectedTags] : [
@@ -1144,11 +1277,12 @@ export async function POST(request: Request) {
     }
 
     // ✅ FIX #1: Devolver las URLs correctas según si está bloqueada o no
-    return NextResponse.json({
+    const finalResult={
       is_locked: isLocked,
       offer_id: isLocked ? offerId : null,
       blur_url: isLocked ? publicBlurUrl : undefined,
-      image_url: !isLocked ? `${process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/, '')}/${imageUrl}` : undefined,
+      image_url: !isLocked ? (privatePhotos ? privateImageReference
+        : `${process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/, '')}/${imageUrl}`) : undefined,
       remaining_gems: newGems, 
       remaining_purchased_gems: newPurchasedGems,
       level: level.level,
@@ -1165,8 +1299,11 @@ export async function POST(request: Request) {
       heat_score: heatScore,
       message_id: insertedMsgId,
       photo_token_used: usedPhotoToken,
-    })
+    }
+    if(body?.commercial_opportunity_id){const opportunities=await import('@/lib/commercial-opportunities');const tx=await db.transaction('write');try{await opportunities.finishOpportunity(tx,body.commercial_opportunity_id,finalResult);await tx.commit()}catch(error){await tx.rollback().catch(()=>{});throw error}}
+    return NextResponse.json(finalResult)
   } catch (error: any) {
+    if(error instanceof Error&&/^commercial_(opportunity|context|opportunities)/.test(error.message))return NextResponse.json({error:error.message},{status:error.message==='commercial_opportunities_unavailable'?503:409})
     try {
       await recoverPhotoTokenFailure?.()
     } catch (resolutionError) {

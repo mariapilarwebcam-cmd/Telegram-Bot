@@ -1,4 +1,4 @@
-﻿// Etapa 3.1: utilidades HTTP/publicaciÃ³n sobre SQLite real. Sin .env ni red.
+// Etapa 3.1: utilidades HTTP/publicaciÃ³n sobre SQLite real. Sin .env ni red.
 const assert = require('node:assert/strict')
 const { readFileSync, mkdtempSync } = require('node:fs')
 const { rm } = require('node:fs/promises')
@@ -25,6 +25,8 @@ function runModule(file, dependencies = {}) {
   }).outputText
   vm.runInNewContext(compiled, {
     exports, require: name => {
+      if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
+      if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
       assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
       return dependencies[name]
     },

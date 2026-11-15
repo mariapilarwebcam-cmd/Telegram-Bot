@@ -240,3 +240,12 @@ test('S32 compatibility rejects action payloads instead of sending them to gener
   assert.equal(response.status, 409)
   assert.equal(h.calls.length, 0)
 })
+test('commercial opportunity uses dedicated accept/reconcile across reload, 404 and ambiguous response without economic fallback',async()=>{
+ const {requestImage}=load(),storage=makeStore(),calls=[],body={character_id:7,commercial_opportunity_id:'opportunity-one'},scope='commercial-scope'
+ const send=async(url,init)=>{calls.push({url,body:JSON.parse(init.body)});return new Response('',{status:404})}
+ await requestImage({scope,body,send,storage,uuid:()=> 'stable-request'})
+ await requestImage({scope,body:{character_id:7,commercial_opportunity_id:'opportunity-two'},send,storage,uuid:()=>assert.fail('new ID forbidden')})
+ assert.deepEqual(calls.map(x=>x.url),['/api/photos/opportunities/accept','/api/photos/opportunities/reconcile']);assert.equal(calls[1].body.commercial_opportunity_id,'opportunity-one');assert.equal(storage.values.size,1)
+ const recovered=await requestImage({scope,body,storage,uuid:()=>assert.fail('no new ID'),send:async(url)=>{assert.equal(url,'/api/photos/opportunities/reconcile');return result()}})
+ assert.equal(recovered.status,200);assert.equal(storage.values.size,0)
+})

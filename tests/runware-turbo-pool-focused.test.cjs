@@ -10,7 +10,7 @@ function moduleFrom(file, dependencies = {}) {
   const exports = {}
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText, { exports, Error, require(name) {
+  }).outputText, { exports, Error, process:{env:{}}, require(name) {
     if (name === 'node:crypto') return require(name)
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
     // db-queries has module-level imports unrelated to the exercised functions.
@@ -36,7 +36,7 @@ test('pool fingerprint stable, isolated by all compatibility fields, not seconda
 test('real SQL reuses matching active unseen row only and scopes preferences exactly', async t => {
   const db = open(':memory:')
   t.after(() => db.close())
-  db.native.exec(`CREATE TABLE generated_images(id INTEGER PRIMARY KEY, tag_key TEXT, character_key TEXT, max_level INTEGER,
+  db.native.exec(`CREATE TABLE generated_images(id INTEGER PRIMARY KEY, tag_key TEXT, character_key TEXT, max_level INTEGER, r2_key TEXT DEFAULT 'orig/synthetic.webp',
     status TEXT, times_used INTEGER DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE pool_image_views(pool_image_id INTEGER, telegram_id TEXT);
     CREATE TABLE user_tag_scores(user_id TEXT, tag TEXT, score INTEGER);`)
