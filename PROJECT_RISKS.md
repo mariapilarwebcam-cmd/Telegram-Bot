@@ -349,7 +349,7 @@ Pruebas y archivos: PROJECT_STATE.md seccion16. Ningun aprendizaje/modelo nuevo,
 
 El diseno vigente retira la dependencia operativa del Worker y conserva sus archivos historicos. La implementacion local esta validada; produccion no.
 
-- Faltan los 111 recursos publicos enumerados en docs/public-assets-local-report.json. No cambiar DNS/base publica hasta aportar copia autorizada y comprobar render, peso y referencias Runware. Sin descargas de produccion ni placeholders.
+- Los 111 recursos publicos estan recuperados y verificados localmente (95 fuentes, 26.720.652 bytes de descarga; 29.331.009 bytes publicos). Disponibilidad HTTPS externa y referencias Runware aun pendientes. NEXT_PUBLIC_ASSETS_BASE_URL debe configurarse ANTES del push a main, que puede desplegar automaticamente; falta de valor conserva rutas locales en interfaz pero bloquea Runware antes de HTTP. No cambiar NEXT_PUBLIC_R2_PUBLIC_URL: participa en identidades y entregas legacy.
 - Firmas GET de 120 segundos solo para reutilizables autorizadas: son bearer compartibles, sin revocacion individual inmediata. Un Blob descargado sigue disponible al vencer. Privados/exclusivos conservan auth en cada descarga HTTP. No hay idempotencia global nueva para VIP/gemas.
 - Confirmaciones privadas obligatorias globalmente; configuracion antigua bloquea tambien el proxy. Verificar una clave protegida existente por S3 sin firma, r2.dev, dominios, aliases y caches. CORS no es autorizacion. No se inspeccionaron servicios reales.
 - Proxy/uploads de fotos limitados a 4 MiB. Un privado anterior mayor puede requerir recuperacion manual, sin borrar, comprar ni regenerar automaticamente. No hay transformaciones Next automaticas; preparar publicos optimizados. Sin Next build/E2E real.
@@ -358,3 +358,7 @@ El diseno vigente retira la dependencia operativa del Worker y conserva sus arch
 - Final 558/558 y TS 0; hubo un fallo concurrente inicial no reproducido aislada ni en la matriz final. Causa no confirmada: conservar caso/diagnostico y verificar carga real antes de usuarios.
 
 Sin nueva migracion ni ejecucion real. Pool 016 conserva inicio vacio y exclusion historica. Rollback solo compatible/read-only con schema/derechos/bucket privado; no reabrir publico ni restaurar DB antigua tras operaciones posteriores.
+
+### Separacion publica local (2026-11-15)
+
+Staging de recuperacion conservado y excluido de Git/Vercel; 370 archivos ajenos fuera de alcance. Copiar recursos publicos no acredita privacidad real de R2 ni compatibilidad de todos los historicos con bucket privado. No publicar variantes, originales, previews comerciales o audio como solucion. Pendiente auditoria independiente R2-Turso para referencias a objetos eliminados, sin borrar registros ni alterar derechos o economia. No nuevas migraciones ni activacion de variables reales. Coste cero no garantizado; estaticos agregan 29.331.009 bytes al repositorio y transferencia CDN segun uso.

@@ -14,7 +14,7 @@ const request = { prompt: 'Adult male character wearing a blue outfit', referenc
 function harness(overrides = {}, respond) {
   const env = {
     RUNWARE_API_KEY: 'synthetic-key', RUNWARE_MODEL: MODEL,
-    NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.example.invalid/characters', ...overrides,
+    NEXT_PUBLIC_ASSETS_BASE_URL: 'https://images.example.invalid/characters', ...overrides,
   }
   const calls = []
   const imports = []
@@ -101,7 +101,7 @@ for (const [overrides, message] of [
   [{ RUNWARE_MODEL: 'runware:100@1' }, 'runware_model_not_reviewed'],
   [{ RUNWARE_IP_ADAPTER_MODEL: 'runware:55@8' }, 'runware_ip_adapter_incompatible'],
   [{ RUNWARE_LORA_MODEL: 'taboorealm:10011@1' }, 'runware_lora_not_reviewed'],
-  [{ NEXT_PUBLIC_R2_PUBLIC_URL: 'http://127.0.0.1' }, 'runware_invalid_url'],
+  [{ NEXT_PUBLIC_ASSETS_BASE_URL: 'http://127.0.0.1' }, 'runware_invalid_url'],
 ]) {
   test(`configuration rejects before HTTP: ${message} ${JSON.stringify(overrides)}`, async () => {
     const h = harness(overrides)
@@ -254,4 +254,17 @@ test('real Wiro adapters preserve arguments/options and reject LoRA before submi
     await assert.rejects(provider.generate({ ...request, identity: { ...identity, mode: 'identity_lora' } }), /image_provider_identity_unsupported/)
   }
   assert.equal(calls.length, 2)
+})
+test('Runware never falls back to the commercial base when the assets base is absent',()=>{
+ const h=harness({NEXT_PUBLIC_ASSETS_BASE_URL:undefined,NEXT_PUBLIC_R2_PUBLIC_URL:'https://commercial.example.invalid'})
+ assert.throws(()=>h.load('@/lib/runware').createRunwareClient(undefined,h.env),/runware_invalid_url/)
+ assert.equal(h.calls.length,0)
+})
+test('Runware references use the assets origin while the commercial origin remains separate',async()=>{
+ const h=harness({NEXT_PUBLIC_R2_PUBLIC_URL:'https://commercial.example.invalid'})
+ const client=h.load('@/lib/runware').createRunwareClient(undefined,h.env)
+ await client.generate(request.prompt,REFERENCE,1)
+ assert.deepEqual(h.calls[0].payload.ipAdapters[0].guideImages,[REFERENCE])
+ await assert.rejects(client.generate(request.prompt,'https://commercial.example.invalid/characters/male.webp',1),/runware_invalid_reference/)
+ assert.equal(h.calls.length,1)
 })

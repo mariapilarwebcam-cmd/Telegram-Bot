@@ -15,7 +15,7 @@ const enabled = { CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROF
 function harness(overrides = {}, respond, registry) {
   const env = { IMAGE_PROVIDER: 'runware', RUNWARE_API_KEY: 'synthetic-key',
     RUNWARE_MODEL: 'civitai:101055@128078', RUNWARE_IP_ADAPTER_MODEL: 'runware:55@3',
-    NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid', ...enabled, ...overrides }
+    NEXT_PUBLIC_ASSETS_BASE_URL: 'https://images.invalid', ...enabled, ...overrides }
   const cache = new Map()
   const calls = []
   const imports = []

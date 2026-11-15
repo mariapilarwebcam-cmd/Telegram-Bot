@@ -1,14 +1,26 @@
 # Entrega hibrida sin Cloudflare Workers
 
-Estado local: validado, NO activado ni listo para produccion. Trabajo sobre main/base2219d55fa7559b643cac790984bd163742a0d134. Sin cambios reales en Cloudflare, Vercel, Turso, secretos o migraciones. Sin commit.
+Estado local: validado, NO activado ni listo para produccion. Bloque hibrido previo en commit 9e3b44ea7307cfe58e170e53248d5d4a10b754be de main. Recuperacion de recursos y separacion ASSETS actual permanecen sin commit. Sin cambios reales en Cloudflare, Vercel, Turso, secretos o migraciones.
 
-## Recursos publicos: 0 de 111 disponibles localmente
+## Recursos publicos: 111 de 111 recuperados y verificados localmente
 
-La lista vigente es lib/public-assets.ts:72 avatares,32 rutas para16outfits (item/ e items/) y7iconos gacha. Las rutas estaticas son public/{clave}; Next las sirve como /{clave}. docs/public-assets-local-report.json contiene EXACTAMENTE las111 rutas faltantes. public/icon.png ya existente no sustituye esos recursos.
+La lista vigente es lib/public-assets.ts: 72 avatares, 32 rutas para 16 outfits (item/ e items/) y 7 iconos gacha. Rutas: public/{clave} servidas como /{clave}. docs/public-assets-local-report.json refleja 111 presentes, cero ausentes e invalidos. public/icon.png preexistente permanece aparte.
 
-No se descargaron objetos de produccion, no se buscaron secretos y no se crearon placeholders. Obtener una copia local aprobada o autorizar expresamente su recuperacion; colocar SOLO esos recursos generales en las rutas exactas. No incorporar *_1..4, orig/, blur/, generated/, fotos de usuarios o historico comercial al deploy publico. node scripts/check-static-public-assets.cjs es solo lectura: detecta ausencia, tipo JPEG/PNG y enlaces; devuelve1 mientras falte/invalide algun archivo. No demuestra por si solo decodificacion visual o calidad: comprobarlas manualmente despues de aportar los archivos.
+Recuperacion autorizada desde inventario de 387 objetos: 95 fuentes unicas, 26.720.652 bytes; 111 destinos, 29.331.009 bytes por los 16 alias locales de outfits. R2 item/gacha/ se mapea a public/items/gacha/. Se comprobaron tamano, ETag condicionado, formato, decodificacion y SHA-256 de todos los destinos y copias de descarga. No incluir female_demon_girl.jpg, variantes _1..4, orig/, blur/, generated/, fotos privadas, datasets o LoRA. Los 387 objetos R2 se conservan. No se importa historico al pool016.
 
-Conservar el dominio/base HTTPS publico, ahora servido por Next/Vercel (o configurar NEXT_PUBLIC_R2_PUBLIC_URL a la base HTTPS absoluta de Next). Ese nombre legacy de variable NO significa que el bucket siga publico. lib/constants.ts, lib/outfits.ts, gacha y las referencias Runware conservan convenciones existentes. Runware requiere URL HTTPS absoluta; no usar '/' ni el endpoint privado S3 como base publica.
+NEXT_PUBLIC_ASSETS_BASE_URL es exclusivamente la base publica de avatares, outfits, iconos y referencias HTTPS Runware. En interfaz, ausencia usa rutas locales del mismo origen. Runware exige URL HTTPS absoluta explicita y rechaza configuracion ausente/invalida antes de HTTP; nunca usa la base comercial como fallback. Configurar una base raiz del despliegue Next/Vercel que sirva estos recursos; no endpoint S3 ni rutas privadas. No se verifico disponibilidad HTTPS remota.
+
+NEXT_PUBLIC_R2_PUBLIC_URL se conserva SIN cambios para identidades legacy-public:, derechos, replay S32, almacenamiento y entrega historica. No cambiarla globalmente ni redirigirla como atajo a los estaticos: variantes historicas/orig/blur/ no estan en public/. Privacidad real del bucket e historial necesitan transicion controlada; no reabrir acceso publico para resolver historico. Pendiente independiente: auditoria de consistencia R2-Turso por objetos eliminados, solo evidencia antes de cualquier accion; sin limpieza SQL ni borrado de derechos/transacciones.
+
+### GitHub y despliegue automatico Vercel
+
+Los archivos llegan a Vercel mediante GitHub. En esta fase no hay commit, push ni deploy. Un push a main puede desplegar automaticamente; antes de autorizarlo, configurar NEXT_PUBLIC_ASSETS_BASE_URL en el entorno Vercel adecuado sin alterar la variable comercial, con valor HTTPS estable y accesible por Runware. Las NEXT_PUBLIC_* se incorporan en build: un cambio requiere nuevo build. Preferir inicialmente el dominio Next existente; no cambiar DNS ni deshabilitar hosts actuales en este bloque. La disponibilidad de los nuevos archivos se valida tras un despliegue autorizado y antes de activar flujos privados. Si el gate requiere privacidad real, mantenerlo desactivado hasta probar todos los accesos alternativos de R2.
+
+Git: incluir mediante rutas explicitas solo los 111 publicos y los archivos aprobados de esta fase. No usar git add -A ni git add .; los 370 archivos ajenos siguen fuera. .gitignore y .vercelignore excluyen .public-assets-recovery-*/ y .local-test-tmp/. El staging de recuperacion y verification.json se conservan intactos para revision y no se publican.
+
+### Pruebas locales reproducibles
+
+Ejecutar node scripts/run-focused-tests.cjs tests/public-assets-integration-focused.test.cjs tests/photo-hybrid-delivery-focused.test.cjs tests/runware-provider-focused.test.cjs. El runner acepta rutas de prueba explicitas, crea TEMP/TMP exclusivos en .local-test-tmp/, no hereda credenciales de proveedores y borra solo su directorio de prueba. No afecta a bases reales o al staging recuperado. node scripts/check-static-public-assets.cjs debe devolver salida 0 con 111 presentes. verification.json conserva SHA-256 y dimensiones; GET LastModified tiene precision de segundos frente a fracciones de ListObjects.
 
 El Worker anterior permanece como archivo historico, sin dependencia operativa. No desplegarlo. Su README queda marcado como sustituido.
 
@@ -34,8 +46,8 @@ Emitir una firma NO es confirmar descarga/exposicion; se conservan ACK/observaci
 
 ## Configuracion manual futura: un unico bucket de fotos existente
 
-1. Mantener usuarios/escritores afectados pausados. Completar y verificar los111 archivos y disponibilidad HTTPS de referencias publicas ANTES de cambiar DNS. Respaldar configuracion y referencias; no mover/eliminar historico ni modificar audio.
-2. Mantener el bucket R2 COMPLETAMENTE privado: deshabilitar r2.dev/Public Development URL, custom domains R2, aliases, reglas y otros publicadores directos. Dominio de imagenes debe apuntar a Next/Vercel con archivos estaticos, nunca al bucket. Purgar caches antiguas. No crear Worker, staging ni bucket adicional.
+1. Mantener usuarios/escritores afectados pausados. Los 111 archivos estan verificados localmente; verificar disponibilidad HTTPS externa de NEXT_PUBLIC_ASSETS_BASE_URL en despliegue autorizado ANTES de cambiar DNS o activar privados. Respaldar configuracion y referencias; no mover/eliminar historico ni modificar audio.
+2. Mantener el bucket R2 COMPLETAMENTE privado: deshabilitar r2.dev/Public Development URL, custom domains R2, aliases, reglas y otros publicadores directos. La base nueva de assets debe apuntar a Next/Vercel con archivos estaticos. No redirigir automaticamente el host legacy: sus referencias comerciales requieren tratamiento independiente. Purgar caches antiguas. No crear Worker, staging ni bucket adicional.
 3. Probar una clave protegida EXISTENTE sin firma por S3 y TODOS los hosts antiguos; no debe ser accesible. Confirmar ademas que publico legitimo sirve desde Next. No basta una key inexistente o CORS: CORS no es autorizacion.
 4. Configurar CORS del mismo bucket con origenes EXACTOS de la Mini App/desarrollo aprobado y GET; headers solo los necesarios, sin cookies ni AuthorizationTelegram aR2. Verificar WebView Telegram. R2 puede omitir headersCORS al expirar: renovacion acotada contempla error de red. No usar CORS como proteccion frente a copia de un enlace.
 5. Variables exclusivamente servidor PHOTO_R2_ACCOUNT_ID, PHOTO_R2_ACCESS_KEY_ID, PHOTO_R2_SECRET_ACCESS_KEY, PHOTO_R2_BUCKET_NAME para el bucket existente. Coincidir con cuenta/nombre R2_* si se comparten. Mantener AUDIO_R2_* independientes; adapterfoto rechaza bucket audio. Permiso Object Read & Write limitado al bucket para uploads/GET (permiso estandar puede incluir mas operaciones); no permisos de administrar buckets. Nunca secretos en NEXT_PUBLIC_*.
@@ -56,7 +68,7 @@ No se consultaron uso/planes reales, no hay estimacion monetaria fiable ni garan
 
 ## Validacion local y limites
 
-Resultados finales en PROJECT_STATE.md seccion18. Pruebas aisladas usan credenciales sinteticas, Smithy real con HMAC independiente, SQLite desechable, proveedores simulados y bloqueo de red. No demuestran CORS, DNS, permisos, facturacion, rendimiento remoto o logs reales. El comprobador estatico debe seguir fallando mientras falten111 archivos: no declararlo verde por pasar tests del reporte.
+Resultados finales en PROJECT_STATE.md seccion18. Pruebas aisladas usan credenciales sinteticas, Smithy real con HMAC independiente, SQLite desechable, proveedores simulados y bloqueo de red. No demuestran CORS, DNS, permisos, facturacion, rendimiento remoto o logs reales. El comprobador estatico pasa con los 111 archivos recuperados; esto no sustituye las verificaciones remotas de privacidad, HTTPS ni Runware.
 
 ## Archivos del bloque local
 
@@ -89,3 +101,7 @@ Resultados finales en PROJECT_STATE.md seccion18. Pruebas aisladas usan credenci
 - tests/photo-hybrid-delivery-focused.test.cjs
 - tests/photo-signing-focused.test.cjs
 - tests/photo-telemetry-focused.test.cjs
+
+## Validacion de integracion publica local (2026-11-15)
+
+TypeScript --noEmit --incremental false: salida 0. Primer bloque: 99/99 (assets, entrega hibrida, Runware SDXL/Turbo). Regresiones: 250/250 de derechos canonicos, firmas, telemetria, S32, regalos y audio, mas outfits 9/9 despues de corregir dos expectativas obsoletas del fallback local. El primer intento ampliado registro 258/259 por la segunda expectativa de OutfitCard; se repitio solo esa suite de 9 casos y paso completa. Total de casos distintos verificados: 358 en 16 archivos; no se repitio la bateria general. Revision independiente sin bloqueantes. Comprobador estatico:111 presentes,0 faltantes,0 invalidos. SHA-256 de los370 archivos ajenos y96 archivos del staging iguales a los fijados al comenzar esta fase. Sin Next build, E2E remoto ni llamada real Runware.

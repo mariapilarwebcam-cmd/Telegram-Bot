@@ -51,7 +51,7 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
     fail('runware_ip_adapter_incompatible')
   }
   if (env.RUNWARE_LORA_MODEL?.trim()) fail('runware_lora_not_reviewed')
-  const base = httpsUrl(env.NEXT_PUBLIC_R2_PUBLIC_URL?.trim() ?? '')
+  const base = httpsUrl(env.NEXT_PUBLIC_ASSETS_BASE_URL?.trim() ?? '')
   if (base.search) fail('runware_invalid_reference_base')
   const prefix = `${base.pathname.replace(/\/$/, '')}/`
   const inference = createRunwareInference(options, env)

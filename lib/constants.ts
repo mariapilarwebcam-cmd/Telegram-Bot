@@ -374,19 +374,8 @@ export function getCharacterFace(archetype: string, gender: string): string {
 const IMAGE_CACHE_VERSION = '8'
 
 export function getCharacterImageUrl(archetype: string, gender: string): string {
-  const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
-
-  if (!base) {
-    if (typeof window !== 'undefined' && !(window as any).__r2Warned) {
-      ;(window as any).__r2Warned = true
-      console.error(
-        '⚠️ NEXT_PUBLIC_R2_PUBLIC_URL no está definida. ' +
-        'Las imágenes de personajes no se mostrarán. ' +
-        'Añádela en Vercel y REDEPLOYA.'
-      )
-    }
-    return ''
-  }
+  // Browser assets live in public/. Provider references require an explicit HTTPS base.
+  const base = process.env.NEXT_PUBLIC_ASSETS_BASE_URL || ''
 
   return `${base.replace(/\/$/, '')}/${gender}_${archetype}.jpg?v=${IMAGE_CACHE_VERSION}`
 }

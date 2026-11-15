@@ -36,8 +36,7 @@ interface Prize {
 }
 
 const getPrizeImageUrl = (imageKey: string) => {
-  const base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
-  if (!base) return ''
+  const base = process.env.NEXT_PUBLIC_ASSETS_BASE_URL || ''
   return `${base.replace(/\/$/, '')}/items/gacha/${imageKey}.png`
 }
 

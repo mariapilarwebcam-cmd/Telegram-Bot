@@ -1,0 +1,4 @@
+
+# Local recovery and isolated tests; never publish or commit these copies.
+.public-assets-recovery-*/
+.local-test-tmp/

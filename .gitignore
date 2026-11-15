@@ -54,3 +54,7 @@ yarn-error.log*
 # Vercel
 .vercel
 node_modules
+
+# Local recovery and isolated tests; never publish or commit these copies.
+.public-assets-recovery-*/
+.local-test-tmp/

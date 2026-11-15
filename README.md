@@ -28,7 +28,8 @@ Bot de rol con IA + Mini App de Telegram + sistema de gemas + pagos con Stars y 
 | `RUNWARE_API_KEY` | API key de Runware para la generación de imágenes |
 | `TURSO_DATABASE_URL` | URL de conexión a la base de datos Turso (`libsql://...`) |
 | `TURSO_AUTH_TOKEN` | Token de autenticación de Turso |
-| `NEXT_PUBLIC_R2_PUBLIC_URL` | URL pública del bucket R2 (ej. `https://images.goddessgridhq.com`) |
+| `NEXT_PUBLIC_ASSETS_BASE_URL` | Base HTTPS absoluta de recursos estaticos Next/Vercel; configurar antes de push a main. Sin valor, interfaz usa rutas locales; Runware falla de forma controlada. |
+| `NEXT_PUBLIC_R2_PUBLIC_URL` | Base legacy comercial y namespace de derechos historicos. No sustituir por la base de assets ni publicar el bucket. |
 | `R2_ACCOUNT_ID` | ID de la cuenta de Cloudflare |
 | `R2_ACCESS_KEY_ID` | Access key de R2 (S3 API) |
 | `R2_SECRET_ACCESS_KEY` | Secret key de R2 (S3 API) |

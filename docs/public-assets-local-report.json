@@ -1,7 +1,6 @@
 {
   "expected": 111,
-  "present": [],
-  "missing": [
+  "present": [
     "female_actor.jpg",
     "female_best_friends_gf.jpg",
     "female_best_friends_sister.jpg",
@@ -114,5 +113,6 @@
     "male_werewolf_m.jpg",
     "male_writer.jpg"
   ],
+  "missing": [],
   "invalid": []
 }

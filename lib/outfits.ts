@@ -28,8 +28,7 @@ export function getOutfitCompatibilityError(outfitKey: unknown, characterGender:
 }
 
 // Keep the URL convention already used by the gacha showcase.
-export function getItemImageUrl(itemId: string, base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL): string {
-  if (!base) return ''
+export function getItemImageUrl(itemId: string, base = process.env.NEXT_PUBLIC_ASSETS_BASE_URL || ''): string {
   const cleanBase = base.replace(/\/$/, '')
   const folder = cleanBase.endsWith('/item') || cleanBase.endsWith('/items') ? '' : '/item'
   return `${cleanBase}${folder}/${itemId}.jpg`

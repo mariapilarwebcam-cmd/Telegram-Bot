@@ -29,7 +29,7 @@ const outfits = load('lib/outfits.ts')
 const plain = value => JSON.parse(JSON.stringify(value))
 
 test('image URLs preserve the working gacha convention, including existing folder bases', () => {
-  assert.equal(outfits.getItemImageUrl('dress', undefined), '')
+  assert.equal(outfits.getItemImageUrl('dress', undefined), '/item/dress.jpg')
   for (const [base, expected] of [
     ['https://images.invalid', 'https://images.invalid/item/dress.jpg'],
     ['https://images.invalid/', 'https://images.invalid/item/dress.jpg'],
@@ -84,7 +84,7 @@ test('shared card shows quantity and image, falls back on failure, and retries f
   assert.equal(findElement(tree, 'img'), undefined)
   assert.match(renderToStaticMarkup(tree), /👗/)
   assert.ok(findElement(OutfitCard({ ...props, itemKey: 'suit' }), 'img'))
-  assert.equal(findElement(cardModule(undefined).OutfitCard(props), 'img'), undefined)
+  assert.equal(findElement(cardModule(undefined).OutfitCard(props), 'img').props.src, '/item/dress.jpg')
 })
 
 test('shared card preserves action, disabled state, and distinguishes ownership without a consumable count', () => {
