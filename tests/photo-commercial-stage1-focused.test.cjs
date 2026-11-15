@@ -75,7 +75,7 @@ test('private storage has no public fallback and keeps original/preview keys sep
  const sharp=()=>{const chain={webp:()=>chain,resize:()=>chain,blur:()=>chain,toBuffer:async()=>bytes};return chain}
  const storage=compile('lib/image-storage.ts',{'sharp':sharp,'node:crypto':crypto,'@/lib/r2-upload':{downloadImage:async()=>({buffer:bytes}),uploadToR2:()=>assert.fail('public upload forbidden')},
  '@/lib/photo-r2':{privatePhotoStorageReady:()=>true,putPrivatePhoto:async(key)=>objects.push(key)},
- '@/lib/photo-catalog':{requirePhotoSchema:async()=>calls.push('schema'),registerPrivatePhoto:async a=>({imageUrl:contracts.photoReference(a.id),r2Key:a.originalKey,blurR2Key:a.previewKey})}}, {PHOTO_PRIVATE_DELIVERY_ENABLED:'true'})
+ '@/lib/photo-catalog':{requirePhotoSchema:async()=>calls.push('schema'),reusePrivatePhoto:async()=>null,registerPrivatePhoto:async a=>({imageUrl:contracts.photoReference(a.id),r2Key:a.originalKey,blurR2Key:a.previewKey})}}, {PHOTO_PRIVATE_DELIVERY_ENABLED:'true'})
  const data=await storage.storeGeneratedImage('https://provider.invalid',undefined,{characterKey:'female_model',category:'private',metadata:{}})
  assert.equal(objects.length,2);assert.notEqual(data.r2Key,data.blurR2Key);assert(contracts.parsePhotoReference(data.imageUrl));assert(!data.imageUrl.includes('https:'));assert.equal(calls.length,1)
 })

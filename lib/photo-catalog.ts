@@ -14,19 +14,33 @@ export async function requirePhotoSchema(){
     'SELECT id,user_id,operation_kind,status,refunded,published_at,r2_key,locked,message_id FROM inventory_operation_results LIMIT 0',
     'SELECT id,user_id,photo_status,image_id,photo_message_id FROM gift_events LIMIT 0'])await db.execute(sql)
 }
-export async function registerPrivatePhoto(input:{id:string;characterKey:string;category:'private'|'exclusive'|'reusable'|'unclassified';
-  reason:string;originalKey:string;previewKey:string;sha256:string;metadata:Record<string,unknown>}){
+async function registerPhoto(input:{id:string;characterKey:string;category:'private'|'exclusive'|'reusable'|'unclassified';
+  reason:string;originalKey:string;previewKey:string;sha256:string;metadata:Record<string,unknown>;poolTicket?:import('@/lib/commercial-events').PhotoPoolTicket},existingOnly=false){
   const namespace=privatePhotoNamespace()
   const tx=await db.transaction('write')
   try {
     const epoch=await (await import('@/lib/commercial-events')).commercialEpoch(tx)
     if(epoch)input={...input,metadata:{...input.metadata,commercial_epoch:epoch.token}}
+    if(existingOnly){
+      const known=await tx.execute({sql:'SELECT id,character_key FROM photo_assets WHERE content_sha256=?',args:[input.sha256]})
+      if(!known.rows.length){await tx.rollback();return null}
+      if(known.rows.some(row=>row.character_key!==input.characterKey))throw Error('photo_identity_conflict')
+    }
     const otherIdentity=await tx.execute({sql:'SELECT id FROM photo_assets WHERE content_sha256=? AND character_key<>? LIMIT 1',args:[input.sha256,input.characterKey]})
     if(otherIdentity.rows.length)throw Error('photo_identity_conflict')
-    await tx.execute({sql:`INSERT INTO photo_assets(id,character_key,category,classification_reason,storage_namespace,
+    const inserted=await tx.execute({sql:`INSERT INTO photo_assets(id,character_key,category,classification_reason,storage_namespace,
       original_key,preview_key,storage_access,content_sha256,metadata_json) VALUES(?,?,?,?,?,?,?,'private',?,?)
       ON CONFLICT(character_key,content_sha256) DO NOTHING`,
       args:[input.id,input.characterKey,input.category,input.reason,namespace,input.originalKey,input.previewKey,input.sha256,JSON.stringify(input.metadata)]})
+    if(input.poolTicket){
+      const pool=await (await import('@/lib/commercial-events')).readPhotoPool(tx)
+      if(!pool.epoch||pool.epoch.token!==input.poolTicket.epochToken)throw Error('photo_pool_generation_conflict')
+      if(inserted.rowsAffected!==1){
+        if(input.category!=='reusable')throw Error('photo_pool_historical_content_conflict')
+        const current=await tx.execute({sql:'SELECT p.id FROM photo_assets p JOIN photo_pool_members m ON m.photo_id=p.id WHERE p.character_key=? AND p.content_sha256=? AND m.epoch_token=? AND m.original_key=p.original_key AND m.preview_key=p.preview_key AND m.storage_namespace=p.storage_namespace AND m.content_sha256=p.content_sha256 AND m.provenance=? AND p.storage_access=? AND p.category=?',args:[input.characterKey,input.sha256,pool.epoch.token,'server_generation','private','reusable']})
+        if(current.rows.length!==1)throw Error('photo_pool_historical_content_conflict')
+      }
+    }
     // Restriction is monotonic: duplicate bytes cannot turn a private/new exclusive product into shared stock.
     if(input.category==='private'||input.category==='exclusive')await tx.execute({sql:`UPDATE photo_assets SET category=?,classification_reason='restrictive_duplicate_hash'
       WHERE character_key=? AND content_sha256=? AND ((?='exclusive' AND category<>'exclusive') OR (?='private' AND category NOT IN('private','exclusive')))`,
@@ -34,11 +48,24 @@ export async function registerPrivatePhoto(input:{id:string;characterKey:string;
     const result=await tx.execute({sql:'SELECT id,original_key,preview_key,storage_namespace,storage_access FROM photo_assets WHERE character_key=? AND content_sha256=?',args:[input.characterKey,input.sha256]})
     const row=result.rows[0]
     if(!row || row.storage_namespace!==namespace || row.storage_access!=='private')throw Error('photo_storage_conflict')
+    if(input.poolTicket && inserted.rowsAffected===1 && input.category==='reusable'){
+      const state=await (await import('@/lib/commercial-events')).readPhotoPool(tx)
+      if(!state.epoch||state.epoch.token!==input.poolTicket.epochToken)throw Error('photo_pool_generation_conflict')
+      if(input.id!==input.poolTicket.generationId||input.originalKey!=='private-photos/v1/original/'+input.poolTicket.generationId+'.webp'||input.previewKey!=='private-photos/v1/preview/'+input.poolTicket.previewId+'.webp'||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/.test(input.poolTicket.generationId)||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/.test(input.poolTicket.previewId))throw Error('photo_pool_generation_conflict')
+      const fresh=await tx.execute({sql:'SELECT rowid FROM photo_assets WHERE id=? AND rowid>?',args:[input.id,state.epoch.asset_floor]})
+      if(fresh.rows.length!==1||row.id!==input.id||row.original_key!==input.originalKey||row.preview_key!==input.previewKey||input.metadata.provenance!=='generated')throw Error('photo_pool_generation_conflict')
+      await tx.execute({sql:"INSERT INTO photo_pool_members(photo_id,epoch_token,generation_id,original_key,preview_key,storage_namespace,content_sha256,provenance) VALUES(?,?,?,?,?,?,?,'server_generation')",args:[input.id,state.epoch.token,input.poolTicket.generationId,input.originalKey,input.previewKey,namespace,input.sha256]})
+    }
     await tx.commit()
     // Never promote an existing private/exclusive image to reusable on a duplicate hash.
     return {imageUrl:photoReference(String(row.id)),r2Key:String(row.original_key),blurR2Key:String(row.preview_key)}
   }catch(e){await tx.rollback().catch(()=>{});throw e}
 }
+export async function registerPrivatePhoto(input:Parameters<typeof registerPhoto>[0]){
+  const result=await registerPhoto(input);if(!result)throw Error('photo_registration_failed');return result
+}
+/** Same write lock and provenance checks as registration, but never creates an asset. */
+export async function reusePrivatePhoto(input:Parameters<typeof registerPhoto>[0]){return registerPhoto(input,true)}
 export async function linkPhotoDelivery(input:{imageId:number;photoId:string;userId:string;unlocked:boolean}){
   const tx=await db.transaction('write')
   try {await tx.execute({sql:'INSERT OR IGNORE INTO photo_asset_aliases(image_id,photo_id,evidence_json) VALUES(?,?,?)',

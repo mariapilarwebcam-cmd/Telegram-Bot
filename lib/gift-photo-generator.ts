@@ -17,6 +17,8 @@ export function createGiftPhotoGenerator(
       throw new GiftError('gift_events_disabled')
     }
 
+    const poolState=await (await import('@/lib/commercial-events')).readPhotoPool((await import('@/lib/turso')).db)
+    if(poolState.installed&&process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true')throw new GiftError('photo_private_configuration_required')
     const referenceImageUrl = getCharacterImageUrl(
       context.archetype,
       context.gender
@@ -41,10 +43,11 @@ export function createGiftPhotoGenerator(
     ].join(', ')
 
     const privateContext={characterKey:`${context.gender}_${context.archetype}`,category:'exclusive' as const,
-      metadata:{provenance:'gift',eventId:context.eventId,outfit:context.outfitKey,level}}
+      metadata:{provenance:'gift',eventId:context.eventId,outfit:context.outfitKey,level},poolTicket:undefined as import('@/lib/commercial-events').PhotoPoolTicket|undefined}
     if(process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'){
       if(!(await import('@/lib/photo-r2')).privatePhotoStorageReady())throw new GiftError('photo_storage_unavailable')
       await (await import('@/lib/photo-catalog')).requirePhotoSchema()
+      privateContext.poolTicket=await (await import('@/lib/commercial-events')).beginPhotoPoolGeneration((await import('@/lib/turso')).db)
     }
     const generated = await provider.generate({
       prompt,

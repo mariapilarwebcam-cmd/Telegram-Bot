@@ -313,3 +313,33 @@ Estado/operacion: PROJECT_STATE.md seccion 14. Riesgos: PROJECT_RISKS.md seccion
 - Accept comercial usa limite imagen 5/min y nodejs/maxDuration=60; reconciliacion independiente. Rate-limit remoto conserva politica fail-open previa.
 - Orden: 007 -> 008 -> 009 -> 012 -> 013 enlace condicional -> 013 catalogo -> 014 -> 015. Sin migracion adicional ni backfill de historicos durante auditoria.
 - Reversion compatible mantiene esquema/epoca/derechos/lectura privada y pausa escritores. Flag privado false no es rollback seguro. No se declara idempotencia global VIP/gemas ni novedad garantizada del proveedor al generar.
+
+## 19. Worker publico R2 y bucket compartido opcional
+
+workers/public-assets implementa taboo-realm-public-assets mediante binding PUBLIC_ASSETS_BUCKET, sin credenciales S3 ni lectura desde navegador del endpoint de bucket. Manifiesto public-assets-v1 de 111 claves exactas publicas (72 avatares, 32 variantes outfit, 7 iconos). Host/metodo/query restringidos; ningun lookup fuera de whitelist, ni fetch fallback, redirects o metadata arbitraria. Resto denegado, incluidos orig/blur/generated y fotos comerciales estaticas.
+
+PHOTO_R2_PRIVATE_CONFIRMED sigue obligatorio. Si PHOTO_R2_BUCKET_NAME coincide con R2_BUCKET_NAME: cuenta identica y confirmaciones PHOTO_R2_SHARED_BUCKET_POLICY=public-assets-v1 y PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED=true. No infiere privacidad de carpetas ni hereda secretos; bucket audio continua rechazado. Lectura privada por derechos y categoria comercial no se modifica. Reutilizable no significa publico.
+
+Bucket compartido solo seguro si no existen vias publicas directas/alternativas y dominio sirve exclusivamente este proxy. La declaracion operativa no sustituye prueba manual. Esta opcion actualiza la exigencia absoluta de bucket separado de secciones anteriores; privacidad/audio permanecen independientes. Sin activar variables reales.
+
+wrangler.toml sin rutas y placeholder de bucket; Workers.dev/preview deshabilitados. Migracion de dominio, purga cache, aliases y continuidad de historico pendientes: README del Worker. No privatiza automaticamente objetos/URLs historicos ni migra derechos. Sin nueva migracion/dependencia. Resultados y limites en PROJECT_STATE.md seccion 15 y PROJECT_RISKS.md seccion 17.
+
+## 20. Pool comercial16: admision nueva, nunca importacion historica
+
+photo_pool_epochs singleton16 se activa en preflight privado transaccional antes de proveedor/consumo; photo_pool_members empieza vacia. Migracion016 crea schema, no activa ni carga stock. Identidad UUID persistente y membresias inmutables sobreviven despliegues/reintentos/reaplicacion.
+
+Ticket backend con epoch/generationId/previewId llega a storeGeneratedImage, que crea esos objetos. registerPrivatePhoto admite miembro solo por INSERT realmente nuevo + categoria reusable + procedencia generated y snapshots de claves/hash/namespace. Colision fuera del pool vigente aborta sin reclasificar/devolver historico. Catalogo historico y derechos existen aparte: no confundir clasificacion reusable antigua con admision nueva.
+
+listReusablePhotos filtra membresia/epoch/snapshots y alias exacto, ademas de restricciones existentes. Instalacion016 inhabilita importacion static/raw; flagoff no reabre publicacion legacy en generador principal/regalos. Sin016/gateoff sigue modo legacy previo, no nuevo pool. Lectura de derechos/replay no exige membership.
+
+Esta politica sustituye propuestas anteriores de reutilizar stock historico clasificado. No backfill ni migracion de objetos como admision. Orden manual: cadena anterior hasta015 ->016_fresh_commercial_pool.sql; ninguna migracion real aplicada. Estado/pruebas en PROJECT_STATE.md seccion16 y riesgos en PROJECT_RISKS.md seccion18.
+
+## 21. Cierre R2: compatibilidad y preflight de entrega
+
+111 claves exactas sin ampliacion; no se encontraron omisiones publicas demostradas en MiniApp/endpoints/bot. Dinamica de catalogos externos queda para inventario manual. Worker no sirve historico comercial; continuidad de ese acceso es distinta de admision al pool.
+
+registerPhoto comparte camino transaccional para registro y reusePrivatePhoto(existingOnly): esta ultima nunca crea un asset y resuelve hashes existentes antes de PUT con mismas restricciones/snapshots. Catalogo vigente duplicado no necesita objetos nuevos; conflicto fuera del pool no publica historico. Carreras/errores posteriores conservan limitaciones documentadas, sin eliminaciones.
+
+Con016, unlockOffer no privado revierte409 antes de consumo o URL, incluso si existe derecho: grant se preserva para futura recuperacion autenticada, no se ofrece entrega publica inexistente. Replay S32/lectura historica sin nuevo cobro puede seguir conteniendo URL legacy no entregable; no se declara continuidad total.
+
+Estado485/485/TypeScript/migraciones locales y limites Wrangler/Cloudflare: PROJECT_STATE.md seccion17. Procedimiento definitivo del unico bucket existente: workers/public-assets/README.md seccion final. Riesgos: PROJECT_RISKS.md seccion19.

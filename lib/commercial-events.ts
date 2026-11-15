@@ -157,3 +157,26 @@ export async function commercialVipRecommendationSpend(tx:PhotoSQL,userId:string
  const total=Number(r.rows[0].total);if(!Number.isSafeInteger(total)||total<0)throw Error('commercial_spending_inconsistent')
  return total
 }
+
+export type PhotoPoolTicket={epochToken:string;generationId:string;previewId:string}
+export async function readPhotoPool(tx:PhotoSQL):Promise<{installed:boolean;epoch:null|{token:string;asset_floor:number;image_floor:number}}>{
+ const tables=await tx.execute({sql:"SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('photo_pool_epochs','photo_pool_members')",args:[]})
+ if(!tables.rows.length)return {installed:false,epoch:null}
+ if(tables.rows.length!==2)throw Error('photo_pool_schema_incomplete')
+ await tx.execute({sql:'SELECT photo_id,epoch_token,generation_id,original_key,preview_key,storage_namespace,content_sha256,provenance FROM photo_pool_members LIMIT 0',args:[]})
+ const rows=await tx.execute({sql:'SELECT token,asset_floor,image_floor FROM photo_pool_epochs WHERE id=1 AND version=16',args:[]})
+ if(rows.rows.length>1)throw Error('photo_pool_schema_incomplete')
+ if(rows.rows.length&&(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(String(rows.rows[0].token))||!Number.isSafeInteger(Number(rows.rows[0].asset_floor))||Number(rows.rows[0].asset_floor)<0||!Number.isSafeInteger(Number(rows.rows[0].image_floor))||Number(rows.rows[0].image_floor)<0))throw Error('photo_pool_schema_incomplete')
+ return {installed:true,epoch:rows.rows[0] as any??null}
+}
+/** Writer preflight ONLY, before provider/consumption. Readers never activate/reset the pool. */
+export async function beginPhotoPoolGeneration(db:Pick<Client,'transaction'>):Promise<PhotoPoolTicket>{
+ const tx=await db.transaction('write');try{
+  const state=await readPhotoPool(tx);if(!state.installed)throw Error('photo_pool_schema_unavailable')
+  if(!await commercialEpoch(tx))throw Error('commercial_epoch_required')
+  const prerequisite=await tx.execute({sql:'SELECT version FROM commercial_opportunity_schema WHERE version=15',args:[]});if(!prerequisite.rows.length)throw Error('commercial_opportunities_unavailable')
+  await tx.execute({sql:'INSERT OR IGNORE INTO photo_pool_epochs(id,version,token,asset_floor,image_floor) SELECT 1,16,?,COALESCE((SELECT MAX(rowid) FROM photo_assets),0),COALESCE((SELECT MAX(id) FROM generated_images),0)',args:[randomUUID()]})
+  const active=await readPhotoPool(tx);if(!active.epoch)throw Error('photo_pool_schema_incomplete')
+  await tx.commit();return {epochToken:active.epoch.token,generationId:randomUUID(),previewId:randomUUID()}
+ }catch(error){await tx.rollback().catch(()=>{});throw error}
+}

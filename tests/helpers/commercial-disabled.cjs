@@ -1,3 +1,3 @@
 // Explicitly models old fixtures WITHOUT 014. New 014 tests inject the real modules.
 const none=async()=>null
-module.exports={commercialEpoch:none,assertCommercialImage:none,appendCommercialEvent:none,commercialMoney:none,acquiredCommercialPhoto:none,commercialPublication:none,recordCommercialStandalone:none,recoverCommercialPreferences:async()=>0,recordUnlockAttempt:none,commercialNonce:()=> '11111111-1111-4111-8111-111111111111'}
+module.exports={readPhotoPool:async()=>({installed:false,epoch:null}),beginPhotoPoolGeneration:async()=>({epochToken:'synthetic',generationId:'11111111-1111-4111-8111-111111111111'}),commercialEpoch:none,assertCommercialImage:none,appendCommercialEvent:none,commercialMoney:none,acquiredCommercialPhoto:none,commercialPublication:none,recordCommercialStandalone:none,recoverCommercialPreferences:async()=>0,recordUnlockAttempt:none,commercialNonce:()=> '11111111-1111-4111-8111-111111111111'}

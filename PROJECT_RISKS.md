@@ -310,3 +310,37 @@ Correcciones/validaciones: PROJECT_STATE.md seccion 14. TypeScript salida 0, 773
 - Reversion: false en PHOTO_PRIVATE_DELIVERY_ENABLED conduce a legacy publico, no es kill-switch. Pausar escritores y mantener lectores privados/derechos/tablas. Restaurar respaldo previo despues de nuevas transacciones puede perder saldos/derechos; exige reconciliacion, no rollback ciego.
 
 E2E, configuracion privada, catalogo y controles operativos siguen pendientes. Sin acceso a produccion, secretos, commit o despliegue.
+
+## 17. R2 compartido con proxy publico restrictivo: estado local
+
+Se habilita como ALTERNATIVA a bucket separado solo con Worker public-assets-v1, acceso directo publico deshabilitado y confirmaciones explicitas. No se retiraron autenticacion, derechos ni rechazo del bucket audio. Configuracion/activacion reales pendientes. Sustituye prohibicion absoluta previa de compartir bucket; no autoriza bucket publicamente accesible.
+
+- Manifiesto exacto evita exponer orig/blur/generated, *_1..4, private-photos/private-audio o claves desconocidas. 111 claves previstas por codigo; existencia/contenido reales sin verificar. Una clave publica sobreescrita con contenido privado lo publicaria: preservar finalidad de esas claves.
+- Confirmaciones de infraestructura no son prueba automatica. R2.dev, dominios directos, otros Workers/aliases y cache previa pueden eludir el proxy. Verificacion real y purga obligatorias ANTES de escribir privados; CORS/prefijos no protegen objetos.
+- Corte de dominio puede interrumpir servicio; enlaces historicos a orig/blur/generated y fotos estaticas no estan permitidos. No eliminar objetos ni abrir prefijos completos para repararlo. Requiere revision/transicion con identidad y derechos antes de declarar continuidad. Sin backfill de pruebas fallidas.
+- Mismo bucket implica credenciales de servidor con alcance sobre contenido publico y privado; Worker no recibe S3 secrets pero binding accede al bucket. El control de codigo/manifiesto y todos los otros publicadores es parte de la frontera de seguridad. Sin aislamiento fisico por prefijo.
+- Host de plantilla tomado de next.config.js, bucket placeholder/routes vacias. Revisar base publica/subrutas y configuracion efectiva; no hay Wrangler build ni E2E remoto. Pruebas simuladas no acreditan configuracion Cloudflare.
+- Normalizacion URL puede ocurrir antes del Worker. La garantia es lookup R2 en whitelist exacta; no prometer que se conserva el raw original de todos los clientes/proxies.
+- Reversion nunca debe restaurar acceso directo publico tras almacenar privados. Pausar escritores, conservar lectores/derechos y corregir proxy. Audio no cambia; experimentos OFF.
+
+Validacion: 56 casos nuevos, matriz 376/376 en 12 archivos y TypeScript salida 0. Procedimiento manual: workers/public-assets/README.md; estado: PROJECT_STATE.md seccion 15. Costes R2 fuera de este bloque.
+
+## 18. Nuevo pool vacio y exclusion total del stock historico
+
+Regla definitiva sustituye elegibilidad comercial gradual del catalogo antiguo: ningun objeto ya existente entra automaticamente al nuevo pool. Preservar fisicamente contenido/referencias y derechos verificables; la transicion de acceso historico es independiente, nunca sembrar membership desde ella.
+
+016 crea sidecars vacios; activacion transaccional persistente antes del proveedor y membresia solo por INSERT nuevo, ticket backend e identidad/hash/claves/procedencia generated/reusable. No confiar en fecha, prefijo ni metadatos copiados. Colision de hash fuera del pool vigente se rechaza antes de mutar/publicar; no es una promesa de novedad del proveedor y puede dejar coste/objetos huerfanos. No nueva compensacion/reembolso ni idempotencia global VIP/gemas.
+
+Con016 instalado, flag privado false bloquea nuevas generaciones principales/regalos y no reabre raw/static. Sin016+gateoff existe legacy previo: NO es el nuevo pool ni debe habilitarse como sustituto. Membership no revoca derechos/replay adquiridos. Algunas salidas explicitamente unclassified nunca entran hasta una decision funcional distinta; no promocionar para llenar stock.
+
+Migracion016 requiere cadena hasta015 y aplicacion manual con escritores pausados; no correr en produccion en esta entrega. Desplegar codigo completo y mantener DB/epoch/members en rollback; volver a build pre016 puede reabrir historico. Respaldo consistente con operaciones/R2; no restaurar DB vieja tras nuevas compras. Privacidad real Worker/directURL/alias/caches, continuidad de historico y E2E siguen pendientes. getPoolStats legacy cuenta historico y no debe presentarse como tamano del nuevo pool; nueva membresia es su fuente.
+
+Pruebas y archivos: PROJECT_STATE.md seccion16. Ningun aprendizaje/modelo nuevo, cambio de precio/saldo ni activacion de infraestructura.
+
+## 19. Cierre R2/pool: pendientes operativos y producto
+
+- Corregido riesgo de cobrar oferta historica cuya URL bloquea Worker: desde016 unlock no privado falla409 antes de consumo, sin revocar grants. Recuperar mensajes/replays adquiridos con URL legacy requiere decision de producto/entrega autenticada aparte; no ampliar whitelist ni importar al pool. Recursos dinamicos publicos fuera catalogo conocido necesitan inventario manual, no estan acreditados por lectura del codigo.
+- Dedup previa a PUT valida snapshots/epoch/provenance bajo bloqueo de registro. Evita uploads conocidos innecesarios/historicos, pero carreras, fallo parcial y SQL/aborto tras PUT aun pueden dejar huerfanos. Sin borrado, retry pagado ni compensacion nueva. Proveedor puede haber trabajado; VIP/gemas legacy no adquieren idempotencia global.
+- Wrangler ausente localmente: pendiente empaquetado/dry-run en entorno autorizado, sin instalar dependencias durante auditoria.485/485, TypeScript y SQLite local no acreditan acceso Cloudflare, DNS/caches, permisos efectivos, Vercel o latencia real.
+- No hay defaults verdaderos en confirmaciones. La evidencia real para PRIVATE_CONFIRMED/policy/direct-access-disabled corresponde al operador. Cerrar r2.dev y TODOS los otros origins/aliases/publicadores; probar objeto protegido existente y purgar caches. El Worker no puede demostrar desde su codigo que otro publicador no exista.
+- Procedimiento de migracion/activacion y rollback en README final. Escritores pausados,016 despues015, primer013 condicional. No downgrade a build pre016 ni apertura publica/restauracion DB antigua tras operaciones nuevas. Mantener audio independiente, pool inicialmente vacio y experimentos OFF. Sin auditoria economica completa R2 ni produccion activada.

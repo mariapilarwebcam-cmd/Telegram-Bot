@@ -14,6 +14,8 @@ function loader(dependencies, env = {}, globals = {}) {
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
     if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
     if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
+    // B1 transport fixtures have no commercial schema; production DB must never load here.
+    if(name === '@/lib/turso')return {db:{}}
     if (cache.has(name)) return cache.get(name)
     assert.ok(name.startsWith('@/'), `Unexpected dependency ${name}`)
     const exports = {}

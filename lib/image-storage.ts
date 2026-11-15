@@ -3,7 +3,7 @@ import sharp from 'sharp'
 import crypto from 'node:crypto'
 import { downloadImage, uploadToR2 } from '@/lib/r2-upload'
 
-export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, context?: {characterKey:string;category:'private'|'exclusive'|'reusable'|'unclassified';metadata:Record<string,unknown>}): Promise<{
+export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, context?: {characterKey:string;category:'private'|'exclusive'|'reusable'|'unclassified';metadata:Record<string,unknown>;poolTicket?:import('@/lib/commercial-events').PhotoPoolTicket}): Promise<{
   r2Key: string
   blurR2Key: string
   imageUrl: string
@@ -26,18 +26,21 @@ export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, 
 
   if (process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true') {
     const { privatePhotoStorageReady,putPrivatePhoto }=await import('@/lib/photo-r2')
-    const { requirePhotoSchema,registerPrivatePhoto }=await import('@/lib/photo-catalog')
+    const { requirePhotoSchema,registerPrivatePhoto,reusePrivatePhoto }=await import('@/lib/photo-catalog')
     if(!privatePhotoStorageReady())throw new Error('photo_storage_unavailable')
     await requirePhotoSchema()
-    const id=crypto.randomUUID(),r2Key=`private-photos/v1/original/${id}.webp`,
-      blurR2Key=`private-photos/v1/preview/${crypto.randomUUID()}.webp`
+    const id=context!.poolTicket?.generationId??crypto.randomUUID(),r2Key=`private-photos/v1/original/${id}.webp`,
+      blurR2Key=`private-photos/v1/preview/${context!.poolTicket?.previewId??crypto.randomUUID()}.webp`
+    const registration={id,characterKey:context!.characterKey,category:context!.category,
+      reason:'server_generation_provenance',originalKey:r2Key,previewKey:blurR2Key,poolTicket:context!.poolTicket,
+      sha256:crypto.createHash('sha256').update(originalBuffer).digest('hex'),metadata:context!.metadata}
+    const duplicate=await reusePrivatePhoto(registration)
+    if(duplicate)return duplicate
     const uploads=await Promise.allSettled([putPrivatePhoto(r2Key,originalBuffer,signal),putPrivatePhoto(blurR2Key,blurBuffer,signal)])
     const failed=uploads.find((r):r is PromiseRejectedResult=>r.status==='rejected')
     if(failed)throw failed.reason
     signal?.throwIfAborted()
-    const registered=await registerPrivatePhoto({id,characterKey:context!.characterKey,category:context!.category,
-      reason:'server_generation_provenance',originalKey:r2Key,previewKey:blurR2Key,
-      sha256:crypto.createHash('sha256').update(originalBuffer).digest('hex'),metadata:context!.metadata})
+    const registered=await registerPrivatePhoto(registration)
     return registered
   }
   const key = crypto.randomUUID()

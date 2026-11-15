@@ -5,7 +5,11 @@ function configuration() {
     secret=process.env.PHOTO_R2_SECRET_ACCESS_KEY,bucket=process.env.PHOTO_R2_BUCKET_NAME
   if(process.env.PHOTO_R2_PRIVATE_CONFIRMED!=='true' || !account || !/^[a-f0-9]{32}$/i.test(account) ||
     !access || !secret || !bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) ||
-    bucket===process.env.R2_BUCKET_NAME || bucket===process.env.AUDIO_R2_BUCKET_NAME)return null
+    bucket===process.env.AUDIO_R2_BUCKET_NAME)return null
+  // Explicit infrastructure attestation only; never infer privacy from an object prefix.
+  if(bucket===process.env.R2_BUCKET_NAME && (account!==process.env.R2_ACCOUNT_ID ||
+    process.env.PHOTO_R2_SHARED_BUCKET_POLICY!=='public-assets-v1' ||
+    process.env.PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED!=='true'))return null
   return {account,access,secret,bucket}
 }
 export function privatePhotoStorageReady(){return configuration()!==null}

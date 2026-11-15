@@ -487,11 +487,15 @@ export async function POST(request: Request) {
     if (existing) return NextResponse.json(existing.body, { status: existing.status })
 
     const privatePhotos=process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'
+    let poolTicket:import('@/lib/commercial-events').PhotoPoolTicket|undefined
+    const poolInstalled=(await (await import('@/lib/commercial-events')).readPhotoPool(db)).installed
+    if(poolInstalled&&!privatePhotos)return NextResponse.json({error:'photo_private_configuration_required'},{status:503})
     if(privatePhotos){
       if(body?.photo_protocol!==1)return NextResponse.json({error:'photo_client_update_required'},{status:409})
       try {const {privatePhotoStorageReady}=await import('@/lib/photo-r2')
         if(!privatePhotoStorageReady())return NextResponse.json({error:'photo_storage_unavailable'},{status:503})
         const {requirePhotoSchema}=await import('@/lib/photo-catalog');await requirePhotoSchema()
+        poolTicket=await (await import('@/lib/commercial-events')).beginPhotoPoolGeneration(db)
       } catch {return NextResponse.json({error:'photo_schema_unavailable'},{status:503})}
     }
     const routing = resolveImageGenerationProfile(character)
@@ -1055,7 +1059,7 @@ export async function POST(request: Request) {
           }
           const stored = await storeGeneratedImage(rawUrl, budget.signal, {
             characterKey: `${genderKey}_${character.archetype}`,
-            category: isFantasyPass || usedPhotoToken ? 'exclusive' : userHint ? 'private' : turboComposition ? 'reusable' : 'unclassified',
+            poolTicket,category: isFantasyPass || usedPhotoToken ? 'exclusive' : userHint ? 'private' : turboComposition ? 'reusable' : 'unclassified',
             metadata: {provenance:'generated',model:modelUsed,provider:providerUsed,level:level.level,
               outfit:character.equipped_outfit ?? null,scene:turboComposition?.sceneKey ?? mood,
               profileVersion:turboSelection?.profile.version ?? null,

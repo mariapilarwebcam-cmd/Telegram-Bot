@@ -1,7 +1,7 @@
 // lib/unlock-engine.ts
 import { db } from '@/lib/turso'
 import { updateSpendState, rewardUserTags } from '@/lib/db-queries'
-import { commercialEpoch,commercialMoney,acquiredCommercialPhoto,recoverCommercialPreferences } from '@/lib/commercial-events'
+import { commercialEpoch,commercialMoney,acquiredCommercialPhoto,recoverCommercialPreferences,readPhotoPool } from '@/lib/commercial-events'
 import { photoRightsSchemaPresent,resolveCanonicalPhoto,assertPhotoCharacter,hasPhotoRight,grantPhotoRight,assertPhotoOfferEligibility,photoDeliveryReference } from '@/lib/photo-rights'
 
 export class HttpError extends Error {
@@ -72,6 +72,7 @@ export async function unlockOffer(userId: string, offerId: number) {
     pricePaid = Number(offer.price_gems)
     const rightsActive=await photoRightsSchemaPresent(tx)
     const canonical=rightsActive && offerImageId ? await resolveCanonicalPhoto(tx,offerImageId) : null
+    if((await readPhotoPool(tx)).installed&&(!canonical||canonical.storage_access!=='private')){await tx.rollback();throw new HttpError(409,'historical_photo_delivery_unavailable')}
     const canonicalReference=canonical?photoDeliveryReference(canonical):undefined
     if(canonical){
       await assertPhotoCharacter(tx,userId,Number(offer.character_id),canonical)

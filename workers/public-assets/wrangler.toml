@@ -1,0 +1,14 @@
+name = "taboo-realm-public-assets"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+# No routes until the operator explicitly approves the domain cutover.
+routes = []
+
+[vars]
+PUBLIC_ASSETS_HOST = "images.goddessgridhq.com"
+
+[[r2_buckets]]
+binding = "PUBLIC_ASSETS_BUCKET"
+bucket_name = "replace-with-existing-bucket"

@@ -2282,6 +2282,8 @@ export async function getAvailablePoolImage(
   tag_key: string,
   telegram_id: string
 ): Promise<PoolImageRow | null> {
+  // Once 016 is installed, raw legacy helpers cannot bypass canonical pool membership.
+  if(await queryOne("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('photo_pool_epochs','photo_pool_members') LIMIT 1",[]))return null
   return queryOne<PoolImageRow>(
     `SELECT gi.* FROM generated_images gi
      WHERE gi.tag_key = ?
@@ -2306,6 +2308,8 @@ export async function getAvailableTurboPoolImage(
   tagKey: string, telegramId: string, characterKey: string, level: number
 ): Promise<PoolImageRow | null> {
   if (!/^turbo:v1:[a-f0-9]{64}$/.test(tagKey)) throw new Error('turbo_pool_key_invalid')
+  // Once 016 is installed, raw legacy helpers cannot bypass canonical pool membership.
+  if(await queryOne("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('photo_pool_epochs','photo_pool_members') LIMIT 1",[]))return null
   return queryOne<PoolImageRow>(
     `SELECT gi.* FROM generated_images gi
      WHERE gi.tag_key = ? AND gi.character_key = ? AND gi.max_level = ? AND gi.status = 'active'

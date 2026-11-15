@@ -1,5 +1,5 @@
 import type { Client } from '@libsql/client'
-import { commercialEpoch,commercialMoney,commercialPublication } from '@/lib/commercial-events'
+import { commercialEpoch,commercialMoney,commercialPublication,readPhotoPool } from '@/lib/commercial-events'
 import { resolveCanonicalPhoto,assertPhotoCharacter,hasPhotoRight,grantPhotoRight,photoDeliveryReference,assertPhotoOfferEligibility,type PhotoSQL } from '@/lib/photo-rights'
 export type ExistingPhotoInput={userId:string;characterId:number;imageId:number;characterName:string;direct:boolean;
   price:number;level:number;isVip:boolean;source:'pool'|'r2_static';tagKey:string;imageIndex:number|null;
@@ -77,6 +77,7 @@ export async function deliverExistingPhoto(db:Pick<Client,'transaction'>,input:E
 export async function ensureStaticPhoto(db:Pick<Client,'transaction'>,input:{gender:string;archetype:string;index:number;level:number;userId:string}){
   const tx=await db.transaction('write')
   try{
+    if((await readPhotoPool(tx)).installed)throw Error('historical_pool_import_disabled')
     const key=`${input.gender}_${input.archetype}_${input.index}.jpg?v=8`
     const found=await tx.execute({sql:'SELECT id FROM generated_images WHERE r2_key=? AND gender=? AND archetype=? ORDER BY id LIMIT 1',args:[key,input.gender,input.archetype]})
     let id=Number(found.rows[0]?.id)
@@ -95,8 +96,11 @@ export async function ensureStaticPhoto(db:Pick<Client,'transaction'>,input:{gen
 export async function listReusablePhotos(db:PhotoSQL,input:{tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean}){
   const namespace=input.privateMode?process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME:'legacy-public:'+process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/,'')
   const epoch=await commercialEpoch(db)
+  const pool=await readPhotoPool(db)
+  if((pool.installed&&!pool.epoch)||(input.privateMode&&!pool.epoch)||(pool.epoch&&!input.privateMode))return []
+  const membership=pool.epoch?` AND gi.id>${Number(pool.epoch.image_floor)} AND p.rowid>${Number(pool.epoch.asset_floor)} AND EXISTS(SELECT 1 FROM photo_pool_members pm WHERE pm.photo_id=p.id AND pm.epoch_token=? AND pm.original_key=p.original_key AND pm.preview_key=p.preview_key AND pm.storage_namespace=p.storage_namespace AND pm.content_sha256=p.content_sha256 AND pm.provenance='server_generation') AND gi.r2_key=p.original_key AND gi.blur_r2_key=p.preview_key` : ''
   const result=await db.execute({sql:`SELECT gi.*,p.id AS canonical_id,p.metadata_json FROM generated_images gi JOIN photo_asset_aliases a ON a.image_id=gi.id JOIN photo_assets p ON p.id=a.photo_id
-    WHERE (? IS NULL OR gi.tag_key=?) AND gi.status='active' AND gi.id>${epoch?Number(epoch.image_floor):0} AND p.category='reusable' AND p.character_key=?
+    WHERE (? IS NULL OR gi.tag_key=?)${membership} AND gi.status='active' AND gi.id>${epoch?Number(epoch.image_floor):0} AND p.category='reusable' AND p.character_key=?
       AND p.storage_access=? AND p.storage_namespace=? AND gi.max_level ${input.turbo?'=':'<='} ?
       AND json_extract(p.metadata_json,'$.outfit') IS ?
       AND ${input.turbo?"json_extract(p.metadata_json,'$.poolKey')=?":'1=1'}
@@ -105,7 +109,7 @@ export async function listReusablePhotos(db:PhotoSQL,input:{tagKey?:string;userI
       AND NOT EXISTS(SELECT 1 FROM photo_access_grants g WHERE g.user_id=? AND g.photo_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM photo_offers o JOIN photo_asset_aliases b ON b.image_id=o.image_id WHERE o.user_id=? AND b.photo_id=p.id AND o.state IN ('locked','unlocked'))))
     ORDER BY gi.times_used ASC,gi.created_at ASC,gi.id ASC LIMIT 100`,
-    args:[input.tagKey??null,input.tagKey??null,input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId]})
+    args:[input.tagKey??null,input.tagKey??null,...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId]})
   return result.rows
 }
 export async function findReusablePhoto(db:Parameters<typeof listReusablePhotos>[0],input:Parameters<typeof listReusablePhotos>[1]){return (await listReusablePhotos(db,input))[0]??null}
