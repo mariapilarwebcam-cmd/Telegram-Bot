@@ -105,13 +105,13 @@ for(const mode of ['old_client','missing_storage','missing_schema','replay'])tes
  if(mode==='old_client'||mode==='replay')assert.equal(touched.length,0)
 })
 test('photo R2 requires dedicated configuration and operator private-bucket attestation',()=>{
- const env={PHOTO_R2_ACCOUNT_ID:'a'.repeat(32),PHOTO_R2_ACCESS_KEY_ID:'synthetic',PHOTO_R2_SECRET_ACCESS_KEY:'synthetic',PHOTO_R2_BUCKET_NAME:'private-photos',PHOTO_R2_PRIVATE_CONFIRMED:'true',R2_BUCKET_NAME:'public-images',AUDIO_R2_BUCKET_NAME:'private-audio'},deps={'@aws-sdk/client-s3':{}}
+ const env={PHOTO_R2_ACCOUNT_ID:'a'.repeat(32),PHOTO_R2_ACCESS_KEY_ID:'synthetic',PHOTO_R2_SECRET_ACCESS_KEY:'synthetic',PHOTO_R2_BUCKET_NAME:'private-photos',PHOTO_R2_PRIVATE_CONFIRMED:'true',PHOTO_R2_SHARED_BUCKET_POLICY:'private-bucket-v1',PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED:'true',R2_BUCKET_NAME:'public-images',AUDIO_R2_BUCKET_NAME:'private-audio'},deps={'@aws-sdk/client-s3':{}}
  assert.equal(compile('lib/photo-r2.ts',deps,env).privatePhotoStorageReady(),true)
- for(const key of ['PHOTO_R2_ACCOUNT_ID','PHOTO_R2_ACCESS_KEY_ID','PHOTO_R2_SECRET_ACCESS_KEY','PHOTO_R2_BUCKET_NAME','PHOTO_R2_PRIVATE_CONFIRMED'])assert.equal(compile('lib/photo-r2.ts',deps,{...env,[key]:''}).privatePhotoStorageReady(),false)
+ for(const key of ['PHOTO_R2_ACCOUNT_ID','PHOTO_R2_ACCESS_KEY_ID','PHOTO_R2_SECRET_ACCESS_KEY','PHOTO_R2_BUCKET_NAME','PHOTO_R2_PRIVATE_CONFIRMED','PHOTO_R2_SHARED_BUCKET_POLICY','PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED'])assert.equal(compile('lib/photo-r2.ts',deps,{...env,[key]:''}).privatePhotoStorageReady(),false)
  for(const bucket of ['public-images','private-audio'])assert.equal(compile('lib/photo-r2.ts',deps,{...env,PHOTO_R2_BUCKET_NAME:bucket}).privatePhotoStorageReady(),false)
 })
 test('private photo adapter bounds downloads, does not return URLs and never retries',async()=>{
- const calls=[],env={PHOTO_R2_ACCOUNT_ID:'a'.repeat(32),PHOTO_R2_ACCESS_KEY_ID:'synthetic',PHOTO_R2_SECRET_ACCESS_KEY:'synthetic',PHOTO_R2_BUCKET_NAME:'private-photos',PHOTO_R2_PRIVATE_CONFIRMED:'true'}
+ const calls=[],env={PHOTO_R2_ACCOUNT_ID:'a'.repeat(32),PHOTO_R2_ACCESS_KEY_ID:'synthetic',PHOTO_R2_SECRET_ACCESS_KEY:'synthetic',PHOTO_R2_BUCKET_NAME:'private-photos',PHOTO_R2_PRIVATE_CONFIRMED:'true',PHOTO_R2_SHARED_BUCKET_POLICY:'private-bucket-v1',PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED:'true'}
  let missing=false,oversize=false
  class Command{constructor(input){this.input=input}}
  class Client{constructor(config){assert.equal(config.maxAttempts,1);assert.equal(config.credentials.accessKeyId,'synthetic')}async send(command){calls.push(command.input);if(missing)throw Object.assign(Error('missing'),{name:'NoSuchKey'});return {ContentType:'image/webp',ContentLength:oversize?99999999:12,Body:(async function*(){yield Buffer.from('RIFF1234WEBP')})()}}destroy(){}}
@@ -127,8 +127,8 @@ test('Blob playback is authenticated read-only, rejects public URLs and invalid 
  const playback=compile('lib/photo-playback.ts',{'@/lib/photo-contracts':compile('lib/photo-contracts.ts')}),calls=[]
  // Blob is supplied explicitly to this VM below by compile's standard globals.
  await assert.rejects(playback.loadAuthorizedPhoto('https://public.invalid/orig/a',()=>assert.fail('no public fetch'),new AbortController().signal),/invalid_photo_reference/)
- await assert.rejects(playback.loadAuthorizedPhoto('/api/photos/content?'+query,async(url,init)=>{calls.push(init);return new Response('not a webp',{headers:{'Content-Type':'image/webp'}})},new AbortController().signal),/invalid_photo/)
- assert.equal(calls[0].method,'GET');assert.equal(calls[0].redirect,'error');assert.equal(calls[0].cache,'no-store')
+ await assert.rejects(playback.loadAuthorizedPhoto('/api/photos/content?'+query,async(url,init)=>{calls.push(init);if(init.method==='POST')return Response.json({error:'missing_endpoint'},{status:404});return new Response('not a webp',{headers:{'Content-Type':'image/webp'}})},new AbortController().signal),/invalid_photo/)
+ assert.equal(calls[0].method,'POST');assert.equal(calls[1].method,'GET');assert.equal(calls[1].redirect,'error');assert.equal(calls[1].cache,'no-store')
 })
 test('pool readers keep legacy stock when disabled and select only private verified reusable stock when enabled',async()=>{
  const h=room();try{await h.catalog.registerPrivatePhoto(h.asset)
@@ -148,8 +148,8 @@ test('pool readers keep legacy stock when disabled and select only private verif
 })
 test('acquired private Blob can be loaded repeatedly without any economic POST',async()=>{
  const {loadAuthorizedPhoto}=compile('lib/photo-playback.ts',{'@/lib/photo-contracts':compile('lib/photo-contracts.ts')});const methods=[]
- for(let i=0;i<2;i++){const blob=await loadAuthorizedPhoto('/api/photos/content?'+query,async(url,init)=>{methods.push(init.method);return new Response(Buffer.from('RIFF1234WEBP'),{headers:{'Content-Type':'image/webp'}})},new AbortController().signal);assert.equal(blob.type,'image/webp');assert.equal(blob.size,12)}
- assert.equal(methods.join(','),'GET,GET')
+ for(let i=0;i<2;i++){const blob=await loadAuthorizedPhoto('/api/photos/content?'+query,async(url,init)=>{methods.push(init.method);if(init.method==='POST')return Response.json({error:'missing_endpoint'},{status:404});return new Response(Buffer.from('RIFF1234WEBP'),{headers:{'Content-Type':'image/webp'}})},new AbortController().signal);assert.equal(blob.type,'image/webp');assert.equal(blob.size,12)}
+ assert.equal(methods.join(','),'POST,GET,POST,GET')
 })
 test('published S32 private result authorizes only its signed owner and consistent message',async()=>{
  const h=room();try{await h.catalog.registerPrivatePhoto(h.asset)

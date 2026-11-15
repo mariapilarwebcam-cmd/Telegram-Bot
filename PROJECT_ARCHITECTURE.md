@@ -343,3 +343,13 @@ registerPhoto comparte camino transaccional para registro y reusePrivatePhoto(ex
 Con016, unlockOffer no privado revierte409 antes de consumo o URL, incluso si existe derecho: grant se preserva para futura recuperacion autenticada, no se ofrece entrega publica inexistente. Replay S32/lectura historica sin nuevo cobro puede seguir conteniendo URL legacy no entregable; no se declara continuidad total.
 
 Estado485/485/TypeScript/migraciones locales y limites Wrangler/Cloudflare: PROJECT_STATE.md seccion17. Procedimiento definitivo del unico bucket existente: workers/public-assets/README.md seccion final. Riesgos: PROJECT_RISKS.md seccion19.
+
+## 22. Transporte hibrido: Next estatico y R2 completamente privado
+
+Sin dependencia operativa de Workers; archivos anteriores conservados como historial. lib/public-assets.ts contiene 111 claves generales y rutas public/{key}, actualmente todas faltantes. La base HTTPS de Next conserva avatares, outfits, gacha y referencias Runware. No publicar historico comercial como estatico ni incorporarlo al pool.
+
+POST /api/photos/delivery reutiliza Telegram y derechos canonicos dentro del snapshot de categoria, membresia 016, namespace y claves/hash. Devuelve GET firmado de 120 segundos solo para reutilizables autorizadas o referencia al proxy autenticado. No acepta key/URL/TTL cliente ni realiza operaciones economicas. Firma Smithy en servidor; descarga sin credenciales, Blob y renovacion acotada de consulta. SQL/historial/S32 mantienen referencias canonicas.
+
+Proxy y nuevos uploads protegidos de hasta 4 MiB. Next unoptimized y retirada de patrones R2/S3 impiden cache publica del optimizador para privados. Sentry/PostHog filtran firmas y desactivan replay/red/performance/debug/trace headers, preservando Analytics manual y SQL. Politica global private-bucket-v1 y confirmaciones explicitas, sin activacion automatica. No cambian compras, audio, migraciones ni reglas 016.
+
+Procedimiento/limites: docs/photo-delivery-hybrid.md. Resultados 558/558 y TypeScript 0: PROJECT_STATE.md seccion 18. Riesgos: PROJECT_RISKS.md seccion 20.

@@ -1,17 +1,17 @@
 import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
-export const MAX_PHOTO_BYTES=16*1024*1024
+export const MAX_PHOTO_BYTES=4*1024*1024
 function configuration() {
   const account=process.env.PHOTO_R2_ACCOUNT_ID,access=process.env.PHOTO_R2_ACCESS_KEY_ID,
     secret=process.env.PHOTO_R2_SECRET_ACCESS_KEY,bucket=process.env.PHOTO_R2_BUCKET_NAME
-  if(process.env.PHOTO_R2_PRIVATE_CONFIRMED!=='true' || !account || !/^[a-f0-9]{32}$/i.test(account) ||
+  if(process.env.PHOTO_R2_PRIVATE_CONFIRMED!=='true' || process.env.PHOTO_R2_SHARED_BUCKET_POLICY!=='private-bucket-v1' ||
+    process.env.PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED!=='true' || !account || !/^[a-f0-9]{32}$/i.test(account) ||
     !access || !secret || !bucket || !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(bucket) ||
     bucket===process.env.AUDIO_R2_BUCKET_NAME)return null
-  // Explicit infrastructure attestation only; never infer privacy from an object prefix.
-  if(bucket===process.env.R2_BUCKET_NAME && (account!==process.env.R2_ACCOUNT_ID ||
-    process.env.PHOTO_R2_SHARED_BUCKET_POLICY!=='public-assets-v1' ||
-    process.env.PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED!=='true'))return null
+  // Whole bucket must be private; the old public Worker policy is no longer accepted.
+  if(bucket===process.env.R2_BUCKET_NAME && account!==process.env.R2_ACCOUNT_ID)return null
   return {account,access,secret,bucket}
 }
+export function privatePhotoSigningConfiguration(){const c=configuration();if(!c)throw Error('photo_storage_unavailable');return c}
 export function privatePhotoStorageReady(){return configuration()!==null}
 export function privatePhotoNamespace(){const c=configuration();if(!c)throw Error('photo_storage_unavailable');return c.account+'/'+c.bucket}
 function connection(){const c=configuration();if(!c)throw Error('photo_storage_unavailable');return {

@@ -2,6 +2,7 @@
 "use client"
 
 import posthog from 'posthog-js'
+import { sanitizePhotoTelemetry, photoTelemetryBeforeSend, PRIVATE_PHOTO_TELEMETRY_REDACTED } from './photo-telemetry'
 import type { VipPlanId } from './constants'                    // ✅ NUEVO
 
 let initialized = false
@@ -26,9 +27,22 @@ export function initPostHog() {
     capture_pageview: false, // lo controlamos manualmente
     capture_pageleave: true,
     autocapture: true,
+    // Replay/network capture is disabled locally; autocapture and remote feature flags are preserved.
+    disable_session_recording: true,
+    capture_performance: false,
+    enable_recording_console_log: false,
+    tracing_headers: [],
+    debug: false,
+    session_recording: {
+      recordBody: false,
+      recordHeaders: false,
+      maskCapturedNetworkRequestFn: () => null,
+      maskNetworkRequestFn: () => null,
+    },
+    before_send: (event) => photoTelemetryBeforeSend(event),
     persistence: 'localStorage',
     loaded: (ph) => {
-      if (process.env.NODE_ENV === 'development') ph.debug()
+      ph.stopSessionRecording()
     },
   })
 
@@ -44,13 +58,17 @@ export function identifyUser(
 ) {
   if (typeof window === 'undefined') return
   if (!initialized) return
-  posthog.identify(userId, properties)
+  const safeId = sanitizePhotoTelemetry(userId)
+  if (!safeId || safeId === PRIVATE_PHOTO_TELEMETRY_REDACTED) return
+  posthog.identify(safeId, sanitizePhotoTelemetry(properties) ?? undefined)
 }
 
 export function capture(event: string, properties?: Record<string, any>) {
   if (typeof window === 'undefined') return
   if (!initialized) return
-  posthog.capture(event, properties)
+  const safeName = sanitizePhotoTelemetry(event)
+  if (!safeName || safeName === PRIVATE_PHOTO_TELEMETRY_REDACTED) return
+  posthog.capture(safeName, sanitizePhotoTelemetry(properties) ?? undefined)
 }
 
 export function capturePageView() {

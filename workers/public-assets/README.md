@@ -1,3 +1,5 @@
+> HISTORICO: no desplegar ni configurar este Worker. El diseno vigente no usa Workers. Procedimiento actual: [entrega hibrida](../../docs/photo-delivery-hybrid.md). Los archivos se conservan como historial.
+
 # taboo-realm-public-assets: preparacion local, NO desplegado
 
 Worker publico con R2 Binding, sin credenciales S3 ni fallback fetch. No crea buckets ni modifica Cloudflare. Mismo bucket fisico para recursos publicos y objetos protegidos, pero SOLO despues de retirar todas las vias publicas directas. El audio conserva bucket/configuracion/endpoint independientes.

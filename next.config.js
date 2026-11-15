@@ -5,10 +5,10 @@ const { withSentryConfig } = require('@sentry/nextjs')
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   images: {
+    // Never turn an authenticated/private URL into a public optimizer cache entry.
+    unoptimized: true,
     remotePatterns: [
       { protocol: 'https', hostname: 'images.goddessgridhq.com' },
-      { protocol: 'https', hostname: '**.r2.dev' },
-      { protocol: 'https', hostname: '**.cloudflarestorage.com' },
       { protocol: 'https', hostname: '**.wiro.ai' },
       { protocol: 'https', hostname: '**.deepinfra.com' },
     ],

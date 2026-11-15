@@ -344,3 +344,17 @@ Pruebas y archivos: PROJECT_STATE.md seccion16. Ningun aprendizaje/modelo nuevo,
 - Wrangler ausente localmente: pendiente empaquetado/dry-run en entorno autorizado, sin instalar dependencias durante auditoria.485/485, TypeScript y SQLite local no acreditan acceso Cloudflare, DNS/caches, permisos efectivos, Vercel o latencia real.
 - No hay defaults verdaderos en confirmaciones. La evidencia real para PRIVATE_CONFIRMED/policy/direct-access-disabled corresponde al operador. Cerrar r2.dev y TODOS los otros origins/aliases/publicadores; probar objeto protegido existente y purgar caches. El Worker no puede demostrar desde su codigo que otro publicador no exista.
 - Procedimiento de migracion/activacion y rollback en README final. Escritores pausados,016 despues015, primer013 condicional. No downgrade a build pre016 ni apertura publica/restauracion DB antigua tras operaciones nuevas. Mantener audio independiente, pool inicialmente vacio y experimentos OFF. Sin auditoria economica completa R2 ni produccion activada.
+
+## 20. Entrega hibrida sin Workers: riesgos y activacion pendiente
+
+El diseno vigente retira la dependencia operativa del Worker y conserva sus archivos historicos. La implementacion local esta validada; produccion no.
+
+- Faltan los 111 recursos publicos enumerados en docs/public-assets-local-report.json. No cambiar DNS/base publica hasta aportar copia autorizada y comprobar render, peso y referencias Runware. Sin descargas de produccion ni placeholders.
+- Firmas GET de 120 segundos solo para reutilizables autorizadas: son bearer compartibles, sin revocacion individual inmediata. Un Blob descargado sigue disponible al vencer. Privados/exclusivos conservan auth en cada descarga HTTP. No hay idempotencia global nueva para VIP/gemas.
+- Confirmaciones privadas obligatorias globalmente; configuracion antigua bloquea tambien el proxy. Verificar una clave protegida existente por S3 sin firma, r2.dev, dominios, aliases y caches. CORS no es autorizacion. No se inspeccionaron servicios reales.
+- Proxy/uploads de fotos limitados a 4 MiB. Un privado anterior mayor puede requerir recuperacion manual, sin borrar, comprar ni regenerar automaticamente. No hay transformaciones Next automaticas; preparar publicos optimizados. Sin Next build/E2E real.
+- Sentry/PostHog filtran tokens y reducen replay/red/performance/debug/trazas; Analytics manual, autocapture, flags y SQL permanecen. Loggers externos necesitan verificacion manual.
+- Cuotas publicadas: R2 Standard 10 GB-mes, 1 M A y 10 M B; Vercel Hobby 100 GB transferencia, 10 GB origen, 1 M invocaciones, 4 h CPU y 360 GB-h; Turso Free 5 GB, 500 M filas leidas y 10 M escritas. Cuotas compartidas, plan vigente y resto de servicios impiden garantizar $0. Fuentes/procedimiento en docs/photo-delivery-hybrid.md; no se consultaron consumos reales.
+- Final 558/558 y TS 0; hubo un fallo concurrente inicial no reproducido aislada ni en la matriz final. Causa no confirmada: conservar caso/diagnostico y verificar carga real antes de usuarios.
+
+Sin nueva migracion ni ejecucion real. Pool 016 conserva inicio vacio y exclusion historica. Rollback solo compatible/read-only con schema/derechos/bucket privado; no reabrir publico ni restaurar DB antigua tras operaciones posteriores.

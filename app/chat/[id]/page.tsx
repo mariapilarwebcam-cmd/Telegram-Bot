@@ -123,7 +123,8 @@ export default function ChatPage() {
   const photoRequestSignature=messages.flatMap(m=>[...m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)|locked:[1-9][0-9]*@/g)].map(x=>x[0])).join('|')
   const [offerMetadata,setOfferMetadata]=useState<Record<string,{price_gems:number;state:string;image_url?:string}>>({})
   useEffect(()=>{
-    const controller=new AbortController(),objects:string[]=[]
+    const controller=new AbortController(),objects:string[]=[],pending=new Map<string,Promise<Blob>>()
+    const loadPhoto=(ref:string)=>{let p=pending.get(ref);if(!p){p=loadAuthorizedPhoto(ref,tgFetch,controller.signal);pending.set(ref,p)}return p}
     const references=new Set<string>(),offers=new Set<string>()
     for(const m of messages){
       for(const match of m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)/g))
@@ -138,14 +139,14 @@ export default function ChatPage() {
       if(response.ok && Number.isSafeInteger(data.price_gems)&&data.price_gems>=0&&!controller.signal.aborted){
         setOfferMetadata(prev=>({...prev,[id]:data}))
         if(data.image_url&&parsePhotoReference(data.image_url)){
-          const blob=await loadAuthorizedPhoto(data.image_url,tgFetch,controller.signal)
+          const blob=await loadPhoto(data.image_url)
           if(controller.signal.aborted)return
           const url=URL.createObjectURL(blob);objects.push(url);setPhotoBlobs(prev=>({...prev,[data.image_url]:url}))
         }
       }
     }))
     void Promise.allSettled([...references].map(async ref=>{
-      const blob=await loadAuthorizedPhoto(ref,tgFetch,controller.signal)
+      const blob=await loadPhoto(ref)
       if(controller.signal.aborted)return
       const url=URL.createObjectURL(blob);objects.push(url);setPhotoBlobs(prev=>({...prev,[ref]:url}))
     }))

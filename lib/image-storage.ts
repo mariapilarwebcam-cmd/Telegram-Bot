@@ -31,6 +31,7 @@ export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, 
     await requirePhotoSchema()
     const id=context!.poolTicket?.generationId??crypto.randomUUID(),r2Key=`private-photos/v1/original/${id}.webp`,
       blurR2Key=`private-photos/v1/preview/${context!.poolTicket?.previewId??crypto.randomUUID()}.webp`
+    if(originalBuffer.length>4*1024*1024||blurBuffer.length>4*1024*1024)throw Error('photo_too_large')
     const registration={id,characterKey:context!.characterKey,category:context!.category,
       reason:'server_generation_provenance',originalKey:r2Key,previewKey:blurR2Key,poolTicket:context!.poolTicket,
       sha256:crypto.createHash('sha256').update(originalBuffer).digest('hex'),metadata:context!.metadata}

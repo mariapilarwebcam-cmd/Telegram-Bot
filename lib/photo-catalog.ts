@@ -77,15 +77,15 @@ export async function linkPhotoDelivery(input:{imageId:number;photoId:string;use
     await tx.commit()
   } catch(e){await tx.rollback().catch(()=>{});throw e}
 }
-export async function authorizedPhotoKey(userId:string,photoId:string,variant:'original'|'preview'){
+export async function authorizedPhotoKey(userId:string,photoId:string,variant:'original'|'preview',tx:Pick<typeof db,'execute'>=db){
   const namespace=privatePhotoNamespace()
-  if(await (await import('@/lib/commercial-events')).commercialEpoch(db)){
-    const r=await db.execute({sql:`SELECT a.original_key,a.preview_key FROM photo_assets a WHERE a.id=? AND a.storage_namespace=? AND a.storage_access='private' AND (
+  if(await (await import('@/lib/commercial-events')).commercialEpoch(tx)){
+    const r=await tx.execute({sql:`SELECT a.original_key,a.preview_key FROM photo_assets a WHERE a.id=? AND a.storage_namespace=? AND a.storage_access='private' AND (
       EXISTS(SELECT 1 FROM commercial_events e WHERE e.user_id=? AND e.photo_id=a.id AND e.kind='acquisition_confirmed') OR
       (?='preview' AND EXISTS(SELECT 1 FROM commercial_events e JOIN photo_offers o ON o.id=e.offer_id AND o.user_id=e.user_id WHERE e.user_id=? AND e.photo_id=a.id AND e.kind='offer_created' AND o.state IN ('locked','unlocked'))))`,args:[photoId,namespace,userId,variant,userId]})
     return r.rows[0]?String(variant==='preview'?r.rows[0].preview_key:r.rows[0].original_key):null
   }
-  const result=await db.execute({sql:`SELECT a.original_key,a.preview_key FROM photo_assets a
+  const result=await tx.execute({sql:`SELECT a.original_key,a.preview_key FROM photo_assets a
     WHERE a.id=? AND a.storage_namespace=? AND a.storage_access='private' AND (
       EXISTS(SELECT 1 FROM photo_access_grants g WHERE g.photo_id=a.id AND g.user_id=?) OR
       EXISTS(SELECT 1 FROM photo_offers o JOIN generated_images i ON i.id=o.image_id
@@ -102,4 +102,19 @@ export async function authorizedPhotoKey(userId:string,photoId:string,variant:'o
         WHERE e.user_id=? AND c.gender||'_'||c.archetype=a.character_key AND e.photo_status='ready' AND i.r2_key=a.original_key))`,
     args:[photoId,namespace,userId,userId,variant,userId,userId]})
   const r=result.rows[0];return r ? String(variant==='preview'?r.preview_key:r.original_key) : null
+}
+/** Read-only snapshot: same canonical authorization as the authenticated content endpoint. */
+export async function authorizedPhotoDelivery(userId:string,photoId:string,variant:'original'|'preview'){
+ const tx=await db.transaction('read')
+ try{
+  const key=await authorizedPhotoKey(userId,photoId,variant,tx)
+  if(!key){await tx.rollback();return null}
+  const pool=await (await import('@/lib/commercial-events')).readPhotoPool(tx)
+  let signed=false
+  if(pool.epoch){const reusable=await tx.execute({sql:`SELECT p.id FROM photo_assets p JOIN photo_pool_members m ON m.photo_id=p.id
+    WHERE p.id=? AND p.category='reusable' AND p.storage_access='private' AND m.epoch_token=?
+    AND p.storage_namespace=? AND p.original_key=m.original_key AND p.preview_key=m.preview_key
+    AND p.content_sha256=m.content_sha256 AND p.storage_namespace=m.storage_namespace AND m.provenance='server_generation'`,args:[photoId,pool.epoch.token,privatePhotoNamespace()]});signed=reusable.rows.length===1}
+  await tx.commit();return {key,signed}
+ }catch(error){await tx.rollback().catch(()=>{});throw error}
 }
