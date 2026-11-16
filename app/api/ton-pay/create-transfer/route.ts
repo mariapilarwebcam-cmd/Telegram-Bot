@@ -1,6 +1,9 @@
 // app/api/ton-pay/create-transfer/route.ts
 
 import { NextResponse } from 'next/server'
+import { authenticateTelegramRequest } from '@/lib/telegram-auth'
+import { assertCryptoInvoiceSchema,getCryptoInvoice,getCryptoReceipts,getCryptoReviews,getLastPurchase,claimCryptoInvoiceDispatch } from '@/lib/db-queries'
+import { parseCryptoReference,validateCryptoInvoice } from '@/lib/crypto-invoices'
 import { beginCell, toNano, Address } from '@ton/core'
 import { TonClient, JettonMaster } from '@ton/ton'
 
@@ -9,13 +12,34 @@ const client = new TonClient({ endpoint: 'https://toncenter.com/api/v2/jsonRPC' 
 
 export async function POST(request: Request) {
   try {
-    const tid = request.headers.get('x-telegram-id-validated')
-    if (!tid) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-    }
+    const auth=await authenticateTelegramRequest(request)
+    if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
+    const tid=auth.telegramId
 
     const body = await request.json().catch(() => ({}))
-    const { amount, recipientAddr, reference, senderAddr } = body
+    let { amount, recipientAddr, reference, senderAddr } = body
+    let savedUnits: number | undefined
+    let firstTimeOnly=false
+    if (typeof reference==='string' && reference.startsWith('TABOO_')) {
+      const parsed=parseCryptoReference(reference)
+      if(!parsed || parsed.telegramId!==tid)return NextResponse.json({error:'Referencia no autorizada'},{status:403})
+      if(parsed.legacy)return NextResponse.json({error:'Factura legacy requiere revision',review_required:true},{status:409})
+      await assertCryptoInvoiceSchema()
+      const invoice=await getCryptoInvoice(reference,tid)
+      if(!invoice)return NextResponse.json({error:'Factura no encontrada'},{status:404})
+      const {plan}=validateCryptoInvoice(invoice,tid)
+      if((await getCryptoReceipts(reference,tid)).length || (await getCryptoReviews(reference,tid)).length ||
+         (plan.first_time_only && await getLastPurchase(tid))){
+        return NextResponse.json({error:'Reconciliar la factura antes de otro pago',reference},{status:409})
+      }
+      if(invoice.wallet_dispatched===1)return NextResponse.json({error:'Reconciliar la factura antes de otro pago',reference},{status:409})
+      firstTimeOnly=!!plan.first_time_only
+      savedUnits=invoice.expected_amount_units
+      amount=savedUnits/1000000
+      recipientAddr=invoice.recipient
+    } else if (typeof reference!=='string' || !reference.startsWith('VIP_')) {
+      return NextResponse.json({error:'Referencia no autorizada'},{status:400})
+    }
 
     if (!amount || !recipientAddr || !reference || !senderAddr) {
       return NextResponse.json(
@@ -42,7 +66,7 @@ export async function POST(request: Request) {
     // ✅ FIX CRÍTICO: USDT tiene 6 decimales en la red TON. 
     // toNano() usa 9 decimales (para TON), lo cual enviaba 1000x más USDT.
     // Usamos BigInt(numericAmount * 1_000_000) para enviar la cantidad exacta.
-    const usdtAmountInUnits = BigInt(Math.round(numericAmount * 1_000_000))
+    const usdtAmountInUnits = savedUnits===undefined ? BigInt(Math.round(numericAmount * 1_000_000)) : BigInt(savedUnits)
 
     const payload = beginCell()
       .storeUint(0xf8a7ea5, 32) // Opcode para transferencia de Jetton
@@ -56,6 +80,9 @@ export async function POST(request: Request) {
       .storeRef(forwardPayload) // El comentario
       .endCell()
 
+    if(savedUnits!==undefined && !await claimCryptoInvoiceDispatch(reference,tid,firstTimeOnly)){
+      return NextResponse.json({error:'Reconciliar la factura antes de otro pago',reference},{status:409})
+    }
     return NextResponse.json({
       // La dirección a la que se enviará el mensaje es la Jetton Wallet del usuario
       address: userJettonWalletAddress.toString({ bounceable: true, testOnly: false }),

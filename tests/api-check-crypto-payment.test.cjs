@@ -7,7 +7,7 @@ const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
 const ts = require('typescript')
-const { fixture, transfer, addr, discoverAndVerifyTonUsdtPayment } = require('./helpers/ton-usdt-fixture.cjs')
+const { fixture, transfer, addr, loadTs, discoverAndVerifyTonUsdtPayment } = require('./helpers/ton-usdt-fixture.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const ID = '123456789'
@@ -39,7 +39,7 @@ const CATALOG = {
 }
 
 const reference = (type = 'gems', tid = ID, index = 0) =>
-  `TABOO_${tid}_${type}_${index}_1700000000000`
+  `TABOO_${tid}_${type}_${index}_${'a'.repeat(32)}`
 
 function load(options = {}) {
   const type = options.type || 'gems'
@@ -47,6 +47,15 @@ function load(options = {}) {
   const record = (name) => (args) => calls.push({ name, args })
   const state = options.state || null
 
+  const cryptoTerms=loadTs('crypto-invoices')
+  const invoicePlan={...(options.plan||PLANS[type]),first_time_only:Boolean(CATALOG[type][0].first_time_only)}
+  let savedReceipt=null
+  const paymentId='synthetic-receipt'
+  const invoice=()=>({reference:reference(type),telegram_id:ID,request_id:'synthetic-request-id',package_type:type,package_index:0,
+    expected_amount_units:Math.round(CATALOG[type][0].usdt*1000000),currency:'USDT',network:'mainnet',
+    jetton_master:cryptoTerms.CRYPTO_USDT_MASTER,recipient:addr(1).toRawString(),plan_json:JSON.stringify(invoicePlan),
+    display_json:JSON.stringify({usdt:CATALOG[type][0].usdt,total_gems:invoicePlan.credit_gems,total_messages:invoicePlan.credit_messages}),
+    format_version:1,consuming_payment_id:state?.applied||options.evidence?.state==='applied'?paymentId:null})
   const deps = {
     'next/server': {
       NextResponse: { json: (body, init) => ({ status: init?.status ?? 200, body }) },
@@ -57,6 +66,7 @@ function load(options = {}) {
           ? { ok: false, status: 401, error: 'No autorizado' }
           : { ok: true, telegramId: ID, data: { user: { id: Number(ID), first_name: 'x' } } },
     },
+    '@/lib/crypto-invoices':cryptoTerms,
     '@/lib/ton-usdt-verifier': { discoverAndVerifyTonUsdtPayment },
     '@/lib/gem-payments': {
       resolveCryptoPurchase: () => ({ ok: true, plan: options.plan || PLANS[type] }),
@@ -67,6 +77,14 @@ function load(options = {}) {
       HYBRID_PACKAGES: CATALOG.hybrid,
     },
     '@/lib/db-queries': {
+      assertCryptoInvoiceSchema:async()=>{},
+      getCryptoInvoice:async(ref)=>ref===reference(type)?invoice():null,
+      getCryptoReceipts:async()=>state?.applied||options.evidence?.state==='applied'
+        ?[{payment_id:paymentId,status:'applied'}]:savedReceipt?[savedReceipt]:[],
+      getCryptoReviews:async()=>[],
+      recordCryptoReview:async(...args)=>record('recordCryptoReview')(args),
+      recordCryptoReceipt:async(...args)=>{record('recordCryptoReceipt')(args);savedReceipt={payment_id:paymentId,status:'verified'};return savedReceipt},
+      proveLegacyCryptoReplay:async()=>{throw Error('Unexpected legacy flow in new invoice fixture')},
       getUser: async (tid) => {
         record('getUser')([tid])
         return options.missingUser
@@ -89,10 +107,10 @@ function load(options = {}) {
       },
       applyGemPurchaseAtomic: async (data) => {
         record('applyGemPurchaseAtomic')([data])
-        const outcome = options.outcome || {
+        const outcome = options.outcome || (options.prior ? {status:'conflict',reason:'crypto_first_purchase_ineligible'} : {
           status: 'applied', gems: 325, purchased_gems: 319, bonus_gems: 7,
           commission_applied: false,
-        }
+        })
         // Solo una compra realmente aplicada deja evidencia persistida:
         // un conflict/user_missing/duplicate NO marca el cargo como pagado.
         if (state && outcome.status === 'applied') state.applied = true
@@ -173,14 +191,14 @@ test('4. package_type e índice inválidos ⇒ 400', async () => {
   const badType = load()
   const r1 = await badType.POST(requestFor(reference('bogus')))
   assert.equal(r1.status, 400)
-  assert.equal(r1.body.error, 'package_type inválido')
+  assert.equal(r1.body.error, 'Reference invalido')
   noAtomic(badType); noResolve(badType)
 
-  const badIndex = load()
-  const r2 = await badIndex.POST(requestFor(reference('gems', ID, 99)))
-  assert.equal(r2.status, 400)
-  assert.equal(r2.body.error, 'Package index inválido')
-  noAtomic(badIndex); noResolve(badIndex)
+  const badIndex=load()
+  const r2=await badIndex.POST(requestFor(reference('gems',ID,99)))
+  assert.equal(r2.body.reason,'crypto_invoice_not_found')
+  assert.equal(r2.body.review_required,true)
+  noAtomic(badIndex);noResolve(badIndex)
 })
 
 test('5. token o comentario incorrectos ⇒ pending sin acreditar', async () => {
@@ -219,13 +237,13 @@ test('7. importe inválido o insuficiente ⇒ pending sin acreditar', async () =
   noAtomic(short); noResolve(short)
 })
 
-test('8. first_time ya usado ⇒ 200 error', async () => {
-  const app = load({ prior: { id: 1 } })
-  const res = await app.POST(requestFor(reference()))
-  assert.equal(res.status, 200)
-  assert.equal(res.body.status, 'error')
-  assert.equal(res.body.reason, 'first_time_used')
-  noAtomic(app); noResolve(app)
+test('8. paid first-time invoice loses eligibility in atomic credit and requires review',async()=>{
+  const app=load({prior:{id:1}})
+  const res=await app.POST(requestFor(reference()))
+  assert.equal(res.body.status,'error')
+  assert.equal(res.body.reason,'crypto_first_purchase_ineligible')
+  assert.equal(res.body.review_required,true)
+  assert.equal(app.named('applyGemPurchaseAtomic').length,1)
 })
 
 test('9. usuario inexistente ⇒ 404 sin acreditar', async () => {
@@ -252,7 +270,7 @@ test('11. evidencia en conflicto ⇒ 200 conflict sin acreditar', async () => {
   const res = await app.POST(requestFor(reference()))
   assert.equal(res.status, 200)
   assert.equal(res.body.status, 'error')
-  assert.equal(res.body.reason, 'conflict')
+  assert.equal(res.body.reason, 'crypto_purchase_unproven')
   noAtomic(app); noResolve(app)
 })
 
@@ -364,7 +382,6 @@ test('19. ninguna validación negativa llega a comisión ni a transacción', asy
     { amount: 'abc' },
     { tonapiDown: true },
     { missingUser: true },
-    { prior: { id: 1 } },
   ]
   for (const options of cases) {
     const app = load(options)

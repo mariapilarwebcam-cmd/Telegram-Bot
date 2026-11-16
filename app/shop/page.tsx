@@ -3,6 +3,7 @@
 
 import { useEffect, useState, useRef } from 'react'
 import { tgFetch } from '@/lib/telegram-fetch'
+import { readCryptoIntent,selectCryptoIntent,saveCryptoIntent,finishCryptoIntent,archiveCryptoIntent } from '@/lib/crypto-request-client'
 import {
   STAR_PACKAGES,
   CRYPTO_PACKAGES,
@@ -39,6 +40,9 @@ export default function ShopPage() {
 
   const [pendingReference, setPendingReference] = useState<string | null>(null)
   const [pendingStatus, setPendingStatus] = useState<string>('')
+  const [cryptoRecovery,setCryptoRecovery]=useState(false)
+  const cryptoSubmitting=useRef(false)
+  const cryptoPollGeneration=useRef(0)
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const [vipSub, setVipSub] = useState<{ active: boolean; subscription: any } | null>(null)
@@ -414,6 +418,7 @@ export default function ShopPage() {
   }
 
   const stopPolling = () => {
+    cryptoPollGeneration.current++
     if (pollRef.current) {
       clearInterval(pollRef.current)
       pollRef.current = null
@@ -423,6 +428,9 @@ export default function ShopPage() {
   }
 
   const startPolling = (reference: string, pkgIndex: number) => {
+    if(pollRef.current)clearInterval(pollRef.current)
+    const generation=++cryptoPollGeneration.current
+    let inFlight=false
     setPendingReference(reference)
     setPendingStatus(lang === 'es' ? 'Verificando pago…' : 'Verifying payment…')
 
@@ -430,6 +438,7 @@ export default function ShopPage() {
     const MAX_ATTEMPTS = 20
 
     pollRef.current = setInterval(async () => {
+      if(inFlight || generation!==cryptoPollGeneration.current)return
       attempts++
       if (attempts > MAX_ATTEMPTS) {
         stopPolling()
@@ -437,6 +446,7 @@ export default function ShopPage() {
         return
       }
 
+      inFlight=true
       try {
         const res = await tgFetch('/api/check-crypto-payment', {
           method: 'POST',
@@ -444,109 +454,101 @@ export default function ShopPage() {
           body: JSON.stringify({ reference }),
         })
         const data = await res.json()
+        if(generation!==cryptoPollGeneration.current)return
 
         if (data.status === 'paid') {
+          if(user?.telegram_id)finishCryptoIntent(localStorage,user.telegram_id,reference)
+          setCryptoRecovery(false)
           stopPolling()
           await refresh()
           if (user?.telegram_id) purchaseCache[user.telegram_id] = true
           setHasPurchased(true)
 
-          const pkg = premiumCategory === 'hybrid' 
-            ? HYBRID_PACKAGES[pkgIndex] 
-            : premiumCategory === 'gems' 
-              ? CRYPTO_PACKAGES[pkgIndex] 
-              : MESSAGE_PACKAGES[pkgIndex]
-
-          if (pkg && premiumCategory === 'gems') {
-            Analytics.gemsPurchased({
-              package_index: pkgIndex,
-              gems: getFinalCryptoGems(pkg as any),
-              method: 'crypto',
-              amount: pkg.usdt,
-            })
+          if(!data.already && data.gems_added>0 && typeof data.usdt_amount==='number'){
+            Analytics.gemsPurchased({package_index:data.package_index,gems:data.gems_added,method:'crypto',amount:data.usdt_amount})
           }
 
           alert(lang === 'es' ? `✅ Pago confirmado.` : `✅ Payment confirmed.`)
+        } else if(data.review_required){
+          stopPolling()
+          setPendingReference(reference)
+          setPendingStatus(lang==='es'?'Pago pendiente de revision. No realices otro pago para esta factura.':'Payment requires review. Do not pay this invoice again.')
         } else {
           setPendingStatus(lang === 'es' ? `Confirmando en la blockchain… (${attempts}/${MAX_ATTEMPTS})` : `Confirming on-chain… (${attempts}/${MAX_ATTEMPTS})`)
         }
       } catch (e) {
         console.error('[shop] poll error:', e)
-      }
+      } finally {inFlight=false}
     }, 4000)
   }
 
-  const buyWithCrypto = async (idx: number) => {
-    if (!user) return
-    
-    // ✅ FIX: Validación de seguridad. Si es VIP y el paquete es "First Time", lo bloqueamos.
-    const pkg = premiumCategory === 'hybrid' 
-      ? HYBRID_PACKAGES[idx] 
-      : premiumCategory === 'gems' 
-        ? CRYPTO_PACKAGES[idx] 
-        : MESSAGE_PACKAGES[idx]
-        
-    if ((pkg as any)?.first_time_only && isVipActive) {
-      alert(lang === 'es' ? 'Este paquete es solo para nuevos usuarios.' : 'This package is for new users only.')
-      return
-    }
-
+  const buyWithCrypto = async (idx:number, category:'gems'|'messages'|'hybrid'=premiumCategory) => {
+    if(!user || cryptoSubmitting.current)return
+    cryptoSubmitting.current=true
     setPurchasing(idx)
-    try {
-      const res = await tgFetch('/api/create-crypto-invoice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ package_id: idx, package_type: premiumCategory }),
+    try{
+      const intent=selectCryptoIntent(localStorage,user.telegram_id,category,idx)
+      setCryptoRecovery(true)
+      if(intent.attempted && intent.reference){startPolling(intent.reference,idx);return}
+      const res=await tgFetch('/api/create-crypto-invoice',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({package_id:idx,package_type:category,request_id:intent.requestId})
       })
-      const data = await res.json()
-      if (!res.ok || !data.payment_data) {
-        alert(data.error || 'Error creando pago')
-        setPurchasing(null)
+      const data=await res.json()
+      if(!res.ok)throw Error(data.error||'No se pudo preparar la factura')
+      if(data.status==='pending' && typeof data.reference==='string'){
+        saveCryptoIntent(localStorage,user.telegram_id,{...intent,reference:data.reference,attempted:true})
+        startPolling(data.reference,idx)
         return
       }
-
-      const { payment_data } = data
-
-      if (!tonConnectUI.connected) {
-        await tonConnectUI.connectWallet()
-      }
-      
-      const senderAddr = tonConnectUI.account?.address
-      if (!senderAddr) throw new Error('Billetera no conectada')
-
-      const transferRes = await tgFetch('/api/ton-pay/create-transfer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: payment_data.amount,
-          recipientAddr: payment_data.recipientAddr,
-          reference: payment_data.reference,
-          senderAddr,
-        }),
+      if(!data.payment_data)throw Error('Respuesta de factura incompleta')
+      const payment=data.payment_data
+      const pending={...intent,reference:payment.reference}
+      saveCryptoIntent(localStorage,user.telegram_id,pending)
+      if(!tonConnectUI.connected)await tonConnectUI.connectWallet()
+      const senderAddr=tonConnectUI.account?.address
+      if(!senderAddr)throw Error('Billetera no conectada')
+      const prepared=await tgFetch('/api/ton-pay/create-transfer',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({reference:payment.reference,senderAddr})
       })
-
-      const transferData = await transferRes.json()
-      if (!transferRes.ok) throw new Error(transferData.error || 'Error backend')
-
+      const transfer=await prepared.json()
+      if(!prepared.ok)throw Error(transfer.error||'No se pudo preparar la transferencia')
+      const latest=readCryptoIntent(localStorage,user.telegram_id)
+      if(latest?.requestId!==intent.requestId)throw Error('La intencion pendiente cambio')
+      if(latest.attempted){startPolling(payment.reference,idx);return}
+      // Persist BEFORE contacting the wallet: a lost answer never resends payment.
+      saveCryptoIntent(localStorage,user.telegram_id,{...pending,attempted:true})
       await tonConnectUI.sendTransaction({
-        validUntil: Math.floor(Date.now() / 1000) + 600,
-        messages: [
-          {
-            address: transferData.address, 
-            amount: transferData.amount, 
-            payload: transferData.payload,
-          },
-        ],
+        validUntil:Math.floor(Date.now()/1000)+600,
+        messages:[{address:transfer.address,amount:transfer.amount,payload:transfer.payload}]
       })
-
-      console.log('[shop] crypto payment sent')
-      startPolling(payment_data.reference, idx)
-    } catch (e: any) {
-      handleCryptoError(e)
-    } finally {
+      startPolling(payment.reference,idx)
+    }catch(error:any){
+      let pending
+      try{pending=readCryptoIntent(localStorage,user.telegram_id)}catch{}
+      if(pending?.attempted && pending.reference){
+        startPolling(pending.reference,pending.index)
+        alert(lang==='es'?'Resultado de billetera no confirmado. Se revisara la misma factura; no se enviara otro pago.':
+          'Wallet result unconfirmed. The same invoice will be checked without sending another payment.')
+      }else alert(error?.message||'No se pudo preparar el pago')
+    }finally{
+      cryptoSubmitting.current=false
       setPurchasing(null)
     }
   }
+
+
+  useEffect(()=>{
+    if(!user?.telegram_id)return
+    try{
+      const pending=readCryptoIntent(localStorage,user.telegram_id)
+      setCryptoRecovery(!!pending)
+      if(pending?.attempted && pending.reference)startPolling(pending.reference,pending.index)
+    }catch{setCryptoRecovery(true)}
+    return ()=>{cryptoPollGeneration.current++;if(pollRef.current)clearInterval(pollRef.current);pollRef.current=null}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[user?.telegram_id])
 
   const handleExchange = async () => {
     if (!user || exchanging) return
@@ -1024,6 +1026,18 @@ export default function ShopPage() {
             </button>
           </div>
 
+          {cryptoRecovery && user && <div style={{marginBottom:12}}>
+            <button onClick={()=>{
+              try{const pending=readCryptoIntent(localStorage,user.telegram_id)
+                if(pending?.reference)startPolling(pending.reference,pending.index)
+                else if(pending)void buyWithCrypto(pending.index,pending.type)
+              }catch{alert('No se pudo recuperar la solicitud guardada')}
+            }}>{lang==='es'?'Revisar solicitud TON':'Check TON request'}</button>
+            <button disabled={purchasing!==null} onClick={()=>{
+              if(!confirm(lang==='es'?'Crear una compra distinta no cancela ni reembolsa la anterior. Continuar?':'A new purchase does not cancel or refund the previous one. Continue?'))return
+              archiveCryptoIntent(localStorage,user.telegram_id);setCryptoRecovery(false);stopPolling()
+            }}>{lang==='es'?'Preparar otra compra':'Prepare a different purchase'}</button>
+          </div>}
           {pendingReference && (
             <div
               style={{

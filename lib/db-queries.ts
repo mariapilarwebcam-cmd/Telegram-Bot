@@ -679,6 +679,7 @@ export type GemPurchaseInput = {
   plan: GemPurchasePlan
   commission?: CommissionTarget | null
   stars_receipt?: StarsReceipt
+  crypto_receipt?: { payment_id: string }
 }
 
 export type StarsReceipt = {
@@ -829,6 +830,8 @@ export async function finishStarsReceiptDuplicate(receipt: StarsReceipt, plan: G
 }
 
 export type GemPurchaseConflict =
+  | 'crypto_review_required'
+  | 'crypto_first_purchase_ineligible'
   | 'purchase_absent'
   | 'purchase_not_applied'
   | 'purchase_mismatch'
@@ -1538,6 +1541,59 @@ async function runGemPurchaseTransaction(
   }
 
   try {
+    if (data.crypto_receipt) {
+      if (data.stars_receipt || review) throw Error('mixed_payment_context')
+      const fk=await tx.execute('PRAGMA foreign_keys')
+      if (Number(fk.rows[0]?.foreign_keys)!==1) throw Error('crypto_foreign_keys_required')
+      const result=await tx.execute({
+        sql:`SELECT r.*,i.plan_json,i.expected_amount_units,i.jetton_master,i.currency,i.network,
+                    i.consuming_payment_id FROM crypto_payment_receipts r
+             JOIN crypto_invoices i ON i.reference=r.invoice_reference AND i.telegram_id=r.telegram_id
+             WHERE r.payment_id=? AND r.invoice_reference=? AND r.telegram_id=?`,
+        args:[data.crypto_receipt.payment_id,data.telegram_charge_id,data.telegram_id],
+      })
+      const saved:any=result.rows[0]
+      if (!saved || plan.rail!=='crypto' || typeof plan.first_time_only!=='boolean' ||
+          saved.plan_json!==JSON.stringify(plan) || saved.currency!=='USDT' || saved.network!=='mainnet' ||
+          saved.payment_scope!==`ton:mainnet:jetton:${saved.jetton_master}` ||
+          !Number.isSafeInteger(saved.paid_amount_units) || saved.paid_amount_units<=0 ||
+          saved.paid_amount_units<saved.expected_amount_units-1000) throw Error('crypto_receipt_invalid')
+      const prior=await proveAppliedPurchase(data,plan,tx)
+      if (prior.state==='applied' && saved.status==='applied' &&
+          saved.consuming_payment_id===saved.payment_id) {
+        await rollback()
+        return {status:'duplicate'}
+      }
+      const reviewCrypto=async(reason:'crypto_review_required'|'crypto_first_purchase_ineligible'):Promise<GemPurchaseOutcome>=>{
+        if (saved.status==='verified') await tx.execute({
+          sql:"UPDATE crypto_payment_receipts SET status='review_required',reason=? WHERE payment_id=? AND status='verified'",
+          args:[reason,saved.payment_id],
+        })
+        await tx.execute({sql:`INSERT INTO crypto_invoice_reviews(reference,telegram_id,reason)
+          VALUES(?,?,?) ON CONFLICT(reference,telegram_id,reason) DO NOTHING`,
+          args:[data.telegram_charge_id,data.telegram_id,reason]})
+        stage='commit'
+        await tx.commit()
+        committed=true
+        return {status:'conflict',reason}
+      }
+      if (saved.status!=='verified' || saved.consuming_payment_id!==null ||
+          (prior.state==='conflict' && prior.reason!=='purchase_absent') || prior.state==='applied') {
+        return await reviewCrypto('crypto_review_required')
+      }
+      const blocked=await tx.execute({sql:"SELECT 1 FROM crypto_invoice_reviews WHERE reference=? AND telegram_id=? AND reason='ambiguous_payment' LIMIT 1",args:[data.telegram_charge_id,data.telegram_id]})
+      if(blocked.rows.length)return await reviewCrypto('crypto_review_required')
+      const observed=await tx.execute({sql:'SELECT COUNT(*) n FROM crypto_payment_receipts WHERE invoice_reference=?',args:[data.telegram_charge_id]})
+      if (Number(observed.rows[0]?.n)!==1) return await reviewCrypto('crypto_review_required')
+      const history=await tx.execute({
+        sql:`SELECT id FROM star_purchases WHERE telegram_id=?
+             UNION SELECT id FROM subscriptions WHERE telegram_id=? LIMIT 1`,
+        args:[data.telegram_id,data.telegram_id],
+      })
+      if (plan.first_time_only && history.rows.length) return await reviewCrypto('crypto_first_purchase_ineligible')
+      data={...data,is_first_purchase:history.rows.length===0}
+    }
+
     if (review) {
       if (!data.stars_receipt) throw new GemPurchaseTransactionError('stars_receipt_required')
       const botId = data.stars_receipt.bot_id
@@ -1700,6 +1756,20 @@ async function runGemPurchaseTransaction(
       ).applied
     }
 
+
+    if (data.crypto_receipt) {
+      const receipt=await tx.execute({
+        sql:"UPDATE crypto_payment_receipts SET status='applied',applied_at=datetime('now') WHERE payment_id=? AND status='verified' RETURNING payment_id",
+        args:[data.crypto_receipt.payment_id],
+      })
+      if (receipt.rows.length!==1) throw Error('crypto_receipt_consumption_failed')
+      const invoice=await tx.execute({
+        sql:`UPDATE crypto_invoices SET consuming_payment_id=?
+             WHERE reference=? AND telegram_id=? AND consuming_payment_id IS NULL RETURNING reference`,
+        args:[data.crypto_receipt.payment_id,data.telegram_charge_id,data.telegram_id],
+      })
+      if (invoice.rows.length!==1) throw Error('crypto_invoice_consumption_failed')
+    }
     if (data.stars_receipt) await markStarsReceiptApplied(tx, data.stars_receipt)
     if (review) await completeStarsReview(tx, review, 'applied')
     stage = 'commit'
@@ -2775,4 +2845,95 @@ export async function getUserTopTags(telegram_id: string, limit: number = 3): Pr
     console.warn('[user_tag_scores] getUserTopTags failed:', e)
     return []
   }
+}
+
+/* BL02: durable TON terms and observed receipts; no catalogue reconstruction. */
+export async function assertCryptoInvoiceSchema() {
+  const names = ['crypto_invoices','crypto_payment_receipts','crypto_invoice_reviews',
+    'crypto_receipts_invoice','crypto_invoice_terms_immutable','crypto_invoice_no_delete',
+    'crypto_invoice_consumption_once','crypto_invoice_dispatch_once','crypto_receipt_facts_immutable','crypto_receipt_no_delete','crypto_receipt_terminal']
+  const rows = await query<{name:string}>(
+    `SELECT name FROM sqlite_schema WHERE name IN (${names.map(()=>'?').join(',')})`, names)
+  if (rows.length !== names.length) throw Error('crypto_schema_unavailable')
+  // Probe the columns too: an incompatible partial installation is not ready.
+  await query('SELECT reference,request_id,plan_json,display_json,wallet_dispatched,consuming_payment_id FROM crypto_invoices LIMIT 0')
+  await query('SELECT payment_id,payment_scope,status,reason,applied_at FROM crypto_payment_receipts LIMIT 0')
+}
+export async function getCryptoInvoice(reference: string, owner: string) {
+  return queryOne<import('./crypto-invoices').CryptoInvoice>(
+    'SELECT * FROM crypto_invoices WHERE reference=? AND telegram_id=?',[reference,owner])
+}
+export async function getCryptoInvoiceByRequest(owner: string, requestId: string) {
+  return queryOne<import('./crypto-invoices').CryptoInvoice>(
+    'SELECT * FROM crypto_invoices WHERE telegram_id=? AND request_id=?',[owner,requestId])
+}
+export async function createCryptoInvoiceRecord(invoice: import('./crypto-invoices').CryptoInvoice) {
+  await execute(`INSERT INTO crypto_invoices
+    (reference,telegram_id,request_id,package_type,package_index,expected_amount_units,
+     currency,network,jetton_master,recipient,plan_json,display_json,format_version)
+    VALUES (?,?,?,?,?,?,'USDT','mainnet',?,?,?,?,1)
+    ON CONFLICT(telegram_id,request_id) DO NOTHING`,
+    [invoice.reference,invoice.telegram_id,invoice.request_id,invoice.package_type,invoice.package_index,
+     invoice.expected_amount_units,invoice.jetton_master,invoice.recipient,invoice.plan_json,invoice.display_json])
+  const saved=await getCryptoInvoiceByRequest(invoice.telegram_id,invoice.request_id)
+  if (!saved) throw Error('crypto_invoice_not_saved')
+  return saved
+}
+export async function getCryptoReceipts(reference: string, owner: string) {
+  return query<import('./crypto-invoices').CryptoReceipt>(
+    'SELECT * FROM crypto_payment_receipts WHERE invoice_reference=? AND telegram_id=? ORDER BY payment_id',[reference,owner])
+}
+export async function recordCryptoReview(reference: string, owner: string, reason: string) {
+  await execute(`INSERT INTO crypto_invoice_reviews(reference,telegram_id,reason) VALUES(?,?,?)
+    ON CONFLICT(reference,telegram_id,reason) DO NOTHING`,[reference,owner,reason])
+}
+export async function recordCryptoReceipt(reference: string, owner: string, evidence: {
+  paymentScope: string; providerPaymentId: string; paidAmountUnits: number
+}) {
+  const invoice=await getCryptoInvoice(reference,owner)
+  if (!invoice || invoice.currency!=='USDT' || invoice.network!=='mainnet' ||
+      evidence.paymentScope!==`ton:mainnet:jetton:${invoice.jetton_master}` ||
+      !/^[a-f0-9]{64}$/.test(evidence.providerPaymentId) ||
+      !Number.isSafeInteger(evidence.paidAmountUnits) || evidence.paidAmountUnits<=0 ||
+      evidence.paidAmountUnits<invoice.expected_amount_units-1000) throw Error('crypto_receipt_invalid')
+  const paymentId=`${evidence.paymentScope}:${evidence.providerPaymentId}`
+  await execute(`INSERT INTO crypto_payment_receipts
+    (payment_id,invoice_reference,telegram_id,payment_scope,provider_payment_id,paid_amount_units)
+    VALUES(?,?,?,?,?,?) ON CONFLICT(payment_id) DO NOTHING`,
+    [paymentId,reference,owner,evidence.paymentScope,evidence.providerPaymentId,evidence.paidAmountUnits])
+  const saved=await queryOne<import('./crypto-invoices').CryptoReceipt>(
+    'SELECT * FROM crypto_payment_receipts WHERE payment_id=?',[paymentId])
+  if (!saved || saved.invoice_reference!==reference || saved.telegram_id!==owner ||
+      saved.paid_amount_units!==evidence.paidAmountUnits || saved.payment_scope!==evidence.paymentScope ||
+      saved.provider_payment_id!==evidence.providerPaymentId) throw Error('crypto_receipt_conflict')
+  return saved
+}
+// Only the old atomic applied marker and matching ledger prove a legacy replay.
+// Resource quantities or original invoice prices are NEVER invented from text.
+export async function proveLegacyCryptoReplay(owner: string, reference: string, type: 'gems'|'messages'|'hybrid') {
+  const p=await queryOne<any>('SELECT * FROM star_purchases WHERE telegram_charge_id=?',[reference])
+  if (!p) return 'absent' as const
+  const method=type==='gems'?'crypto':type==='messages'?'crypto_messages':'crypto_hybrid'
+  const ledgerType=type==='gems'?'crypto_purchase':type==='messages'?'crypto_purchase_messages':'crypto_purchase_hybrid'
+  if (p.status!=='applied' || String(p.telegram_id)!==owner || p.payment_method!==method ||
+      Number(p.stars_amount)!==0 || !Number.isSafeInteger(p.gems_amount) ||
+      (type==='messages'?p.gems_amount!==0:p.gems_amount<=0)) return 'review_required' as const
+  const ledger=await queryOne<any>('SELECT * FROM gem_transactions WHERE charge_id=?',[reference])
+  return ledger && String(ledger.telegram_id)===owner && ledger.amount===p.gems_amount &&
+    ledger.transaction_type===ledgerType ? 'applied' as const : 'review_required' as const
+}
+
+export async function getCryptoReviews(reference:string,owner:string) {
+  return query<{reason:string}>('SELECT reason FROM crypto_invoice_reviews WHERE reference=? AND telegram_id=?',[reference,owner])
+}
+
+export async function claimCryptoInvoiceDispatch(reference:string,owner:string,firstTimeOnly:boolean) {
+  const rows=await query<{reference:string}>(`UPDATE crypto_invoices SET wallet_dispatched=1
+    WHERE reference=? AND telegram_id=? AND wallet_dispatched=0 AND consuming_payment_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM crypto_payment_receipts r WHERE r.invoice_reference=crypto_invoices.reference)
+      AND NOT EXISTS(SELECT 1 FROM crypto_invoice_reviews v WHERE v.reference=crypto_invoices.reference AND v.telegram_id=crypto_invoices.telegram_id)
+      AND (?=0 OR (NOT EXISTS(SELECT 1 FROM star_purchases WHERE telegram_id=?)
+                    AND NOT EXISTS(SELECT 1 FROM subscriptions WHERE telegram_id=?)))
+    RETURNING reference`,[reference,owner,firstTimeOnly?1:0,owner,owner])
+  return rows.length===1
 }

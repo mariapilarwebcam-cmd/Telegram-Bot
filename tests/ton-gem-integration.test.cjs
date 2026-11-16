@@ -10,9 +10,9 @@ const { Worker, isMainThread, parentPort, workerData } = require('node:worker_th
 const { createStarsSqliteScope } = require('./helpers/stars-local-sqlite.cjs')
 const { fixture, transfer, discoverAndVerifyTonUsdtPayment } = require('./helpers/ton-usdt-fixture.cjs')
 const ROOT = path.resolve(__dirname,'..')
-const ID='123456789', REFERENCE='TABOO_123456789_gems_1_1700000000000'
+const ID='123456789', REFERENCE='TABOO_123456789_gems_1_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const PLAN={rail:'crypto',type:'gems',stars_amount:0,gems_amount:315,credit_gems:315,
-  credit_messages:0,payment_method:'crypto',requiresLedger:true,
+  credit_messages:0,first_time_only:false,payment_method:'crypto',requiresLedger:true,
   ledger:{amount:315,type:'crypto_purchase',description:'BL01 synthetic'}}
 function economicFixture(){
   const source=fs.readFileSync(path.join(__dirname,'gem-purchase-atomic-sqlite.test.cjs'),'utf8')
@@ -36,6 +36,7 @@ function route(lib, provider, fetcher, beforeApply){
   const mocks={
     'next/server':{NextResponse:{json:(body,init)=>({body,status:init?.status??200})}},
     '@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:ID})},
+    '@/lib/crypto-invoices':require('./helpers/ton-usdt-fixture.cjs').loadTs('crypto-invoices'),
     '@/lib/ton-usdt-verifier':{discoverAndVerifyTonUsdtPayment},
     '@/lib/db-queries':database,
     '@/lib/gem-payments':{resolveCryptoPurchase:()=>({ok:true,plan:PLAN})},
@@ -49,11 +50,12 @@ function route(lib, provider, fetcher, beforeApply){
   })
   return ()=>exports.POST({json:async()=>({reference:REFERENCE})})
 }
-if(!isMainThread){
+if(require.main===module && !isMainThread){
   ;(async()=>{
     const scope=createStarsSqliteScope()
     try{
       const db=scope.createClient({url:'file:'+workerData.file})
+      await db.execute('PRAGMA busy_timeout=10000')
       const {lib}=economicFixture().loadDbQueries(db)
       const provider=fixture([transfer(REFERENCE,2690000n)],{reference:REFERENCE})
       const barrier=new Int32Array(workerData.barrier)
@@ -69,16 +71,23 @@ if(!isMainThread){
       assert.equal(scope.stats().open,0)
     }
   })().catch(e=>{throw e})
-}else{
+}else if(require.main===module){
   const {test}=require('node:test')
   async function setup(t){
     const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ton-gems-'))
     const file=path.join(dir,'synthetic.db'),scope=createStarsSqliteScope()
     const db=scope.createClient({url:'file:'+file})
+    await db.execute('PRAGMA busy_timeout=10000')
     const economic=economicFixture()
     await db.executeMultiple(economic.SCHEMA+';CREATE TABLE subscriptions(id INTEGER PRIMARY KEY,telegram_id TEXT);')
     await db.execute("INSERT INTO users(telegram_id,gems,purchased_gems,bonus_gems,hook_messages_remaining) VALUES('123456789',10,4,7,3)")
+    await db.executeMultiple(fs.readFileSync(path.join(ROOT,'migrations/017_crypto_invoice_snapshots.sql'),'utf8'))
     const {lib}=economic.loadDbQueries(db)
+    await lib.createCryptoInvoiceRecord({reference:REFERENCE,telegram_id:ID,request_id:'bl01-integration-request',
+      package_type:'gems',package_index:1,expected_amount_units:2690000,currency:'USDT',network:'mainnet',
+      jetton_master:require('./helpers/ton-usdt-fixture.cjs').loadTs('crypto-invoices').CRYPTO_USDT_MASTER,
+      recipient:require('./helpers/ton-usdt-fixture.cjs').owner.toRawString(),plan_json:JSON.stringify(PLAN),
+      display_json:JSON.stringify({usdt:2.69,total_gems:315,total_messages:0}),format_version:1,consuming_payment_id:null})
     t.after(()=>{scope.close();assert.equal(scope.stats().open,0)})
     // Disposable files belong to the parent isolated runner; no Windows deletion race.
     return {file,db,lib}
@@ -133,3 +142,5 @@ if(!isMainThread){
     assert.equal((await db.execute('SELECT COUNT(*) n FROM gem_transactions')).rows[0].n,1)
   })
 }
+
+module.exports={economicFixture,route,PLAN,ID,REFERENCE}

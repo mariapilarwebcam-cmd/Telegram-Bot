@@ -130,5 +130,5 @@ function fixture(messages = [transfer()], options = {}) {
 }
 
 
-module.exports = { fixture, transfer, transaction, addr, owner, wallet, sender, invoice,
+module.exports = { loadTs, fixture, transfer, transaction, addr, owner, wallet, sender, invoice,
   verifyTonUsdtTransfer, discoverAndVerifyTonUsdtPayment, createTonVerificationBudget }
