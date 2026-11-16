@@ -7,6 +7,7 @@ const path = require('node:path')
 const { test } = require('node:test')
 const vm = require('node:vm')
 const ts = require('typescript')
+const { fixture, transfer, addr, discoverAndVerifyTonUsdtPayment } = require('./helpers/ton-usdt-fixture.cjs')
 
 const ROOT = path.resolve(__dirname, '..')
 const ID = '123456789'
@@ -56,6 +57,7 @@ function load(options = {}) {
           ? { ok: false, status: 401, error: 'No autorizado' }
           : { ok: true, telegramId: ID, data: { user: { id: Number(ID), first_name: 'x' } } },
     },
+    '@/lib/ton-usdt-verifier': { discoverAndVerifyTonUsdtPayment },
     '@/lib/gem-payments': {
       resolveCryptoPurchase: () => ({ ok: true, plan: options.plan || PLANS[type] }),
     },
@@ -99,21 +101,21 @@ function load(options = {}) {
     },
   }
 
-  const events = [{ actions: [{ type: 'JettonTransfer', JettonTransfer: {
-    comment: options.comment ?? reference(type, options.tid || ID),
-    amount: String(options.amount ?? 1790000),
-    jetton: { address: options.master ?? MASTER },
-  } }] }]
+  const ref = options.comment ?? reference(type, options.tid || ID)
+  const rawAmount = String(options.amount ?? 1790000)
+  const amount = /^[0-9]+$/.test(rawAmount) ? BigInt(rawAmount) : 0n
+  const message = transfer(ref, amount)
+  if (options.master && options.master !== MASTER) message.info.dest = addr(9)
+  const provider = fixture([message], { reference: ref, response: options.response })
 
   const sandbox = {
-    process: { env: {} },
+    process: { env: { TON_RECIPIENT_WALLET: provider.dependencies.recipient } },
     console: { log: () => {}, warn: () => {},
       error: (...args) => calls.push({ name: 'console.error', args }) },
-    fetch: async (url) => {
+    fetch: async (url, init) => {
       record('fetch')([url])
-      return options.tonapiDown
-        ? { ok: false, status: 500, json: async () => ({}) }
-        : { ok: true, json: async () => ({ events }) }
+      if (options.tonapiDown) return new Response('{}', { status: 500 })
+      return provider.dependencies.fetch(url, init)
     },
     JSON, Math, Number, String, Array, Object, Boolean, Date, Promise, isNaN, parseInt,
   }
@@ -131,7 +133,7 @@ function load(options = {}) {
     sandbox.require, module, module.exports
   )
 
-  return { POST: module.exports.POST, calls, named: (name) => calls.filter((c) => c.name === name) }
+  return { provider, POST: module.exports.POST, calls, named: (name) => calls.filter((c) => c.name === name) }
 }
 
 const requestFor = (ref) => ({ headers: { get: () => null }, json: async () => ({ reference: ref }) })
@@ -374,3 +376,47 @@ test('19. ninguna validación negativa llega a comisión ni a transacción', asy
 })
 // ── fin pruebas 16-19
 
+
+test('BL01 applied replay never consults TonAPI even while it is unavailable', async () => {
+  const app = load({ evidence: { state: 'applied' }, tonapiDown: true })
+  const result = await app.POST(requestFor(reference()))
+  assert.equal(result.body.status, 'paid')
+  assert.equal(result.body.already, true)
+  assert.equal(app.named('fetch').length, 0)
+  noAtomic(app); noResolve(app)
+})
+
+test('BL01 provider failure and incomplete chain remain retryable with the SAME reference', async () => {
+  const state = { applied: false }
+  const bad = load({ state, tonapiDown: true })
+  assert.equal((await bad.POST(requestFor(reference()))).body.status, 'pending')
+  assert.equal(state.applied, false)
+  const good = load({ state })
+  assert.equal((await good.POST(requestFor(reference()))).body.status, 'paid')
+  assert.equal((await good.POST(requestFor(reference()))).body.already, true)
+  assert.equal(good.named('applyGemPurchaseAtomic').length, 1)
+})
+
+test('BL01 invalid verified evidence cannot reach commission or credit', async () => {
+  const variants = [
+    (u, body, status) => ({ body: u.pathname.includes('/blockchain/transactions/') ? { ...body, success: false } : body, status }),
+    (u, body, status) => ({ body: u.pathname.includes('/traces/') ? { ...body, emulated: true } : body, status }),
+    (u, body, status) => ({ body: u.pathname.includes('/traces/') ? { ...body, children: [] } : body, status }),
+    (u, body, status) => ({ body: u.pathname.endsWith('/events') ? { events: [{ event_id: 'not-a-hash', actions: [{ type:'JettonTransfer', JettonTransfer:{comment:reference()} }] }] } : body, status }),
+  ]
+  for (const response of variants) {
+    const app = load({ response })
+    assert.equal((await app.POST(requestFor(reference()))).body.status, 'pending')
+    noAtomic(app); noResolve(app)
+  }
+})
+
+test('BL01 tolerance unchanged at 1000 units, no new upper cap', async () => {
+  for (const amount of [1789000, 9000000000]) {
+    const app = load({ amount })
+    assert.equal((await app.POST(requestFor(reference()))).body.status, 'paid')
+  }
+  const app = load({ amount: 1788999 })
+  assert.equal((await app.POST(requestFor(reference()))).body.reason, 'amount_mismatch')
+  noAtomic(app)
+})

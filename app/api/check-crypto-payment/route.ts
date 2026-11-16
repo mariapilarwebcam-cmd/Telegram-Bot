@@ -1,6 +1,7 @@
 // app/api/check-crypto-payment/route.ts
 
 import { NextResponse } from 'next/server'
+import { discoverAndVerifyTonUsdtPayment } from '@/lib/ton-usdt-verifier'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import {
   getUser,
@@ -22,7 +23,6 @@ const TONAPI_KEY = process.env.TONAPI_KEY || ''
 const RECIPIENT_WALLET =
   process.env.TON_RECIPIENT_WALLET || 'UQCt76T3JPW3WrpsfIz6Tc1eVrvkrQpwV0-3sk1so4P8Vd4-'
 
-const USDT_MASTER = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'
 
 const VALID_PACKAGE_TYPES = ['gems', 'messages', 'hybrid'] as const
 type PackageType = (typeof VALID_PACKAGE_TYPES)[number]
@@ -156,65 +156,18 @@ export async function POST(request: Request) {
       })
     }
 
-    // ─── Consultar TonAPI ───
-    // ✅ FIX #2: Aumentado a 1000 para evitar que el pago se "pierda" si hay mucha actividad
-    const url = `https://tonapi.io/v2/accounts/${RECIPIENT_WALLET}/events?limit=1000`
-    const headers: Record<string, string> = { Accept: 'application/json' }
-    if (TONAPI_KEY) headers['Authorization'] = `Bearer ${TONAPI_KEY}`
-
-    const res = await fetch(url, { headers, cache: 'no-store' })
-
-    if (!res.ok) {
-      console.warn('[check-crypto-payment] TonAPI error:', res.status)
-      return NextResponse.json({ status: 'pending', reason: 'tonapi_error' })
-    }
-
-    const data = await res.json()
-    const events = data.events || []
-
-    let matchedAction: any = null
-
-    for (const ev of events) {
-      for (const action of ev.actions || []) {
-        if (action.type !== 'JettonTransfer') continue
-        const jt = action.JettonTransfer
-        if (!jt) continue
-
-        if (jt.comment === reference) {
-          if (jt.jetton?.address === USDT_MASTER) {
-            matchedAction = jt
-            break
-          }
-        }
-      }
-      if (matchedAction) break
-    }
-
-    if (!matchedAction) {
-      return NextResponse.json({ status: 'pending' })
-    }
-
+    // Events locate candidates; only verified on-chain receipt authorizes credit.
+    // Keep this AFTER applied-purchase replay and BEFORE commission/credit.
     const pkg = activePackages[packageIndex]
     const expectedUnits = Math.round(pkg.usdt * 1_000_000)
-
-    const rawAmount = matchedAction.amount
-    const receivedUnits =
-      typeof rawAmount === 'string'
-        ? parseInt(rawAmount, 10)
-        : typeof rawAmount === 'number'
-          ? rawAmount
-          : 0
-
-    if (isNaN(receivedUnits) || receivedUnits <= 0) {
-      console.warn('[check-crypto-payment] Invalid amount:', {
-        rawAmount,
-        reference,
-      })
-      return NextResponse.json({ status: 'pending', reason: 'invalid_amount' })
-    }
-
-    if (receivedUnits < expectedUnits - 1000) {
-      return NextResponse.json({ status: 'pending', reason: 'amount_mismatch' })
+    const verification = await discoverAndVerifyTonUsdtPayment(
+      { fetch, recipient: RECIPIENT_WALLET, apiKey: TONAPI_KEY },
+      { reference, expectedAmountUnits: expectedUnits }
+    )
+    if (verification.status === 'rejected') {
+      const reason = verification.reason === 'provider_unavailable'
+        ? 'tonapi_error' : verification.reason
+      return NextResponse.json({ status: 'pending', reason })
     }
 
     // ✅ FIX #1: Verificar first_time_only Y is_first_purchase usando getLastPurchase
