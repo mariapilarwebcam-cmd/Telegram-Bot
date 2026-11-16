@@ -26,6 +26,19 @@ async function registerPhoto(input:{id:string;characterKey:string;category:'priv
       if(!known.rows.length){await tx.rollback();return null}
       if(known.rows.some(row=>row.character_key!==input.characterKey))throw Error('photo_identity_conflict')
     }
+    // Private/exclusive fresh generations without a pool ticket must not adopt old bytes.
+    // A verified retry of the SAME exclusive gift is the sole supported exception.
+    if(!input.poolTicket&&['private','exclusive'].includes(input.category)&&['generated','gift'].includes(String(input.metadata.provenance))){
+      const prior=await tx.execute({sql:'SELECT category,metadata_json FROM photo_assets WHERE character_key=? AND content_sha256=?',args:[input.characterKey,input.sha256]})
+      if(prior.rows.length){
+        const old=JSON.parse(String(prior.rows[0].metadata_json)),meta=input.metadata
+        const sameGift=input.category==='exclusive'&&prior.rows[0].category==='exclusive'&&meta.provenance==='gift'&&old.provenance==='gift'&&
+          Number.isSafeInteger(meta.eventId)&&Number(meta.eventId)>0&&old.eventId===meta.eventId&&
+          typeof meta.recipientUserId==='string'&&meta.recipientUserId.length>0&&old.recipientUserId===meta.recipientUserId&&
+          Number.isSafeInteger(meta.recipientCharacterId)&&Number(meta.recipientCharacterId)>0&&old.recipientCharacterId===meta.recipientCharacterId&&old.outfit===meta.outfit
+        if(!sameGift)throw Error('photo_private_generation_content_conflict')
+      }
+    }
     const otherIdentity=await tx.execute({sql:'SELECT id FROM photo_assets WHERE content_sha256=? AND character_key<>? LIMIT 1',args:[input.sha256,input.characterKey]})
     if(otherIdentity.rows.length)throw Error('photo_identity_conflict')
     const inserted=await tx.execute({sql:`INSERT INTO photo_assets(id,character_key,category,classification_reason,storage_namespace,

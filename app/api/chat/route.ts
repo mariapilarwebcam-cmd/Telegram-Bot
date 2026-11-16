@@ -615,7 +615,7 @@ export async function POST(request: Request) {
     shouldShowPhotoBanner=false
     if(assistantMessageId){try{
       const opportunities=await import('@/lib/commercial-opportunities')
-      const ready=process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true'||(await import('@/lib/photo-r2')).privatePhotoStorageReady()
+      const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,messageId:assistantMessageId,
         sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,sortedHistory),eligible:wasEligible,lang,privateReady:ready})
       if(prepared.enabled){

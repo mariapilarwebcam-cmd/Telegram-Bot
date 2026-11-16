@@ -486,6 +486,18 @@ export async function POST(request: Request) {
     })
     if (existing) return NextResponse.json(existing.body, { status: existing.status })
 
+    // Persisted operation/opportunity replay precedes gates; new work never does.
+    let selectedBeforeActivation:any
+    if(body?.commercial_opportunity_id){
+      if(typeof body.commercial_opportunity_id!=='string'||!requestId||isDirectRequest||isFantasyPass||isGiftPhoto||userHint)return NextResponse.json({error:'invalid_commercial_opportunity'},{status:400})
+      selectedBeforeActivation=await (await import('@/lib/commercial-opportunities')).readOpportunity(db,tid,character_id,body.commercial_opportunity_id)
+      if(selectedBeforeActivation.status==='published')return NextResponse.json(JSON.parse(String(selectedBeforeActivation.result_json)))
+    }
+    const activation=await import('@/lib/commercial-events')
+    if(!activation.commercialPhotosEnabled())return NextResponse.json({error:'commercial_photos_disabled'},{status:503})
+    if(!await activation.commercialPhotoStorageReady() ||
+       (selectedBeforeActivation?.mode!=='pool'&&!await activation.commercialPhotoGenerationReady(character)))return NextResponse.json({error:'commercial_photo_services_unavailable'},{status:503})
+    if(selectedBeforeActivation?.mode==='pool'&&!activation.commercialPhotoPoolEnabled())return NextResponse.json({error:'commercial_photo_pool_disabled'},{status:503})
     const privatePhotos=process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'
     let poolTicket:import('@/lib/commercial-events').PhotoPoolTicket|undefined
     const poolInstalled=(await (await import('@/lib/commercial-events')).readPhotoPool(db)).installed
@@ -495,7 +507,7 @@ export async function POST(request: Request) {
       try {const {privatePhotoStorageReady}=await import('@/lib/photo-r2')
         if(!privatePhotoStorageReady())return NextResponse.json({error:'photo_storage_unavailable'},{status:503})
         const {requirePhotoSchema}=await import('@/lib/photo-catalog');await requirePhotoSchema()
-        poolTicket=await (await import('@/lib/commercial-events')).beginPhotoPoolGeneration(db)
+        if(activation.commercialPhotoPoolEnabled()&&selectedBeforeActivation?.mode!=='pool')poolTicket=await activation.beginPhotoPoolGeneration(db)
       } catch {return NextResponse.json({error:'photo_schema_unavailable'},{status:503})}
     }
     const routing = resolveImageGenerationProfile(character)

@@ -1,3 +1,4 @@
+import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 import type { Client } from '@libsql/client'
 import { commercialEpoch,commercialMoney,commercialPublication,readPhotoPool } from '@/lib/commercial-events'
 import { resolveCanonicalPhoto,assertPhotoCharacter,hasPhotoRight,grantPhotoRight,photoDeliveryReference,assertPhotoOfferEligibility,type PhotoSQL } from '@/lib/photo-rights'
@@ -12,6 +13,9 @@ export async function deliverExistingPhoto(db:Pick<Client,'transaction'>,input:E
     const photo=await resolveCanonicalPhoto(tx,input.imageId)
     await assertPhotoCharacter(tx,input.userId,input.characterId,photo)
     const owned=await hasPhotoRight(tx,input.userId,photo)
+    // Previously acquired content never depends on the new-sale activation gate.
+    if(!owned&&(!commercialPhotosEnabled()||!await commercialPhotoStorageReady()))throw Error('commercial_photo_services_unavailable')
+    if(!owned&&input.source==='pool'&&!commercialPhotoPoolEnabled())throw Error('commercial_photo_pool_disabled')
     const image=await tx.execute({sql:'SELECT status FROM generated_images WHERE id=?',args:[input.imageId]})
     if(!owned && input.source==='pool' && (photo.category!=='reusable'||image.rows[0]?.status!=='active'))throw Error('photo_not_reusable')
     if(!owned&&input.source==='pool'){
@@ -94,6 +98,7 @@ export async function ensureStaticPhoto(db:Pick<Client,'transaction'>,input:{gen
 }
 /** Only evidenced reusable catalog entries. Unknown legacy content is not silently made shareable. */
 export async function listReusablePhotos(db:PhotoSQL,input:{tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean}){
+ if(!commercialPhotoPoolEnabled())return []
   const namespace=input.privateMode?process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME:'legacy-public:'+process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/,'')
   const epoch=await commercialEpoch(db)
   const pool=await readPhotoPool(db)

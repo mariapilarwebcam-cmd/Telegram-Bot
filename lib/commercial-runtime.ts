@@ -1,6 +1,8 @@
+import { commercialPhotosEnabled } from '@/lib/commercial-events'
 import { db } from '@/lib/turso'
 import { commercialEpoch,appendCommercialEvent,commercialNonce } from '@/lib/commercial-events'
 export async function recordUnlockAttempt(userId:string,offerId:number,attemptId?:unknown){
+ if(!commercialPhotosEnabled())return
  const tx=await db.transaction('write');try{
   const epoch=await commercialEpoch(tx);if(!epoch){await tx.rollback();return}
   const result=await tx.execute({sql:'SELECT o.* FROM photo_offers o JOIN user_characters c ON c.id=o.character_id AND c.telegram_id=o.user_id WHERE o.id=? AND o.user_id=?',args:[offerId,userId]})

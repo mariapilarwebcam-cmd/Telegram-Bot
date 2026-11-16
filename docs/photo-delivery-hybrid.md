@@ -105,3 +105,30 @@ Resultados finales en PROJECT_STATE.md seccion18. Pruebas aisladas usan credenci
 ## Validacion de integracion publica local (2026-11-15)
 
 TypeScript --noEmit --incremental false: salida 0. Primer bloque: 99/99 (assets, entrega hibrida, Runware SDXL/Turbo). Regresiones: 250/250 de derechos canonicos, firmas, telemetria, S32, regalos y audio, mas outfits 9/9 despues de corregir dos expectativas obsoletas del fallback local. El primer intento ampliado registro 258/259 por la segunda expectativa de OutfitCard; se repitio solo esa suite de 9 casos y paso completa. Total de casos distintos verificados: 358 en 16 archivos; no se repitio la bateria general. Revision independiente sin bloqueantes. Comprobador estatico:111 presentes,0 faltantes,0 invalidos. SHA-256 de los370 archivos ajenos y96 archivos del staging iguales a los fijados al comenzar esta fase. Sin Next build, E2E remoto ni llamada real Runware.
+
+## Activacion funcional independiente del esquema (2026-11-16)
+
+Estado SQL comunicado por el usuario: migraciones hasta016 instaladas;13/14/15 presentes, inventario008 sin marcador y pool016 vacio. Los procedimientos de instalacion anteriores son historicos. No volver a ejecutar el consolidado ONE SHOT ni el ALTER S32.
+
+Configuracion futura, nunca aplicada por este bloque:
+
+| Variable | Condicion |
+|---|---|
+| COMMERCIAL_PHOTOS_ENABLED | Ausente o distinto de true: bloquear nuevas ofertas, oportunidades, recordatorios, compras y generaciones comerciales. No bloquea derechos adquiridos/reconciliacion. |
+| COMMERCIAL_PHOTO_POOL_ENABLED | Requiere true y gate global true; permite seleccion/venta de pool y su inicializacion persistente al generar. Ausente: ni epoch automatico ni reutilizacion de pool. |
+| PHOTO_PRIVATE_DELIVERY_ENABLED | Debe ser true para nueva actividad comercial. |
+| PHOTO_R2_ACCOUNT_ID / PHOTO_R2_ACCESS_KEY_ID / PHOTO_R2_SECRET_ACCESS_KEY / PHOTO_R2_BUCKET_NAME | Configuracion privada existente; sin valores documentados ni credenciales de prueba reutilizables. |
+| PHOTO_R2_PRIVATE_CONFIRMED / PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED | Ambas true solamente tras verificar bucket completamente privado y ausencia de accesos alternativos. |
+| PHOTO_R2_SHARED_BUCKET_POLICY | private-bucket-v1; no se acepta politica Worker. Bucket de audio independiente. |
+| NEXT_PUBLIC_ASSETS_BASE_URL | Base HTTPS absoluta publica validada; independiente de namespace R2 legacy. Se fija en build. |
+| IMAGE_PROVIDER y credencial del proveedor seleccionado | Generacion nueva requiere constructor/configuracion validos y permiso de delivery del perfil. Pool ya existente no necesita TTS ni proveedor de imagen disponible. |
+
+Orden futuro:conservar gatesOFF;verificar manualmente privacidad/objetos R2 y entrega autenticada de derechos;verificar URLsHTTPS de assets/Runware y configuracion del proveedor;validar E2E autorizado;solo tras aprobacion activar global. Pool requiere aprobacion separada y su propio flag, no se infiere de marcadores13/14/15 ni de016 instalada. No modifica precios ni promesas de nueva generacion. Experimentos siguen su autorizacion independiente, sin activar ninguno aqui.
+
+Con globalON/poolOFF puede haber propuesta de nueva generacion privada cuando el preflight la permite, sin compartirla ni registrar epoch/miembro. Un regalo exclusivo depende de su autorizacionGIFT_EVENTS_ENABLED y R2, nunca de iniciar el pool. Reintento de bytes de regalo exige mismo evento/destinatario/personaje/outfit; otra colision con contenido anterior falla sin adoptar derechos ajenos.
+
+Desactivacion:globalOFF bloquea actividad comercial nueva;poolOFF oculta ofertas/recordatorios pool y detiene nuevas adquisiciones de pool. No borrar pendientes,fronteras,ledgers ni derechos. Operaciones ya iniciadas y resultados inciertos conservan finalizacion/reconciliacion existente. Leer/reproducir contenido adquirido no depende del gate comercial, aunque sigue necesitando almacenamiento seguro disponible. No usar estos flags como pausa total de escritores de la base.
+
+Pruebas locales:291/291(9archivos);ultimo filtro de recordatorios112/112(3archivos),36casos nuevos de gate incluidos,292casos distintos. TypeScript0. Los marcadores presentes no generan ofertas/consumos con globalOFF; falta deR2/proveedor impide trabajo nuevo; replay/adquisiciones existentes permanecen sin nuevo cargo. HarnessSQLite ahora espera bloqueo lector igual que sus transacciones; prueba determinista antesfallo/despuespasa. No cambios a la DB real. Stars sigue bloqueado por crash nativoWindows0xC0000005 reproducido; las pruebas comerciales aprobadas no acreditan la bateria global. VerPROJECT_RISKS yPROJECT_STATE.
+
+Pendiente:aprobacion del diff y diagnosticoStars;configuracion/privacidad/URLs/E2E reales requieren otra autorizacion. Sin commit,push,deploy,migraciones ni cambiosCloudflare/Turso/Vercel.

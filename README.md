@@ -28,6 +28,8 @@ Bot de rol con IA + Mini App de Telegram + sistema de gemas + pagos con Stars y 
 | `RUNWARE_API_KEY` | API key de Runware para la generación de imágenes |
 | `TURSO_DATABASE_URL` | URL de conexión a la base de datos Turso (`libsql://...`) |
 | `TURSO_AUTH_TOKEN` | Token de autenticación de Turso |
+| `COMMERCIAL_PHOTOS_ENABLED` | Gate servidor comercial, desactivado por defecto; solo literal true permite actividad nueva tras preflight privado. Marcadores SQL no lo activan. |
+| `COMMERCIAL_PHOTO_POOL_ENABLED` | Autorizacion adicional del pool, desactivada por defecto; requiere gate global y R2 privado. No afecta derechos ya adquiridos. |
 | `NEXT_PUBLIC_ASSETS_BASE_URL` | Base HTTPS absoluta de recursos estaticos Next/Vercel; configurar antes de push a main. Sin valor, interfaz usa rutas locales; Runware falla de forma controlada. |
 | `NEXT_PUBLIC_R2_PUBLIC_URL` | Base legacy comercial y namespace de derechos historicos. No sustituir por la base de assets ni publicar el bucket. |
 | `R2_ACCOUNT_ID` | ID de la cuenta de Cloudflare |

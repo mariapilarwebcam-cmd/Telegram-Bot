@@ -1,6 +1,8 @@
+import { commercialPhotosEnabled } from '@/lib/commercial-events'
 import type { Client } from '@libsql/client'
 import { appendCommercialEvent,commercialEpoch,newPhotoTags,commercialNonce,recoverCommercialPreferences } from '@/lib/commercial-events'
 export async function observeCommercialEvent(db:Pick<Client,'transaction'>,userId:string,input:{kind:string;offerId?:number;messageId?:number;characterId?:number}){
+ if(!commercialPhotosEnabled())return {enabled:false}
  const tx=await db.transaction('write');try{
   const epoch=await commercialEpoch(tx);if(!epoch){await tx.rollback();return {enabled:false}}
   if(!['opportunity_shown','offer_shown','preview_shown','delivery_confirmed','explicit_rejection','interest_expressed','reminder_shown'].includes(input.kind))throw Error('invalid_commercial_observation')
@@ -44,6 +46,7 @@ export async function observeCommercialEvent(db:Pick<Client,'transaction'>,userI
  }catch(error){await tx.rollback().catch(()=>{});throw error}
 }
 export async function observeCommercialContent(db:Pick<Client,'transaction'>,userId:string,photoId:string,preview:boolean){
+ if(!commercialPhotosEnabled())return
  const tx=await db.transaction('write');try{
   if(!await commercialEpoch(tx)){await tx.rollback();return}
   const r=await tx.execute({sql:"SELECT * FROM commercial_events WHERE kind='result_published' AND user_id=? AND photo_id=? ORDER BY id DESC LIMIT 1",args:[userId,photoId]})

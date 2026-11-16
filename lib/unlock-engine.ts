@@ -1,3 +1,4 @@
+import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 // lib/unlock-engine.ts
 import { db } from '@/lib/turso'
 import { updateSpendState, rewardUserTags } from '@/lib/db-queries'
@@ -55,7 +56,7 @@ export async function unlockOffer(userId: string, offerId: number) {
   try {
     // 1. Obtener la oferta y verificar que pertenece al usuario
     const offerRes = await tx.execute({
-      sql: `SELECT o.id, o.image_id, o.price_gems, o.state, o.character_id
+      sql: `SELECT o.id, o.image_id, o.price_gems, o.state, o.character_id, o.source
             FROM photo_offers o
             WHERE o.id = ? AND o.user_id = ?`,
       args: [offerId, userId]
@@ -111,6 +112,9 @@ export async function unlockOffer(userId: string, offerId: number) {
       throw new HttpError(500, 'corrupted_offer')
     }
 
+    // Allow acquired rights and unlocked replays above; block only a new acquisition.
+    if(!commercialPhotosEnabled()||!await commercialPhotoStorageReady()){await tx.rollback();throw new HttpError(503,'commercial_photo_services_unavailable')}
+    if(offer.source==='pool'&&!commercialPhotoPoolEnabled()){await tx.rollback();throw new HttpError(503,'commercial_photo_pool_disabled')}
     if(offer.price_gems===null||offer.price_gems===undefined||!['number','bigint'].includes(typeof offer.price_gems)||!Number.isSafeInteger(pricePaid)||pricePaid<0){await tx.rollback();throw new HttpError(503,'invalid_offer_price')}
     imageIdToReward = offerImageId
     const price = pricePaid

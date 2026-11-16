@@ -43,11 +43,11 @@ export function createGiftPhotoGenerator(
     ].join(', ')
 
     const privateContext={characterKey:`${context.gender}_${context.archetype}`,category:'exclusive' as const,
-      metadata:{provenance:'gift',eventId:context.eventId,outfit:context.outfitKey,level},poolTicket:undefined as import('@/lib/commercial-events').PhotoPoolTicket|undefined}
+      metadata:{provenance:'gift',eventId:context.eventId,recipientUserId:context.userId,recipientCharacterId:context.characterId,outfit:context.outfitKey,level},poolTicket:undefined as import('@/lib/commercial-events').PhotoPoolTicket|undefined}
     if(process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true'){
       if(!(await import('@/lib/photo-r2')).privatePhotoStorageReady())throw new GiftError('photo_storage_unavailable')
       await (await import('@/lib/photo-catalog')).requirePhotoSchema()
-      privateContext.poolTicket=await (await import('@/lib/commercial-events')).beginPhotoPoolGeneration((await import('@/lib/turso')).db)
+      // Exclusive gifts use their own authorization and never initialize or join the shared pool.
     }
     const generated = await provider.generate({
       prompt,

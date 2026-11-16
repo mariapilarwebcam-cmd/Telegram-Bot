@@ -1,3 +1,5 @@
+import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-activation'
+export { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady,commercialPhotoGenerationReady } from '@/lib/commercial-activation'
 import type { Client } from '@libsql/client'
 import { randomUUID } from 'node:crypto'
 import type { PhotoSQL } from '@/lib/photo-rights'
@@ -70,6 +72,7 @@ export async function commercialMoney(tx:PhotoSQL,input:{userId:string;character
 }
 /** Receipts and signal counters share one transaction. No scores/model activation or legacy import. */
 export async function recoverCommercialPreferences(db:Pick<Client,'transaction'>,limit=100,scope?:{userId:string;characterId:number}){
+ if(!commercialPhotosEnabled())return 0
  const tx=await db.transaction('write');try{
   const epoch=await commercialEpoch(tx);if(!epoch){await tx.rollback();return 0}
   const evidence=commercialEvidenceSQL(epoch,scope)
@@ -171,10 +174,12 @@ export async function readPhotoPool(tx:PhotoSQL):Promise<{installed:boolean;epoc
 }
 /** Writer preflight ONLY, before provider/consumption. Readers never activate/reset the pool. */
 export async function beginPhotoPoolGeneration(db:Pick<Client,'transaction'>):Promise<PhotoPoolTicket>{
+ if(!commercialPhotoPoolEnabled()||!await commercialPhotoStorageReady())throw Error('commercial_photo_pool_disabled')
  const tx=await db.transaction('write');try{
   const state=await readPhotoPool(tx);if(!state.installed)throw Error('photo_pool_schema_unavailable')
   if(!await commercialEpoch(tx))throw Error('commercial_epoch_required')
   const prerequisite=await tx.execute({sql:'SELECT version FROM commercial_opportunity_schema WHERE version=15',args:[]});if(!prerequisite.rows.length)throw Error('commercial_opportunities_unavailable')
+  if(!commercialPhotoPoolEnabled())throw Error('commercial_photo_pool_disabled')
   await tx.execute({sql:'INSERT OR IGNORE INTO photo_pool_epochs(id,version,token,asset_floor,image_floor) SELECT 1,16,?,COALESCE((SELECT MAX(rowid) FROM photo_assets),0),COALESCE((SELECT MAX(id) FROM generated_images),0)',args:[randomUUID()]})
   const active=await readPhotoPool(tx);if(!active.epoch)throw Error('photo_pool_schema_incomplete')
   await tx.commit();return {epochToken:active.epoch.token,generationId:randomUUID(),previewId:randomUUID()}
