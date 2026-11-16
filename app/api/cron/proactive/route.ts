@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/cron/proactive/route.ts
 // Cron diario que envía mensajes proactivos a usuarios inactivos.
 // Configurado en vercel.json → ejecuta a las 06:00 UTC.
@@ -170,6 +171,7 @@ export async function GET(request: Request) {
 
     // ─── 2. Enviar mensajes uno por uno ───
     for (const user of users) {
+      if(!isOfficialCharacter(user.character_gender,user.character_archetype))continue
       // ✅ FIX #6: Deadline check. Si queda poco tiempo, paramos el loop
       // para no ser matados por Vercel a mitad de un envío.
       if (Date.now() - startTime > 60_000 - DEADLINE_BUFFER_MS) {

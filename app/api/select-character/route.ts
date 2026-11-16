@@ -1,104 +1,53 @@
-// app/api/select-character/route.ts
-
 import { NextResponse } from 'next/server'
-import {
-  findCharacterByArchetype,
-  deactivateAllCharacters,
-  activateCharacter,
-  insertCharacter,
-  getActiveSubscription,          // ✅ VIP
-} from '@/lib/db-queries'
-import { queryOne } from '@/lib/turso'
+import { db } from '@/lib/turso'
 import { PERSONALITIES, isVipArchetype, GACHA_ARCHETYPES } from '@/lib/constants'
+import { isOfficialCharacter } from '@/lib/character-catalog'
 
 export async function POST(request: Request) {
-  try {
-    const tid = request.headers.get('x-telegram-id-validated')
-    if (!tid) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-    }
-
-    const body = await request.json().catch(() => ({}))
-    const { archetype, gender, character_name } = body
-
-    console.log('[select-character] request:', {
-      telegram_id: tid,
-      archetype,
-      gender,
-      character_name,
-    })
-
-    if (!archetype || !gender) {
-      return NextResponse.json(
-        { error: 'archetype y gender requeridos' },
-        { status: 400 }
-      )
-    }
-    if (gender !== 'male' && gender !== 'female') {
-      return NextResponse.json({ error: 'gender inválido' }, { status: 400 })
-    }
-
-    // ✅ VIP: validar acceso a personajes exclusivos
-    if (isVipArchetype(archetype)) {
-      const sub = await getActiveSubscription(tid)
-      if (!sub) {
-        return NextResponse.json(
-          {
-            error: 'vip_required',
-            message: 'Este personaje es exclusivo para usuarios VIP',
-          },
-          { status: 403 }
-        )
-      }
-    }
-
-    // ✅ FIX DE SEGURIDAD: Validar personajes de la ruleta
-    if (GACHA_ARCHETYPES.includes(archetype)) {
-      // Verificamos si lo tiene en el inventario (tiradas viejas) o en user_characters (nuevas tiradas)
-      const owned = await queryOne<{ id: number }>(
-        `SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'gacha_character' AND item_key = ? LIMIT 1`,
-        [tid, archetype]
-      )
-      const existingChar = await findCharacterByArchetype(tid, archetype, gender)
-      
-      if (!owned && !existingChar) {
-        return NextResponse.json(
-          { error: 'gacha_required', message: 'Este personaje solo se consigue en la ruleta' },
-          { status: 403 }
-        )
-      }
-    }
-
-    // Buscar personaje existente
-    const existing = await findCharacterByArchetype(tid, archetype, gender)
-
-    // Desactivar todos los personajes del usuario
-    await deactivateAllCharacters(tid)
-
-    if (existing) {
-      // Reactivar el existente
-      await activateCharacter(existing.id, tid)
-
-      console.log('[select-character] reactivated:', existing.id)
-      return NextResponse.json({ character_id: existing.id, created: false })
-    }
-
-    // Crear nuevo
-    const created = await insertCharacter({
-      telegram_id: tid,
-      character_name: character_name || 'Character',
-      gender,
-      archetype,
-      personality: PERSONALITIES[archetype] || '',
-    })
-
-    console.log('[select-character] created:', created.id)
-    return NextResponse.json({ character_id: created.id, created: true })
-  } catch (e: any) {
-    console.error('[select-character] FATAL:', e)
-    return NextResponse.json(
-      { error: 'Error interno', detail: e?.message || String(e) },
-      { status: 500 }
-    )
+  const tid = request.headers.get('x-telegram-id-validated')
+  if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+  const body = await request.json().catch(() => null)
+  const { archetype, gender, character_name } = body ?? {}
+  // Reject before access queries, transaction acquisition, activation or writes.
+  if (!isOfficialCharacter(gender, archetype) ||
+      (character_name !== undefined && character_name !== null && typeof character_name !== 'string')) {
+    return NextResponse.json({ error: 'invalid_character' }, { status: 400 })
   }
+  let tx: Awaited<ReturnType<typeof db.transaction>> | undefined
+  try {
+    tx = await db.transaction('write')
+    if (isVipArchetype(archetype)) {
+      const sub = await tx.execute({ sql: "SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND expires_at>datetime('now') ORDER BY expires_at DESC LIMIT 1", args: [tid] })
+      if (!sub.rows.length) {
+        await tx.rollback()
+        return NextResponse.json({ error: 'vip_required', message: 'Este personaje es exclusivo para usuarios VIP' }, { status: 403 })
+      }
+    }
+    const existing = (await tx.execute({ sql: 'SELECT id FROM user_characters WHERE telegram_id=? AND archetype=? AND gender=? LIMIT 1', args: [tid, archetype, gender] })).rows[0]
+    if (GACHA_ARCHETYPES.includes(archetype)) {
+      const owned = await tx.execute({ sql: "SELECT id FROM user_inventory WHERE user_id=? AND item_type='gacha_character' AND item_key=? LIMIT 1", args: [tid, archetype] })
+      if (!owned.rows.length && !existing) {
+        await tx.rollback()
+        return NextResponse.json({ error: 'gacha_required', message: 'Este personaje solo se consigue en la ruleta' }, { status: 403 })
+      }
+    }
+    await tx.execute({ sql: 'UPDATE user_characters SET is_active=0 WHERE telegram_id=?', args: [tid] })
+    let id: number
+    if (existing) {
+      id = Number(existing.id)
+      const result = await tx.execute({ sql: 'UPDATE user_characters SET is_active=1 WHERE id=? AND telegram_id=?', args: [id, tid] })
+      if (result.rowsAffected !== 1) throw Error('character_activation_failed')
+    } else {
+      const result = await tx.execute({ sql: 'INSERT INTO user_characters (telegram_id,character_name,gender,archetype,personality,is_active) VALUES(?,?,?,?,?,1)',
+        args: [tid, character_name || 'Character', gender, archetype, PERSONALITIES[archetype] || ''] })
+      id = Number(result.lastInsertRowid)
+      if (!Number.isSafeInteger(id) || id <= 0) throw Error('character_creation_failed')
+    }
+    await tx.commit()
+    return NextResponse.json({ character_id: id, created: !existing })
+  } catch (error) {
+    await tx?.rollback().catch(() => {})
+    console.error('[select-character] transaction failed:', error)
+    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
+  } finally { tx?.close() }
 }

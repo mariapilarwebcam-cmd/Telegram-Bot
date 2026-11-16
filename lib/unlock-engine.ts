@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 // lib/unlock-engine.ts
 import { db } from '@/lib/turso'
@@ -112,6 +113,8 @@ export async function unlockOffer(userId: string, offerId: number) {
       throw new HttpError(500, 'corrupted_offer')
     }
 
+    const owner=(await tx.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[Number(offer.character_id),userId]})).rows[0]
+    if(!owner||!isOfficialCharacter(owner.gender,owner.archetype)){await tx.rollback();throw new HttpError(410,'character_archived')}
     // Allow acquired rights and unlocked replays above; block only a new acquisition.
     if(!commercialPhotosEnabled()||!await commercialPhotoStorageReady()){await tx.rollback();throw new HttpError(503,'commercial_photo_services_unavailable')}
     if(offer.source==='pool'&&!commercialPhotoPoolEnabled()){await tx.rollback();throw new HttpError(503,'commercial_photo_pool_disabled')}

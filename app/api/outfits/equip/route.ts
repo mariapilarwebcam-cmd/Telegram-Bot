@@ -119,6 +119,7 @@ export async function POST(request: Request) {
         invalid_request: 400,
         unexpected_input: 400,
         character_not_found: 404,
+        character_archived: 410,
         outfit_unavailable: 409,
         outfit_unknown: 409,
         outfit_gender_incompatible: 409,

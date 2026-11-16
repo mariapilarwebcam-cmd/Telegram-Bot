@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from './character-catalog'
 // B1 core. No routes, credentials, migrations or provider imports; disabled by default.
 import { createHash, randomUUID } from 'node:crypto'
 import type { Client, Transaction } from '@libsql/client'
@@ -208,6 +209,7 @@ export function createGiftEventService(db: DB, options: {
               args: [s.outfitKey, s.characterId, s.userId] })
             return { kind: 'alternated' as const, event: previous ? view(previous) : null }
           }
+          if(!isOfficialCharacter(c.gender,c.archetype))stop('character_archived')
           if (previous) stop('wardrobe_inconsistent')
           const outfit = (await tx.execute({ sql: 'SELECT name,prompt_tag FROM gacha_outfits WHERE id=?', args: [s.outfitKey] })).rows[0]
           if (!outfit || !text(outfit.name) || !text(outfit.prompt_tag, 10000)) stop('outfit_unavailable')

@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 import type { Client } from '@libsql/client'
 import { commercialEpoch,commercialMoney,commercialPublication,readPhotoPool } from '@/lib/commercial-events'
@@ -13,6 +14,8 @@ export async function deliverExistingPhoto(db:Pick<Client,'transaction'>,input:E
     const photo=await resolveCanonicalPhoto(tx,input.imageId)
     await assertPhotoCharacter(tx,input.userId,input.characterId,photo)
     const owned=await hasPhotoRight(tx,input.userId,photo)
+    if(!owned){const owner=(await tx.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[input.characterId,input.userId]})).rows[0]
+      if(!owner||!isOfficialCharacter(owner.gender,owner.archetype))throw Error('character_archived')}
     // Previously acquired content never depends on the new-sale activation gate.
     if(!owned&&(!commercialPhotosEnabled()||!await commercialPhotoStorageReady()))throw Error('commercial_photo_services_unavailable')
     if(!owned&&input.source==='pool'&&!commercialPhotoPoolEnabled())throw Error('commercial_photo_pool_disabled')

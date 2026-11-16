@@ -14,6 +14,7 @@ function load(file, dependencies = {}, env = {}) {
   }).outputText
   vm.runInNewContext(compiled, { exports, process: { env }, console: { error() {} },
     require(name) {
+      if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency: ${name}`)
       return dependencies[name]
     },

@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/start-chat/route.ts
 
 import { NextResponse } from 'next/server'
@@ -31,14 +32,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'character_id inválido' }, { status: 400 })
     }
 
-    const user = await ensureUser(tid)
-    if (!user) {
-      return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
-    }
-
     const character = await getCharacter(character_id, tid)
     if (!character) {
       return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
+    }
+
+    if(!isOfficialCharacter(character.gender,character.archetype)){
+      const existing=await db.execute({sql:'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',args:[tid,character_id]})
+      return existing.rows.length?NextResponse.json({already_started:true}):NextResponse.json({error:'character_archived'},{status:410})
+    }
+
+    const user = await ensureUser(tid)
+    if (!user) {
+      return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
     }
 
     const vipSub = await getActiveSubscription(tid)

@@ -26,6 +26,7 @@ function load(source, dependencies) {
   vm.runInNewContext(compiled, {
     exports, Buffer, Set, Date, Math,
     require(name) {
+      if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
       if(name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
 
@@ -201,8 +202,8 @@ test('image authentication remains first and unauthenticated request has no effe
 test('normal image retains character ownership validation', async () => {
   const h = imageHarness({ missingCharacter: true })
   assert.equal((await h.post(request({ character_id: 999 }))).status, 404)
-  assert.deepEqual(h.calls.map(c => c.name), ['ensureUser', 'getCharacter'])
-  assert.deepEqual([...h.calls[1].args], [999, TID])
+  assert.deepEqual(h.calls.map(c => c.name), ['getCharacter'])
+  assert.deepEqual([...h.calls[0].args], [999, TID])
 })
 
 const variants = [undefined, false, 'true', 1, {}, [true], null]

@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-image/route.ts  
 
 import { NextResponse } from 'next/server'
@@ -475,9 +476,6 @@ export async function POST(request: Request) {
       }, { status: 403 })
     }
 
-    const user = await ensureUser(tid)
-    if (!user) return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
-
     const character = await getCharacter(character_id, tid)
     if (!character) return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
 
@@ -493,6 +491,11 @@ export async function POST(request: Request) {
       selectedBeforeActivation=await (await import('@/lib/commercial-opportunities')).readOpportunity(db,tid,character_id,body.commercial_opportunity_id)
       if(selectedBeforeActivation.status==='published')return NextResponse.json(JSON.parse(String(selectedBeforeActivation.result_json)))
     }
+    if (!isOfficialCharacter(character.gender, character.archetype)) return NextResponse.json({error:'character_archived'},{status:410})
+
+    const user = await ensureUser(tid)
+    if (!user) return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
+
     const activation=await import('@/lib/commercial-events')
     if(!activation.commercialPhotosEnabled())return NextResponse.json({error:'commercial_photos_disabled'},{status:503})
     if(!await activation.commercialPhotoStorageReady() ||

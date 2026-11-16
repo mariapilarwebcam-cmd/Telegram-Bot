@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-audio/route.ts
 
 import { NextResponse } from 'next/server'
@@ -37,14 +38,16 @@ export async function POST(request: Request) {
     const replay=await lookupAudio(operationInput)
     if (replay) return NextResponse.json(replay.body,{status:replay.status,headers:{'Cache-Control':'no-store'}})
 
-    const user = await ensureUser(tid)
-    if (!user) {
-      return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
-    }
-
     const character = await getCharacter(character_id, tid)
     if (!character) {
       return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
+    }
+
+    if (!isOfficialCharacter(character.gender, character.archetype)) return NextResponse.json({error:'character_archived'},{status:410})
+
+    const user = await ensureUser(tid)
+    if (!user) {
+      return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
     }
 
     const userMsgCount = await countUserMessages(tid, character_id)

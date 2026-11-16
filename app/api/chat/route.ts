@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/chat/route.ts
 
 import { NextResponse } from 'next/server'
@@ -115,18 +116,6 @@ export async function POST(request: Request) {
 
     // ✅ FIX #4: ensureUser ANTES de updateLastActive. Si el user no existe,
     // se crea primero y el UPDATE siempre afecta a una fila.
-    const user = await ensureUser(tid)
-    if (!user) {
-      return NextResponse.json(
-        { error: 'Error cargando tu cuenta. Intenta de nuevo.' },
-        { status: 500 }
-      )
-    }
-
-    updateLastActive(tid).catch((err) =>
-      console.warn('[chat] updateLastActive failed:', err)
-    )
-
     const { character_id, message, accept_penalty } = await request.json()
 
     // ✅ Validación de character_id
@@ -168,6 +157,20 @@ export async function POST(request: Request) {
     if (!character) {
       return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
     }
+
+    if (!isOfficialCharacter(character.gender, character.archetype)) return NextResponse.json({error:'character_archived'},{status:410})
+
+    const user = await ensureUser(tid)
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Error cargando tu cuenta. Intenta de nuevo.' },
+        { status: 500 }
+      )
+    }
+
+    updateLastActive(tid).catch((err) =>
+      console.warn('[chat] updateLastActive failed:', err)
+    )
 
     const lang = (user.language || 'es') as 'es' | 'en'
     const vipSub = await getActiveSubscription(tid)

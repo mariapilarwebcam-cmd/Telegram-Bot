@@ -28,6 +28,7 @@ function runModule(file, dependencies = {}) {
   const compiled = compiledModules.get(file)
   vm.runInNewContext(compiled, {
     exports, require: name => {
+      if(name==='@/lib/character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
       if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
       assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)

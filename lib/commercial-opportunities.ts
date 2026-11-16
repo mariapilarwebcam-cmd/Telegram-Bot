@@ -1,3 +1,4 @@
+import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady,commercialPhotoGenerationReady } from '@/lib/commercial-events'
 import { loadCommercialLearning,commercialAffinity,knownReuseCost,commercialExperiment,LEARNING_POLICY,type CommercialExperiment } from '@/lib/commercial-learning'
 import type { Client } from '@libsql/client'
@@ -60,6 +61,7 @@ function invitation(character:any,mode:string,scene:string|null,lang:string,expl
 }
 /** Selection, invitation, frequency state and opportunity fact are one local SQL commit. No economics/provider. */
 export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>,input:{userId:string;character:any;level:number;messageId:number;sequence:number;text:string;contextText:string;eligible:boolean;lang:string;privateReady:boolean;now?:number}){
+ if(!isOfficialCharacter(input.character?.gender,input.character?.archetype))return {enabled:false} as const
  if(!commercialPhotosEnabled())return {enabled:false} as const
  const storageReady=input.privateReady&&await commercialPhotoStorageReady()
  const generationReady=storageReady&&await commercialPhotoGenerationReady(input.character)
@@ -157,6 +159,7 @@ export async function finishOpportunity(tx:PhotoSQL,id:string,result:any){
  const r=await tx.execute({sql:"UPDATE commercial_opportunities SET status='published',result_json=? WHERE id=? AND status<>'published'",args:[JSON.stringify(result),id]});if(r.rowsAffected!==1)throw Error('commercial_opportunity_published')
 }
 export async function claimGenerationOpportunity(db:Pick<Client,'transaction'>,userId:string,character:any,level:number,id:string,requestId:string){
+ if(!isOfficialCharacter(character?.gender,character?.archetype))throw Error('character_archived')
  if(!commercialPhotosEnabled()||!await commercialPhotoGenerationReady(character))throw Error('commercial_photo_services_unavailable')
  const tx=await db.transaction('write');try{const row=await readOpportunity(tx,userId,Number(character.id),id)
  if(row.status!=='ready')throw Error('commercial_opportunity_pending')
@@ -170,6 +173,8 @@ export async function claimGenerationOpportunity(db:Pick<Client,'transaction'>,u
 
 export async function activeCommercialState(tx:PhotoSQL,userId:string,characterId:number,character?:any){
  if(!commercialPhotosEnabled()||!await commercialPhotoStorageReady())return {}
+ const catalogOwner=character??(await tx.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,userId]})).rows[0]
+ if(!catalogOwner||!isOfficialCharacter(catalogOwner.gender,catalogOwner.archetype))return {}
  if(!await opportunitySchema(tx))return {}
  const rows=await tx.execute({sql:"SELECT o.id,o.mode,o.invitation,o.message_id FROM commercial_opportunities o JOIN commercial_controls c ON c.user_id=o.user_id AND c.character_id=o.character_id WHERE o.user_id=? AND o.character_id=? AND c.blocked=0 AND o.status IN('ready','started') AND o.expires_at>unixepoch() ORDER BY o.created_at DESC,o.message_id DESC LIMIT 1",args:[userId,characterId]})
  const reminders=await tx.execute({sql:"SELECT r.offer_id,r.message_id FROM commercial_reminders r JOIN commercial_controls c ON c.user_id=r.user_id AND c.character_id=r.character_id JOIN photo_offers o ON o.id=r.offer_id JOIN photo_asset_aliases a ON a.image_id=o.image_id WHERE r.user_id=? AND r.character_id=? AND (o.source IS NOT 'pool' OR ?=1) AND c.blocked=0 AND o.state='locked' AND r.expires_at>unixepoch() AND NOT EXISTS(SELECT 1 FROM commercial_events e WHERE e.user_id=r.user_id AND e.photo_id=a.photo_id AND e.kind IN('acquisition_confirmed','explicit_rejection'))",args:[userId,characterId,commercialPhotoPoolEnabled()?1:0]})
