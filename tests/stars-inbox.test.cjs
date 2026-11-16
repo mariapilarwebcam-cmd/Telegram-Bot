@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const os = require('node:os')
 const vm = require('node:vm')
-const { createClient } = require('@libsql/client/sqlite3')
+const { createStarsSqliteScope } = require('./helpers/stars-local-sqlite.cjs')
 const root = path.resolve(__dirname, '..')
 // Reuse the reviewed atomic fixture, without registering its tests.
 const source = fs.readFileSync(path.join(__dirname, 'gem-purchase-atomic-sqlite.test.cjs'), 'utf8')
@@ -25,8 +25,11 @@ vm.runInNewContext(routeSource.slice(0, routeSource.indexOf("test('harness")) +
 async function setup(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stars-h4-'))
   const url = `file:${path.join(dir, 'test.db')}`
-  const clients = []
-  const open = () => { const db = createClient({ url }); clients.push(db); return db }
+  const scope = createStarsSqliteScope()
+  const open = () => scope.createClient({ url })
+  // The existing isolated runner removes TEMP only after this process exits.
+  // Native statement handles may still retain Windows files after DB.close().
+  t.after(() => { scope.close(); assert.equal(scope.stats().open, 0) })
   const db = open()
   const journal = await db.execute('PRAGMA journal_mode = WAL')
   assert.equal(String(journal.rows[0].journal_mode).toLowerCase(), 'wal')
@@ -34,18 +37,6 @@ async function setup(t) {
     fs.readFileSync(path.join(root, 'migrations/010_stars_invoice_snapshots.sql'), 'utf8'))
   await db.execute("INSERT INTO users (telegram_id,gems,purchased_gems,bonus_gems) VALUES ('123',0,0,0)")
   await db.execute('CREATE TABLE subscriptions (id INTEGER PRIMARY KEY, telegram_id TEXT)')
-  t.after(async () => { for (const c of clients) { try { c.close() } catch {} }
-    await new Promise(resolve => setTimeout(resolve, 100))
-    try {
-      for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(path.join(dir, 'test.db') + suffix, { force: true })
-      }
-      fs.rmdirSync(dir)
-    } catch (error) {
-      if (error.code !== 'EPERM' && error.code !== 'EBUSY') throw error
-      t.diagnostic(`Windows retained local synthetic fixture: ${dir}`)
-    }
-  })
   const facts = { telegram_id: '123', telegram_charge_id: 'charge', invoice_payload: 'stars_v1_' + 'a'.repeat(32),
     currency: 'XTR', total_amount: 150 }
   await db.execute({ sql: `INSERT INTO stars_payment_inbox

@@ -7,7 +7,7 @@ const path = require('node:path')
 const os = require('node:os')
 const vm = require('node:vm')
 const ts = require('typescript')
-const { createClient } = require('@libsql/client/sqlite3')
+const { createStarsSqliteScope } = require('./helpers/stars-local-sqlite.cjs')
 const root = path.resolve(__dirname, '..')
 const moduleUnderTest = { exports: {} }
 vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, 'lib/stars-review-confirmations.ts'), 'utf8'), {
@@ -17,15 +17,10 @@ const lib = moduleUnderTest.exports
 const context = { token: 'a'.repeat(32), receipt_id: 1, admin_id: '42', chat_id: '-100', message_id: '7' }
 async function setup(t) {
   const file = path.join(os.tmpdir(), `stars-confirmation-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}.db`)
-  const db = createClient({ url: `file:${file}` })
-  t.after(async () => {
-    db.close()
-    await new Promise(resolve => setTimeout(resolve, 100))
-    try { fs.rmSync(file, { force: true }) } catch (error) {
-      if (!['EPERM', 'EBUSY'].includes(error.code)) throw error
-      t.diagnostic(`Windows retained synthetic fixture: ${file}`)
-    }
-  })
+  const scope = createStarsSqliteScope()
+  // Parent runner owns file cleanup after process exit; no timed deletion retries.
+  t.after(() => { scope.close(); assert.equal(scope.stats().open, 0) })
+  const db = scope.createClient({ url: `file:${file}` })
   await db.executeMultiple('PRAGMA foreign_keys=ON; CREATE TABLE stars_payment_inbox (id INTEGER PRIMARY KEY); INSERT INTO stars_payment_inbox VALUES (1);')
   await db.executeMultiple(fs.readFileSync(path.join(root, 'migrations/011_stars_admin_review.sql'), 'utf8'))
   await lib.createStarsReviewConfirmation(db, context)
