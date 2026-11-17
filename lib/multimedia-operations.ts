@@ -10,6 +10,12 @@ export type MultimediaFunding = { kind: 'gems'; units: number } | { kind: 'vip_p
 const sql = (tx: InventoryOperationTx, query: string, args: any[] = []) => tx.execute({ sql: query, args })
 const one = async (tx: InventoryOperationTx, query: string, args: any[] = []) => (await sql(tx, query, args)).rows[0]
 export const multimediaLegacyOperationsEnabled = () => process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED === 'true'
+// Validate the stored representation; never rewrite or normalize refill markers.
+export function validVipPhotoCycleMarker(value: unknown, storageType: unknown): value is string {
+  return (storageType === 'integer' || storageType === 'text') && typeof value === 'string' &&
+    /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)) && String(Number(value)) === value
+}
+
 async function write<T>(db: MultimediaDB, work: (tx: MultimediaTx) => Promise<T>): Promise<T> {
   const tx = await db.transaction('write'); let committing = false
   try {
@@ -37,7 +43,8 @@ export async function requireMultimediaSchema(tx: InventoryOperationTx) {
 export async function reserveMultimedia(db: MultimediaDB, input: {
   owner: string; kind: 'image' | 'audio'; requestId: string; characterId: number;
   fingerprint: string; snapshot: Record<string, unknown>; funding: MultimediaFunding;
-  prepare?: (tx: MultimediaTx) => Promise<{funding: MultimediaFunding; snapshot: Record<string, unknown>}>
+  prepare?: (tx: MultimediaTx) => Promise<{funding: MultimediaFunding; snapshot: Record<string, unknown>}>;
+  onReserved?: (tx: MultimediaTx, operationId: number) => Promise<void>
 }) {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId)) throw Error('invalid_request_id')
   return write(db, async tx => {
@@ -68,9 +75,9 @@ export async function reserveMultimedia(db: MultimediaDB, input: {
       if ((f.kind === 'vip_photo') !== (input.kind === 'image')) throw Error('funding_kind_mismatch')
       const balance = f.kind === 'vip_photo' ? 'photo_tokens' : 'audio_tokens'
       const cycle = f.kind === 'vip_photo' ? 'photo_tokens_at' : 'audio_last_refill_at'
-      const user = await one(tx, 'SELECT '+balance+' AS balance,CAST('+cycle+' AS TEXT) AS marker FROM users WHERE telegram_id=?',[input.owner])
+      const user = await one(tx, 'SELECT '+balance+' AS balance,CAST('+cycle+' AS TEXT) AS marker,typeof('+cycle+') AS marker_type FROM users WHERE telegram_id=?',[input.owner])
       if (!user || !Number.isSafeInteger(user.balance) || user.balance < 1 || user.balance > 5 || typeof user.marker !== 'string' || !user.marker) throw Error('vip_quota_unavailable')
-      if (f.kind === 'vip_photo' ? !/^[1-9][0-9]*$/.test(user.marker) || !Number.isSafeInteger(Number(user.marker)) : !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(user.marker) || !Number.isFinite(Date.parse(user.marker+'Z')) || new Date(user.marker+'Z').toISOString().slice(0,19).replace('T',' ') !== user.marker) throw Error('vip_cycle_unavailable')
+      if (f.kind === 'vip_photo' ? !validVipPhotoCycleMarker(user.marker,user.marker_type) : !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(user.marker) || !Number.isFinite(Date.parse(user.marker+'Z')) || new Date(user.marker+'Z').toISOString().slice(0,19).replace('T',' ') !== user.marker) throw Error('vip_cycle_unavailable')
       before = user.balance; after = user.balance-1; marker = user.marker
       const changed = await sql(tx, 'UPDATE users SET '+balance+'='+balance+'-1 WHERE telegram_id=? AND '+balance+'=? AND CAST('+cycle+' AS TEXT)=?', [input.owner,before,marker])
       if (changed.rowsAffected !== 1) throw Error('vip_quota_conflict')
@@ -79,6 +86,7 @@ export async function reserveMultimedia(db: MultimediaDB, input: {
       characterId:input.characterId,fingerprint:input.fingerprint,terms:selected.snapshot,funding:{kind:f.kind,units}})
     await sql(tx, 'INSERT INTO multimedia_operation_details(operation_id,contract_version,snapshot_json,funding_kind,units,inventory_reservation_id,debit_ledger_id,vip_cycle_marker,vip_before,vip_after) VALUES(?,1,?,?,?,?,?,?,?,?)',
       [id,snapshot,f.kind,units,reservation,debit,marker,before,after])
+    await input.onReserved?.(tx,id)
     return {replay:false,operation:await getOperation(tx,id)}
   })
 }
@@ -145,8 +153,8 @@ export async function compensateMultimedia(db: MultimediaDB, lease: MultimediaLe
     } else {
       const balance = d.funding_kind === 'vip_photo' ? 'photo_tokens' : 'audio_tokens'
       const cycle = d.funding_kind === 'vip_photo' ? 'photo_tokens_at' : 'audio_last_refill_at'
-      const user = await one(tx,'SELECT '+balance+' AS balance,CAST('+cycle+' AS TEXT) AS marker FROM users WHERE telegram_id=?',[o.user_id])
-      if (!user || user.marker !== d.vip_cycle_marker || !Number.isSafeInteger(user.balance) || user.balance < 0 || user.balance >= 5) return review()
+      const user = await one(tx,'SELECT '+balance+' AS balance,CAST('+cycle+' AS TEXT) AS marker,typeof('+cycle+') AS marker_type FROM users WHERE telegram_id=?',[o.user_id])
+      if (!user || user.marker !== d.vip_cycle_marker || (d.funding_kind === 'vip_photo' && !validVipPhotoCycleMarker(user.marker,user.marker_type)) || !Number.isSafeInteger(user.balance) || user.balance < 0 || user.balance >= 5) return review()
       before = user.balance; after = user.balance+1
       const changed = await sql(tx, 'UPDATE users SET '+balance+'='+balance+'+1 WHERE telegram_id=? AND '+balance+'=? AND CAST('+cycle+' AS TEXT)=?', [o.user_id,before,d.vip_cycle_marker])
       if (changed.rowsAffected !== 1) throw Error('vip_compensation_conflict')
