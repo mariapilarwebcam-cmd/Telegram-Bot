@@ -1,0 +1,15 @@
+'use strict'
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript')
+const {DatabaseSync}=require('node:sqlite')
+const root=path.resolve(__dirname,'../..')
+function load(){const cache={};function read(file){if(cache[file])return cache[file];const exports={};cache[file]=exports;const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;vm.runInNewContext(source,{exports,process,require(id){if(id==='node:crypto')return require(id);if(id==='./inventory-operations')return read('lib/inventory-operations.ts');throw Error('Unexpected dependency '+id)}},{filename:file});return exports}return {api:read('lib/multimedia-operations.ts'),inventory:read('lib/inventory-operations.ts')}}
+function create(file=':memory:',migrate=true){
+ const native=new DatabaseSync(file);native.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=10000;')
+ native.exec("CREATE TABLE users(telegram_id TEXT PRIMARY KEY,gems INTEGER,purchased_gems INTEGER,photo_tokens INTEGER,photo_tokens_at INTEGER,audio_tokens INTEGER,audio_last_refill_at TEXT);CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT);CREATE TABLE user_inventory(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT,item_type TEXT,item_key TEXT);CREATE TABLE gem_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,amount INTEGER,transaction_type TEXT,description TEXT,charge_id TEXT UNIQUE);CREATE TABLE conversation_history(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT);CREATE TABLE generated_images(id INTEGER PRIMARY KEY AUTOINCREMENT,r2_key TEXT);INSERT INTO users VALUES('u',100,100,3,123,3,'2026-11-17 00:00:00');INSERT INTO users VALUES('v',100,100,3,123,3,'2026-11-17 00:00:00');INSERT INTO user_characters VALUES(1,'u');INSERT INTO user_characters VALUES(2,'v');")
+ for(const f of ['008_inventory_consumption_reservations.sql','009_inventory_operation_results.sql','012_audio_operation_details.sql',...(migrate?['020_multimedia_operation_details.sql']:[])])native.exec(fs.readFileSync(path.join(root,'migrations',f),'utf8'))
+ return {native,db:wrap(native),...load()}
+}
+function wrap(native){const execute=async({sql,args=[]})=>{const stmt=native.prepare(sql);if(stmt.columns().length){const rows=stmt.all(...args);return {rows,rowsAffected:Number(native.prepare('SELECT changes() AS n').get().n)}}const r=stmt.run(...args);return {rows:[],rowsAffected:Number(r.changes),lastInsertRowid:r.lastInsertRowid}};return {execute,async transaction(){native.exec('BEGIN IMMEDIATE');return {execute,async commit(){native.exec('COMMIT')},async rollback(){native.exec('ROLLBACK')},close(){}}}}}
+let seq=0
+function input(funding={kind:'gems',units:5},extra={}){return {owner:'u',kind:'image',requestId:'a1234567-1234-4234-8234-'+String(++seq).padStart(12,'0'),characterId:1,fingerprint:'intent',snapshot:{level:1,outfit:'original',context:['hello']},funding,...extra}}
+module.exports={create,wrap,load,input,root}
