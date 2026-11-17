@@ -1,3 +1,5 @@
+import { validChatRequestId,chatIntent,chatSchemaReady,getChatOperation,reserveChat,chatVipUsage,
+ beginChatProvider,storeChatResponse,markChatReview,refundChat,publishChat,chatPresentation,recoverChatPresentation,chatOperationStatus,chatOperationBody,type ChatOperation } from '@/lib/chat-operations'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/chat/route.ts
 
@@ -42,7 +44,7 @@ import {
   isPhotoMilestone,
   getNextLevelThreshold,
 } from '@/lib/levels'
-import { generateAIResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
+import { generateChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
 
 export const maxDuration = 60
 
@@ -108,6 +110,8 @@ async function getLearnedTriggers(): Promise<{ heat: string[], purchase: string[
 }
 
 export async function POST(request: Request) {
+  let operation:ChatOperation|undefined
+  let ownerForRecovery='',requestForRecovery=''
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -116,7 +120,9 @@ export async function POST(request: Request) {
 
     // ✅ FIX #4: ensureUser ANTES de updateLastActive. Si el user no existe,
     // se crea primero y el UPDATE siempre afecta a una fila.
-    const { character_id, message, accept_penalty } = await request.json()
+    const { character_id, message, accept_penalty,request_id } = await request.json()
+    ownerForRecovery=tid
+    if(validChatRequestId(request_id))requestForRecovery=request_id
 
     // ✅ Validación de character_id
     if (!character_id || typeof character_id !== 'number') {
@@ -158,8 +164,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
     }
 
+    if(validChatRequestId(request_id)){
+      await chatSchemaReady(db)
+      let prior=await getChatOperation(db,tid,request_id)
+      if(prior){
+        if(prior.intent_hash!==chatIntent(character_id,message,penaltyGems))return NextResponse.json({error:'chat_intent_conflict'},{status:409})
+        if(prior.status==='response_ready')prior=await publishChat(db,prior,HOOK_MODE_MESSAGES)
+        prior=await recoverChatPresentation(db,prior)
+        return NextResponse.json(chatOperationBody(prior),{status:chatOperationStatus(prior)})
+      }
+    }
     if (!isOfficialCharacter(character.gender, character.archetype)) return NextResponse.json({error:'character_archived'},{status:410})
 
+    if(!validChatRequestId(request_id))return NextResponse.json({error:'request_id_required'},{status:400})
     const user = await ensureUser(tid)
     if (!user) {
       return NextResponse.json(
@@ -190,164 +207,33 @@ export async function POST(request: Request) {
       )
     }
 
-    let vipMessagesToday = 0
-    let newGems = user.gems || 0
-    let newBonusGems = user.bonus_gems || 0
-    let newHookRemaining = user.hook_messages_remaining || 0
-    let newHookUsed = !!user.hook_used
-
-    // ✅ Trackear si consumimos un pase para reembolsarlo si la IA falla
-    let usedPass = false
-    let usedPassId: number | null = null
-
-    // ✅ FIX #7: Calcular vipMessagesToday UNA sola vez y reusar en la respuesta
-    let vipUsed = 0
-
-    const activePass = await getActivePass(tid)
-
-    if (activePass) {
-      await consumePass(activePass.id)
-      usedPass = true
-      usedPassId = activePass.id
-    } else if (isVip) {
-      // ✅ FIX #3: countVipMessagesToday ahora cuenta slots reales (penalty incluido)
-      vipUsed = await countVipMessagesToday(tid)
-      const totalVipCost = 1 + penaltyGems
-
-      // ✅ FIX #1 y #2 (CRÍTICO): Cupo VIP de 200 msg/día con fallback a bonus_gems.
-      // Si el VIP agota los 200 slots, NO se bloquea: cae a bonus_gems.
-      // Solo si tampoco tiene bonus_gems, se bloquea con modal de compra.
-      if (vipUsed + totalVipCost <= VIP_DAILY_MESSAGE_LIMIT) {
-        // ✅ Dentro del cupo VIP diario. No tocar bonus_gems.
-        vipMessagesToday = vipUsed
-        // No se cobra nada adicional. El mensaje consume slot del cupo VIP.
-      } else {
-        // Cupo VIP agotado (o insuficiente para el penalty del mensaje actual).
-        // Intentar cobrar de bonus_gems.
-        if (newBonusGems >= totalVipCost) {
-          const bonusResult = await queryOne<{ bonus_gems: number }>(
-            `UPDATE users SET bonus_gems = bonus_gems - ?
-             WHERE telegram_id = ? AND bonus_gems >= ?
-             RETURNING bonus_gems`,
-            [totalVipCost, tid, totalVipCost]
-          )
-          if (bonusResult) {
-            newBonusGems = bonusResult.bonus_gems
-            vipMessagesToday = vipUsed  // sigue reflejando el cupo VIP agotado
-
-            await insertGemTransaction({
-              telegram_id: tid,
-              amount: -totalVipCost,
-              transaction_type: 'message_vip_overflow',
-              description:
-                penaltyGems > 0
-                  ? 'Mensaje VIP (cupo agotado) + recargo por longitud'
-                  : 'Mensaje VIP (cupo agotado)',
-            })
-          } else {
-            // Race: el SELECT dijo que había bonus_gems pero el UPDATE no encontró.
-            // Bloquear con modal de compra.
-            const blockedMessage =
-              lang === 'es'
-                ? `*${character.character_name} te mira con una sonrisa divertida*\n\n"Ey, tranquilo... has usado todos tus mensajes VIP de hoy y no te quedan mensajes comprados. 😏\n\nVuelve mañana o compra más mensajes para seguir."`
-                : `*${character.character_name} looks at you with a playful smile*\n\n"Hey, easy... you've used all your VIP messages today and you have no purchased messages left. 😏\n\nCome back tomorrow or buy more to continue."`
-
-            return NextResponse.json({
-              blocked: true,
-              vip_limit_reached: true,
-              no_bonus_gems: true,
-              response: blockedMessage,
-              remaining_gems: newGems,
-              remaining_bonus_gems: newBonusGems,
-              hook_messages_remaining: 0,
-              is_vip: true,
-              vip_messages_today: vipUsed,
-              vip_daily_limit: VIP_DAILY_MESSAGE_LIMIT,
-            })
-          }
-        } else {
-          // Sin cupo VIP ni bonus_gems. Bloquear con modal de compra.
-          const blockedMessage =
-            lang === 'es'
-              ? `*${character.character_name} te mira con una sonrisa divertida*\n\n"Ey, tranquilo... has usado todos tus mensajes VIP de hoy y no te quedan mensajes comprados. 😏\n\nVuelve mañana o compra más mensajes para seguir."`
-              : `*${character.character_name} looks at you with a playful smile*\n\n"Hey, easy... you've used all your VIP messages today and you have no purchased messages left. 😏\n\nCome back tomorrow or buy more to continue."`
-
-          return NextResponse.json({
-            blocked: true,
-            vip_limit_reached: true,
-            no_bonus_gems: true,
-            response: blockedMessage,
-            remaining_gems: newGems,
-            remaining_bonus_gems: newBonusGems,
-            hook_messages_remaining: 0,
-            is_vip: true,
-            vip_messages_today: vipUsed,
-            vip_daily_limit: VIP_DAILY_MESSAGE_LIMIT,
-          })
-        }
+    let reservation
+    try{
+      reservation=await reserveChat(db,{owner:tid,requestId:request_id,characterId:character_id,message,
+        penalty:penaltyGems,isVip,vipLimit:VIP_DAILY_MESSAGE_LIMIT,hookGrant:HOOK_MODE_MESSAGES})
+    }catch(error:any){
+      if(isVip&&error?.message==='chat_resource_unavailable'){
+        const used=await chatVipUsage(db,tid)
+        return NextResponse.json({blocked:true,vip_limit_reached:true,no_bonus_gems:true,is_vip:true,
+          vip_messages_today:used,vip_daily_limit:VIP_DAILY_MESSAGE_LIMIT,
+          response:lang==='es'?'Has agotado tus mensajes VIP de hoy y no te quedan mensajes comprados.':'You have used your VIP messages today and have no purchased messages left.'})
       }
-    } else {
-      // ─── No-VIP: flujo actual (bonus_gems → hook → bloqueo) ───
-      const hookRemaining = user.hook_messages_remaining || 0
-      const hookUsed = !!user.hook_used
-      const totalCost = GEM_COSTS.message + penaltyGems
-
-      const hasTotalMessages = newBonusGems >= totalCost
-
-      if (!hasTotalMessages && hookRemaining <= 0 && hookUsed) {
-        const blockedMessage =
-          lang === 'es'
-            ? `*${character.character_name} te mira con ojos ardientes y se muerde el labio*\n\n"Mmm... justo cuando se ponía interesante..."\n\n"Consigue mensajes para seguir. Estoy esperando."`
-            : `*${character.character_name} looks at you with burning eyes and bites their lip*\n\n"Mmm... just when it was getting interesting..."\n\n"Get messages to continue. I'm waiting."`
-
-        return NextResponse.json({
-          blocked: true,
-          response: blockedMessage,
-          remaining_gems: newGems,
-          remaining_bonus_gems: newBonusGems,
-          hook_messages_remaining: 0,
-          is_vip: false,
-        })
-      }
-
-      let charged = false
-
-      if (newBonusGems >= totalCost) {
-        const bonusResult = await queryOne<{ bonus_gems: number }>(
-          `UPDATE users SET bonus_gems = bonus_gems - ?
-           WHERE telegram_id = ? AND bonus_gems >= ?
-           RETURNING bonus_gems`,
-          [totalCost, tid, totalCost]
-        )
-        if (bonusResult) {
-          newBonusGems = bonusResult.bonus_gems
-          charged = true
-
-          await insertGemTransaction({
-            telegram_id: tid,
-            amount: -totalCost,
-            transaction_type: 'message',
-            description:
-              penaltyGems > 0
-                ? 'Mensaje + recargo por longitud'
-                : 'Mensaje de chat',
-          })
-        }
-      }
-
-      const isHookMode = !charged && hookRemaining > 0
-
-      if (isHookMode) {
-        const hookCost = 1 + penaltyGems
-        newHookRemaining = Math.max(0, hookRemaining - hookCost)
-        await setHookRemaining(tid, newHookRemaining)
-      } else if (!charged && !hookUsed) {
-        newHookRemaining = HOOK_MODE_MESSAGES
-        newHookUsed = true
-        await setHookRemaining(tid, newHookRemaining)
-        await setHookUsed(tid, newHookUsed)
-      }
+      throw error
     }
+    operation=reservation.operation
+    if(reservation.replay){
+      let saved=operation
+      if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
+      saved=await recoverChatPresentation(db,saved)
+      return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved)})
+    }
+    const balances=await queryOne<{gems:number;bonus_gems:number;hook_messages_remaining:number}>(
+      'SELECT gems,bonus_gems,hook_messages_remaining FROM users WHERE telegram_id=?',[tid])
+    let newGems=balances?.gems||0
+    let newBonusGems=balances?.bonus_gems||0
+    let newHookRemaining=operation.mode==='hook_initial'?HOOK_MODE_MESSAGES:balances?.hook_messages_remaining||0
+    const usedPass=operation.mode==='pass'
+    const vipUsed=isVip?await chatVipUsage(db,tid):0
 
     const isHookModeAfter = !isVip && newBonusGems <= 0 && newHookRemaining > 0
     const rawHistory = await getRecentMessages(tid, character_id, 8)
@@ -430,99 +316,36 @@ export async function POST(request: Request) {
     const intensity = getIntensity(currentUserMsgCount, isHookModeAfter)
     const systemPrompt = buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt)
 
-    let responseText: string
-    try {
-      responseText = await generateAIResponse(messages, systemPrompt, intensity)
-    } catch (aiError: any) {
-      // ✅ FIX #5: Reembolsar bonus_gems Y restaurar hook Y pase si la IA falla.
-      if (!isVip && !usedPass) {
-        const spentBonus = (user.bonus_gems || 0) - newBonusGems
-
-        if (spentBonus > 0) {
-          await execute(
-            `UPDATE users SET bonus_gems = bonus_gems + ? WHERE telegram_id = ?`,
-            [spentBonus, tid]
-          )
-          await insertGemTransaction({
-            telegram_id: tid,
-            amount: spentBonus,
-            transaction_type: 'refund',
-            description: 'Reembolso por fallo en generación de IA',
-          })
-        }
-
-        await setHookRemaining(tid, user.hook_messages_remaining || 0)
-        await setHookUsed(tid, !!user.hook_used)
+    let responseText:string
+    let started=false
+    try{
+      started=await beginChatProvider(db,operation)
+      if(!started){
+        const saved=await getChatOperation(db,tid,request_id)
+        return NextResponse.json(saved?chatOperationBody(saved):{status:'pending'},{status:202})
       }
-
-      // ✅ FIX #5 (parte 2): Restaurar el pase si lo consumimos y la IA falló
-      if (usedPass && usedPassId !== null) {
-        try {
-          await execute(
-            `UPDATE message_passes SET messages_used = MAX(messages_used - 1, 0) WHERE id = ?`,
-            [usedPassId]
-          )
-        } catch (passErr) {
-          console.error('[chat] Error restaurando pase tras fallo de IA:', passErr)
-        }
+      responseText=await generateChatResponse(messages,systemPrompt,intensity)
+    }catch(error:any){
+      if(!started)throw error
+      if(error?.definiteNoResult===true){
+        const saved=await refundChat(db,operation,'chat_provider_rejected',true)
+        return NextResponse.json({...chatOperationBody(saved),error:'Error al generar respuesta'},{status:502})
       }
-
-      const errorDetail = aiError?.message || String(aiError)
-      console.error('[chat] ❌ AI error:', errorDetail)
-      return NextResponse.json(
-        { error: 'Error al generar respuesta', detail: errorDetail },
-        { status: 500 }
-      )
+      await markChatReview(db,operation,'chat_provider_uncertain')
+      const saved=await getChatOperation(db,tid,request_id)
+      return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
-
-    let userMessageId: number | undefined
-    let assistantMessageId: number | undefined
-
-    // ✅ FIX #5 (parte 3): Si falla el guardado en BD, reembolsar igual.
-    try {
-      const inserted = await insertMessages([
-        { telegram_id: tid, character_id, role: 'user', content: message },
-        { telegram_id: tid, character_id, role: 'assistant', content: responseText },
-      ])
-      userMessageId = inserted[0]?.id
-      assistantMessageId = inserted[1]?.id
-    } catch (dbErr) {
-      console.error('[chat] Error guardando mensajes:', dbErr)
-
-      if (!isVip && !usedPass) {
-        const spentBonus = (user.bonus_gems || 0) - newBonusGems
-        if (spentBonus > 0) {
-          await execute(
-            `UPDATE users SET bonus_gems = bonus_gems + ? WHERE telegram_id = ?`,
-            [spentBonus, tid]
-          )
-          await insertGemTransaction({
-            telegram_id: tid,
-            amount: spentBonus,
-            transaction_type: 'refund',
-            description: 'Reembolso por fallo al guardar el mensaje',
-          })
-        }
-        await setHookRemaining(tid, user.hook_messages_remaining || 0)
-        await setHookUsed(tid, !!user.hook_used)
-      }
-
-      if (usedPass && usedPassId !== null) {
-        try {
-          await execute(
-            `UPDATE message_passes SET messages_used = MAX(messages_used - 1, 0) WHERE id = ?`,
-            [usedPassId]
-          )
-        } catch (passErr) {
-          console.error('[chat] Error restaurando pase tras fallo de guardado:', passErr)
-        }
-      }
-
-      return NextResponse.json(
-        { error: 'Error guardando tu mensaje. Intenta de nuevo.' },
-        { status: 500 }
-      )
-    }
+    await storeChatResponse(db,operation,responseText,{is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
+      is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
+      new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
+      next_level_at:getNextLevelThreshold(newLevel.level),photo_offer_available:false})
+    const published=await publishChat(db,operation,HOOK_MODE_MESSAGES)
+    const baseResult=JSON.parse(published.result_json||'{}')
+    const userMessageId=published.user_message_id||undefined
+    const assistantMessageId=published.assistant_message_id||undefined
+    newGems=baseResult.remaining_gems
+    newBonusGems=baseResult.remaining_bonus_gems
+    newHookRemaining=baseResult.hook_messages_remaining
 
     // ✅ Comisión de referidos con UPDATE atómico (evita doble pago)
     try {
@@ -639,48 +462,28 @@ export async function POST(request: Request) {
     // vip_messages_today refleja el estado POST-incremento del cupo VIP.
     // Si el mensaje consumió slot VIP → vipUsed + totalVipCost.
     // Si el mensaje cayó a bonus_gems → vipUsed (sin sumar, el cupo ya estaba agotado).
-    let vipMessagesTodayForResponse: number | undefined
-    if (isVip) {
-      const totalVipCost = 1 + penaltyGems
-      if (vipUsed + totalVipCost <= VIP_DAILY_MESSAGE_LIMIT) {
-        // El mensaje consumió slot VIP
-        vipMessagesTodayForResponse = vipUsed + totalVipCost
-      } else {
-        // El mensaje cayó a bonus_gems, el cupo VIP ya estaba agotado
-        vipMessagesTodayForResponse = vipUsed
-      }
-    }
-
-    return NextResponse.json({
-      response: finalText,
-      user_message_id: userMessageId,
-      assistant_message_id: assistantMessageId,
-      remaining_gems: newGems,
-      remaining_bonus_gems: newBonusGems,
-      hook_messages_remaining: newHookRemaining,
-      is_hook_mode: isHookModeAfter,
-      is_vip: isVip,
-      vip_messages_today: vipMessagesTodayForResponse,
-      vip_daily_limit: isVip ? VIP_DAILY_MESSAGE_LIMIT : undefined,
-      vip_remaining: isVip
-        ? Math.max(0, VIP_DAILY_MESSAGE_LIMIT - (vipMessagesTodayForResponse ?? 0))
-        : undefined,
-      used_pass: usedPass,
-      intensity,
-      level: newLevel.level,
-      photo_offer_available: shouldShowPhotoBanner,
-      commercial_opportunity_message_id:commercialOpportunityMessageId,
+    const presented=await chatPresentation(db,operation,{...baseResult,response:finalText,
+      photo_offer_available:shouldShowPhotoBanner,commercial_opportunity_message_id:commercialOpportunityMessageId,
       commercial_offer:commercialOffer,commercial_reminder:commercialReminder,
-      level_up: levelUp,
-      new_level: levelUp ? newLevel.level : null,
-      new_level_badge: levelUp ? newLevel.badgeKey : null,
-      low_gems_warning: isLowGemsWarning,
-      low_gems_count: isLowGemsWarning ? newBonusGems : 0,
-      total_user_messages: nextUserMsgCount,
-      next_level_at: nextLevelAt,
-    })
-  } catch (error: any) {
-    console.error('Error en chat:', error)
-    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
+      low_gems_warning:isLowGemsWarning,low_gems_count:isLowGemsWarning?newBonusGems:0})
+    return NextResponse.json(chatOperationBody(presented))
+  } catch (error:any) {
+    if(ownerForRecovery&&requestForRecovery){
+      try{
+        let saved=await getChatOperation(db,ownerForRecovery,requestForRecovery)
+        if(saved){
+          if(operation && saved.status==='reserved')saved=await refundChat(db,saved,'chat_pre_provider_failure')
+          if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
+          if(saved.status==='published'&&!saved.presentation_json)saved=await chatPresentation(db,saved,JSON.parse(saved.result_json||'{}'))
+          return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved,500)})
+        }
+      }catch{/* Preserve persisted state; never guess whether commit/provider happened. */}
+    }
+    if(error?.message==='chat_resource_unavailable'||error?.message==='chat_pass_unavailable'||error?.message==='chat_hook_unavailable'){
+      return NextResponse.json({blocked:true,response:'No hay mensajes disponibles para esta solicitud.'},{status:200})
+    }
+    if(error?.message==='chat_intent_conflict')return NextResponse.json({error:'chat_intent_conflict'},{status:409})
+    console.error('Error en chat:',error?.message)
+    return NextResponse.json({error:'chat_operation_unavailable',request_id:requestForRecovery||undefined},{status:503})
   }
 }

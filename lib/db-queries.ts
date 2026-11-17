@@ -427,7 +427,7 @@ export async function countVipMessagesToday(telegram_id: string): Promise<number
     return Number(row?.c ?? 0)
   } catch (e) {
     console.warn('[db-queries] countVipMessagesToday failed:', e)
-    return 0
+    throw e
   }
 }
 

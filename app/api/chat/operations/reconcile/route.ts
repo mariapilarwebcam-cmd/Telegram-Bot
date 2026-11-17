@@ -1,0 +1,25 @@
+import { NextResponse } from 'next/server'
+import { authenticateTelegramRequest } from '@/lib/telegram-auth'
+import { db } from '@/lib/turso'
+import { HOOK_MODE_MESSAGES } from '@/lib/constants'
+import { validChatRequestId,chatSchemaReady,getChatOperation,publishChat,refundChat,markChatReview,recoverChatPresentation,chatOperationStatus,chatOperationBody } from '@/lib/chat-operations'
+export async function POST(request:Request){
+ try{
+  const auth=await authenticateTelegramRequest(request)
+  if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
+  const body=await request.json().catch(()=>({}))
+  if(!validChatRequestId(body.request_id))return NextResponse.json({error:'request_id_required'},{status:400})
+  await chatSchemaReady(db)
+  let op=await getChatOperation(db,auth.telegramId,body.request_id)
+  if(!op)return NextResponse.json({error:'chat_operation_not_found',protocol:'chat_v1'},{status:404})
+  if(op.status==='response_ready')op=await publishChat(db,op,HOOK_MODE_MESSAGES)
+  // Fenced recovery only: no worker can start from refunded. Never expire a started provider.
+  const age=Date.now()-Date.parse(op.updated_at.replace(' ','T')+'Z')
+  if(op.status==='reserved'&&Number.isFinite(age)&&age>=120000)op=await refundChat(db,op,'chat_never_started_expired')
+  if(op.status==='provider_started'&&Number.isFinite(age)&&age>=120000){
+    await markChatReview(db,op,'chat_provider_uncertain');op=(await getChatOperation(db,auth.telegramId,body.request_id))!
+  }
+  op=await recoverChatPresentation(db,op)
+  return NextResponse.json(chatOperationBody(op),{status:chatOperationStatus(op)})
+ }catch{return NextResponse.json({error:'chat_reconciliation_unavailable'},{status:503})}
+}

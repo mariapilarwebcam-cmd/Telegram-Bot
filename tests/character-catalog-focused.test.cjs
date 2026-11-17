@@ -46,7 +46,7 @@ test('VIP/gacha access rules reject atomically then admit existing authorized ev
 function archive(h){h.native.exec("UPDATE user_characters SET archetype='demon_girl' WHERE id=1")}
 test('chat rejects archived identity before user/activity/consumption/provider writes',async()=>{
  const queries=new Proxy({getCharacter:async()=>({gender:'female',archetype:'demon_girl'})},{get:(o,k)=>k in o?o[k]:()=>assert.fail('Unexpected side effect '+String(k))})
- const post=compile('app/api/chat/route.ts',{...next,'@/lib/db-queries':queries,'@/lib/turso':{},'@/lib/gender':{},'@/lib/constants':{},'@/lib/levels':{},'@/lib/ai':{}}).POST
+ const post=compile('app/api/chat/route.ts',{...next,'@/lib/chat-operations':compile('lib/chat-operations.ts',{'node:crypto':crypto}),'@/lib/db-queries':queries,'@/lib/turso':{},'@/lib/gender':{},'@/lib/constants':{},'@/lib/levels':{},'@/lib/ai':{}}).POST
  const r=await post(request({character_id:1,message:'hola'}));assert.equal(r.status,410);assert.equal((await r.json()).error,'character_archived')
 })
 test('archived chat opening only replays existing history and cannot create a new opening',async()=>{

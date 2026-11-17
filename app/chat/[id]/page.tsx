@@ -4,6 +4,7 @@
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
+import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
@@ -26,6 +27,7 @@ import { OutfitCard } from '@/components/OutfitCard'
 import { groupOutfitInventory, getOutfitName, getOutfitCompatibilityError, type OutfitUnit, type OutfitCatalogItem } from '@/lib/outfits'
 
 interface Message {
+  request_id?: string
   id?: number
   role: 'user' | 'assistant'
   content: string
@@ -244,6 +246,7 @@ export default function ChatPage() {
 
   const endRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const [chatRecovery,setChatRecovery]=useState(false)
   const sendingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const longPressTimer = useRef<NodeJS.Timeout | null>(null)
@@ -480,43 +483,41 @@ export default function ChatPage() {
     }, 1000)
   }
 
-  const send = async (acceptPenalty = false, textOverride?: string) => {
+  const send = async (acceptPenalty = false, textOverride?: string,reconcileOnly=false) => {
     const text = textOverride || input.trim()
     if (!text || !user || loading || sendingRef.current) return
     sendingRef.current = true
 
-    const bonusGems = (user as any)?.bonus_gems || 0
-    const gems = user.gems || 0
-    const hookRemaining = user.hook_messages_remaining || 0
-
-    if (!acceptPenalty && !isVip && (bonusGems + gems) < GEM_COSTS.message && hookRemaining <= 0 && !activePass) {
-      sendingRef.current = false
-      setBlocked(true)
-      return
-    }
+    let requestIdForView=''
+    try{
+      requestIdForView=prepareChatIntent(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]),
+        {character_id:characterId,message:text,accept_penalty:acceptPenalty}).requestId
+    }catch(error:any){sendingRef.current=false;setChatRecovery(true);alert(error?.message||'No se pudo conservar el mensaje');return}
 
     const wasFirstMessage = totalUserMessages === 0
     
-    if (!acceptPenalty) {
+    if (!acceptPenalty && !reconcileOnly && !messages.some(m=>!m.id&&m.request_id===requestIdForView)) {
       setInput('')
-      setMessages((p) => [...p, { role: 'user', content: text }])
+      setMessages((p) => [...p, { role: 'user', content: text,request_id:requestIdForView }])
     }
     
     setLoading(true)
     setActiveReactionMsg(null) 
 
     try {
-      const res = await tgFetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          character_id: characterId, 
-          message: text,
-          accept_penalty: acceptPenalty
-        }),
-      })
+      const scope=JSON.stringify([String(user.telegram_id),characterId])
+      const res=await requestChat({scope,body:{character_id:characterId,message:text,accept_penalty:acceptPenalty},
+        send:tgFetch,storage:window.localStorage,reconcileOnly})
       const data = await res.json()
       
+      if(data.status==='pending'||data.status==='refunded'){
+        setChatRecovery(data.status!=='refunded');setInput(text)
+        if(data.status==='refunded')setMessages(p=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
+        if(data.status==='refunded')alert(lang==='es'?'El recurso fue devuelto. Puedes iniciar otro mensaje.':'The resource was returned. You can start another message.')
+        return
+      }
+      if(res.ok && !data.requires_penalty && !data.blocked && (typeof data.response!=='string'||data.request_id!==requestIdForView||!Number.isSafeInteger(data.user_message_id)||!Number.isSafeInteger(data.assistant_message_id)))throw Error('chat_response_unconfirmed')
+      if(res.ok && data.response)setChatRecovery(false)
       if (res.ok) {
         if (data.requires_penalty) {
           setLoading(false)
@@ -527,14 +528,14 @@ export default function ChatPage() {
             send(true, text)
           } else {
             setInput(text)
-            setMessages((p) => p.slice(0, -1))
+            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
           }
           return
         }
 
         if (data.blocked) {
           if (data.vip_limit_reached) {
-            setMessages((p) => p.slice(0, -1))
+            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
             
             if (data.no_bonus_gems) {
               setVipLimitModalMode('buy')
@@ -549,39 +550,39 @@ export default function ChatPage() {
           } else if (data.vip_expired) {
             setBlockedMessage(data.response || '')
             setBlocked(true)
-            setMessages((p) => p.slice(0, -1))
+            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
             setInput(text)
           } else {
             setBlockedMessage(data.response || '')
             setBlocked(true)
-            setMessages((p) => p.slice(0, -1))
+            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
             setInput(text)
           }
         } else {
-          setMessages((p) => {
-            const copy = [...p]
-            for (let i = copy.length - 1; i >= 0; i--) {
-              if (copy[i].role === 'user' && !copy[i].id) {
-                copy[i] = { ...copy[i], id: data.user_message_id }
-                break
-              }
+          setMessages((p)=>{
+            const copy=[...p]
+            if(!copy.some(m=>m.id===data.user_message_id)){
+              const optimistic=copy.findIndex(m=>m.role==='user'&&!m.id&&m.request_id===requestIdForView)
+              if(optimistic>=0)copy[optimistic]={...copy[optimistic],id:data.user_message_id}
+              else copy.push({id:data.user_message_id,role:'user',content:text})
             }
-            return [...copy, { id: data.assistant_message_id, role: 'assistant', content: data.response }]
+            if(!copy.some(m=>m.id===data.assistant_message_id))copy.push({id:data.assistant_message_id,role:'assistant',content:data.response})
+            return copy
           })
-          
+
           setGems(data.remaining_gems)
           setHookRemaining(data.hook_messages_remaining ?? 0)
-          setTotalUserMessages((prev) => prev + 1)
+          setTotalUserMessages(prev=>Math.max(prev,data.total_user_messages))
           
           if (typeof data.remaining_bonus_gems === 'number') {
             await refresh()
           }
 
           // ✅ FIX #2: Actualizar el badge del pase localmente
-          if (data.used_pass && activePass) {
+          if (data.used_pass && activePass && data.pass_id===activePass.id) {
             setActivePass({
               ...activePass,
-              messages_used: activePass.messages_used + 1
+              messages_used: Math.max(activePass.messages_used,data.pass_messages_used ?? activePass.messages_used)
             })
           }
           
@@ -600,7 +601,7 @@ export default function ChatPage() {
           }
 
           if (data.total_user_messages !== undefined) {
-            setLevelProgress({
+            setLevelProgress(prev=>data.total_user_messages<prev.current?prev:{
               current: data.total_user_messages,
               next: data.next_level_at ?? null,
             })
@@ -633,17 +634,28 @@ export default function ChatPage() {
           : (data.error || `Error HTTP ${res.status}`)
         console.error('[chat] API error:', data)
         alert(errMsg)
-        if (!acceptPenalty) setMessages((p) => p.slice(0, -1))
+        if (!acceptPenalty && !reconcileOnly && !chatRecovery) setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
       }
     } catch (err: any) {
       console.error('[chat] fetch error:', err)
       alert('Error de conexión: ' + (err?.message || 'desconocido'))
-      if (!acceptPenalty) setMessages((p) => p.slice(0, -1))
+      if (!acceptPenalty) setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
     } finally {
+      try{setChatRecovery(!!pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId])))}catch{setChatRecovery(true)}
       sendingRef.current = false
       setLoading(false)
     }
   }
+
+  useEffect(()=>{
+    if(!historyLoaded||!user?.telegram_id||!character)return
+    try{
+      const pending=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]))
+      setChatRecovery(!!pending)
+      if(pending?.stage==='sent')void send(pending.body.accept_penalty,pending.body.message,true)
+    }catch{setChatRecovery(true)}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[historyLoaded,user?.telegram_id,characterId])
 
   const imageScope = JSON.stringify([String(user?.telegram_id ?? ''), characterId])
   const imageScopeRef = useRef(imageScope)
@@ -2089,6 +2101,18 @@ export default function ChatPage() {
             </svg>
           </button>
 
+          {chatRecovery&&user&&<div role="status">
+            <span>{lang==='es'?'Hay un mensaje pendiente.':'A message is pending.'}</span>
+            <button disabled={loading} onClick={()=>{
+              try{const pending=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]))
+                if(pending)void send(pending.body.accept_penalty,pending.body.message,true)
+              }catch{alert('No se pudo consultar el mensaje pendiente')}
+            }}>{lang==='es'?'Revisar estado':'Check status'}</button>
+            <button disabled={loading} onClick={()=>{
+              if(!confirm(lang==='es'?'Iniciar otro mensaje no cancela ni devuelve el anterior. Continuar?':'A new message does not cancel or refund the pending one. Continue?'))return
+              abandonChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]));setChatRecovery(false)
+            }}>{lang==='es'?'Iniciar otro mensaje':'Start another message'}</button>
+          </div>}
           <textarea
             ref={textareaRef}
             value={input}
@@ -2107,7 +2131,7 @@ export default function ChatPage() {
             maxLength={750}
           />
 
-          <button onClick={() => send()} disabled={loading || !input.trim()} className="chat-send-btn" title="Enviar">
+          <button onClick={() => send()} disabled={loading || chatRecovery || !input.trim()} className="chat-send-btn" title="Enviar">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <path d="m4 4 17 8-17 8V4z" fill="currentColor" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
             </svg>

@@ -1,0 +1,52 @@
+'use strict'
+const fs=require('node:fs'),path=require('node:path')
+const {setup:baseSetup,loader,OWNER}=require('./crypto-invoice-harness.cjs')
+const {economicFixture}=require('../ton-gem-integration.test.cjs')
+const root=path.resolve(__dirname,'../..')
+const catalog=require('./character-catalog.cjs')
+function core(){return loader({'node:crypto':require('node:crypto')})('lib/chat-operations.ts')}
+function route(db,options={}){
+ const real=economicFixture().loadDbQueries(db).lib,counts={provider:0}
+ const sql=async(text,args=[])=>db.execute({sql:text,args})
+ const chat=core()
+ const queries={...real,updateLastActive:async()=>{},getReferralByReferred:async()=>null,
+   getSpendState:async()=>options.rest?{level:'rest'}:null,
+   getActiveSubscription:async()=>options.vip?{id:1}:null,
+   getRecentMessages:async(...args)=>{if(options.historyError)throw Error('synthetic history failure');return real.getRecentMessages(...args)}}
+ const post=loader({
+  'node:crypto':require('node:crypto'),
+  '@/lib/chat-operations':chat,
+  '@/lib/character-catalog':catalog,
+  '@/lib/db-queries':queries,
+  '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},
+  '@/lib/constants':catalog.constants,
+  '@/lib/gender':{buildGenderRules:()=>''},
+  '@/lib/ai':{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt',generateChatResponse:async()=>{
+    counts.provider++
+    if(options.provider)return options.provider()
+    if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'})
+    return 'Synthetic response'
+  }},
+  '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false},
+  '@/lib/commercial-opportunities':{prepareCommercialOpportunity:async()=>({enabled:false})},
+  'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
+ }).call(null,'app/api/chat/route.ts').POST
+ return {chat,counts,queries,post:body=>post(new Request('https://local.invalid/api/chat',{method:'POST',
+  headers:{'x-telegram-id-validated':OWNER},body:JSON.stringify({character_id:1,message:'hola',request_id:require('crypto').randomUUID(),...body})}))}
+}
+async function setup(t,options={}){
+ const h=await baseSetup(t,{migration:false,stars:false})
+ await h.db.executeMultiple(`
+ CREATE TABLE message_passes(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT,expires_at INTEGER,messages_limit INTEGER,messages_used INTEGER DEFAULT0,created_at TEXT DEFAULT(datetime('now')));
+ CREATE TABLE conversation_history(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT,created_at TEXT DEFAULT(datetime('now')),reaction TEXT);
+ CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT,gender TEXT,archetype TEXT,character_name TEXT);
+ INSERT INTO user_characters VALUES(1,'123456789','female','best_friends_gf','Synthetic'),(2,'123456789','male','nerd','Synthetic2');
+ `.replace('DEFAULT0','DEFAULT 0'))
+ if(options.migration!==false)await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/018_chat_operations.sql'),'utf8'))
+ await h.db.execute({sql:'UPDATE users SET bonus_gems=?,hook_messages_remaining=?,hook_used=? WHERE telegram_id=?',
+  args:[options.bonus??10,options.hook??0,options.hookUsed===false?0:1,OWNER]})
+ return {...h,chat:core(),route:opts=>route(h.db,opts),reserve:input=>core().reserveChat(h.db,{
+  owner:OWNER,requestId:require('crypto').randomUUID(),characterId:1,message:'hola',penalty:0,isVip:false,vipLimit:200,hookGrant:5,...input
+ })}
+}
+module.exports={setup,core,route,OWNER,root}
