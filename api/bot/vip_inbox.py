@@ -37,7 +37,16 @@ async def try_process_vip_payment(inbox_id):
         async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
             response = await client.post(url, headers={'Authorization': f'Bearer {secret}'},
                                          json={'inboxId': inbox_id})
-            return response.status_code == 200
+            if response.status_code != 200:
+                return False
+            # HTTP success is not economic proof; only the durable matching ledger is.
+            proof = turso_query_one("""SELECT p.reference FROM vip_payment_inbox i
+              JOIN vip_processed_payments p ON p.reference=i.processed_reference
+                AND p.telegram_id=i.telegram_id AND p.payment_method=\'stars\'
+                AND p.payment_scope=i.bot_id AND p.provider_payment_id=i.telegram_charge_id
+                AND p.currency=i.currency AND p.paid_amount_units=i.paid_amount_units
+              WHERE i.id=? AND i.status=\'applied\'""", [inbox_id])
+            return bool(proof and isinstance(proof.get("reference"), str) and proof["reference"])
     except Exception:
         # No credentials in logs. Cron recovers the durable pending receipt.
         return False
@@ -50,3 +59,19 @@ async def receive_vip_payment(message, bot_id):
     inbox_id = record_vip_payment(message, bot_id)  # failures must propagate
     await try_process_vip_payment(inbox_id)  # best effort, NOT proof of credit
     return True
+
+async def validate_vip_precheckout(query):
+    """Validate persisted terms before Telegram may accept payment; never credits."""
+    base = os.getenv("MINI_APP_URL", "").strip()
+    secret = os.getenv("VIP_PROCESSOR_SECRET", "").strip()
+    parsed = urlsplit(base)
+    if (not secret or parsed.scheme != "https" or not parsed.hostname or parsed.username
+            or parsed.password or parsed.query or parsed.fragment or any(c.isspace() for c in base)):
+        raise RuntimeError("vip_checkout_unavailable")
+    url = f"{parsed.scheme}://{parsed.netloc}/api/bot/vip-checkout"
+    async with httpx.AsyncClient(timeout=5.0, follow_redirects=False) as client:
+        response = await client.post(url, headers={"Authorization": f"Bearer {secret}"}, json={
+            "bot_id": str(query.bot.id), "telegram_id": str(query.from_user.id),
+            "invoice_payload": query.invoice_payload, "currency": query.currency, "total_amount": query.total_amount})
+    if response.status_code != 200 or response.json().get("ok") is not True:
+        raise RuntimeError("vip_checkout_not_confirmed")

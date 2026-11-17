@@ -55,11 +55,11 @@ interface Evidence {
   paymentId: string
 }
 
-const DAYS: Record<Plan, number> = { weekly: 7, monthly: 30, quarterly: 90, annual: 365 }
+export const VIP_PLAN_DAYS: Record<Plan, number> = { weekly: 7, monthly: 30, quarterly: 90, annual: 365 }
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
 const positive = (v: unknown): v is number => Number.isSafeInteger(v) && Number(v) > 0
 const planIsValid = (v: unknown): v is Plan =>
-  typeof v === 'string' && Object.prototype.hasOwnProperty.call(DAYS, v)
+  typeof v === 'string' && Object.prototype.hasOwnProperty.call(VIP_PLAN_DAYS, v)
 
 function dateMillis(value: unknown): number {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(value)) {
@@ -140,9 +140,9 @@ async function work(tx: Transaction, input: VipPaymentInput): Promise<VipPayment
 
   const invoice = (await select(tx, 'SELECT * FROM vip_invoices WHERE reference = ?', [e.reference]))[0]
   if (!invoice) return review('invoice_not_found')
-  if (!planIsValid(invoice.plan) || invoice.days !== DAYS[invoice.plan] ||
+  if (!planIsValid(invoice.plan) || invoice.days !== VIP_PLAN_DAYS[invoice.plan] ||
       !positive(invoice.expected_amount_units)) return review('invalid_invoice')
-  const days = DAYS[invoice.plan]
+  const days = VIP_PLAN_DAYS[invoice.plan]
   if (invoice.telegram_id !== e.telegramId) return review('identity_mismatch')
   if (invoice.payment_method !== e.method) return review('method_mismatch')
   if (invoice.currency !== e.currency || e.currency !== (e.method === 'stars' ? 'XTR' : 'USDT')) {
@@ -197,6 +197,8 @@ async function work(tx: Transaction, input: VipPaymentInput): Promise<VipPayment
     }
   }
   if (inbox?.status === 'applied') throw new VipPaymentError('inconsistent_applied_event')
+
+  if(await vipHistoricalCancellationExists(tx,e.telegramId))return review('historical_cancellation_review')
 
   const clock = await select(tx, "SELECT datetime('now') AS now")
   const now = dateMillis(clock[0]?.now)
@@ -291,4 +293,9 @@ export async function applyVipPayment(
     await new Promise(resolve => setTimeout(resolve, 10 * (attempt + 1)))
   }
   throw new VipPaymentError('retry_exhausted')
+}
+/** Historical cancellations are not proof that access may be restored. */
+export async function vipHistoricalCancellationExists(db:{execute(input:any):Promise<{rows:any[]}>},owner:string){
+ const rows=await db.execute({sql:"SELECT id FROM subscriptions WHERE telegram_id=? AND status='cancelled' AND (datetime(expires_at)>datetime('now') OR datetime(expires_at) IS NULL) LIMIT 1",args:[owner]})
+ return rows.rows.length>0
 }

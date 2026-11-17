@@ -1392,6 +1392,11 @@ async def process_purchase(callback: CallbackQuery):
 @router.pre_checkout_query()
 async def process_pre_checkout(pre_checkout_query: PreCheckoutQuery):
     if pre_checkout_query.invoice_payload.startswith('vip_sub_'):
+        from vip_inbox import validate_vip_precheckout
+        try:
+            await validate_vip_precheckout(pre_checkout_query)
+        except Exception:
+            return await pre_checkout_query.answer(ok=False, error_message='Factura VIP no verificable. Contacta soporte o solicita una nueva factura.')
         return await pre_checkout_query.answer(ok=True)
     try:
         await _call_stars_invoice_service({

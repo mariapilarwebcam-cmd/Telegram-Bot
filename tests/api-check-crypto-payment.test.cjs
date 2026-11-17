@@ -142,6 +142,11 @@ function load(options = {}) {
   sandbox.module = module
   sandbox.exports = module.exports
   sandbox.require = (id) => {
+    if(id==='@/lib/crypto-purchase-service'){
+      const service={};const code=ts.transpileModule(readFileSync(path.join(ROOT,'lib/crypto-purchase-service.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText
+      vm.runInNewContext(code,{...sandbox,exports:service,module:{exports:service}})
+      return service
+    }
     const dep = deps[id]
     if (!dep) throw new Error(`require inesperado: ${id}`)
     return dep

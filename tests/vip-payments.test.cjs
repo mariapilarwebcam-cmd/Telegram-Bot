@@ -253,7 +253,7 @@ test('renewals preserve Stars fields and crypto rewrite behavior', async t => {
   assert.equal(row.stars_paid, 0)
 })
 
-test('cancelled and expired rows remain unchanged during new activation', async t => {
+test('historical future cancellation requires review without reactivation', async t => {
   const f = await fixture(t)
   await f.db.execute(`INSERT INTO subscriptions
     (id, telegram_id, plan, stars_paid, telegram_charge_id, expires_at, status)

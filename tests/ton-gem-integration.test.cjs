@@ -44,6 +44,11 @@ function route(lib, provider, fetcher, beforeApply){
   }
   vm.runInNewContext(code,{exports,process:{env:{TON_RECIPIENT_WALLET:provider.dependencies.recipient}},
     fetch:fetcher,console:{log(){},warn(){},error(){}},require(id){
+      if(id==='@/lib/crypto-purchase-service'){
+        const service={};const serviceCode=ts.transpileModule(fs.readFileSync(path.join(ROOT,'lib/crypto-purchase-service.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText
+        vm.runInNewContext(serviceCode,{exports:service,process:{env:{TON_RECIPIENT_WALLET:provider.dependencies.recipient}},fetch:fetcher,console:{log(){},warn(){},error(){}},require:n=>{if(n in mocks)return mocks[n];throw Error('Unexpected service module '+n)}})
+        return service
+      }
       if(!(id in mocks))throw Error('Unexpected module '+id)
       return mocks[id]
     }

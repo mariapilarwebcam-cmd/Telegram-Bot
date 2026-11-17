@@ -1,3 +1,4 @@
+import { vipHistoricalCancellationExists } from '@/lib/vip-payments'
 // app/api/subscription/route.ts
 
 import { NextResponse } from 'next/server'
@@ -66,6 +67,7 @@ export async function GET(request: Request) {
         expires_at: sub.expires_at,
         days_remaining: daysRemaining,
         status: sub.status,
+        cancelled_at:sub.cancelled_at,cancellation_requested:!!sub.cancelled_at,auto_renew:false,
       },
     })
   } catch (e: any) {
@@ -96,6 +98,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
     }
 
+    if((action==='create_invoice'||action==='create_crypto_invoice')&&await vipHistoricalCancellationExists(db,tid)){
+      return NextResponse.json({error:'historical_cancellation_review',review_required:true},{status:409})
+    }
     switch (action) {
       case 'create_invoice':
         return await handleCreateInvoice(tid, body, user)

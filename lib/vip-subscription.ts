@@ -5,8 +5,11 @@ import { discoverVipTrace } from './vip-ton-discovery'
 
 export async function findCreditedVip(db: Client, reference: string, tid: string) {
   return (await db.execute({
-    sql: `SELECT plan, resulting_expires_at AS expires_at, 'active' AS status
-          FROM vip_processed_payments WHERE reference = ? AND telegram_id = ?`,
+    sql: `SELECT p.plan,p.resulting_expires_at AS expires_at,s.status,
+             CASE WHEN s.status='active' AND datetime(s.expires_at)>datetime('now') THEN 1 ELSE 0 END AS access_active,
+             s.expires_at AS current_expires_at
+          FROM vip_processed_payments p LEFT JOIN subscriptions s ON s.id=p.subscription_id AND s.telegram_id=p.telegram_id
+          WHERE p.reference = ? AND p.telegram_id = ?`,
     args: [reference, tid],
   })).rows[0]
 }

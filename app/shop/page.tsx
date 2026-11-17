@@ -877,7 +877,7 @@ export default function ShopPage() {
                 })}
               </div>
               <p style={{ fontSize: 10, color: '#6b6b7e', margin: '12px 0 0 0', textAlign: 'center', lineHeight: 1.5 }}>
-                {lang === 'es' ? '💡 Se renueva automáticamente. Puedes cancelar cuando quieras.' : '💡 Auto-renews. Cancel anytime.'}
+                {lang === 'es' ? '💡 Pago único por el período elegido. No se realizan cobros automáticos.' : '💡 One-time payment for the selected period. No automatic charges.'}
               </p>
             </>
           )}

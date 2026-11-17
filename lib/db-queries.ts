@@ -630,7 +630,7 @@ export type GemPurchaseInput = {
   plan: GemPurchasePlan
   commission?: CommissionTarget | null
   stars_receipt?: StarsReceipt
-  crypto_receipt?: { payment_id: string }
+  crypto_receipt?: { payment_id: string; require_no_reviews?: true; lease_token?: string }
 }
 
 export type StarsReceipt = {
@@ -1515,6 +1515,11 @@ async function runGemPurchaseTransaction(
         await rollback()
         return {status:'duplicate'}
       }
+      if(data.crypto_receipt.require_no_reviews){
+        if(typeof data.crypto_receipt.lease_token!=='string')throw Error('crypto_recovery_lease_required')
+        const lease=await tx.execute({sql:"SELECT 1 FROM crypto_recovery_operations WHERE invoice_reference=? AND telegram_id=? AND lease_token=? AND lease_until>CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)",args:[data.telegram_charge_id,data.telegram_id,data.crypto_receipt.lease_token]})
+        if(lease.rows.length!==1)throw Error('crypto_recovery_lease_lost')
+      }
       const reviewCrypto=async(reason:'crypto_review_required'|'crypto_first_purchase_ineligible'):Promise<GemPurchaseOutcome>=>{
         if (saved.status==='verified') await tx.execute({
           sql:"UPDATE crypto_payment_receipts SET status='review_required',reason=? WHERE payment_id=? AND status='verified'",
@@ -1532,7 +1537,7 @@ async function runGemPurchaseTransaction(
           (prior.state==='conflict' && prior.reason!=='purchase_absent') || prior.state==='applied') {
         return await reviewCrypto('crypto_review_required')
       }
-      const blocked=await tx.execute({sql:"SELECT 1 FROM crypto_invoice_reviews WHERE reference=? AND telegram_id=? AND reason='ambiguous_payment' LIMIT 1",args:[data.telegram_charge_id,data.telegram_id]})
+      const blocked=await tx.execute({sql:"SELECT 1 FROM crypto_invoice_reviews WHERE reference=? AND telegram_id=?"+(data.crypto_receipt.require_no_reviews?'':" AND reason='ambiguous_payment'")+" LIMIT 1",args:[data.telegram_charge_id,data.telegram_id]})
       if(blocked.rows.length)return await reviewCrypto('crypto_review_required')
       const observed=await tx.execute({sql:'SELECT COUNT(*) n FROM crypto_payment_receipts WHERE invoice_reference=?',args:[data.telegram_charge_id]})
       if (Number(observed.rows[0]?.n)!==1) return await reviewCrypto('crypto_review_required')
@@ -2249,8 +2254,7 @@ export async function cancelActiveSubscription(
 ): Promise<boolean> {
   const result = await execute(
     `UPDATE subscriptions
-     SET status = 'cancelled',
-         cancelled_at = datetime('now')
+     SET cancelled_at = COALESCE(cancelled_at, datetime('now'))
      WHERE telegram_id = ?
        AND status = 'active'
        AND expires_at > datetime('now')`,

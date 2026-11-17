@@ -1,4 +1,4 @@
-"""Local integration: real receipt SQL + outer webhook, no credentials/network."""
+﻿"""Local integration: real receipt SQL + outer webhook, no credentials/network."""
 import ast
 import asyncio
 import importlib.util
@@ -24,6 +24,8 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.db = sqlite3.connect(':memory:')
         self.db.row_factory = sqlite3.Row
+        self.db.execute('PRAGMA foreign_keys=ON')
+        self.db.execute('CREATE TABLE subscriptions(id INTEGER PRIMARY KEY, telegram_id TEXT)')
         self.db.executescript((ROOT / 'migrations/001_vip_payment_records.sql').read_text())
         def query(sql, args):
             row = self.db.execute(sql, args).fetchone()
@@ -42,6 +44,20 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
         self.message = types.SimpleNamespace(from_user=types.SimpleNamespace(id=123),
             successful_payment=types.SimpleNamespace(invoice_payload='vip_sub_weekly_123_one',
                 telegram_payment_charge_id='charge-one', currency='XTR', total_amount=250))
+
+    def matching_ledger(self, receipt_id):
+        reference = self.message.successful_payment.invoice_payload
+        self.db.execute("INSERT INTO subscriptions(id,telegram_id) VALUES(1,'123')")
+        self.db.execute("""INSERT INTO vip_invoices
+            (reference,telegram_id,payment_method,plan,days,expected_amount_units,currency)
+            VALUES(?,'123','stars','weekly',7,250,'XTR')""", [reference])
+        self.db.execute("""INSERT INTO vip_processed_payments
+            (reference,payment_method,payment_scope,provider_payment_id,telegram_id,plan,
+             days_credited,paid_amount_units,currency,subscription_id,resulting_expires_at)
+            VALUES(?,'stars','999','charge-one','123','weekly',7,250,'XTR',1,'2030-01-01')""", [reference])
+        self.db.execute("""UPDATE vip_payment_inbox SET status='applied',processed_reference=?,
+            applied_at=CURRENT_TIMESTAMP WHERE id=?""", [reference,receipt_id])
+        self.db.commit()
 
     def tearDown(self):
         self.modules.stop()
@@ -70,7 +86,10 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(client.post.call_args.kwargs['headers'], {'Authorization': 'Bearer test-only'})
             self.assertFalse(calls[0]['follow_redirects'])
             client.post.return_value.status_code = 200
-            self.assertTrue(await self.inbox.try_process_vip_payment(1))
+            self.assertFalse(await self.inbox.try_process_vip_payment(1))
+            receipt_id = self.inbox.record_vip_payment(self.message, 999)
+            self.matching_ledger(receipt_id)
+            self.assertTrue(await self.inbox.try_process_vip_payment(receipt_id))
             for url in ['http://processor.example', 'https://user:pass@processor.example', 'https://processor.example?secret=x']:
                 os.environ['VIP_PROCESSOR_URL'] = url
                 self.assertFalse(await self.inbox.try_process_vip_payment(1))
@@ -144,10 +163,10 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ast.dump(vip_branch(previous['process_successful_payment'])),
                          ast.dump(vip_branch(current['process_successful_payment'])))
 
-        # TON and VIP backend routes must remain byte-for-byte unchanged.
-        for file in ['app/api/check-crypto-payment/route.ts',
-                     'app/api/create-crypto-invoice/route.ts',
-                     'app/api/subscription/route.ts',
+        # BL05 intentionally changes TON checking and subscription orchestration.
+        # Preserve exact comparison of the other backend routes; their economic
+        # branch protection above remains independent of those authorized changes.
+        for file in ['app/api/create-crypto-invoice/route.ts',
                      'app/api/bot/vip-payments/route.ts']:
             with self.subTest(file=file):
                 original = subprocess.check_output(['git', 'show', f'HEAD:{file}'], cwd=ROOT)
