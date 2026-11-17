@@ -143,14 +143,14 @@ function loadDbQueries(db, overrides = {}) {
     exports: module.exports,
     require: (id) => {
       if (id === './turso') return turso
-      if (id === './gem-payments' || id === './stars-review-confirmations') {
+      if (id === './registration-referrals' || id === './gem-payments' || id === './stars-review-confirmations') {
         const dependency = { exports: {} }
         const code = ts.transpileModule(readFileSync(path.join(ROOT, 'lib', id.slice(2) + '.ts'), 'utf8'), {
           compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
         }).outputText
         vm.runInNewContext(code, { exports: dependency.exports, Buffer: require('node:buffer').Buffer, require: name => {
           if (name === 'crypto') return require('node:crypto')
-          if (name === './constants') return REFERRAL_RULES
+          if (name === './constants') return {...REFERRAL_RULES,REFERRAL_MESSAGES:15,REFERRAL_MIN_MESSAGES:10}
           throw new Error(`require inesperado: ${name}`)
         } })
         return dependency.exports

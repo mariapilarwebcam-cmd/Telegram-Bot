@@ -1,3 +1,4 @@
+import { recoverReferralBenefits } from '@/lib/registration-referrals'
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { db } from '@/lib/turso'
@@ -19,6 +20,7 @@ export async function POST(request:Request){
   if(op.status==='provider_started'&&Number.isFinite(age)&&age>=120000){
     await markChatReview(db,op,'chat_provider_uncertain');op=(await getChatOperation(db,auth.telegramId,body.request_id))!
   }
+  if(op.status==='published')await recoverReferralBenefits(db,auth.telegramId)
   op=await recoverChatPresentation(db,op)
   return NextResponse.json(chatOperationBody(op),{status:chatOperationStatus(op)})
  }catch{return NextResponse.json({error:'chat_reconciliation_unavailable'},{status:503})}

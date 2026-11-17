@@ -1,3 +1,4 @@
+import { recoverReferralBenefits } from '@/lib/registration-referrals'
 import { validChatRequestId,chatIntent,chatSchemaReady,getChatOperation,reserveChat,chatVipUsage,
  beginChatProvider,storeChatResponse,markChatReview,refundChat,publishChat,chatPresentation,recoverChatPresentation,chatOperationStatus,chatOperationBody,type ChatOperation } from '@/lib/chat-operations'
 import { isOfficialCharacter } from '@/lib/character-catalog'
@@ -12,11 +13,7 @@ import {
   insertGemTransaction,
   getRecentMessages,
   countUserMessages,
-  countAllUserMessages,
   insertMessages,
-  getReferralByReferred,
-  updateReferralCount,
-  incrementTotalReferrals,
   updateLastActive,
   getActiveSubscription,
   getActivePass,
@@ -31,8 +28,6 @@ import { buildGenderRules } from '@/lib/gender'
 import {
   GEM_COSTS,
   HOOK_MODE_MESSAGES,
-  REFERRAL_MESSAGES,
-  REFERRAL_MIN_MESSAGES,
   LOW_GEMS_THRESHOLD,
   getLevelPersonality,
   VIP_DAILY_MESSAGE_LIMIT,
@@ -170,6 +165,7 @@ export async function POST(request: Request) {
       if(prior){
         if(prior.intent_hash!==chatIntent(character_id,message,penaltyGems))return NextResponse.json({error:'chat_intent_conflict'},{status:409})
         if(prior.status==='response_ready')prior=await publishChat(db,prior,HOOK_MODE_MESSAGES)
+        if(prior.status==='published')await recoverReferralBenefits(db,tid)
         prior=await recoverChatPresentation(db,prior)
         return NextResponse.json(chatOperationBody(prior),{status:chatOperationStatus(prior)})
       }
@@ -224,6 +220,7 @@ export async function POST(request: Request) {
     if(reservation.replay){
       let saved=operation
       if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
+      if(saved.status==='published')await recoverReferralBenefits(db,tid)
       saved=await recoverChatPresentation(db,saved)
       return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved)})
     }
@@ -347,70 +344,7 @@ export async function POST(request: Request) {
     newBonusGems=baseResult.remaining_bonus_gems
     newHookRemaining=baseResult.hook_messages_remaining
 
-    // ✅ Comisión de referidos con UPDATE atómico (evita doble pago)
-    try {
-      const referral = await getReferralByReferred(tid)
-      if (referral && !referral.reward_paid) {
-        const totalMsg = await countAllUserMessages(tid)
-        await updateReferralCount(referral.id, totalMsg)
-
-        if (totalMsg >= REFERRAL_MIN_MESSAGES) {
-          // Claim + acreditación + asiento en UNA sola transacción: si algo
-          // falla, la recompensa no se pierde ni queda marcada como pagada.
-          const tx = await db.transaction('write')
-          let rewarded = false
-          try {
-            const claim = await tx.execute({
-              sql: `UPDATE referrals SET reward_paid = 1, reward_paid_at = datetime('now')
-                    WHERE id = ? AND reward_paid = 0`,
-              args: [referral.id],
-            })
-
-            if (claim.rowsAffected > 0) {
-              const credit = await tx.execute({
-                sql: `UPDATE users SET bonus_gems = COALESCE(bonus_gems, 0) + ? WHERE telegram_id = ?`,
-                args: [REFERRAL_MESSAGES, String(referral.referrer_id)],
-              })
-              if (credit.rowsAffected !== 1) {
-                // Referente inexistente: el catch de la transaccion hace el
-                // rollback completo, incluido reward_paid.
-                throw new Error('referrer_missing')
-              }
-              // Mismo esquema y valores que insertGemTransaction().
-              await tx.execute({
-                sql: `INSERT INTO gem_transactions
-                        (telegram_id, amount, transaction_type, description)
-                      VALUES (?, ?, 'referral', ?)`,
-                args: [
-                  String(referral.referrer_id),
-                  REFERRAL_MESSAGES,
-                  `Referido verificado (${REFERRAL_MIN_MESSAGES}+ mensajes)`,
-                ],
-              })
-              await tx.commit()
-              rewarded = true
-            } else {
-              await tx.rollback()
-            }
-          } catch (rewardErr) {
-            await tx.rollback().catch(() => {})
-            throw rewardErr
-          }
-
-          if (rewarded) {
-            // Contador no económico. Su fallo NUNCA debe afectar a la recompensa
-            // ya confirmada ni cambiar la respuesta al cliente.
-            try {
-              await incrementTotalReferrals(String(referral.referrer_id))
-            } catch (counterErr) {
-              console.warn('[chat] total_referrals no actualizado:', counterErr)
-            }
-          }
-        }
-      }
-    } catch (refErr) {
-      console.warn('[chat] Referral processing failed:', refErr)
-    }
+    await recoverReferralBenefits(db,tid)
 
     let finalText = responseText
     const isLowGemsWarning =
@@ -474,6 +408,7 @@ export async function POST(request: Request) {
         if(saved){
           if(operation && saved.status==='reserved')saved=await refundChat(db,saved,'chat_pre_provider_failure')
           if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
+          if(saved.status==='published')await recoverReferralBenefits(db,saved.user_id)
           if(saved.status==='published'&&!saved.presentation_json)saved=await chatPresentation(db,saved,JSON.parse(saved.result_json||'{}'))
           return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved,500)})
         }

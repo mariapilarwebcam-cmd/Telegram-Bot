@@ -154,3 +154,135 @@ def turso_execute(sql: str, args: Optional[List[Any]] = None) -> Dict[str, Any]:
         "affected_row_count": result.get("affected_row_count", 0),
         "last_insert_rowid": result.get("last_insert_rowid"),
     }
+
+
+# BL04: interactive write transaction on one HTTP v2 stream. No automatic retries.
+class TursoWriteTransaction:
+    def __enter__(self):
+        import time
+        self._deadline = time.monotonic() + 25
+        self._calls = 0
+        self._baton = None
+        self._url = PIPELINE_URL
+        self._client = httpx.Client(timeout=5.0, follow_redirects=False)
+        try:
+            self._run("BEGIN IMMEDIATE")
+            return self
+        except BaseException:
+            self._finish_stream()
+            raise
+
+    def _exchange(self, requests):
+        import time
+        from urllib.parse import urlsplit, urljoin
+        self._calls += 1
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0 or self._calls > 20:
+            raise RuntimeError("registration_transaction_budget")
+        response = self._client.post(
+            self._url, headers={"Authorization": f"Bearer {TURSO_TOKEN}", "Content-Type": "application/json"},
+            json={"baton": self._baton, "requests": requests}, timeout=min(5.0, remaining))
+        if response.status_code != 200:
+            raise RuntimeError("registration_transport_unavailable")
+        data = response.json()
+        if not isinstance(data, dict):
+            raise RuntimeError("registration_response_invalid")
+        baton = data.get("baton")
+        if baton is not None and (not isinstance(baton, str) or not baton):
+            raise RuntimeError("registration_baton_invalid")
+        self._baton = baton
+        base = data.get("base_url")
+        if base is not None:
+            if not isinstance(base, str):
+                raise RuntimeError("registration_stream_origin_changed")
+            old, new = urlsplit(PIPELINE_URL), urlsplit(base)
+            if (new.scheme != old.scheme or new.netloc != old.netloc or new.username or new.password
+                    or new.query or new.fragment):
+                raise RuntimeError("registration_stream_origin_changed")
+            self._url = urljoin(base, "v2/pipeline")
+        results = data.get("results")
+        if not isinstance(results, list) or len(results) != len(requests):
+            raise RuntimeError("registration_result_missing")
+        values = []
+        for request, item in zip(requests, results):
+            if not isinstance(item, dict) or item.get("type") != "ok":
+                raise RuntimeError("registration_sql_unconfirmed")
+            result = item.get("response")
+            if not isinstance(result, dict) or result.get("type") != request["type"]:
+                raise RuntimeError("registration_result_invalid")
+            values.append(result.get("result"))
+        return values
+
+    def _run(self, sql, args=None):
+        result = self._exchange([{"type": "execute", "stmt": {
+            "sql": sql, "args": [_to_arg(a) for a in (args or [])], "want_rows": True}}])[0]
+        if not self._baton or not isinstance(result, dict):
+            raise RuntimeError("registration_stream_closed")
+        affected = result.get("affected_row_count")
+        cols, rows = result.get("cols"), result.get("rows")
+        if (type(affected) is not int or affected < 0 or not isinstance(cols, list) or not isinstance(rows, list)
+                or any(not isinstance(c, dict) or not isinstance(c.get("name"), str) for c in cols)):
+            raise RuntimeError("registration_result_invalid")
+        parsed = []
+        for row in rows:
+            if not isinstance(row, list) or len(row) != len(cols):
+                raise RuntimeError("registration_row_invalid")
+            values = {}
+            for col, cell in zip(cols, row):
+                if not isinstance(cell, dict):
+                    raise RuntimeError("registration_cell_invalid")
+                kind, value = cell.get("type"), cell.get("value")
+                if kind == "null":
+                    value = None
+                elif kind == "integer":
+                    import re
+                    if not isinstance(value, str) or not re.fullmatch(r"-?\d+", value):
+                        raise RuntimeError("registration_integer_invalid")
+                    value = int(value)
+                elif kind != "text" or not isinstance(value, str):
+                    raise RuntimeError("registration_cell_invalid")
+                values[col["name"]] = value
+            parsed.append(values)
+        return {"rows": parsed, "columns": [c["name"] for c in cols], "affected_row_count": affected}
+
+    def query_one(self, sql, args=None, required_columns=None):
+        result = self._run(sql, args)
+        columns = result["columns"]
+        if (not columns or len(set(columns)) != len(columns)
+                or not set(required_columns or ()).issubset(columns) or len(result["rows"]) > 1):
+            raise RuntimeError("registration_select_incomplete")
+        return result["rows"][0] if result["rows"] else None
+
+    def execute(self, sql, args=None):
+        return self._run(sql, args)
+
+    def _finish_stream(self):
+        try:
+            if self._baton:
+                # Closing the stream rolls back any transaction not committed.
+                self._client.post(self._url, headers={"Authorization": f"Bearer {TURSO_TOKEN}"},
+                                  json={"baton": self._baton, "requests": [{"type": "close"}]}, timeout=5.0)
+        except Exception:
+            pass  # Cleanup is not evidence of COMMIT. Never change its outcome.
+        finally:
+            self._client.close()
+
+    def __exit__(self, kind, error, traceback):
+        try:
+            if kind is None:
+                try:
+                    self._run("COMMIT")
+                except Exception as commit_error:
+                    raise RuntimeError("registration_commit_uncertain") from commit_error
+            else:
+                try:
+                    self._run("ROLLBACK")
+                except Exception as rollback_error:
+                    raise RuntimeError("registration_rollback_uncertain") from rollback_error
+        finally:
+            self._finish_stream()
+        return False
+
+
+def turso_write_transaction():
+    return TursoWriteTransaction()

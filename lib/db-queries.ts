@@ -1,3 +1,4 @@
+import { createRegisteredUser } from './registration-referrals'
 // lib/db-queries.ts
 // Todas las queries a Turso centralizadas por dominio
 
@@ -89,58 +90,8 @@ export async function createUser(data: {
   gems?: number
   pending_referral_code?: string | null
 }) {
-  const referral_code = generateReferralCode()
-
-  const DEFAULT_STARTING_GEMS = 10
-  let startingGems = data.gems ?? DEFAULT_STARTING_GEMS
-
-  try {
-    const alreadySeen = await queryOne<{ telegram_id: string }>(
-      `SELECT telegram_id FROM telegram_ids_seen WHERE telegram_id = ? LIMIT 1`,
-      [data.telegram_id]
-    )
-
-    if (alreadySeen) {
-      startingGems = 0
-      console.log(
-        `[createUser] 🛡️ Recreated account for ${data.telegram_id} → 0 free gems`
-      )
-    } else {
-      try {
-        await execute(
-          `INSERT OR IGNORE INTO telegram_ids_seen (telegram_id) VALUES (?)`,
-          [data.telegram_id]
-        )
-      } catch (seenErr) {
-        console.warn('[createUser] telegram_ids_seen insert failed:', seenErr)
-      }
-    }
-
-    await execute(
-      `INSERT INTO users
-        (telegram_id, first_name, username, language, gems, purchased_gems,
-         referral_code, referred_by, total_referrals, paying_referrals_count,
-         hook_messages_remaining, hook_used, age_verified, pending_referral_code,
-         gender, interested_in, onboarding_complete, photo_tokens, photo_tokens_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, NULL, 0, 0, 0, 0, 0, ?, NULL, NULL, 0, 1, unixepoch())`,
-      [
-        data.telegram_id,
-        data.first_name || 'User',
-        data.username || null,
-        data.language || 'es',
-        startingGems,
-        referral_code,
-        data.pending_referral_code || null,
-      ]
-    )
-    return getUser(data.telegram_id)
-  } catch (e: any) {
-    // ✅ FIX #3: Check case-insensitive
-    if (isUniqueError(e)) {
-      return getUser(data.telegram_id)
-    }
-    throw e
-  }
+  await createRegisteredUser(db,{...data,referral_code:generateReferralCode()})
+  return getUser(data.telegram_id)
 }
 
 export async function ensureUser(

@@ -1,73 +1,26 @@
-// app/api/referral/route.ts
-
 import { NextResponse } from 'next/server'
-import {
-  getUserByUsernameOrCode,
-  getReferralByReferred,
-  insertReferral,
-  setReferredBy,
-  getUser, // ✅ FIX: Importamos getUser
-} from '@/lib/db-queries'
-
-export async function POST(request: Request) {
-  try {
-    const newTid = request.headers.get('x-telegram-id-validated')
-    if (!newTid) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-    }
-
-    const body = await request.json().catch(() => ({}))
-    const code = String(body.referral_code || '').replace('@', '').trim()
-
-    if (!code) {
-      return NextResponse.json({ error: 'Código inválido' }, { status: 400 })
-    }
-
-    // Buscar referente por username o referral_code
-    const referrer = await getUserByUsernameOrCode(code)
-    if (!referrer) {
-      return NextResponse.json({ error: 'Código inválido' }, { status: 404 })
-    }
-
-    if (String(referrer.telegram_id) === newTid) {
-      return NextResponse.json(
-        { error: 'No puedes referirte a ti mismo' },
-        { status: 400 }
-      )
-    }
-
-    // ✅ FIX: Verificación rápida en users antes de ir a la tabla referrals
-    const currentUser = await getUser(newTid)
-    if (currentUser?.referred_by) {
-      return NextResponse.json({ ok: true, already: true, paid: true })
-    }
-
-    // ¿Ya está referido?
-    const existing = await getReferralByReferred(newTid)
-    if (existing) {
-      return NextResponse.json({
-        ok: true,
-        already: true,
-        paid: !!existing.reward_paid,
-      })
-    }
-
-    // Crear referral PENDIENTE
-    await insertReferral({
-      referrer_id: String(referrer.telegram_id),
-      referred_id: newTid,
-    })
-
-    // Marcar al nuevo usuario como referido
-    await setReferredBy(newTid, String(referrer.telegram_id))
-
-    return NextResponse.json({
-      ok: true,
-      pending: true,
-      message: 'Referido registrado. Se pagará cuando envíe 3 mensajes.',
-    })
-  } catch (e: any) {
-    console.error('Error en referral:', e)
-    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
-  }
+import { db } from '@/lib/turso'
+import { attributeReferral,recoverReferralBenefits } from '@/lib/registration-referrals'
+import { REFERRAL_MIN_MESSAGES } from '@/lib/constants'
+export async function POST(request:Request){
+ try{
+  const owner=request.headers.get('x-telegram-id-validated')
+  if(!owner)return NextResponse.json({error:'No autorizado'},{status:401})
+  const body=await request.json().catch(()=>({}))
+  const code=String(body.referral_code||'').replace('@','').trim()
+  if(!code)return NextResponse.json({error:'Código inválido'},{status:400})
+  const result=await attributeReferral(db,owner,code)
+  if(result.status==='review_required')return NextResponse.json({error:'referral_review_required'},{status:409})
+  if(result.status!=='created'&&result.status!=='existing')return NextResponse.json({error:'referral_not_confirmed'},{status:409})
+  const reward=await recoverReferralBenefits(db,owner)
+  return NextResponse.json({ok:true,durable:true,already:result.status==='existing',
+   pending:result.status==='created',paid:result.paid||reward.status==='applied'||reward.status==='already_paid',
+   message:'Referido registrado. Se pagará cuando envíe '+REFERRAL_MIN_MESSAGES+' mensajes.'})
+ }catch(error:any){
+  if(error?.message==='referral_self')return NextResponse.json({error:'No puedes referirte a ti mismo'},{status:400})
+  if(error?.message==='referral_code_invalid')return NextResponse.json({error:'Código inválido'},{status:404})
+  if(error?.message==='referral_user_missing')return NextResponse.json({error:'referral_user_missing'},{status:409})
+  console.warn('[referral] registration not confirmed')
+  return NextResponse.json({error:'referral_unavailable'},{status:503})
+ }
 }

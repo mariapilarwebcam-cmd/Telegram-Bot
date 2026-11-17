@@ -22,6 +22,7 @@ from aiogram.exceptions import (
 )
 
 from turso_client import turso_query, turso_query_one, turso_execute
+from registration_referrals import create_registered_user, attribute_referral
 
 load_dotenv()
 
@@ -152,56 +153,8 @@ async def create_user_immediately(
     language: str,
     pending_referral_code: Optional[str] = None,
 ):
-    referral_code = generate_referral_code()
-    starting_gems = STARTING_GEMS
-
-    try:
-        already_seen = turso_query_one(
-            "SELECT telegram_id FROM telegram_ids_seen WHERE telegram_id = ? LIMIT 1",
-            [str(telegram_id)]
-        )
-
-        if already_seen:
-            starting_gems = 0
-            logger.info(f"🛡️ Recreated account for {telegram_id} → 0 free gems")
-        else:
-            try:
-                turso_execute(
-                    "INSERT OR IGNORE INTO telegram_ids_seen (telegram_id) VALUES (?)",
-                    [str(telegram_id)]
-                )
-            except Exception as seen_err:
-                logger.warning(f"telegram_ids_seen insert failed for {telegram_id}: {seen_err}")
-    except Exception as e:
-        logger.warning(f"telegram_ids_seen check failed for {telegram_id}: {e}")
-
-    try:
-        turso_execute(
-            """INSERT INTO users
-              (telegram_id, username, first_name, language, gems, purchased_gems,
-               referral_code, referred_by, total_referrals, paying_referrals_count,
-               hook_messages_remaining, hook_used, age_verified, pending_referral_code,
-               gender, interested_in, onboarding_complete, last_active, photo_tokens, photo_tokens_at)
-             VALUES (?, ?, ?, ?, ?, 0, ?, NULL, 0, 0, 0, 0, 0, ?, NULL, NULL, 0, datetime('now'), 1, unixepoch())""",
-            [
-                str(telegram_id),
-                username or None,
-                first_name or 'User',
-                language,
-                starting_gems,
-                referral_code,
-                pending_referral_code,
-            ]
-        )
-        return await get_user(telegram_id)
-    except Exception as e:
-        err_str = str(e)
-        logger.error(f"Error insertando usuario: {err_str}")
-
-        if 'UNIQUE' in err_str or 'unique' in err_str.lower() or 'constraint' in err_str.lower():
-            logger.info(f"Usuario {telegram_id} ya existe, recuperando...")
-            return await get_user(telegram_id)
-        return None
+    return create_registered_user(telegram_id, username, first_name, language,
+                                  generate_referral_code(), pending_referral_code)
 
 
 # add_gems se retiro (R4): acreditaba gemas en dos escrituras independientes
@@ -1014,6 +967,11 @@ async def send_interest_question(message: Message, language: str):
 
 async def route_onboarding_state(message: Message, user: dict, language: str, is_new_user: bool = False):
     lang = user.get('language', language) or language
+    if user.get('age_verified') and user.get('pending_referral_code'):
+        try:
+            await apply_pending_referral(int(user['telegram_id']), user['pending_referral_code'], bot=message.bot)
+        except Exception:
+            logger.warning('Pending referral recovery deferred; original intent retained')
 
     if not user.get('age_verified'):
         await send_age_warning(message, lang)
@@ -1033,54 +991,14 @@ async def route_onboarding_state(message: Message, user: dict, language: str, is
 # ==================== REFERRAL APPLICATION ====================
 
 async def apply_pending_referral(telegram_id: int, ref_code: str, bot: Optional[Bot] = None) -> bool:
-    if not ref_code:
+    result = attribute_referral(telegram_id, ref_code)
+    if result["status"] == "review_required":
+        logger.warning("Referral requires review; no attribution changed")
         return False
-
-    try:
-        referrer = await get_user_by_username(ref_code)
-        if not referrer:
-            referrer = await get_user_by_referral_code(ref_code)
-
-        if not referrer:
-            logger.warning(f"Referrer not found for code: {ref_code}")
-            return False
-
-        if str(referrer['telegram_id']) == str(telegram_id):
-            return False
-
-        existing = turso_query_one(
-            "SELECT id FROM referrals WHERE referred_id = ? LIMIT 1",
-            [str(telegram_id)]
-        )
-
-        if existing:
-            turso_execute(
-                "UPDATE users SET pending_referral_code = NULL WHERE telegram_id = ?",
-                [str(telegram_id)]
-            )
-            return False
-
-        try:
-            turso_execute(
-                """INSERT INTO referrals
-                  (referrer_id, referred_id, reward_paid, referred_message_count)
-                 VALUES (?, ?, 0, 0)""",
-                [str(referrer['telegram_id']), str(telegram_id)]
-            )
-        except Exception as e:
-            err_str = str(e)
-            if 'UNIQUE' in err_str or 'unique' in err_str.lower() or 'constraint' in err_str.lower():
-                logger.info(f"Referral ya existente para {telegram_id}")
-                return False
-            raise
-
-        turso_execute(
-            """UPDATE users
-             SET referred_by = ?, pending_referral_code = NULL
-             WHERE telegram_id = ?""",
-            [str(referrer['telegram_id']), str(telegram_id)]
-        )
-
+    if result["status"] != "created":
+        return False
+    referrer = await get_user(int(result["referrer_id"]))
+    if referrer:
         if bot is not None:
             try:
                 lang = referrer.get('language', 'es')
@@ -1100,12 +1018,7 @@ async def apply_pending_referral(telegram_id: int, ref_code: str, bot: Optional[
             except Exception as e:
                 logger.error(f"Error notificando referido: {e}")
 
-        logger.info(f"Referral applied (pending): {telegram_id} referred by {referrer['telegram_id']}")
-        return True
-
-    except Exception as e:
-        logger.error(f"Error applying referral: {e}")
-        return False
+    return True
 
 
 # ==================== KEYBOARD / MESSAGE ====================
@@ -1252,7 +1165,10 @@ async def on_age_confirm(callback: CallbackQuery):
 
     pending_ref = user.get('pending_referral_code')
     if pending_ref:
-        await apply_pending_referral(telegram_id, pending_ref, bot=callback.bot)
+        try:
+            await apply_pending_referral(telegram_id, pending_ref, bot=callback.bot)
+        except Exception:
+            logger.warning('Pending referral recovery deferred; original intent retained')
 
     try:
         if callback.message:

@@ -70,6 +70,8 @@ function loadRoute(t, options = {}) {
   }
 
   const dependencies = {
+    '@/lib/turso':{db:{}},
+    '@/lib/registration-referrals':{recoverReferralBenefits:async()=>({status:'not_linked'})},
     'next/server': {
       NextResponse: {
         json(body, init) {
@@ -303,6 +305,7 @@ test('uses only the authenticated ID and profile despite conflicting body fields
   await assertResponse(await POST(request), 200, {
     user: USER,
     created: false,
+    referral_recovery:{status:'not_linked'},
   })
 
   assertAuthenticatedLookup(calls, request, {
@@ -331,6 +334,7 @@ test('uses null when Telegram has no username despite a body username', async t 
   await assertResponse(await POST(request), 200, {
     user: USER,
     created: false,
+    referral_recovery:{status:'not_linked'},
   })
 
   assertAuthenticatedLookup(calls, request, {
@@ -360,6 +364,7 @@ test('passes signed empty profile strings without falling back to body fields', 
   await assertResponse(await POST(request), 200, {
     user: USER,
     created: false,
+    referral_recovery:{status:'not_linked'},
   })
 
   assertAuthenticatedLookup(calls, request, {
@@ -438,6 +443,7 @@ test('finishes asynchronous authentication before reading body', async t => {
   await assertResponse(await loaded.POST(request), 200, {
     user: USER,
     created: false,
+    referral_recovery:{status:'not_linked'},
   })
 
   assertAuthenticatedLookup(calls, request, DEFAULT_PROFILE, [
@@ -516,6 +522,7 @@ test('ignores body profile fields and preserves exact language normalization', a
     await assertResponse(await POST(request), 200, {
       user: USER,
       created: false,
+    referral_recovery:{status:'not_linked'},
     })
 
     assertAuthenticatedLookup(calls, request, profile)
@@ -530,6 +537,7 @@ test('preserves the verified profile and language fallback for invalid JSON', as
   await assertResponse(await POST(request), 200, {
     user: USER,
     created: false,
+    referral_recovery:{status:'not_linked'},
   })
 
   assertAuthenticatedLookup(calls, request, DEFAULT_PROFILE)
@@ -562,6 +570,7 @@ test('preserves the user response and created false without mutation', async t =
   await assertResponse(await POST(request), 200, {
     user,
     created: false,
+    referral_recovery:{status:'not_linked'},
   })
 
   assertAuthenticatedLookup(calls, request, DEFAULT_PROFILE)

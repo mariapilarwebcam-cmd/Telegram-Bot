@@ -1,5 +1,7 @@
 "use client"
 
+import { submitReferral,pendingReferralCode } from '@/lib/referral-request-client'
+
 import { createContext, useContext, useEffect, useState, useRef, ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { getLanguage, Language } from '@/lib/i18n'
@@ -148,21 +150,14 @@ export function UserProvider({ children }: { children: ReactNode }) {
         setIsTelegram(true)
         setLoading(false)
 
-        const startParam = initDataUnsafe?.start_param
+        const startParam = initDataUnsafe?.start_param || pendingReferralCode(sessionStorage,String(u.id))
         if (startParam && !referralProcessed.current) {
-          const processedKey = `taboo_ref_${u.id}_${startParam}`
           try {
-            if (!sessionStorage.getItem(processedKey)) {
-              sessionStorage.setItem(processedKey, '1')
-              const { tgFetch } = await import('@/lib/telegram-fetch')
-              tgFetch('/api/referral', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ referral_code: startParam }),
-              }).catch((err) => console.warn('[UserContext] referral err:', err))
-              referralProcessed.current = true
-            }
-          } catch {}
+            const { tgFetch } = await import('@/lib/telegram-fetch')
+            await submitReferral({owner:String(u.id),code:startParam,storage:sessionStorage,send:tgFetch})
+            referralProcessed.current=true
+          }catch{console.warn('[UserContext] referral remains pending')}
+
         }
       } catch (e) {
         console.error('[UserContext] init error:', e)

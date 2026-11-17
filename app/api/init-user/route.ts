@@ -1,3 +1,5 @@
+import { db } from '@/lib/turso'
+import { recoverReferralBenefits } from '@/lib/registration-referrals'
 // app/api/init-user/route.ts
 
 import { NextResponse } from 'next/server'
@@ -43,7 +45,8 @@ export async function POST(request: Request) {
       )
     }
 
-    return NextResponse.json({ user, created: false })
+    const referral_recovery=await recoverReferralBenefits(db,tid)
+    return NextResponse.json({ user, created: false,referral_recovery })
   } catch (e: any) {
     console.error('[init-user] error:', e)
     return NextResponse.json(

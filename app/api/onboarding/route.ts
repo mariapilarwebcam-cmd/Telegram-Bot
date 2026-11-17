@@ -1,3 +1,5 @@
+import { db } from '@/lib/turso'
+import { recoverReferralBenefits } from '@/lib/registration-referrals'
 // app/api/onboarding/route.ts
 // Endpoint único que procesa los 3 pasos del onboarding desde la Mini App.
 // Steps: 'age' → 'gender' → 'interest' → done
@@ -41,6 +43,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ error: 'Valor inválido' }, { status: 400 })
         }
         await setAgeVerified(tid)
+        await recoverReferralBenefits(db,tid)
         return NextResponse.json({ ok: true, next: 'gender' })
       }
 
