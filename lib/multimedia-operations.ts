@@ -172,3 +172,61 @@ export function multimediaPublicationTx(tx: MultimediaTx,
     return scope ? permit(scope,()=>tx.execute(input)) : tx.execute(input)
   }}
 }
+
+// Optional 021 adapter only. No legacy route is switched to this contract here.
+export async function requireMultimediaCompatibility(tx: InventoryOperationTx) {
+  await requireMultimediaSchema(tx)
+  const objects = await sql(tx, "SELECT name FROM sqlite_master WHERE name IN ('multimedia_contract_versions','multimedia_locked_publication')")
+  if (objects.rows.length !== 2 || !(await one(tx, 'SELECT version FROM multimedia_contract_versions WHERE version=21'))) throw Error('multimedia_compatibility_unavailable')
+}
+export async function closeFreeMultimediaFailure(db: MultimediaDB, lease: MultimediaLease): Promise<'closed' | 'review' | 'final'> {
+  return withMultimediaLease(db,lease,async (tx,permit) => {
+    await requireMultimediaCompatibility(tx)
+    const d = await assertLease(tx,lease),o = await getOperation(tx,lease.operationId)
+    if (d.funding_kind !== 'free' || d.units !== 0) throw Error('multimedia_not_free')
+    if (o.status === 'succeeded' || o.status === 'failed') return 'final'
+    if (o.status === 'review') return 'review'
+    const evidence = [o.provider_started_at,o.provider_attempt_id,o.provider_reference,o.provider_finished_at,
+      o.generated_at,o.stored_at,o.published_at,o.delivered_at,o.image_id,o.message_id,o.offer_id,
+      o.image_url,o.r2_key,o.blur_r2_key,o.audio_message_id,o.audio_r2_key,o.locked,
+      d.artifact_manifest_json,d.result_json]
+    if (evidence.some(value=>value !== null)) {
+      await permit('operation',()=>sql(tx,"UPDATE inventory_operation_results SET status='review',review_reason='operator_review' WHERE id=? AND status='pending'",[o.id]))
+      return 'review'
+    }
+    await permit('operation',()=>sql(tx,"UPDATE inventory_operation_results SET status='failed',refunded=0,resolution_code='non_delivery_refund',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",[o.id]))
+    return 'closed'
+  })
+}
+// Private result is backend-only evidence; never return it directly from an HTTP route.
+export async function readPrivateMultimediaResult(db: InventoryOperationTx, owner: string, kind: 'image' | 'audio', requestId: string) {
+  const row = await one(db, 'SELECT o.*,d.result_json FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id JOIN user_characters c ON c.id=o.character_id AND c.telegram_id=o.user_id WHERE o.user_id=? AND o.operation_kind=? AND o.operation_key=?',[owner,kind,requestId])
+  return row ? {operation:row, result:row.result_json === null ? null : JSON.parse(String(row.result_json)) as Record<string,unknown>} : null
+}
+// Whitelist projection: private JSON, keys and the locked original never enter a DTO.
+export async function readPublicMultimediaReplay(db: InventoryOperationTx, owner: string, kind: 'image' | 'audio', requestId: string) {
+  const found = await readPrivateMultimediaResult(db,owner,kind,requestId)
+  if (!found) return {status:409,body:{error:'operation_unknown',retry_safe:false}}
+  const {operation:o,result:r} = found
+  if (o.status !== 'succeeded') return {status:409,body:{error:o.status === 'failed' ? 'operation_failed' : o.status === 'review' ? 'operation_under_review' : 'operation_in_progress',refunded:o.refunded === 1}}
+  if (!r || r.message_id !== (kind === 'image' ? o.message_id : o.audio_message_id)) throw Error('multimedia_result_inconsistent')
+  const body: Record<string,unknown> = {replay:true,message_id:r.message_id}
+  if (kind === 'image') {
+    body.is_locked = o.locked === 1
+    if (o.locked === 1) {
+      const preview = String(o.image_url).replace('&variant=original','&variant=preview')
+      const offer = await one(db, "SELECT id,price_gems FROM photo_offers WHERE id=? AND user_id=? AND character_id=? AND image_id=? AND state IN ('locked','unlocked')",[o.offer_id,owner,o.character_id,o.image_id])
+      if (!offer || r.offer_id !== offer.id || r.blur_url !== preview || r.offer_price_gems !== offer.price_gems) throw Error('multimedia_offer_inconsistent')
+      body.offer_id=offer.id;body.blur_url=preview;body.offer_price_gems=offer.price_gems
+    } else {
+      if (r.image_url !== o.image_url) throw Error('multimedia_result_inconsistent')
+      body.image_url=o.image_url;body.offer_id=null
+    }
+    if (['generated','pool','r2_static'].includes(String(r.source))) body.source=r.source
+  } else {
+    const reference='/api/audio-operations/content?operation_id='+o.id
+    if (r.audio_url !== reference) throw Error('multimedia_result_inconsistent')
+    body.audio_url=reference
+  }
+  return {status:200,body}
+}
