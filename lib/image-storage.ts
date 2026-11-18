@@ -7,7 +7,7 @@ export type GeneratedImageManifest = Readonly<{
   key:string;previewKey:string;sha256:string;bytes:number;previewSha256:string;previewBytes:number
   catalog:Parameters<typeof import('@/lib/photo-catalog').registerPrivatePhoto>[0]
 }>
-export type GeneratedImageStorageOptions = {onPrepared?:(manifest:GeneratedImageManifest)=>Promise<void>}
+export type GeneratedImageStorageOptions = {identifiers?:{originalId:string;previewId:string};onPrepared?:(manifest:GeneratedImageManifest)=>Promise<void>}
 type StoredGeneratedImage={r2Key:string;blurR2Key:string;imageUrl:string;manifest?:GeneratedImageManifest}
 function immutableManifest(value:GeneratedImageManifest):GeneratedImageManifest {
   const copy=JSON.parse(JSON.stringify(value))
@@ -16,6 +16,7 @@ function immutableManifest(value:GeneratedImageManifest):GeneratedImageManifest 
 }
 
 export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, context?: {characterKey:string;category:'private'|'exclusive'|'reusable'|'unclassified';metadata:Record<string,unknown>;poolTicket?:import('@/lib/commercial-events').PhotoPoolTicket}, options?:GeneratedImageStorageOptions): Promise<StoredGeneratedImage> {
+  if(options?.identifiers&&(!options.onPrepared||!['originalId','previewId'].every(k=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(options.identifiers![k as 'originalId'|'previewId']))||context?.poolTicket))throw Error('invalid_photo_storage_identifiers')
   if(options?.onPrepared&&process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true')throw Error('photo_private_configuration_required')
   if (process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true' && !context) throw new Error('photo_context_required')
   signal?.throwIfAborted()
@@ -38,8 +39,8 @@ export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, 
     const { requirePhotoSchema,registerPrivatePhoto,reusePrivatePhoto }=await import('@/lib/photo-catalog')
     if(!privatePhotoStorageReady())throw new Error('photo_storage_unavailable')
     await requirePhotoSchema()
-    const id=context!.poolTicket?.generationId??crypto.randomUUID(),r2Key=`private-photos/v1/original/${id}.webp`,
-      blurR2Key=`private-photos/v1/preview/${context!.poolTicket?.previewId??crypto.randomUUID()}.webp`
+    const id=options?.identifiers?.originalId??context!.poolTicket?.generationId??crypto.randomUUID(),r2Key=`private-photos/v1/original/${id}.webp`,
+      blurR2Key=`private-photos/v1/preview/${options?.identifiers?.previewId??context!.poolTicket?.previewId??crypto.randomUUID()}.webp`
     if(originalBuffer.length>4*1024*1024||blurBuffer.length>4*1024*1024)throw Error('photo_too_large')
     const registration={id,characterKey:context!.characterKey,category:context!.category,
       reason:'server_generation_provenance',originalKey:r2Key,previewKey:blurR2Key,poolTicket:context!.poolTicket,

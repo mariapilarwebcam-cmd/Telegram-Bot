@@ -27,7 +27,7 @@ export async function POST(request: Request) {
       )
     }
 
-    if (process.env.GIFT_EVENTS_ENABLED !== 'true') return disabled()
+    // Existing artifacts may be recovered with admission gates OFF. Coordinator enforces new external work gates.
 
     const body: unknown = await request.json().catch(() => null)
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
         gift_result: result.kind,
         gift_event: result.event,
       },
-      { status: result.kind === 'busy' ? 202 : 200 }
+      { status: result.kind === 'busy'||result.kind === 'uncertain' ? 202 : 200 }
     )
   } catch (error: unknown) {
     if (error instanceof GiftError) {
@@ -89,6 +89,8 @@ export async function POST(request: Request) {
         claim_lost: 409,
         outfit_unavailable: 409,
         gift_schema_incompatible: 503,
+        gift_photo_schema_unavailable:503,
+        gift_photo_operations_disabled:403,
       }
       const status = statuses[error.code]
       if (status !== undefined) {

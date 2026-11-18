@@ -88,6 +88,17 @@ function ddlHash(sql: string) {
   return createHash('sha256').update(normalized).digest('hex')
 }
 const reviewedAttemptSequenceHash = ddlHash(reviewedAttemptSequence)
+const extendedGiftDDL:Record<string,string> = {
+  "gift_photo_operation_details": "7a30d98fb6b101c0e59af17a97ed4be3610bf56c1be3931af69a01142864ca9a",
+  "gift_photo_operation_recovery": "6f17a42c27af6f08b52019e184b81e12593c4d48751c617e4ea3c15b2675748e",
+  "gift_photo_detail_initial": "bba1b19495b49c28d081cbab59b104a46015d275712b3329ab61e180df32eff3",
+  "gift_photo_detail_no_replace": "9c2207d84e8557bb9965050c194b7f0da7193025366c3a96252e710a37aadbec",
+  "gift_photo_detail_update": "180b4474f0a2216c5c1ee81f022831f85f5cf23f89111a5af45dec1740d32bb6",
+  "gift_photo_manifest_binding": "c3b6dac32600f587d7b39ae610192225e8d1fb1219d7917b64aae97f1cbf4421",
+  "gift_photo_parent_guard": "05de489312d0b12b65b7f84e07e9397307f42c29df8ef33411f83b4445bf815f",
+  "gift_photo_parent_permit": "84fc436b6753efcdf751877352d80a4caf74961630e4f39e786786664047112b",
+  "gift_photo_detail_no_delete": "cd693d5815df2056014ae29510cc025e0b29d795d39b1f3abb8dcb4f7f111c19"
+}
 /** Read-only exact-DDL gate. Never migrates, repairs or caches success. */
 export async function checkGiftSchema(db: SQL) {
   const rows = (await db.execute('SELECT name,type,tbl_name,sql FROM sqlite_schema')).rows as Row[]
@@ -98,12 +109,20 @@ export async function checkGiftSchema(db: SQL) {
     const reviewedVariant = name === 'gift_events_attempt_sequence' && actual === reviewedAttemptSequenceHash
     if (!row || (actual !== hash && !reviewedVariant)) issues.push(`definition:${name}`)
   }
+  const extended=rows.some(r=>r.name==='gift_photo_operation_details')
+  if(extended)for(const [name,hash] of Object.entries(extendedGiftDDL)){
+    const row=rows.find(r=>r.name===name)
+    if(!row||typeof row.sql!=='string'||ddlHash(row.sql)!==hash)issues.push('definition:'+name)
+  }
   for (const row of rows) {
+    if(extended && String(row.name) in extendedGiftDDL)continue
+    if(row.type==='index' && row.sql==null && String(row.name).startsWith('sqlite_autoindex_gift_photo_operation_details_'))continue
+    if ((String(row.tbl_name)==='gift_photo_operation_details')) {issues.push('unreviewed:'+String(row.name));continue}
     if (!(String(row.tbl_name) in expected) || String(row.name) in expected) continue
     if (row.type === 'index' && row.sql == null && String(row.name).startsWith('sqlite_autoindex_')) continue
     issues.push(`unreviewed:${String(row.name)}`)
   }
-  return { compatible: issues.length === 0, issues, remoteVerified: false as const }
+  return { compatible: issues.length === 0, extended, issues, remoteVerified: false as const }
 }
 function view(row: Row) {
   return { id: safeSqlId(row.id), outfitKey: String(row.outfit_key), status: String(row.photo_status),
@@ -144,11 +163,11 @@ type State = { identity: Identity; token: string; context: Context;
  * Artifacts are produced by the trusted generator, never accepted by finalize.
  */
 export function createGiftEventService(db: DB, options: {
-  env?: { GIFT_EVENTS_ENABLED?: string }; generate: (context: Context) => Promise<Artifact>
+  env?: { GIFT_EVENTS_ENABLED?: string }; assertAssignmentReady?: (tx:SQL)=>Promise<void>; generate: (context: Context) => Promise<Artifact>
 }) {
   const claims = new WeakMap<Claim, State>()
   async function transaction<T>(mode: 'read' | 'write', work: (tx: Transaction) => Promise<T>) {
-    if ((options.env ?? process.env).GIFT_EVENTS_ENABLED !== 'true') stop('gift_events_disabled')
+    if (mode==='write' && (options.env ?? process.env).GIFT_EVENTS_ENABLED !== 'true') stop('gift_events_disabled')
     const tx = await db.transaction(mode)
     try {
       if (!(await checkGiftSchema(tx)).compatible) stop('gift_schema_incompatible')
@@ -213,6 +232,8 @@ export function createGiftEventService(db: DB, options: {
           if (previous) stop('wardrobe_inconsistent')
           const outfit = (await tx.execute({ sql: 'SELECT name,prompt_tag FROM gacha_outfits WHERE id=?', args: [s.outfitKey] })).rows[0]
           if (!outfit || !text(outfit.name) || !text(outfit.prompt_tag, 10000)) stop('outfit_unavailable')
+          if(!options.assertAssignmentReady)stop('gift_photo_admission_required')
+          await options.assertAssignmentReady!(tx)
           const consumed = await tx.execute({ sql: `DELETE FROM user_inventory WHERE id=(SELECT id FROM user_inventory
             WHERE user_id=? AND item_type='outfit' AND item_key=? ORDER BY id LIMIT 1)
             AND user_id=? AND item_type='outfit' AND item_key=? RETURNING id`, args: [s.userId, s.outfitKey, s.userId, s.outfitKey] })
@@ -318,20 +339,7 @@ export function createGiftEventService(db: DB, options: {
         const a = s.artifact ?? stop('artifact_missing')
         const result = await transaction('write', async tx => {
           await assertLive(tx, s) // No ready shortcut; every publication is fenced.
-          const c = s.context
-          const image = await tx.execute({ sql: `INSERT INTO generated_images
-            (tag_key,archetype,gender,mood,level_bucket,r2_key,blur_r2_key,r2_url,prompt_used,status,max_level,character_key)
-            VALUES (?,?,?,'gift',?,?,?,?,?,'active',?,?)`, args: [`gift:${s.identity.eventId}:${c.outfitKey}`,
-            c.archetype, c.gender, String(a.level), a.r2Key, a.blurR2Key, a.imageUrl, a.promptUsed, a.level, `${c.gender}_${c.archetype}`] })
-          const imageId = safeSqlId(image.lastInsertRowid)
-          const photoId = await message(tx, s.identity, `${c.characterName}:\n\n![Regalo](${a.imageUrl})`)
-          const updated = await tx.execute({ sql: `UPDATE gift_events SET photo_status='ready',claim_token=NULL,
-            lease_until=NULL,image_id=?,photo_message_id=?,completed_at=unixepoch(),last_error=NULL,
-            updated_at=CURRENT_TIMESTAMP WHERE ${live} RETURNING *`, args: [imageId, photoId, ...args(s)] })
-          if (!updated.rows[0]) stop('claim_lost')
-          await (await import('@/lib/photo-rights')).registerPublishedPhoto(tx,{
-            imageId,userId:s.identity.userId,characterId:s.identity.characterId,messageId:photoId,unlocked:true,source:'gift',classification:'exclusive'})
-          return view(updated.rows[0])
+          return publishGiftArtifact(tx,s.identity,s.token,s.context,a)
         })
         s.phase = 'closed'
         return result
@@ -343,4 +351,25 @@ export function createGiftEventService(db: DB, options: {
       },
     },
   }
+}
+// Backend-only publication. Never accept artifact keys or callbacks from HTTP input.
+export async function publishGiftArtifact(tx:SQL,identity:Identity,token:string,context:Context,a:Artifact,
+ beforeReady?:(tx:SQL,result:{imageId:number;messageId:number;imageUrl:string})=>Promise<void>){
+ await owner(tx,identity)
+ if(!(await tx.execute({sql:'SELECT id FROM gift_events WHERE '+live,args:[identity.eventId,identity.userId,identity.characterId,token]})).rows[0])stop('claim_lost')
+          const c = context
+          const image = await tx.execute({ sql: `INSERT INTO generated_images
+            (tag_key,archetype,gender,mood,level_bucket,r2_key,blur_r2_key,r2_url,prompt_used,status,max_level,character_key)
+            VALUES (?,?,?,'gift',?,?,?,?,?,'active',?,?)`, args: [`gift:${identity.eventId}:${c.outfitKey}`,
+            c.archetype, c.gender, String(a.level), a.r2Key, a.blurR2Key, a.imageUrl, a.promptUsed, a.level, `${c.gender}_${c.archetype}`] })
+          const imageId = safeSqlId(image.lastInsertRowid)
+          const photoId = await message(tx, identity, `${c.characterName}:\n\n![Regalo](${a.imageUrl})`)
+          await beforeReady?.(tx,{imageId,messageId:photoId,imageUrl:a.imageUrl})
+          const updated = await tx.execute({ sql: `UPDATE gift_events SET photo_status='ready',claim_token=NULL,
+            lease_until=NULL,image_id=?,photo_message_id=?,completed_at=unixepoch(),last_error=NULL,
+            updated_at=CURRENT_TIMESTAMP WHERE ${live} RETURNING *`, args: [imageId, photoId, identity.eventId,identity.userId,identity.characterId,token] })
+          if (!updated.rows[0]) stop('claim_lost')
+          await (await import('@/lib/photo-rights')).registerPublishedPhoto(tx,{
+            imageId,userId:identity.userId,characterId:identity.characterId,messageId:photoId,unlocked:true,source:'gift',classification:'exclusive'})
+          return view(updated.rows[0])
 }

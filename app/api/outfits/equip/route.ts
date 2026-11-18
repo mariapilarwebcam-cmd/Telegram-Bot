@@ -90,6 +90,7 @@ export async function POST(request: Request) {
     }
 
     const service = createGiftEventService(db, {
+      assertAssignmentReady:async tx=>{await (await import('@/lib/gift-photo-adapter')).assertGiftAssignmentReady(tx)},
       generate: async () => {
         throw new GiftError('gift_photo_generation_not_connected')
       },
@@ -128,6 +129,12 @@ export async function POST(request: Request) {
         wardrobe_inconsistent: 409,
         invalid_wardrobe: 409,
         gift_schema_incompatible: 503,
+        gift_photo_schema_unavailable:503,
+        gift_photo_admission_required:503,
+        gift_photo_operations_disabled:403,
+        photo_storage_unavailable:503,
+        photo_schema_unavailable:503,
+        gift_photo_reference_unavailable:503,
       }
       const status = statuses[error.code]
 

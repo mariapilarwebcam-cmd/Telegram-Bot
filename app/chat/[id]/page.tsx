@@ -1,5 +1,6 @@
 // app/chat/[id]/page.tsx
 "use client"
+import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-request-client'
 
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
@@ -720,9 +721,16 @@ export default function ChatPage() {
     }
   }
 
+  const [pendingGiftEvents,setPendingGiftEvents]=useState<{id:number;outfitKey:string;status:string}[]>([])
+  useEffect(()=>{setPendingGiftEvents([]);if(!user?.telegram_id||!characterId)return;let cancelled=false
+    recoverGiftList({owner:String(user.telegram_id),characterId,storage:localStorage,send:tgFetch}).then(events=>{if(!cancelled)setPendingGiftEvents(events.filter(e=>e.status!=='ready'))}).catch(()=>{})
+    return ()=>{cancelled=true}
+  },[user?.telegram_id,characterId])
   const handleEquipOutfit = async (outfitKey: string, intent: 'gift' | 'alternate') => {
     if (!character || !user?.telegram_id || outfitRequestInFlight.current) return
-    if (getOutfitCompatibilityError(outfitKey, character.gender)) {
+    let recovering=false
+    try {recovering=pendingGift(localStorage,String(user.telegram_id),characterId,outfitKey)}catch{alert('No se pudo consultar el regalo pendiente.');return}
+    if (!recovering && getOutfitCompatibilityError(outfitKey, character.gender)) {
       alert(lang === 'es' ? 'Este outfit no es compatible con el personaje o no está clasificado.'
         : 'This outfit is incompatible with the character or has not been classified.')
       return
@@ -734,28 +742,10 @@ export default function ChatPage() {
     let confirmed = false
 
     try {
-      let storageKey: string | undefined
-      let idempotencyKey: string | undefined
-      if (intent === 'gift') {
-        storageKey = `b1:pending-gift:${JSON.stringify([String(user.telegram_id), characterId, outfitKey])}`
-        try {
-          idempotencyKey = sessionStorage.getItem(storageKey) || crypto.randomUUID()
-          if (!idempotencyKey.trim() || idempotencyKey.length > 200) throw new Error('invalid_key')
-          sessionStorage.setItem(storageKey, idempotencyKey)
-          if (sessionStorage.getItem(storageKey) !== idempotencyKey) throw new Error('key_not_persisted')
-        } catch {
-          if (isCurrent()) alert(lang === 'es'
-            ? 'No se pudo guardar la clave del regalo. No se ha enviado la solicitud.'
-            : 'Could not save the gift key. No request was sent.')
-          return
-        }
-      }
-      const res = await tgFetch('/api/outfits/equip', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ character_id: characterId, outfit_key: outfitKey,
-          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {}) }),
-      })
+      const oldKey='b1:pending-gift:'+JSON.stringify([String(user.telegram_id),characterId,outfitKey])
+      let legacyKey:string|null=null
+      try{legacyKey=sessionStorage.getItem(oldKey)}catch{}
+      const res = intent==='gift'||recovering ? await requestGiftAssignment({owner:String(user.telegram_id),characterId,outfitKey,storage:localStorage,send:tgFetch,legacyKey}) : await tgFetch('/api/outfits/equip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({character_id:characterId,outfit_key:outfitKey})})
       const data = await res.json()
 
       if (!res.ok) {
@@ -767,7 +757,7 @@ export default function ChatPage() {
       const hasGift = data.gift_result === 'created' || data.gift_result === 'existing'
       const gift = data.gift_event
       const validEvent = gift && Number.isSafeInteger(gift.id) && gift.id > 0 &&
-        gift.outfitKey === outfitKey && ['pending', 'generating', 'failed', 'ready'].includes(gift.status)
+        gift.outfitKey === outfitKey && ['pending', 'generating', 'failed', 'uncertain', 'ready'].includes(gift.status)
       if (data.success !== true ||
           (!isB1 && data.gift_event !== undefined) ||
           (isB1 && !(hasGift ? validEvent : data.gift_result === 'alternated' &&
@@ -778,10 +768,7 @@ export default function ChatPage() {
         return
       }
       confirmed = true
-      // Failure to remove a confirmed key must never turn success into a retry.
-      if (storageKey) {
-        try { sessionStorage.removeItem(storageKey) } catch { /* replay remains safe */ }
-      }
+      // Keep the gift identity until its photograph is durably ready.
       if (!isCurrent()) return
       setShowWardrobe(false)
 
@@ -790,23 +777,27 @@ export default function ChatPage() {
           pending: 'Regalo registrado. Foto pendiente.',
           generating: 'La foto se está preparando.',
           ready: 'La foto del regalo está lista.',
-          failed: 'Regalo registrado, pero la foto no pudo completarse.',
+          failed: 'Regalo confirmado. La foto no se inicio.',
+          uncertain: 'Regalo confirmado. Fotografia pendiente de revision; no se regenerara.',
         } : {
           pending: 'Gift registered. Photo pending.',
           generating: 'The photo is being prepared.',
           ready: 'The gift photo is ready.',
-          failed: 'Gift registered, but the photo could not be completed.',
+          failed: 'Gift confirmed. Photo not started.',
+          uncertain: 'Gift confirmed. Photo requires review; it will not be regenerated.',
         }
 
         // Processing is an explicit action on a confirmed server event.
         // Never send another gift to recover a photo.
         const processQuestions: Record<string, string> = lang === 'es' ? {
           pending: '¿Quieres procesar ahora la fotografía de este regalo? Puede tardar varios minutos.',
-          generating: '¿Quieres comprobar o recuperar el procesamiento? Si sigue ocupado, no se iniciará otra generación. Si el lease venció, el servidor puede iniciar un nuevo intento.',
+          generating: 'Comprobar el resultado existente sin repetir una generacion incierta?',
+          uncertain: 'Comprobar el resultado existente sin regenerar?',
           failed: '¿Quieres intentar procesar otra vez la fotografía? Es una acción nueva y podría generar otra imagen; no vuelve a entregar ni consumir el regalo.',
         } : {
           pending: 'Process this gift photo now? It may take several minutes.',
-          generating: 'Check or recover processing? An active lease will not start another generation. If the lease expired, the server may start a new attempt.',
+          generating: 'Comprobar el resultado existente sin repetir una generacion incierta?',
+          uncertain: 'Check the existing result without regenerating?',
           failed: 'Try processing the photo again? This is a new action and may generate another image; it does not deliver or consume the gift again.',
         }
 
@@ -819,7 +810,7 @@ export default function ChatPage() {
 
         if (shouldProcess && isCurrent()) {
           try {
-            const processRes = await tgFetch('/api/gifts/process', {
+            const processRes = await tgFetch('/api/gifts/v2/process', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -903,6 +894,7 @@ export default function ChatPage() {
         throw new Error('gift_view_invalid')
       }
       if (!isCurrent()) return
+      if(hasGift)try{const events=await recoverGiftList({owner:String(user.telegram_id),characterId,storage:localStorage,send:tgFetch});if(isCurrent())setPendingGiftEvents(events.filter(e=>e.status!=='ready'))}catch{/* Retain pending identity until a confirmed read. */}
       setWardrobeData({ inventory: wardrobe.inventory_items, catalog: wardrobe.outfit_catalog || [], owned: wardrobe.character_owned,
         equipped: wardrobe.character_equipped })
       setCharacter((prev: any) => prev ? { ...prev, equipped_outfit: wardrobe.character_equipped } : prev)
@@ -2142,6 +2134,7 @@ export default function ChatPage() {
       {showWardrobe && (
         <div className="modal-backdrop" onClick={() => setShowWardrobe(false)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()} style={{ maxHeight: '80vh', overflowY: 'auto' }}>
+            {pendingGiftEvents.map(e=><button key={e.id} type="button" disabled={equippingOutfit} onClick={()=>handleEquipOutfit(e.outfitKey,'alternate')}>Recuperar foto: {e.outfitKey} ({e.status})</button>)}
             <h3 className="modal-title" style={{ textAlign: 'center' }}>
               {lang === 'es' ? 'Armario y Regalos' : 'Wardrobe & Gifts'}
             </h3>

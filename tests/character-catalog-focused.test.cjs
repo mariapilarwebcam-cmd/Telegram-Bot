@@ -90,7 +90,7 @@ test('archived owner retains history; other users cannot read that character',as
 test('archived gifts reject new consumption but replay and completion of owed gift stay available',async t=>{
  const h=room(t),gift=compile('lib/gift-events.ts',{'node:crypto':crypto,'./outfits':compile('lib/outfits.ts'),'@/lib/photo-rights':h.rights,'@/lib/commercial-events':h.commerce})
  h.native.exec("INSERT INTO gacha_outfits(id,name,prompt_tag,rarity)VALUES('outfit_maid_sexy','Maid','maid','rare');INSERT INTO user_inventory(user_id,item_type,item_key)VALUES('u','outfit','outfit_maid_sexy')")
- const service=gift.createGiftEventService(h.db,{env:{GIFT_EVENTS_ENABLED:'true'},generate:async()=>({r2Key:'orig/gift.webp',blurR2Key:'blur/gift.webp',imageUrl:'https://images.invalid/orig/gift.webp',promptUsed:'gift',level:1})})
+ const service=gift.createGiftEventService(h.db,{assertAssignmentReady:async()=>{},env:{GIFT_EVENTS_ENABLED:'true'},generate:async()=>({r2Key:'orig/gift.webp',blurR2Key:'blur/gift.webp',imageUrl:'https://images.invalid/orig/gift.webp',promptUsed:'gift',level:1})})
  const input={userId:'u',characterId:1,outfitKey:'outfit_maid_sexy',idempotencyKey:'owed'},created=await service.public.create(input)
  archive(h)
  assert.equal((await service.public.create(input)).kind,'existing')

@@ -206,7 +206,7 @@ for (const provider of ['runware', 'wiro']) {
       characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: 'https://images.invalid/male.webp',
     })
     assert.ok(Object.isFrozen(identity))
-    for (const name of ['factory', 'provider', 'storage']) assert.equal(h.calls.filter(c => c.name === name).length, 1)
+    for (const name of ['factory','factory','factory','provider','storage']) assert.equal(h.calls.filter(c => c.name === name).length, 1)
     const label = h.calls.find(c => c.name === 'execute' && c.args[0].startsWith('UPDATE image_generations SET model'))
     assert.equal(label.args[1][0], `${provider}:synthetic-model`)
     const settings = h.calls.find(c => c.name === 'factory').args[0]
@@ -514,19 +514,23 @@ function giftHarness(db, options = {}) {
         },
       } }
     } },
-    '@/lib/image-storage': { async storeGeneratedImage(url, signal) {
+    '@/lib/photo-r2': {privatePhotoStorageReady:()=>true,privatePhotoNamespace:()=> 'fixture/private'},
+    '@/lib/photo-rights': {photoRightsSchemaPresent:async()=>true,registerPublishedPhoto:async()=>{}},
+    '@/lib/image-storage': { async storeGeneratedImage(url, signal, context, storageOptions) {
       calls.push({ name: 'storage', signal })
       assert.equal(signal.aborted, false)
       if (options.storageFailure) throw new Error('synthetic storage failure')
-      return options.privatePhotos ? {r2Key:'private-photos/v1/original/11111111-1111-4111-8111-111111111111.webp',
-        blurR2Key:'private-photos/v1/preview/separate.webp',
-        imageUrl:'/api/photos/content?photo_id=11111111-1111-4111-8111-111111111111&variant=original'} : stored
+      const id=storageOptions.identifiers.originalId,previewId=storageOptions.identifiers.previewId
+      const r2Key='private-photos/v1/original/'+id+'.webp',blurR2Key='private-photos/v1/preview/'+previewId+'.webp'
+      await storageOptions.onPrepared({key:r2Key,previewKey:blurR2Key,sha256:'a'.repeat(64),bytes:20,previewSha256:'b'.repeat(64),previewBytes:20,catalog:{id,characterKey:context.characterKey,category:'exclusive',reason:'server_generation_provenance',originalKey:r2Key,previewKey:blurR2Key,sha256:'a'.repeat(64),metadata:context.metadata}})
+      return {r2Key,blurR2Key,imageUrl:'/api/photos/content?photo_id='+id+'&variant=original'}
+
     } },
   }
-  if(options.privatePhotos){deps['@/lib/photo-r2']={privatePhotoStorageReady:()=>true};deps['@/lib/photo-catalog']={requirePhotoSchema:async()=>{}}}
-  const load = loader(deps, { GIFT_EVENTS_ENABLED: options.disabled ? 'false' : 'true',...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}) })
+
+  const load = loader(deps, {GIFT_EVENTS_ENABLED:options.disabled?'false':'true',GIFT_PHOTO_OPERATIONS_ENABLED:'true',PHOTO_PRIVATE_DELIVERY_ENABLED:'true',NEXT_PUBLIC_ASSETS_BASE_URL:'https://images.invalid'})
   return { calls, core: load('@/lib/gift-events').createGiftEventService(db, {
-    env: { GIFT_EVENTS_ENABLED: 'true' }, generate: async () => { throw new Error('Fixture must use real worker') },
+    assertAssignmentReady:async()=>{},env: { GIFT_EVENTS_ENABLED: 'true' }, generate: async () => { throw new Error('Fixture must use real worker') },
   }),
     worker: load('@/lib/gift-photo-worker').createGiftPhotoWorker(db, { deadlineAt: Date.now() + 10000 }) }
 }
@@ -534,6 +538,7 @@ async function giftFixture(t, options = {}) {
   const db = open(':memory:')
   t.after(() => db.close())
   initialize(db)
+  db.native.exec(readFileSync(path.join(root,'migrations/024_gift_photo_operation_details.sql'),'utf8'))
   await db.execute("INSERT INTO gacha_outfits(id,name,prompt_tag,rarity) VALUES ('outfit_maid_sexy','Maid','adult maid outfit','rare')")
   await db.execute("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES ('u','outfit','outfit_maid_sexy')")
   const h = giftHarness(db, options)
@@ -545,9 +550,9 @@ for (const provider of ['runware', 'wiro']) {
     const h = await giftFixture(t, { provider })
     assert.equal((await h.worker.process(h.identity)).kind, 'ready')
     assert.equal((await h.worker.process(h.identity)).kind, 'ready')
-    assert.deepEqual(h.calls.map(c => c.name), ['factory', 'provider', 'storage'])
-    assert.equal(h.calls[1].request.level, 1)
-    assert.match(h.calls[1].request.prompt, /fully clothed/)
+    assert.deepEqual(h.calls.map(c => c.name), ['factory','factory','factory','provider','storage'])
+    assert.equal(h.calls.find(c=>c.name==='provider').request.level,1)
+    assert.match(h.calls.find(c=>c.name==='provider').request.prompt,/fully clothed/)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM user_inventory')).rows[0].n, 0)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM generated_images')).rows[0].n, 1)
   })
@@ -557,17 +562,13 @@ for (const failure of ['failure', 'storageFailure']) {
     const h = await giftFixture(t, { [failure]: true })
     await assert.rejects(h.worker.process(h.identity), /synthetic/)
     assert.equal(h.calls.filter(c => c.name === 'provider').length, 1)
-    assert.equal((await h.db.execute('SELECT photo_status FROM gift_events')).rows[0].photo_status, 'failed')
+    assert.equal((await h.db.execute('SELECT photo_status FROM gift_events')).rows[0].photo_status,'generating')
+    assert.ok((await h.db.execute('SELECT review_reason FROM gift_photo_operation_details')).rows[0].review_reason)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM generated_images')).rows[0].n, 0)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM user_inventory')).rows[0].n, 0)
   })
 }
-test('B1 active lease returns busy before factory selection', async t => {
-  const h = await giftFixture(t)
-  await h.core.worker.claim(h.identity, 240)
-  assert.equal((await h.worker.process(h.identity)).kind, 'busy')
-  assert.deepEqual(h.calls, [])
-})
+test('B1 active lease returns busy without another provider selection',async t=>{let release,entered;const waiting=new Promise(r=>release=r),started=new Promise(r=>entered=r);const h=await giftFixture(t,{onGenerate:async()=>{entered();await waiting}});const processing=h.worker.process(h.identity);await started;const before=h.calls.length;try{assert.equal((await h.worker.process(h.identity)).kind,'busy');assert.equal(h.calls.length,before)}finally{release()}assert.equal((await processing).kind,'ready')})
 test('B1 overlapping invocation sees active claim, never starts another provider', async t => {
   let release, entered
   const gate = new Promise(resolve => { release = resolve })
@@ -584,18 +585,13 @@ test('B1 overlapping invocation sees active claim, never starts another provider
 test('B1 claim lost during generation prevents publication and does not retry', async t => {
   const h = await giftFixture(t)
   const altered = giftHarness(h.db, { onGenerate: async () => {
-    await h.db.execute("UPDATE gift_events SET claim_token='replacement',attempt_count=attempt_count+1 WHERE id=" + h.identity.eventId)
+    h.db.native.function('unixepoch',()=>Math.floor(Date.now()/1000)+1000)
   } })
   await assert.rejects(altered.worker.process(h.identity), /claim_lost/)
   assert.equal(altered.calls.filter(c => c.name === 'provider').length, 1)
   assert.equal((await h.db.execute('SELECT count(*) AS n FROM generated_images')).rows[0].n, 0)
 })
-test('B1 disabled worker does not select a provider', async t => {
-  const db = open(':memory:'); t.after(() => db.close()); initialize(db)
-  const h = giftHarness(db, { disabled: true })
-  await assert.rejects(h.worker.process({ userId: 'u', characterId: 1, eventId: 1 }), /gift_events_disabled/)
-  assert.deepEqual(h.calls, [])
-})
+test('B1 disabled worker does not select a provider for an unstarted gift',async t=>{const h=await giftFixture(t);const disabled=giftHarness(h.db,{disabled:true});await assert.rejects(disabled.worker.process(h.identity),/gift_photo_operations_disabled/);assert.deepEqual(disabled.calls,[])})
 
 function storageHarness(options = {}) {
   const calls = []

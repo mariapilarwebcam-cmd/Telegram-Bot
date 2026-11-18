@@ -57,7 +57,7 @@ async function fixture(t) {
     })
   }
   // Only this isolated service receives a synthetic enable option. No process.env writes.
-  const service = core.createGiftEventService(db, { env: { GIFT_EVENTS_ENABLED: 'true' },
+  const service = core.createGiftEventService(db, { assertAssignmentReady:async()=>{},env: { GIFT_EVENTS_ENABLED: 'true' },
     generate: async () => { throw new Error('Generation is forbidden in these tests') } })
   assert.equal((await core.checkGiftSchema(db)).compatible, true)
   const snapshot = async () => {
