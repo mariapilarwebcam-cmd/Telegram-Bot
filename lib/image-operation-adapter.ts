@@ -1,0 +1,191 @@
+// HTTP integration of the shared durable contract. No fallback or economic ledger here.
+import {db} from '@/lib/turso'
+import {imageCommercialDB,repairImageCommercialEvents} from '@/lib/image-commercial-events'
+import {handleImageOperation,reconcileImageOperation,type ImageOperationDependencies,type ImageEconomicSelection,type ImagePlan} from '@/lib/image-operations'
+import {readMultimediaIntent} from '@/lib/multimedia-operations'
+import {hasExtendedImageOperation,publishImageOperation,replayForOperation} from '@/lib/inventory-operations-http'
+import {storeGeneratedImage,recoverStoredGeneratedImage} from '@/lib/image-storage'
+import {createImageProvider} from '@/lib/image-provider-factory'
+import {getCharacterImageUrl} from '@/lib/constants'
+import {resolveCharacterImageIdentity,resolveImageGenerationProfile,isCharacterImageDeliveryEnabled} from '@/lib/image-generation-profile'
+import {buildImagePrompt,extractMoodFromMessages,getLevelBucket,calculateDynamicHeatScore} from '@/lib/image-prompt'
+import {getFaceVisibility,getLevelFromMessages} from '@/lib/levels'
+import {buildTagKey} from '@/lib/r2-upload'
+import {composeTurboPrompt} from '@/lib/runware-turbo-compositor'
+import {buildTurboPoolKey} from '@/lib/runware-turbo-pool'
+import {commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady,commercialPhotoGenerationReady} from '@/lib/commercial-activation'
+import {beginPhotoPoolGeneration} from '@/lib/commercial-events'
+import {readOpportunity,validatePoolOpportunity,claimGenerationOpportunityTx,finishOpportunity} from '@/lib/commercial-opportunities'
+import {findReusablePhoto,publishExistingPhotoRows} from '@/lib/photo-pool-delivery'
+import {verifyExistingPoolPhoto} from '@/lib/multimedia-existing-artifacts'
+import {resolveCanonicalPhoto} from '@/lib/photo-rights'
+import type {InventoryOperationTx} from '@/lib/inventory-operations'
+
+type Input={owner:string;characterId:number;requestId?:string;fingerprint:string;body:any;recent:string[];userHint:string;signal:AbortSignal;deadlineAt:number}
+const one=async(tx:InventoryOperationTx,sql:string,args:any[]=[]) => (await tx.execute({sql,args})).rows[0] as any
+const inputOperation=(i:Input)=>({owner:i.owner,characterId:i.characterId,requestId:i.requestId??'',fingerprint:i.fingerprint,body:{isDirectRequest:i.body.is_direct_request===true,isFantasyPass:i.body.is_fantasy_pass===true}})
+const responseError=(e:unknown)=>{
+ const code=e instanceof Error?e.message:''
+ const known=['insufficient_gems','spending_rest','inventory_legacy_invalid','fantasy_pass_unavailable','character_archived','character_not_found','vip_cycle_invalid','image_context_limit','operation_conflict','idempotency_conflict','invalid_commercial_opportunity','commercial_opportunity_expired','commercial_opportunity_context_changed','commercial_opportunity_pending','commercial_opportunity_declined']
+ return {status:code==='insufficient_gems'?402:code==='character_archived'?410:known.includes(code)?409:503,body:{error:known.includes(code)?code:'image_operation_unavailable',retry_safe:false}}
+}
+async function publicReply(i:{owner:string;characterId:number;requestId:string},reply:Awaited<ReturnType<typeof reconcileImageOperation>>){
+ if(reply.status!==200)return reply
+ const data=await one(db,"SELECT d.snapshot_json FROM multimedia_operation_details d JOIN inventory_operation_results o ON o.id=d.operation_id WHERE o.user_id=? AND o.character_id=? AND o.operation_kind='image' AND o.operation_key=?",[i.owner,i.characterId,i.requestId])
+ const selection=JSON.parse(String(data.snapshot_json)).terms.economicSelection
+ const balance=await one(db,'SELECT gems,purchased_gems FROM users WHERE telegram_id=?',[i.owner])
+ return {...reply,body:{...reply.body,level:selection.level,cost:selection.funding.kind==='gems'?selection.funding.units:0,free:selection.source==='free'||selection.source==='inventory',vip_quota:selection.source==='vip',photo_token_used:selection.funding.kind==='inventory'&&selection.funding.itemType==='photo_token',remaining_gems:Number(balance.gems),remaining_purchased_gems:Number(balance.purchased_gems)}}
+}
+function dependencies(i:Input,ready:boolean,poolTicket?:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>):ImageOperationDependencies{
+ const combined=(signal:AbortSignal)=>AbortSignal.any([i.signal,signal,AbortSignal.timeout(Math.max(1,i.deadlineAt-Date.now()))])
+ const buildPlan=async(tx:InventoryOperationTx,s:ImageEconomicSelection,origin?:'generated'|'existing_verified'):Promise<ImagePlan>=>{
+  let hint=i.userHint
+  let opportunity:any
+  if(i.body.commercial_opportunity_id){
+   if(typeof i.body.commercial_opportunity_id!=='string'||i.body.is_direct_request===true||i.body.is_fantasy_pass===true||hint)throw Error('invalid_commercial_opportunity')
+   opportunity=await readOpportunity(tx,i.owner,i.characterId,i.body.commercial_opportunity_id)
+   if(opportunity.mode==='pool'&&origin!=='existing_verified')throw Error('existing_pool_unavailable')
+   if(opportunity.mode==='pool'){
+    await validatePoolOpportunity(tx,i.owner,s.character,s.level,String(opportunity.id))
+    const claimed=await tx.execute({sql:"UPDATE commercial_opportunities SET status='started',request_id=? WHERE id=? AND status='ready'",args:[i.requestId!,opportunity.id]})
+    if(claimed.rowsAffected!==1)throw Error('commercial_opportunity_pending')
+   }
+   else await claimGenerationOpportunityTx(tx,i.owner,s.character,s.level,String(opportunity.id),i.requestId!)
+   hint=JSON.parse(String(opportunity.context_json)).scene??''
+  }
+  const c=s.character,routing=resolveImageGenerationProfile(c),turbo=routing.mode==='identity_lora'?routing:undefined
+  if(turbo&&!isCharacterImageDeliveryEnabled(turbo))throw Error('turbo_delivery_disabled')
+  const outfit=c.equipped_outfit?await one(tx,'SELECT prompt_tag FROM gacha_outfits WHERE id=?',[c.equipped_outfit]):null
+  const events=await import('@/lib/commercial-events'),epoch=await events.commercialEpoch(tx)
+  const heat=await calculateDynamicHeatScore(i.recent,!epoch,async(sql,args)=>(await tx.execute({sql,args})).rows as any)
+  const mood=extractMoodFromMessages(i.recent,heat),levelBucket=getLevelBucket(s.level)
+  const composition=turbo?composeTurboPrompt({characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:s.level,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences:[],hint}):undefined
+  const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:s.level}):undefined
+  const tagKey=poolKey??buildTagKey(c.archetype,c.gender,mood||'default',levelBucket)
+  if(origin==='existing_verified')return {prompt:'existing_verified',tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,userHint:hint,opportunityId:opportunity?.id??null}
+  if(!await commercialPhotoGenerationReady(c))throw Error('image_generation_services_unavailable')
+  const selected=await createImageProvider({deadlineAt:i.deadlineAt-15000,signal:i.signal},c)
+  const reference=getCharacterImageUrl(c.archetype,c.gender),base=resolveCharacterImageIdentity(c,reference)
+  const identity=selected.identityProfile?{...base,mode:'identity_lora',version:selected.identityProfile.profile.version,profile:selected.identityProfile.profile}:base
+  const tags=turbo||epoch?[]:(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 ORDER BY score DESC LIMIT 3',args:[i.owner]})).rows.map(r=>String(r.tag))
+  const prompt=buildImagePrompt({character:c,level:s.level,faceVisibility:getFaceVisibility(s.level),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,turboComposition:composition,identityLora:!!selected.identityProfile})
+  return {prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolTicket,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
+   providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:s.level,identity},opportunityId:opportunity?.id??null}
+ }
+ const deps:ImageOperationDependencies={db:imageCommercialDB(db,{owner:i.owner,characterId:i.characterId,requestId:i.requestId??''}),ready:()=>ready,prepare:buildPlan,
+  generate:async(plan,attempt,signal)=>{
+   const selected=await createImageProvider({deadlineAt:i.deadlineAt-15000,signal:combined(signal)},plan.character)
+   if(selected.providerId!==plan.providerId||selected.modelId!==plan.modelId||JSON.stringify(selected.identityProfile?.profile??null)!==JSON.stringify(plan.providerRequest.identity?.profile??null))throw Error('image_provider_snapshot_changed')
+   return selected.provider.generate({...plan.providerRequest,attempt})
+  },
+  store:async(url,plan,onPrepared,signal)=>{
+   const category=plan.inventory?'exclusive':plan.userHint?'private':plan.turbo?'reusable':'unclassified'
+   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket:plan.poolTicket}, {onPrepared})
+  },
+  recover:async(manifest,signal)=>{
+   const stored=await recoverStoredGeneratedImage(manifest,combined(signal))
+   if(!stored)throw Error('image_artifact_unavailable')
+   return stored
+  },
+  publish:async(tx,{operation,plan,selection,stored},beforePublish)=>{
+   const c=plan.character,preview=stored.imageUrl.replace('&variant=original','&variant=preview')
+   const content='*'+c.character_name+' te env\u00eda una foto*\n\n![Selfie]('+ (selection.locked?'locked:pending@'+preview:stored.imageUrl)+')'
+   await publishImageOperation(tx,{operationId:operation.id,telegramId:i.owner,characterId:i.characterId,
+    image:{tagKey:plan.tagKey,archetype:c.archetype,gender:c.gender,mood:plan.mood,levelBucket:plan.levelBucket,r2Key:stored.r2Key,blurR2Key:stored.blurR2Key,characterKey:c.archetype+'_'+c.gender,maxLevel:selection.level,imageUrl:stored.imageUrl,promptUsed:plan.prompt,firstUserId:i.owner},
+    offer:plan.direct?null:{priceGems:selection.locked?selection.price:0,source:'generated'},messageContent:content,
+    provenance:{source:'generated',operationRef:'multimedia:v1:'+operation.id,classification:selection.source==='inventory'?'exclusive':plan.userHint?'private':undefined,mode:selection.source==='gems'?'gems':selection.source==='vip'?'vip':selection.source==='inventory'?'inventory':'free'},
+    beforePublish:async(t,r)=>{
+     const photoId=stored.manifest!.catalog.id
+     await t.execute({sql:'INSERT INTO photo_asset_aliases(image_id,photo_id,evidence_json) VALUES(?,?,?)',args:[r.imageId,photoId,JSON.stringify({source:'durable_private_publication'})]})
+     if(r.offerId)await t.execute({sql:'INSERT INTO photo_offer_details(offer_id,photo_id,context_json) VALUES(?,?,?)',args:[r.offerId,photoId,JSON.stringify({source:'generated',level:selection.level})]})
+     if(r.locked)await t.execute({sql:'UPDATE conversation_history SET content=? WHERE id=?',args:['*'+c.character_name+' te env\u00eda una foto*\n\n![Selfie](locked:'+r.offerId+'@'+preview+')',r.messageId]})
+     const result={image_url:stored.imageUrl,is_locked:r.locked,blur_url:r.locked?preview:undefined,offer_id:r.offerId,offer_price_gems:r.locked?selection.price:undefined,message_id:r.messageId,source:'generated',level:selection.level,cost:selection.source==='gems'?selection.price:0,free:selection.firstPhoto,vip_quota:selection.source==='vip',photo_token_used:selection.source==='inventory'}
+     await beforePublish(result)
+     if(plan.opportunityId)await finishOpportunity(t,plan.opportunityId,{...result,image_url:r.locked?undefined:result.image_url})
+    }})
+  },
+  existing:{
+   choose:async()=>{
+    if(i.body.is_fantasy_pass===true||!commercialPhotoPoolEnabled())return null
+    const c=await one(db,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[i.characterId,i.owner]);if(!c)return null
+    const stock=await one(db,"SELECT id FROM user_inventory WHERE user_id=? AND item_type='photo_token' LIMIT 1",[i.owner]);if(stock)return null
+    const n=Number((await one(db,"SELECT COUNT(*) AS n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[i.owner,i.characterId])).n)
+    const level=getLevelFromMessages(n).level
+    const routing=resolveImageGenerationProfile(c),turbo=routing.mode==='identity_lora'
+    let context={characterKey:c.gender+'_'+c.archetype,level,turbo,outfit:c.equipped_outfit??null,tagKey:undefined as string|undefined}
+    let image:any
+    if(i.body.commercial_opportunity_id){
+     const op=await readOpportunity(db,i.owner,i.characterId,i.body.commercial_opportunity_id)
+     if(op.mode!=='pool')return null
+     const saved=JSON.parse(String(op.context_json));context={...context,tagKey:saved.poolKey};image={id:op.image_id}
+    }else{
+     if(i.userHint)return null
+     // Reuse the existing scene/profile context filters; never select historical/static images.
+     const commerce=await import('@/lib/commercial-events'),epoch=await commerce.commercialEpoch(db)
+     const heat=await calculateDynamicHeatScore(i.recent,!epoch,async(sql,args)=>(await db.execute({sql,args})).rows as any)
+     const mood=extractMoodFromMessages(i.recent,heat)
+     if(!mood)return null
+     const cp=await (await import('@/lib/commercial-opportunities')).commercialContext(db,c,level,i.recent.join(' '))
+     context={...context,tagKey:turbo?cp.poolKey:buildTagKey(c.archetype,c.gender,mood,getLevelBucket(level))}
+     image=await findReusablePhoto(db,{...context,userId:i.owner,privateMode:true})
+    }
+    return image?{verify:()=>verifyExistingPoolPhoto(db,{owner:i.owner,characterId:i.characterId,imageId:Number(image.id),context})}:null
+   },
+   publish:async(tx,context,{plan,selection})=>{
+    const photo=await resolveCanonicalPhoto(tx,context.imageId)
+    const stored=!plan.direct?await one(tx,'SELECT f.id,f.price_gems FROM photo_offers f JOIN photo_asset_aliases a ON a.image_id=f.image_id WHERE f.user_id=? AND f.character_id=? AND a.photo_id=? ORDER BY f.id LIMIT 1',[i.owner,i.characterId,photo.id]):undefined
+    const r=await publishExistingPhotoRows(tx,{userId:i.owner,characterId:i.characterId,imageId:context.imageId,characterName:plan.character.character_name,direct:!!plan.direct,price:selection.price,source:'pool',level:selection.level},photo,selection.locked&&!context.owned,stored)
+    if(plan.opportunityId)await finishOpportunity(tx,plan.opportunityId,{image_url:r.locked?undefined:r.original,blur_url:r.locked?r.preview:undefined,is_locked:r.locked,offer_id:r.offerId,message_id:r.messageId,source:'pool'})
+    return r
+   }
+  }
+ }
+ return deps
+}
+export async function dispatchProtectedImage(i:Input){
+ try{
+  // Existing identity is always dispatched, even when all sale/writer gates are OFF.
+  const previous=await hasExtendedImageOperation({telegramId:i.owner,characterId:i.characterId,requestId:i.requestId})
+  if(!previous&&i.requestId){
+   const schema=await one(db,"SELECT name FROM sqlite_master WHERE type='table' AND name='inventory_operation_results'")
+   const old=schema?await readMultimediaIntent(db,i.owner,'image',i.requestId):null
+   if(old){
+    if(old.character_id!==i.characterId||old.request_fingerprint!==i.fingerprint)return {status:409,body:{error:'idempotency_conflict'}}
+    return replayForOperation(old)
+   }
+  }
+  let ready=false
+  let poolTicket:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>|undefined
+  if(!previous){
+   const opportunity=i.body.commercial_opportunity_id?await readOpportunity(db,i.owner,i.characterId,i.body.commercial_opportunity_id):null
+   if(opportunity?.status==='published')return {status:200,body:JSON.parse(String(opportunity.result_json))}
+   if(!commercialPhotosEnabled()||!await commercialPhotoStorageReady())return {status:503,body:{error:'commercial_photo_services_unavailable'}}
+   if(i.body.photo_protocol!==1)return {status:409,body:{error:'photo_client_update_required'}}
+   const c=await one(db,'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',[i.characterId,i.owner])
+   if(!c)return {status:404,body:{error:'character_not_found'}}
+   if(opportunity?.mode==='pool'&&!commercialPhotoPoolEnabled())return {status:503,body:{error:'commercial_photo_pool_disabled'}}
+   if(!i.requestId)return {status:400,body:{error:'request_id_required'}}
+   if(opportunity?.mode!=='pool'&&commercialPhotoPoolEnabled())poolTicket=await beginPhotoPoolGeneration(db)
+   ready=true
+  }
+  const result=await handleImageOperation(inputOperation(i),dependencies(i,ready,poolTicket))
+  if(!result||!i.requestId)return result
+  const scope={owner:i.owner,characterId:i.characterId,requestId:i.requestId}
+  const eventsReady=await repairImageCommercialEvents(db,scope)
+  const reply=await publicReply(scope,result)
+  return eventsReady==='ready'?reply:{...reply,body:{...reply.body,...(eventsReady==='review'?{commercial_learning_review_required:true}:{commercial_events_pending:true})}}
+ }catch(e){return responseError(e)}
+}
+export async function reconcileProtectedImage(input:{owner:string;characterId:number;requestId:string;signal?:AbortSignal;deadlineAt?:number}){
+ if(!await hasExtendedImageOperation({telegramId:input.owner,characterId:input.characterId,requestId:input.requestId}))return null
+ try{
+  const row=await readMultimediaIntent(db,input.owner,'image',input.requestId)
+  if(!row||row.character_id!==input.characterId)return {status:409,body:{error:'idempotency_conflict'}}
+  const detail=await one(db,'SELECT snapshot_json FROM multimedia_operation_details WHERE operation_id=?',[row.id]);const terms=JSON.parse(String(detail.snapshot_json)).terms
+  const i:Input={...input,fingerprint:row.request_fingerprint,body:{is_direct_request:terms.plan.direct},userHint:'',recent:[],signal:input.signal??new AbortController().signal,deadlineAt:input.deadlineAt??Date.now()+45000}
+  const result=await reconcileImageOperation(inputOperation(i),dependencies(i,false))
+  const eventsReady=await repairImageCommercialEvents(db,input)
+  const reply=await publicReply(input,result)
+  return eventsReady==='ready'?reply:{...reply,body:{...reply.body,...(eventsReady==='review'?{commercial_learning_review_required:true}:{commercial_events_pending:true})}}
+ }catch(e){return responseError(e)}
+}

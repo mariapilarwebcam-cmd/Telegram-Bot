@@ -151,6 +151,8 @@ export type ImagePublicationInput = Readonly<{
   }
   offer: { priceGems: number; source: string } | null
   messageContent: string
+  beforePublish?: (tx: InventoryOperationTx, result: {imageId:number;offerId:number|null;messageId:number;locked:boolean}) => Promise<void>
+  provenance?: {source:string;operationRef?:string;classification?:'private'|'exclusive';mode:'gems'|'vip'|'free'|'inventory'}
 }>
 
 /**
@@ -215,6 +217,8 @@ export async function publishImageOperation(tx: InventoryOperationTx, input: Ima
   if (message.rows.length !== 1) throw new Error('message_publication_failed')
   const messageId = Number(message.rows[0].id)
 
+  await input.beforePublish?.(tx,{imageId,offerId,messageId,locked})
+
   const published = await publishOperation(tx, {
     operationId: input.operationId,
     image: { imageId, offerId, messageId, locked },
@@ -224,7 +228,7 @@ export async function publishImageOperation(tx: InventoryOperationTx, input: Ima
   if (published.kind === 'already_published') throw new Error('publication_race')
 
   await (await import('@/lib/photo-rights')).registerPublishedPhoto(tx,{
-    imageId,userId:input.telegramId,characterId:input.characterId,messageId,unlocked:!locked,source:'inventory_operation',classification:'exclusive',mode:'inventory',operationId:input.operationId})
+    imageId,userId:input.telegramId,characterId:input.characterId,messageId,unlocked:!locked,source:input.provenance?.source??'inventory_operation',classification:input.provenance?input.provenance.classification:'exclusive',mode:input.provenance?.mode??'inventory',operationId:input.operationId,operationRef:input.provenance?.operationRef})
   return { kind: 'published', imageId, offerId, messageId, locked }
 }
 
@@ -540,4 +544,13 @@ export async function recordDelivered(operationId: number): Promise<void> {
     try { await tx.rollback() } catch {}
     throw error
   }
+}
+
+/** Read-only dispatch probe, independent of activation008. DB errors never mean absence. */
+export async function hasExtendedImageOperation(input:{telegramId:string;characterId:number;requestId?:string}):Promise<boolean>{
+ if(!input.requestId)return false
+ const schema=await db.execute({sql:"SELECT name FROM sqlite_master WHERE type='table' AND name='multimedia_operation_details'",args:[]})
+ if(!schema.rows.length)return false
+ const found=await db.execute({sql:"SELECT o.id FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id WHERE o.user_id=? AND o.operation_kind='image' AND o.operation_key=?",args:[input.telegramId,input.requestId]})
+ return found.rows.length>0
 }

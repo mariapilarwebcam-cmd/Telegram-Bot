@@ -24,12 +24,28 @@ export const IMAGE_PROVIDER_CAPABILITIES: Readonly<Record<ImageProviderId, Image
   wiro: Object.freeze({ referenceImages: true, characterLora: false, architecture: 'seedream' }),
 })
 
+// Backend-only correlation. It does not grant permission to retry external work.
+export type ImageGenerationAttempt = Readonly<{
+  attemptId: string
+  onReference?: (reference: string) => Promise<void>
+}>
+
+export function assertImageGenerationAttempt(attempt: ImageGenerationAttempt | undefined): void {
+  if (attempt === undefined) return
+  if (!attempt || typeof attempt.attemptId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(attempt.attemptId) ||
+      (attempt.onReference !== undefined && typeof attempt.onReference !== 'function')) {
+    throw new Error('image_provider_attempt_invalid')
+  }
+}
+
 // Backend contract. Optional identity preserves existing legacy/gift callers.
 export type ImageGenerationRequest = Readonly<{
   prompt: string
   referenceImageUrl: string
   level: number
   identity?: CharacterImageIdentity
+  attempt?: ImageGenerationAttempt
 }>
 
 export function assertImageIdentitySupported(request: ImageGenerationRequest, providerId: ImageProviderId): void {

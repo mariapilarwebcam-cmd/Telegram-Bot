@@ -12,7 +12,7 @@ export function createRunwareImageProvider(
     modelId: client.modelId,
     async generate(request) {
       assertImageIdentitySupported(request, 'runware')
-      const imageUrl = await client.generate(request.prompt, request.referenceImageUrl, request.level)
+      const imageUrl = await client.generate(request.prompt, request.referenceImageUrl, request.level, request.attempt)
       return { imageUrl }
     },
   }

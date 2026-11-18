@@ -44,7 +44,7 @@ export function createRunwareTurboImageProvider(
         lora: [{ model: profile.identity.model, weight: profile.identity.weight }],
         // CFG 1 ignores negativePrompt: level restrictions stay in positivePrompt.
         // No seed, seedImage, strength, IP-Adapter or SDXL-only parameters.
-      }) }
+      }, request.attempt) }
     },
   }
 }

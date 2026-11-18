@@ -1,0 +1,24 @@
+'use strict'
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),base=require('./multimedia-existing-fixture.cjs')
+function fixture(t,{seed=false}={}){
+ const h=base.fixture(t,{seed});h.native.exec("CREATE TABLE IF NOT EXISTS spend_state(user_id TEXT PRIMARY KEY,gems_spent_24h INTEGER DEFAULT 0,level TEXT,last_updated INTEGER,rest_until INTEGER)")
+ const env={MULTIMEDIA_LEGACY_OPERATIONS_ENABLED:'true',IMAGE_LEGACY_OPERATIONS_ENABLED:'true'}
+ // Each physical connection closes explicitly. Virtual DB time advances leases
+ // without sleeping or bypassing SQL triggers; statements/constraints remain real.
+ const {DatabaseSync}=require('node:sqlite'),clock={seconds:0},epoch=()=>BigInt(Math.floor(Date.now()/1000)+clock.seconds)
+ h.native.function('unixepoch',epoch)
+ const open=()=>{const c=new DatabaseSync(h.file);c.exec('PRAGMA foreign_keys=ON');c.function('unixepoch',epoch);return c}
+ const execute=(c,{sql,args=[]})=>{const s=c.prepare(sql);if(s.columns().length)return {rows:s.all(...args),rowsAffected:c.prepare('SELECT changes() n').get().n};const r=s.run(...args);return {rows:[],rowsAffected:r.changes,lastInsertRowid:r.lastInsertRowid}}
+ let tail=Promise.resolve()
+ h.db={async execute(input){const c=open();try{return execute(c,input)}finally{c.close()}},async transaction(){
+  // SQLiteSync cannot block its own JS thread while another async TX progresses.
+  let release;const prior=tail;tail=new Promise(resolve=>release=resolve);await prior
+  const c=open();let closed=false;const close=()=>{if(!closed){closed=true;c.close();release()}}
+  try{c.exec('BEGIN IMMEDIATE')}catch(e){close();throw e}
+  return {execute:async input=>execute(c,input),async commit(){try{c.exec('COMMIT')}finally{close()}},async rollback(){if(!closed)try{c.exec('ROLLBACK')}finally{close()}},close}
+ }}; const cache={};function read(file){if(cache[file])return cache[file];const exports={};cache[file]=exports;vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(base.root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,{exports,process:{env},AbortSignal,console,require(id){if(id==='node:crypto')return require(id);if(id==='./multimedia-operations')return h.core;if(id==='./inventory-operations')return h.inventory;if(id==='./multimedia-existing-artifacts')return h.api;if(id==='./character-catalog')return require('./character-catalog.cjs');if(id==='./levels')return read('lib/levels.ts');throw Error('Unexpected dependency '+id)}},{filename:file});return exports}
+ const core=read('lib/image-operations.ts'),calls={prepare:0,generate:0,store:0,publish:0}
+ const deps={db:h.db,ready:()=>true,prepare:async(tx,s)=>{calls.prepare++;return {tagKey:'tag',prompt:'same prompt',level:s.level}},generate:async()=>{calls.generate++;throw Error('provider_outcome_unknown')},store:async()=>{calls.store++;throw Error('unexpected storage')},recover:async()=>{throw Error('not stored')},publish:async()=>{calls.publish++;throw Error('unexpected publish')}}
+ return {...h,coordinator:core,env,calls,deps,clock}
+}
+module.exports={fixture,identity:base.identity}

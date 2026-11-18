@@ -28,6 +28,7 @@ function runModule(file, dependencies = {}) {
   const compiled = compiledModules.get(file)
   vm.runInNewContext(compiled, {
     exports, require: name => {
+      if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
       if(name==='@/lib/character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
       if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
@@ -48,6 +49,7 @@ const operations = runModule('lib/inventory-operations.ts', { 'node:crypto': req
 // Stub de @/lib/turso sobre la sala activa: cada transaction() abre BEGIN IMMEDIATE.
 let active = null
 const turso = {
+  async execute(input) { return adapter(active).execute(input) },
   async transaction() {
     const database = active
     database.exec('BEGIN IMMEDIATE')

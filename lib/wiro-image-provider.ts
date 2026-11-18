@@ -6,11 +6,9 @@ import type { WiroImageOptions } from '@/lib/wiro'
 export const wiroImageProvider: ImageProvider = {
   async generate(request) {
     assertImageIdentitySupported(request, 'wiro')
-    const imageUrl = await generateWiroImage(
-      request.prompt,
-      request.referenceImageUrl,
-      request.level
-    )
+    const imageUrl = request.attempt === undefined
+      ? await generateWiroImage(request.prompt, request.referenceImageUrl, request.level)
+      : await generateWiroImage(request.prompt, request.referenceImageUrl, request.level, undefined, request.attempt)
 
     return { imageUrl }
   },
@@ -24,7 +22,8 @@ export function createWiroImageProvider(options: WiroImageOptions): ImageProvide
         request.prompt,
         request.referenceImageUrl,
         request.level,
-        options
+        options,
+        ...(request.attempt !== undefined ? [request.attempt] as const : [])
       )
       return { imageUrl }
     },

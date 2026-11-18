@@ -50,21 +50,7 @@ export async function deliverExistingPhoto(db:Pick<Client,'transaction'>,input:E
       }
     }
     const locked=!owned&&!input.direct&&!free&&!vip
-    let offerId:number|null=null,price=input.price,offerCreated=false
-    if(!input.direct){
-
-      if(existing.rows.length){offerId=Number(existing.rows[0].id);price=Number(existing.rows[0].price_gems)}
-      else{
-        const created=await tx.execute({sql:"INSERT INTO photo_offers(user_id,image_id,character_id,price_gems,source) VALUES(?,?,?,?,?) RETURNING id",args:[input.userId,input.imageId,input.characterId,locked?input.price:0,input.source]})
-        offerCreated=true;offerId=Number(created.rows[0].id);price=locked?input.price:0
-      }
-      if(!locked)await tx.execute({sql:"UPDATE photo_offers SET state='unlocked',unlocked_at=COALESCE(unlocked_at,unixepoch()) WHERE id=?",args:[offerId]})
-      await tx.execute({sql:'INSERT OR IGNORE INTO photo_offer_details(offer_id,photo_id,context_json) VALUES(?,?,?)',args:[offerId,photo.id,JSON.stringify({source:input.source,level:input.level})]})
-    }
-    const original=photoDeliveryReference(photo),preview=photoDeliveryReference(photo,'preview')
-    const content=`*${input.characterName} te envía una foto*\n\n![Selfie](${locked?'locked:'+offerId+'@'+preview:original})`
-    const message=await tx.execute({sql:"INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,'assistant',?) RETURNING id",args:[input.userId,input.characterId,content]})
-    const messageId=Number(message.rows[0].id)
+    const {offerId,price,offerCreated,original,preview,messageId}=await publishExistingPhotoRows(tx,input,photo,locked,stored)
     if(!locked)await grantPhotoRight(tx,input.userId,photo,owned?'canonical_replay':charged?'direct_gems':vip?'vip_delivery':'free_delivery','message:'+messageId)
     await commercialPublication(tx,{userId:input.userId,characterId:input.characterId,photoId:photo.id,imageId:input.imageId,offerId:offerId??undefined,messageId,
       source:input.source,mode:owned?'free':charged?'gems':vip?'vip':'free',unlocked:!locked,canonicalReplay:owned,offerCreated})
@@ -121,3 +107,25 @@ export async function listReusablePhotos(db:PhotoSQL,input:{tagKey?:string;userI
   return result.rows
 }
 export async function findReusablePhoto(db:Parameters<typeof listReusablePhotos>[0],input:Parameters<typeof listReusablePhotos>[1]){return (await listReusablePhotos(db,input))[0]??null}
+
+/** Shared row publication only: caller owns debit, grants and operation transition. */
+export async function publishExistingPhotoRows(tx:PhotoSQL,input:Pick<ExistingPhotoInput,'userId'|'characterId'|'imageId'|'characterName'|'direct'|'price'|'source'|'level'>,photo:Parameters<typeof photoDeliveryReference>[0],locked:boolean,stored?:any){
+ const existing={rows:stored?[stored]:[]}
+    let offerId:number|null=null,price=input.price,offerCreated=false
+    if(!input.direct){
+
+      if(existing.rows.length){offerId=Number(existing.rows[0].id);price=Number(existing.rows[0].price_gems)}
+      else{
+        const created=await tx.execute({sql:"INSERT INTO photo_offers(user_id,image_id,character_id,price_gems,source) VALUES(?,?,?,?,?) RETURNING id",args:[input.userId,input.imageId,input.characterId,locked?input.price:0,input.source]})
+        offerCreated=true;offerId=Number(created.rows[0].id);price=locked?input.price:0
+      }
+      if(!locked)await tx.execute({sql:"UPDATE photo_offers SET state='unlocked',unlocked_at=COALESCE(unlocked_at,unixepoch()) WHERE id=?",args:[offerId]})
+      await tx.execute({sql:'INSERT OR IGNORE INTO photo_offer_details(offer_id,photo_id,context_json) VALUES(?,?,?)',args:[offerId,photo.id,JSON.stringify({source:input.source,level:input.level})]})
+    }
+    const original=photoDeliveryReference(photo),preview=photoDeliveryReference(photo,'preview')
+    const content=`*${input.characterName} te envía una foto*\n\n![Selfie](${locked?'locked:'+offerId+'@'+preview:original})`
+    const message=await tx.execute({sql:"INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,'assistant',?) RETURNING id",args:[input.userId,input.characterId,content]})
+    const messageId=Number(message.rows[0].id)
+
+ return {offerId,price,offerCreated,original,preview,messageId,locked}
+}

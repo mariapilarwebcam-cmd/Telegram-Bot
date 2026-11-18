@@ -158,17 +158,24 @@ export async function validatePoolOpportunity(tx:PhotoSQL,userId:string,characte
 export async function finishOpportunity(tx:PhotoSQL,id:string,result:any){
  const r=await tx.execute({sql:"UPDATE commercial_opportunities SET status='published',result_json=? WHERE id=? AND status<>'published'",args:[JSON.stringify(result),id]});if(r.rowsAffected!==1)throw Error('commercial_opportunity_published')
 }
-export async function claimGenerationOpportunity(db:Pick<Client,'transaction'>,userId:string,character:any,level:number,id:string,requestId:string){
+/** Caller owns the write transaction: claim and economic reservation commit together. */
+export async function claimGenerationOpportunityTx(tx:PhotoSQL,userId:string,character:any,level:number,id:string,requestId:string){
  if(!isOfficialCharacter(character?.gender,character?.archetype))throw Error('character_archived')
  if(!commercialPhotosEnabled()||!await commercialPhotoGenerationReady(character))throw Error('commercial_photo_services_unavailable')
- const tx=await db.transaction('write');try{const row=await readOpportunity(tx,userId,Number(character.id),id)
+ const row=await readOpportunity(tx,userId,Number(character.id),id)
  if(row.status!=='ready')throw Error('commercial_opportunity_pending')
  if(row.mode!=='generate'||Number(row.expires_at)<=Math.floor(Date.now()/1000))throw Error('commercial_opportunity_expired')
  const blocked=await tx.execute({sql:'SELECT blocked FROM commercial_controls WHERE user_id=? AND character_id=?',args:[userId,Number(character.id)]});if(Number(blocked.rows[0]?.blocked))throw Error('commercial_opportunity_declined')
  const latest=(await tx.execute({sql:'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',args:[Number(character.id),userId]})).rows[0];if(!latest)throw Error('commercial_context_not_found')
  const c=JSON.parse(String(row.context_json)),current=await commercialContext(tx,latest,level,c.scene??'');const {decision:_decision,...identity}=c;if(JSON.stringify(identity)!==JSON.stringify(current))throw Error('commercial_opportunity_context_changed')
- await tx.execute({sql:"UPDATE commercial_opportunities SET status='started',request_id=? WHERE id=? AND status='ready'",args:[requestId,id]});await tx.commit();return row
- }catch(error){await tx.rollback().catch(()=>{});throw error}
+ const claimed=await tx.execute({sql:"UPDATE commercial_opportunities SET status='started',request_id=? WHERE id=? AND status='ready'",args:[requestId,id]})
+ if(claimed.rowsAffected!==1)throw Error('commercial_opportunity_pending')
+ return row
+}
+export async function claimGenerationOpportunity(db:Pick<Client,'transaction'>,userId:string,character:any,level:number,id:string,requestId:string){
+ const tx=await db.transaction('write')
+ try{const row=await claimGenerationOpportunityTx(tx,userId,character,level,id,requestId);await tx.commit();return row}
+ catch(error){await tx.rollback().catch(()=>{});throw error}
 }
 
 export async function activeCommercialState(tx:PhotoSQL,userId:string,characterId:number,character?:any){

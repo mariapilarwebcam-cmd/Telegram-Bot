@@ -2,6 +2,8 @@
 
 import { WiroClient } from '@wiro-ai/wiro-mcp/client'
 import { createOperationBudget } from '@/lib/operation-budget'
+import { assertImageGenerationAttempt } from '@/lib/image-provider'
+import type { ImageGenerationAttempt } from '@/lib/image-provider'
 
 export type WiroImageOptions = Readonly<{
   deadlineAt: number
@@ -14,8 +16,10 @@ export async function generateWiroImage(
   prompt: string,
   seedImageUrl: string,
   level: number,
-  options?: WiroImageOptions
+  options?: WiroImageOptions,
+  attempt?: ImageGenerationAttempt
 ): Promise<string> {
+  assertImageGenerationAttempt(attempt)
   const WIRO_API_KEY = process.env.WIRO_API_KEY
   if (!WIRO_API_KEY) {
     throw new Error('Falta la API Key de Wiro en las variables de entorno')
@@ -58,6 +62,13 @@ export async function generateWiroImage(
       
     console.error('[Wiro] Error al iniciar tarea:', run.errors)
     throw new Error(errorMessage)
+  }
+
+  // taskid is the SDK task identifier, never its socket access credential.
+  if (attempt?.onReference) {
+    if (typeof run.taskid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(run.taskid) ||
+        run.taskid === run.socketaccesstoken) throw new Error('wiro_invalid_task_reference')
+    await attempt.onReference(run.taskid)
   }
 
   const result = await (async () => {

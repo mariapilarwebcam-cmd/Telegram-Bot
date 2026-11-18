@@ -11,6 +11,7 @@ const root = path.resolve(__dirname, '..')
 function loader(dependencies, env = {}, globals = {}) {
   const cache = new Map()
   return function load(name) {
+    if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
     if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
     if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')

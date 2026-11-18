@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
-import { reconcileTokenImageOperation } from '@/lib/inventory-operations-http'
+import * as inventoryOperations from '@/lib/inventory-operations-http'
 
 export const runtime = 'nodejs'
 
@@ -24,7 +24,14 @@ export async function POST(request: Request) {
       return reply({ error: 'invalid_operation_input' }, 400)
     }
 
-    const result = await reconcileTokenImageOperation({
+    const identity={telegramId:authentication.telegramId,characterId,requestId:requestId.trim()}
+    if(typeof inventoryOperations.hasExtendedImageOperation==='function' && await inventoryOperations.hasExtendedImageOperation(identity)){
+      const {reconcileProtectedImage}=await import('@/lib/image-operation-adapter')
+      const recovered=await reconcileProtectedImage({owner:authentication.telegramId,characterId,requestId:requestId.trim(),signal:request.signal})
+      if(!recovered)return reply({error:'image_reconciliation_unavailable',retry_safe:false},503)
+      return reply(recovered.body,recovered.status)
+    }
+    const result = await inventoryOperations.reconcileTokenImageOperation({
       telegramId: authentication.telegramId, characterId, requestId: requestId.trim(),
     })
     return reply(result.body, result.status)

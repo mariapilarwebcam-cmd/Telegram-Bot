@@ -62,7 +62,7 @@ export async function verifyExistingPoolPhoto(db:InventoryOperationTx,input:{own
 // Caller supplies the unchanged economic rules, evaluated inside the write lock.
 // Already-acquired rights override the plan to free; no debit callback is invoked.
 export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:string;characterId:number;requestId:string;fingerprint:string;
-  verify:()=>Promise<Verified>;selectFunding:(tx:MultimediaTx)=>Promise<{funding:MultimediaFunding;snapshot:Record<string,unknown>}>}){
+  verify:()=>Promise<Verified>;ownedSnapshot?:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<Record<string,unknown>>;onReserved?:(tx:MultimediaTx,id:number)=>Promise<void>;selectFunding:(tx:MultimediaTx)=>Promise<{funding:MultimediaFunding;snapshot:Record<string,unknown>}>}){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId))throw Error('invalid_request_id')
   // Replay precedes gates, R2 and selection. Existing S32/generated rows are
   // returned to the dispatcher without upgrading or consuming anything.
@@ -82,7 +82,7 @@ export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:stri
       const owned=await hasPhotoRight(tx,input.owner,selected.photo)
       const character=await one(tx,'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
       if(!owned&&(!character||!isOfficialCharacter(character.gender,character.archetype)))throw Error('character_archived')
-      const plan=owned?{funding:{kind:'free'} as MultimediaFunding,snapshot:{canonicalReplay:true}}:await input.selectFunding(tx)
+      const plan=owned?{funding:{kind:'free'} as MultimediaFunding,snapshot:{...(await input.ownedSnapshot?.(tx,proof.context)??{}),canonicalReplay:true}}:await input.selectFunding(tx)
       if(plan.funding.kind==='inventory'||plan.funding.kind==='vip_audio')throw Error('existing_funding_not_allowed')
       const selection={imageId:proof.imageId,photoId:proof.photoId,epochToken:proof.epochToken,namespace:proof.namespace,key:proof.key,
         previewKey:proof.previewKey,sha256:proof.sha256,previewSha256:proof.previewSha256,bytes:proof.bytes,previewBytes:proof.previewBytes,verifiedAt:proof.verifiedAt,context:proof.context}
@@ -90,6 +90,7 @@ export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:stri
     },onReserved:async(tx,id)=>{
       await query(tx,"INSERT INTO multimedia_existing_artifacts(operation_id,image_id,photo_id,epoch_token,storage_namespace,original_key,preview_key,content_sha256,preview_sha256,original_bytes,preview_bytes,selection_json,verified_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
         [id,proof.imageId,proof.photoId,proof.epochToken,proof.namespace,proof.key,proof.previewKey,proof.sha256,proof.previewSha256,proof.bytes,proof.previewBytes,JSON.stringify(proof.context),proof.verifiedAt])
+      await input.onReserved?.(tx,id)
     }})
 }
 export async function adoptExistingPoolArtifact(db:MultimediaDB,lease:MultimediaLease){
@@ -127,7 +128,7 @@ export async function publishExistingPoolArtifact(db:MultimediaDB,lease:Multimed
     await permit('operation',async()=>{
       if(!result.locked&&!owned)await grantPhotoRight(tx,o.user_id,photo,'existing_verified','operation:'+o.id)
       await commercialPublication(tx,{userId:o.user_id,characterId:o.character_id!,photoId:photo.id,imageId:Number(a.image_id),offerId:result.offerId??undefined,messageId:result.messageId,
-        operationId:o.id,source:'pool',mode:d.funding_kind==='gems'?'gems':d.funding_kind==='vip_photo'?'vip':'free',unlocked:!result.locked,canonicalReplay:owned,offerCreated:result.offerCreated})
+        operationId:o.id,operationRef:'multimedia:v1:'+o.id,source:'pool',mode:d.funding_kind==='gems'?'gems':d.funding_kind==='vip_photo'?'vip':'free',unlocked:!result.locked,canonicalReplay:owned,offerCreated:result.offerCreated})
       return publishOperation(tx,{operationId:o.id,image:{imageId:Number(a.image_id),offerId:result.offerId,messageId:result.messageId,locked:result.locked}})
     })
     return readPublicMultimediaReplay(tx,o.user_id,'image',o.operation_key)

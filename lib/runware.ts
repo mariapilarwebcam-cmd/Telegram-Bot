@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { createOperationBudget } from '@/lib/operation-budget'
+import { assertImageGenerationAttempt } from '@/lib/image-provider'
+import type { ImageGenerationAttempt } from '@/lib/image-provider'
 
 // Reviewed SDXL checkpoint and Plus Face adapter, not arbitrary AIR compatibility.
 // https://runware.ai/docs/models/stabilityai-stable-diffusion-xl-v1-0-vae-fix
@@ -57,7 +59,7 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
   const inference = createRunwareInference(options, env)
   return {
     modelId: RUNWARE_SDXL_MODEL,
-    async generate(prompt: string, referenceImageUrl: string, level: number): Promise<string> {
+    async generate(prompt: string, referenceImageUrl: string, level: number, attempt?: ImageGenerationAttempt): Promise<string> {
       if (typeof prompt !== 'string' || prompt.trim().length < 2 || prompt.length > 3000 ||
           !Number.isInteger(level) || level < 1 || level > 5) fail('runware_invalid_request')
       if (typeof referenceImageUrl !== 'string') fail('runware_invalid_reference')
@@ -69,7 +71,7 @@ export function createRunwareClient(options: ImageOperationOptions = {}, env: En
         negativePrompt: 'low quality, deformed anatomy, extra limbs, text, watermark, nudity, explicit content, child, minor, underage',
         width: 768, height: 1024, steps: 30, CFGScale: 7,
         ipAdapters: [{ model: adapter, guideImages: [reference.href], weight: 0.7 }],
-      })
+      }, attempt)
     },
   }
 }
@@ -80,11 +82,17 @@ export function createRunwareInference(options: ImageOperationOptions = {}, env:
   if (!apiKey || /\s/.test(apiKey)) fail('runware_api_key_missing_or_invalid')
   const { deadlineAt, signal } = options
   if (deadlineAt !== undefined && !Number.isFinite(deadlineAt)) fail('invalid_operation_deadline')
-  return async (payload: Readonly<Record<string, unknown>>): Promise<string> => {
+  return async (payload: Readonly<Record<string, unknown>>, attempt?: ImageGenerationAttempt): Promise<string> => {
+      assertImageGenerationAttempt(attempt)
       const budget = createOperationBudget(Math.min(deadlineAt ?? Infinity, Date.now() + 90_000), signal)
       try {
         budget.check()
-        const taskUUID = randomUUID()
+        const taskUUID = attempt?.attemptId ?? randomUUID()
+        // Persist the submitted correlation before HTTP; this is not proof of provider acceptance.
+        if (attempt?.onReference) {
+          await attempt.onReference(taskUUID)
+          budget.check()
+        }
         const response = await fetch('https://api.runware.ai/v1', {
           method: 'POST', redirect: 'error', cache: 'no-store', signal: budget.signal,
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
