@@ -1,3 +1,5 @@
+import { photoOfferCurrent } from '@/lib/photo-offer-validity'
+import { checkPrivatePhotoAvailable } from '@/lib/photo-r2'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 // lib/unlock-engine.ts
@@ -12,6 +14,7 @@ export class HttpError extends Error {
   }
 }
 
+type UnlockResult={already_unlocked:boolean;r2_key:string;image_url?:string;canonical_replay?:boolean;paid_with?:'free'|'token'|'gems'}
 const MAX_TOKENS = 5
 const DAY_SECONDS = 86400
 
@@ -49,6 +52,9 @@ async function consumeVipToken(tx: any, userId: string): Promise<boolean> {
 }
 
 export async function unlockOffer(userId: string, offerId: number) {
+  return unlockOfferChecked(userId,offerId)
+}
+async function unlockOfferChecked(userId:string,offerId:number,checked?:string):Promise<UnlockResult> {
   const tx = await db.transaction('write')
   let imageIdToReward: number | null = null
   let pricePaid = 0
@@ -57,7 +63,7 @@ export async function unlockOffer(userId: string, offerId: number) {
   try {
     // 1. Obtener la oferta y verificar que pertenece al usuario
     const offerRes = await tx.execute({
-      sql: `SELECT o.id, o.image_id, o.price_gems, o.state, o.character_id, o.source
+      sql: `SELECT o.id, o.image_id, o.price_gems, o.state, o.character_id, o.source, CASE WHEN typeof(o.created_at)='integer' AND o.created_at BETWEEN 1 AND 9007199254740991 THEN o.created_at ELSE NULL END AS created_at, typeof(o.created_at) AS created_type, unixepoch() AS checked_at
             FROM photo_offers o
             WHERE o.id = ? AND o.user_id = ?`,
       args: [offerId, userId]
@@ -119,6 +125,21 @@ export async function unlockOffer(userId: string, offerId: number) {
     if(!commercialPhotosEnabled()||!await commercialPhotoStorageReady()){await tx.rollback();throw new HttpError(503,'commercial_photo_services_unavailable')}
     if(offer.source==='pool'&&!commercialPhotoPoolEnabled()){await tx.rollback();throw new HttpError(503,'commercial_photo_pool_disabled')}
     if(offer.price_gems===null||offer.price_gems===undefined||!['number','bigint'].includes(typeof offer.price_gems)||!Number.isSafeInteger(pricePaid)||pricePaid<0){await tx.rollback();throw new HttpError(503,'invalid_offer_price')}
+    if(offer.state!=='locked')throw new HttpError(409,'offer_not_eligible')
+    if(offer.created_type!=='integer'||!photoOfferCurrent(Number(offer.created_at),Number(offer.checked_at)))throw new HttpError(409,'offer_expired_or_invalid')
+    const image=(await tx.execute({sql:'SELECT r2_key FROM generated_images WHERE id=?',args:[offerImageId]})).rows[0]
+    if(!image)throw new HttpError(404,'image_not_found')
+    const key=canonical?.original_key??String(image.r2_key)
+    if(pricePaid>0&&(await tx.execute({sql:"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at) IS NULL LIMIT 1",args:[userId]})).rows.length)throw new HttpError(503,'vip_subscription_unavailable')
+    const vipEligible=pricePaid>0&&(await tx.execute({sql:"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at)>datetime('now') LIMIT 1",args:[userId]})).rows.length>0
+    const identity=JSON.stringify([offer.id,offer.image_id,offer.character_id,offer.price_gems,offer.source,offer.created_at,key,canonical?.storage_namespace,vipEligible])
+    if(checked===undefined){
+      await tx.rollback()
+      const available=await checkPrivatePhotoAvailable(key,canonical?.storage_namespace)
+      if(available!=='available')throw new HttpError(available==='missing'?404:available==='timeout'?504:503,'photo_object_'+available)
+      return unlockOfferChecked(userId,offerId,identity)
+    }
+    if(checked!==identity)throw new HttpError(409,'offer_changed')
     imageIdToReward = offerImageId
     const price = pricePaid
     let paidWith: 'free' | 'token' | 'gems' = 'gems'
@@ -127,12 +148,9 @@ export async function unlockOffer(userId: string, offerId: number) {
     if (price === 0) {
       paidWith = 'free'
     } else {
-      // Verificar si es VIP consultando la suscripción
-      const subRes = await tx.execute({
-        sql: `SELECT id FROM subscriptions WHERE telegram_id = ? AND status = 'active' AND expires_at > datetime('now') LIMIT 1`,
-        args: [userId]
-      })
-      const isVip = !!subRes.rows[0]
+      // Eligibility is fixed at the reservation check in THIS write transaction.
+      // A later statement's clock must not silently redirect a reserved VIP source to gems.
+      const isVip = vipEligible
 
       if (isVip && (await consumeVipToken(tx, userId))) {
         paidWith = 'token'
@@ -238,9 +256,7 @@ export async function unlockOffer(userId: string, offerId: number) {
     }
 
   } catch (e) {
-    if (!(e instanceof HttpError)) {
-      await tx.rollback().catch(() => {})
-    }
+    await tx.rollback().catch(() => {})
     throw e
   }
 }

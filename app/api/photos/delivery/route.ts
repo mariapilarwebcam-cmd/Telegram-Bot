@@ -1,7 +1,7 @@
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { photoReference } from '@/lib/photo-contracts'
 import { authorizedPhotoDelivery } from '@/lib/photo-catalog'
-import { privatePhotoStorageReady,privatePhotoSigningConfiguration } from '@/lib/photo-r2'
+import { privatePhotoStorageReady,privatePhotoSigningConfiguration,checkPrivatePhotoAvailable } from '@/lib/photo-r2'
 import { presignPrivatePhoto } from '@/lib/photo-signing'
 export const runtime='nodejs'
 export const dynamic='force-dynamic'
@@ -16,6 +16,8 @@ export async function POST(request:Request){try{
  const authorized=await authorizedPhotoDelivery(auth.telegramId,b.photo_id,b.variant)
  if(!authorized)return reply({error:'photo_not_found'},404)
  if(!authorized.signed)return reply({kind:'proxy',reference})
+ const available=await checkPrivatePhotoAvailable(authorized.key)
+ if(available!=='available')return reply({error:'photo_object_'+available},available==='missing'?404:available==='timeout'?504:503)
  const c=privatePhotoSigningConfiguration()
  const signed=await presignPrivatePhoto({...c,key:authorized.key})
  // Issuing a URL is not proof of a download. Client observation remains separate.

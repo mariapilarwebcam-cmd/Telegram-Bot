@@ -79,12 +79,14 @@ test('failed initial free response releases activation without a balance reset',
 test('long pass message consumes one but contributes two history slots; expiry not extended',async t=>{
  const h=await setup(t,{bonus:0})
  await h.db.execute("INSERT INTO message_passes(user_id,expires_at,messages_limit) VALUES('123456789',CAST(strftime('%s','now') AS INTEGER)+500,1)")
+ await h.db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')")
  const op=(await h.reserve({message:'a'.repeat(650),penalty:1,isVip:true})).operation
  assert.equal(op.mode,'pass');assert.equal(op.units,1);assert.equal(op.history_slots,2)
  await h.db.execute("UPDATE message_passes SET expires_at=1")
  await h.chat.refundChat(h.db,op,'definite')
  const pass=(await h.db.execute('SELECT * FROM message_passes')).rows[0]
  assert.equal(pass.messages_used,0);assert.equal(pass.expires_at,1)
+ await h.db.execute("UPDATE subscriptions SET expires_at='2000-01-01 00:00:00'")
  await assert.rejects(h.reserve({}),/resource_unavailable/)
 })
 test('last pass reserved conditionally under concurrency',{timeout:20000},async t=>{
@@ -97,6 +99,7 @@ test('last pass reserved conditionally under concurrency',{timeout:20000},async 
 test('last VIP slot cannot be used by two pending operations',{timeout:20000},async t=>{
  const h=await setup(t,{bonus:0})
  for(let i=0;i<199;i++)await h.db.execute("INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES('123456789',1,'user','x')")
+ await h.db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')")
  const result=await pair(t,h,[{input:{isVip:true}},{input:{isVip:true}}])
  assert.equal(result.filter(r=>r.operation?.mode==='vip_daily').length,1,JSON.stringify(result))
  assert.equal(await h.chat.chatVipUsage(h.db,OWNER),200)
@@ -117,6 +120,7 @@ test('quota query errors fail closed without provider or a bonus fallback',async
   }})}
   const v=Reflect.get(target,key,target);return typeof v==='function'?v.bind(target):v
  }})
+ await h.db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')")
  await assert.rejects(h.chat.reserveChat(db,{owner:OWNER,requestId:require('crypto').randomUUID(),characterId:1,message:'hola',penalty:0,isVip:true,vipLimit:200,hookGrant:5}),/quota failure/)
  assert.equal((await h.balance()).bonus_gems,10);assert.equal(await h.count('chat_operations'),0)
 })
@@ -212,6 +216,7 @@ test('UTC rollover counts old pending once when publishing today and preserves h
  await h.db.execute({sql:`INSERT INTO chat_operations(id,user_id,request_id,character_id,intent_hash,message,penalty,history_slots,mode,units,created_at)
  VALUES(?,?,?,1,?,'hola',0,1,'vip_daily',0,datetime('now','-1 day'))`,args:[id,OWNER,req,h.chat.chatIntent(1,'hola',0)]})
  assert.equal(await h.chat.chatVipUsage(h.db,OWNER),200)
+ await h.db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')")
  await assert.rejects(h.reserve({isVip:true}),/resource_unavailable/)
  const op=await h.chat.getChatOperation(h.db,OWNER,req)
  await ready(h,op);await h.chat.publishChat(h.db,op,5)

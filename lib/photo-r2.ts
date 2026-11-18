@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3'
+import { S3Client, PutObjectCommand, GetObjectCommand, HeadObjectCommand } from '@aws-sdk/client-s3'
 export const MAX_PHOTO_BYTES=4*1024*1024
 function configuration() {
   const account=process.env.PHOTO_R2_ACCOUNT_ID,access=process.env.PHOTO_R2_ACCESS_KEY_ID,
@@ -39,4 +39,23 @@ export async function getPrivatePhoto(key:string,signal:AbortSignal):Promise<Uin
     if(!validPhotoBytes(bytes))throw Error('invalid_photo_object');return bytes
   } catch(e:any){if(e?.name==='NoSuchKey'||e?.$metadata?.httpStatusCode===404)return null;throw e}
   finally {body?.destroy?.();client.destroy()}
+}
+export type PhotoAvailability = 'available'|'missing'|'forbidden'|'timeout'|'unavailable'
+/** Internal canonical keys only. HEAD is a point-in-time check, never proof of ownership. */
+export async function checkPrivatePhotoAvailable(key:string,namespace?:string):Promise<PhotoAvailability>{
+  if(!/^private-photos\/v1\/(original|preview)\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/.test(key))return 'unavailable'
+  if(!privatePhotoStorageReady() || (namespace!==undefined&&namespace!==privatePhotoNamespace()))return 'unavailable'
+  const {client,bucket}=connection(),signal=AbortSignal.timeout(3000)
+  try{
+    const result=await client.send(new HeadObjectCommand({Bucket:bucket,Key:key}),{abortSignal:signal})
+    if(signal.aborted)return 'timeout'
+    return result.ContentType==='image/webp' && Number.isSafeInteger(result.ContentLength) &&
+      result.ContentLength! >= 12 && result.ContentLength! <= MAX_PHOTO_BYTES ? 'available':'unavailable'
+  }catch(error:any){
+    if(signal.aborted||error?.name==='TimeoutError'||error?.name==='AbortError')return 'timeout'
+    if(error?.name==='NoSuchBucket')return 'unavailable'
+    if(error?.name==='NoSuchKey'||error?.name==='NotFound'||error?.$metadata?.httpStatusCode===404)return 'missing'
+    if(error?.name==='AccessDenied'||[401,403].includes(error?.$metadata?.httpStatusCode))return 'forbidden'
+    return 'unavailable'
+  }finally{client.destroy()}
 }

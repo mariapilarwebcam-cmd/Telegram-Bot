@@ -1,3 +1,4 @@
+import { EXPIRE_PHOTO_OFFERS_SQL } from '@/lib/photo-offer-validity'
 // app/api/cron/maintenance/route.ts
 import { NextResponse } from 'next/server'
 import { execute, queryOne } from '@/lib/turso'
@@ -32,14 +33,8 @@ export async function GET(request: Request) {
   }
 
   try {
-    // 1. Expirar ofertas
-    // ✅ FIX #2: Usar datetime('now', '-1 day') para comparar correctamente strings de fecha
-    const expiredResult = await execute(`
-      UPDATE photo_offers 
-      SET state = 'expired' 
-      WHERE state = 'locked' 
-        AND created_at < datetime('now', '-1 day')
-    `)
+    // Integer epoch seconds only; ambiguous historical values remain unchanged.
+    const expiredResult = await execute(EXPIRE_PHOTO_OFFERS_SQL)
     stats.expired_offers = expiredResult.rowsAffected
 
     // ✅ FIX #1: Expirar suscripciones VIP caducadas

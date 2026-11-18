@@ -1,3 +1,4 @@
+import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
 type Row=Record<string,any>
 export interface ChatSQL {
@@ -62,10 +63,20 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   const cost=1+input.penalty
   let mode='',units=0,passId:number|null=null
   const pass=await one(tx,`SELECT id FROM message_passes WHERE user_id=?
+   AND typeof(expires_at)='integer' AND expires_at BETWEEN 1 AND 9007199254740991
    AND expires_at>CAST(strftime('%s','now') AS INTEGER) AND messages_used<messages_limit ORDER BY created_at DESC LIMIT 1`,[input.owner])
+  const character=await one(tx,'SELECT archetype FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
+  if(!character)throw Error('chat_character_missing')
+  const requiresVip=isVipArchetype(String(character.archetype))
+  // Pass funding is independent; access to a VIP character still requires current VIP.
+  if(!pass||requiresVip){
+  if(await one(tx,"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at) IS NULL LIMIT 1",[input.owner]))throw Error('vip_subscription_unavailable')
+  const vip=await one(tx,"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at)>datetime('now') LIMIT 1",[input.owner])
+  if((requiresVip&&!vip)||(!pass&&Boolean(vip)!==input.isVip))throw Error('chat_vip_eligibility_changed')
+  }
   if(pass){
    const used=await tx.execute({sql:`UPDATE message_passes SET messages_used=messages_used+1 WHERE id=? AND user_id=?
-    AND messages_used<messages_limit AND expires_at>CAST(strftime('%s','now') AS INTEGER) RETURNING id`,args:[pass.id,input.owner]})
+    AND messages_used<messages_limit AND typeof(expires_at)='integer' AND expires_at BETWEEN 1 AND 9007199254740991 AND expires_at>CAST(strftime('%s','now') AS INTEGER) RETURNING id`,args:[pass.id,input.owner]})
    if(!used.rows.length)throw Error('chat_pass_unavailable')
    mode='pass';units=1;passId=Number(pass.id)
   }else if(input.isVip && await chatVipUsage(tx,input.owner)+cost<=input.vipLimit){

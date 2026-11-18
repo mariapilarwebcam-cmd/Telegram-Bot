@@ -4,7 +4,7 @@ const {setup:baseSetup,loader,OWNER}=require('./crypto-invoice-harness.cjs')
 const {economicFixture}=require('../ton-gem-integration.test.cjs')
 const root=path.resolve(__dirname,'../..')
 const catalog=require('./character-catalog.cjs')
-function core(){return loader({'node:crypto':require('node:crypto')})('lib/chat-operations.ts')}
+function core(){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants})('lib/chat-operations.ts')}
 function route(db,options={}){
  const real=economicFixture().loadDbQueries(db).lib,counts={provider:0}
  const sql=async(text,args=[])=>db.execute({sql:text,args})
@@ -31,8 +31,8 @@ function route(db,options={}){
   '@/lib/commercial-opportunities':{prepareCommercialOpportunity:async()=>({enabled:false})},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
  }).call(null,'app/api/chat/route.ts').POST
- return {chat,counts,queries,post:body=>post(new Request('https://local.invalid/api/chat',{method:'POST',
-  headers:{'x-telegram-id-validated':OWNER},body:JSON.stringify({character_id:1,message:'hola',request_id:require('crypto').randomUUID(),...body})}))}
+ return {chat,counts,queries,post:async body=>{if(options.vip)await db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')");return post(new Request('https://local.invalid/api/chat',{method:'POST',
+  headers:{'x-telegram-id-validated':OWNER},body:JSON.stringify({character_id:1,message:'hola',request_id:require('crypto').randomUUID(),...body})}))}}
 }
 async function setup(t,options={}){
  const h=await baseSetup(t,{migration:false,stars:false})
