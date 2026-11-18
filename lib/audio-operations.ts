@@ -188,3 +188,15 @@ export async function reconcileAudio(input: Omit<Input,'fingerprint'>): Promise<
     return audioReply(tx,row.id)
   })
 }
+
+/** Read-only dispatch independent of activation008; errors never mean absence. */
+export async function hasExtendedAudioOperation(input:{telegramId:string;characterId:number;requestId?:string}):Promise<boolean>{
+ if(!input.requestId)return false
+ const tx=await db.transaction('read')
+ try{
+  const present=await tx.execute({sql:"SELECT name FROM sqlite_master WHERE type='table' AND name='multimedia_operation_details'",args:[]})
+  if(!present.rows.length)return false
+  const rows=await tx.execute({sql:"SELECT o.id FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id WHERE o.user_id=? AND o.operation_kind='audio' AND o.operation_key=?",args:[input.telegramId,input.requestId]})
+  return rows.rows.length>0
+ }finally{await tx.rollback()}
+}

@@ -2,7 +2,7 @@ import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-audio/route.ts
 
 import { NextResponse } from 'next/server'
-import { audioContext, audioFingerprint, lookupAudio, prepareAudio, executeAudio } from '@/lib/audio-operations'
+import { audioContext, audioFingerprint, lookupAudio, prepareAudio, executeAudio, hasExtendedAudioOperation } from '@/lib/audio-operations'
 import {
   ensureUser,
   getCharacter,
@@ -35,6 +35,12 @@ export async function POST(request: Request) {
     }
     const operationInput={telegramId:tid,characterId:character_id,requestId:request_id,
       fingerprint:audioFingerprint(character_id,body)}
+    const extended=typeof hasExtendedAudioOperation==='function'&&await hasExtendedAudioOperation(operationInput)
+    if(extended||(process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true')){
+      const {dispatchProtectedAudio}=await import('@/lib/audio-operation-adapter')
+      const result=await dispatchProtectedAudio({owner:tid,characterId:character_id,requestId:request_id,body,signal:request.signal,deadlineAt:Date.now()+50000})
+      return NextResponse.json(result.body,{status:result.status,headers:{'Cache-Control':'no-store'}})
+    }
     const replay=await lookupAudio(operationInput)
     if (replay) return NextResponse.json(replay.body,{status:replay.status,headers:{'Cache-Control':'no-store'}})
 

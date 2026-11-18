@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
-import { reconcileAudio } from '@/lib/audio-operations'
+import { reconcileAudio,hasExtendedAudioOperation } from '@/lib/audio-operations'
 export const runtime = 'nodejs'
 export async function POST(request: Request) {
   const reply = (body: unknown,status:number) => NextResponse.json(body,{status,headers:{'Cache-Control':'no-store'}})
@@ -11,6 +11,11 @@ export async function POST(request: Request) {
     if (!Number.isSafeInteger(body?.character_id) || body.character_id<=0 ||
       typeof body.request_id!=='string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.request_id)) {
       return reply({error:'invalid_operation_input'},400)
+    }
+    if(typeof hasExtendedAudioOperation==='function'&&await hasExtendedAudioOperation({telegramId:auth.telegramId,characterId:body.character_id,requestId:body.request_id})){
+      const {reconcileProtectedAudio}=await import('@/lib/audio-operation-adapter')
+      const result=await reconcileProtectedAudio({owner:auth.telegramId,characterId:body.character_id,requestId:body.request_id,signal:request.signal,deadlineAt:Date.now()+50000})
+      return reply(result.body,result.status)
     }
     const result = await reconcileAudio({telegramId:auth.telegramId,characterId:body.character_id,requestId:body.request_id})
     return reply(result.body,result.status)

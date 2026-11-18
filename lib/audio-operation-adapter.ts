@@ -1,0 +1,79 @@
+// BL08 HTTP adapter. No provider work from replay/reconciliation and no legacy debit fallback.
+import {db} from '@/lib/turso'
+import {audioContext,audioFingerprint,lookupAudio,reconcileAudio,hasExtendedAudioOperation} from '@/lib/audio-operations'
+import {handleLegacyAudioOperation,reconcileLegacyAudioOperation,type AudioLegacyDependencies,type AudioLegacyInput,type AudioLegacyPlan,type AudioLegacyReply} from '@/lib/audio-legacy-operations'
+import {generateShortAudioLine,generateAudio,getDurableAudioProviderSnapshot,assertDurableAudioProvidersReady,type DurableAudioProviderSnapshot} from '@/lib/ai'
+import {storeAudio,recoverStoredAudio,type AudioArtifactManifest} from '@/lib/audio-storage'
+import {privateAudioStorageReady,privateAudioNamespace} from '@/lib/audio-r2'
+import {publishAudioOperation} from '@/lib/inventory-operations-http'
+import {getLevelPersonality} from '@/lib/constants'
+import type {InventoryOperationTx} from '@/lib/inventory-operations'
+type Scope={owner:string;characterId:number;requestId:string}
+type Input=Scope&{body:any;signal?:AbortSignal;deadlineAt?:number}
+const one=async(tx:InventoryOperationTx,sql:string,args:any[]=[]) => (await tx.execute({sql,args})).rows[0] as any
+export const protectedAudioEnabled=()=>process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true'
+function safeError(error:unknown):AudioLegacyReply{
+ const code=error instanceof Error?error.message:''
+ const known=['idempotency_conflict','operation_conflict','character_archived','character_not_found','insufficient_gems','audio_token_unavailable','inventory_legacy_invalid','invalid_request_id','audio_vip_cycle_invalid','audio_vip_quota_invalid']
+ return {status:code==='character_archived'?410:code==='character_not_found'?404:['insufficient_gems','audio_token_unavailable'].includes(code)?402:known.includes(code)?409:503,body:{error:known.includes(code)?code:'audio_operation_unavailable',retry_safe:false}}
+}
+function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
+ const deadlineAt=i.deadlineAt??Date.now()+50000
+ const signal=(phase:AbortSignal)=>AbortSignal.any([phase,...(i.signal?[i.signal]:[]),AbortSignal.timeout(Math.max(1,deadlineAt-Date.now()))])
+ const namespace=(plan:AudioLegacyPlan)=>{if(privateAudioNamespace()!==plan.storageNamespace)throw Error('audio_storage_context_changed')}
+ return {db,ready:()=>ready,
+  prepare:async(_tx,s)=>{
+   assertDurableAudioProvidersReady()
+   if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
+   const lang=s.user.language==='en'?'en':'es',character=s.character
+   const personality=getLevelPersonality(character.archetype,s.level,lang)
+   const prompt=lang==='es'?'Eres '+character.character_name+'. Rol: '+character.archetype+'.\n'+personality+'\n\nEl usuario se llama '+(s.user.first_name||'\u00e9l')+'.\nNivel de relaci\u00f3n: '+s.level+'/5.':'You are '+character.character_name+'. Role: '+character.archetype+'.\n'+personality+"\n\nThe user's name is "+(s.user.first_name||'him')+'.\nRelationship level: '+s.level+'/5.'
+   return {audioSnapshot:{messages:audioContext(i.body),prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig:getDurableAudioProviderSnapshot(),storageNamespace:privateAudioNamespace()}
+  },
+  generatePhrase:async(plan,attempt,phase)=>{
+   const s=plan.audioSnapshot
+   return generateShortAudioLine(s.messages,s.prompt,s.lang,s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt})
+  },
+  tts:async(phrase,plan,attempt,phase)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt}),
+  store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared})},
+  recover:async(manifest,plan,phase)=>{namespace(plan);const stored=await recoverStoredAudio(manifest as AudioArtifactManifest,signal(phase));if(!stored)throw Error('audio_artifact_unavailable');return stored},
+  publish:async(tx,{operation,plan,selection,detail},beforePublish)=>{
+   const reference='/api/audio-operations/content?operation_id='+operation.id
+   const transcript=String(detail.phrase_text).replace(/\[\[audio:[^\]]*\]\]/g,'')
+   await publishAudioOperation(tx,{operationId:operation.id,telegramId:i.owner,characterId:i.characterId,audioR2Key:operation.audio_r2_key!,messageContent:transcript+'\n\n[[audio:'+reference+']]',
+    beforePublish:async(_tx,result)=>beforePublish({message_id:result.messageId,audio_url:reference})})
+  }
+ }
+}
+async function publicReply(i:Scope,result:AudioLegacyReply):Promise<AudioLegacyReply>{
+ if(result.status!==200)return result
+ const d=await one(db,"SELECT d.snapshot_json,a.phrase_text,a.emotion FROM multimedia_operation_details d JOIN inventory_operation_results o ON o.id=d.operation_id JOIN inventory_audio_details a ON a.operation_id=o.id WHERE o.user_id=? AND o.character_id=? AND o.operation_kind='audio' AND o.operation_key=?",[i.owner,i.characterId,i.requestId])
+ const terms=JSON.parse(String(d.snapshot_json)).terms,f=terms.economicSelection.funding
+ const user=await one(db,'SELECT gems,purchased_gems FROM users WHERE telegram_id=?',[i.owner])
+ return {...result,body:{...result.body,audio_text:d.phrase_text,emotion:d.emotion,level:terms.plan.audioSnapshot.level,cost:f.kind==='gems'?f.units:0,free_token_used:f.kind==='inventory',vip_token_used:f.kind==='vip_audio',remaining_gems:Number(user.gems),remaining_purchased_gems:Number(user.purchased_gems),idempotency_scope:'audio_multimedia_v1'}}
+}
+export async function dispatchProtectedAudio(i:Input):Promise<AudioLegacyReply>{
+ try{
+  if(!Number.isSafeInteger(i.characterId)||i.characterId<=0||typeof i.requestId!=='string'||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(i.requestId)||(i.body.audio_token_only!==undefined&&typeof i.body.audio_token_only!=='boolean'))return {status:400,body:{error:'invalid_operation_input'}}
+  const input:AudioLegacyInput={...i,fingerprint:audioFingerprint(i.characterId,i.body),audioTokenOnly:i.body.audio_token_only===true}
+  const extended=await hasExtendedAudioOperation({telegramId:i.owner,characterId:i.characterId,requestId:i.requestId})
+  if(!extended){
+   const schema=await one(db,"SELECT name FROM sqlite_master WHERE name='inventory_operation_results' AND type='table'")
+   if(schema){const historic=await lookupAudio({telegramId:i.owner,characterId:i.characterId,requestId:i.requestId,fingerprint:input.fingerprint});if(historic)return historic}
+   if(!protectedAudioEnabled())return {status:503,body:{error:'audio_operations_disabled'}}
+   if(!privateAudioStorageReady())return {status:503,body:{error:'audio_storage_unavailable'}}
+   try{assertDurableAudioProvidersReady()}catch{return {status:503,body:{error:'audio_services_unavailable'}}}
+  }
+  const result=await handleLegacyAudioOperation(input,dependencies(i,!extended))
+  if(!result)return {status:503,body:{error:'audio_operation_unavailable',retry_safe:false}}
+  return await publicReply(i,result)
+ }catch(error){return safeError(error)}
+}
+export async function reconcileProtectedAudio(i:Scope&{signal?:AbortSignal;deadlineAt?:number}):Promise<AudioLegacyReply>{
+ try{
+  const extended=await hasExtendedAudioOperation({telegramId:i.owner,characterId:i.characterId,requestId:i.requestId})
+  if(!extended)return reconcileAudio({telegramId:i.owner,characterId:i.characterId,requestId:i.requestId})
+  const result=await reconcileLegacyAudioOperation(i,dependencies({...i,body:{}},false))
+  return result?await publicReply(i,result):{status:409,body:{error:'operation_unknown',retry_safe:false}}
+ }catch(error){return safeError(error)}
+}

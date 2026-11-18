@@ -684,8 +684,210 @@ export async function generateShortAudioLine(
   characterPrompt: string,
   lang: 'es' | 'en',
   level: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: DurableAudioProviderOptions
 ): Promise<{ text: string; emotion: string; exaggeration: number }> {
+  const systemPrompt = buildShortAudioPrompt(characterPrompt, lang, level)
+
+  // Usar DeepSeek para generar la frase
+  const temperature = level >= 4 ? 0.9 : 0.85
+
+  if (options !== undefined) {
+    assertDurableAudioOptions(options)
+    if (!Array.isArray(recentMessages) || recentMessages.length > 100 ||
+        recentMessages.some(m => !m || typeof m.role !== 'string' || typeof m.content !== 'string') ||
+        typeof characterPrompt !== 'string' || !['es', 'en'].includes(lang) || !Number.isInteger(level) || level < 1 || level > 5) {
+      throw new Error('audio_provider_invalid_input')
+    }
+    const payload = { model: options.snapshot?.line?.model, messages: [{ role: 'system', content: systemPrompt }, ...recentMessages],
+      temperature, max_tokens: MAX_TOKENS, provider: { sort: 'throughput' } }
+    const data = await durableAudioRequest('phrase', payload, signal, options)
+    const text = data?.choices?.[0]?.message?.content
+    if (typeof text !== 'string' || !text.trim()) throw new Error('audio_phrase_response_invalid')
+    const result = cleanShortAudioLine(text.trim(), level)
+    if (!result.text) throw new Error('audio_phrase_response_invalid')
+    return result
+  }
+
+  for (const model of MODEL_CHAIN) {
+    signal?.throwIfAborted()
+    const result = await tryGenerateWithModel(
+      model,
+      recentMessages,
+      systemPrompt,
+      temperature, signal
+    )
+
+    if (result.ok && result.text) {
+      const { text: cleanText, emotion, exaggeration } = cleanShortAudioLine(result.text, level)
+
+      console.log(`[audio-line] ✅ Generated`, {
+        level,
+        chars: cleanText.length,
+        emotion,
+        exaggeration,
+        model: result.model,
+      })
+
+      return { text: cleanText, emotion, exaggeration }
+    }
+  }
+
+  throw new Error('No se pudo generar la frase de audio')
+}
+
+/**
+ * Genera audio con Chatterbox Multilingual.
+ * Acepta exaggeration opcional para ajustar la emoción.
+ */
+export async function generateAudio(
+  text: string,
+  gender: 'male' | 'female' = 'female',
+  language: 'es' | 'en' = 'en',
+  exaggeration: number = 0.5,
+  signal?: AbortSignal,
+  options?: DurableAudioProviderOptions
+): Promise<string> {
+  if (options !== undefined) {
+    assertDurableAudioOptions(options)
+    if (typeof text !== 'string' || !text.trim() || text.length > 4000 ||
+        !['male', 'female'].includes(gender) || !['es', 'en'].includes(language) ||
+        !Number.isFinite(exaggeration) || exaggeration < 0 || exaggeration > 1) throw new Error('audio_provider_invalid_input')
+    const data = await durableAudioRequest('tts', audioPayload(text, language, exaggeration), signal, options)
+    const audio = data?.audio || data?.result?.audio || data?.output?.audio
+    if (typeof audio !== 'string' || !audio || audio.length > 12 * 1024 * 1024) throw new Error('audio_tts_response_invalid')
+    return audio
+  }
+  const langCode = language === 'es' ? 'es' : 'en'
+
+  const response = await fetch(
+    'https://api.deepinfra.com/v1/inference/ResembleAI/chatterbox-multilingual',
+    {
+      method: 'POST',
+      ...(signal ? {signal} : {}),
+      headers: {
+        Authorization: `Bearer ${process.env.DEEPINFRA_TOKEN}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(audioPayload(text, langCode, exaggeration)),
+    }
+  )
+
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    console.error('[ai] Chatterbox error:', err)
+    throw new Error(err.error || 'Error DeepInfra Audio (Chatterbox)')
+  }
+
+  const data = await response.json()
+
+  const audio = data.audio || data.result?.audio || data.output?.audio
+
+  if (!audio) {
+    console.error('[ai] Chatterbox respuesta sin audio:', JSON.stringify(data).slice(0, 500))
+    throw new Error('Chatterbox no devolvió audio')
+  }
+
+  return audio
+}
+
+
+// Backend snapshots contain public provider configuration only, never credentials.
+export type DurableAudioProviderSnapshot = Readonly<{
+  version: 1
+  line: Readonly<{ provider: 'openrouter'; model: string }>
+  tts: Readonly<{ provider: 'deepinfra'; model: 'ResembleAI/chatterbox-multilingual'; voice: 'provider_default' }>
+}>
+export type DurableAudioProviderOptions = Readonly<{
+  attemptId: string
+  snapshot: DurableAudioProviderSnapshot
+  deadlineAt?: number
+}>
+export function getDurableAudioProviderSnapshot(): DurableAudioProviderSnapshot {
+  return Object.freeze({ version: 1, line: Object.freeze({ provider: 'openrouter', model: MODEL_CHAIN[0] }),
+    tts: Object.freeze({ provider: 'deepinfra', model: 'ResembleAI/chatterbox-multilingual', voice: 'provider_default' }) })
+}
+export function assertDurableAudioProvidersReady(phase?: 'phrase' | 'tts'): void {
+  for (const [part, name] of [['phrase', 'OPENROUTER_API_KEY'], ['tts', 'DEEPINFRA_TOKEN']] as const) {
+    if (phase !== undefined && phase !== part) continue
+    const key = process.env[name]
+    if (typeof key !== 'string' || !key.trim() || /\s/.test(key)) throw new Error('audio_' + part + '_credentials_unavailable')
+  }
+}
+function assertDurableAudioOptions(options: DurableAudioProviderOptions): void {
+  if (!options || typeof options.attemptId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.attemptId) ||
+      (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt))) throw new Error('audio_provider_attempt_invalid')
+  const s = options.snapshot, expected = getDurableAudioProviderSnapshot()
+  if (!s || s.version !== 1 || s.line?.provider !== expected.line.provider || s.line.model !== expected.line.model ||
+      s.tts?.provider !== expected.tts.provider || s.tts.model !== expected.tts.model || s.tts.voice !== expected.tts.voice) {
+    throw new Error('audio_provider_snapshot_changed')
+  }
+}
+function audioPayload(text: string, language: 'es' | 'en', exaggeration: number) {
+  return { text, language: language === 'es' ? 'es' : 'en', exaggeration }
+}
+async function readDurableAudioJSON(response: Response, limit: number, signal: AbortSignal): Promise<any> {
+  const length = response.headers.get('content-length')
+  if (length !== null && (!/^[0-9]+$/.test(length) || Number(length) > limit)) {
+    await response.body?.cancel(); throw new Error('audio_provider_response_too_large')
+  }
+  if (!response.body) throw new Error('audio_provider_response_invalid')
+  const reader = response.body.getReader(), chunks: Uint8Array[] = []
+  let bytes = 0
+  const abort = () => { void reader.cancel().catch(() => {}) }
+  signal.addEventListener('abort', abort, { once: true })
+  try {
+    while (true) {
+      signal.throwIfAborted()
+      const { value, done } = await reader.read()
+      signal.throwIfAborted()
+      if (done) break
+      bytes += value.byteLength
+      if (bytes > limit || chunks.length >= 16384) { await reader.cancel(); throw new Error('audio_provider_response_too_large') }
+      chunks.push(value)
+    }
+  } finally { signal.removeEventListener('abort', abort); reader.releaseLock() }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new Error('audio_provider_response_invalid') }
+}
+async function durableAudioRequest(phase: 'phrase' | 'tts', payload: unknown, signal: AbortSignal | undefined, options: DurableAudioProviderOptions): Promise<any> {
+  assertDurableAudioOptions(options)
+  assertDurableAudioProvidersReady(phase)
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  const duration = Math.min(phase === 'phrase' ? 25000 : 30000, (options.deadlineAt ?? Infinity) - Date.now())
+  if (signal?.aborted || duration <= 0) throw new Error('audio_provider_deadline_exceeded')
+  const body = JSON.stringify(payload)
+  if (typeof body !== 'string' || Buffer.byteLength(body) > 131072) throw new Error('audio_provider_invalid_input')
+  signal?.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, duration)
+  try {
+    // attemptId + phase are local correlation only: neither provider promises idempotency.
+    const response = await fetch(phase === 'phrase' ? 'https://openrouter.ai/api/v1/chat/completions'
+      : 'https://api.deepinfra.com/v1/inference/ResembleAI/chatterbox-multilingual', {
+      method: 'POST', signal: controller.signal, redirect: 'error', cache: 'no-store',
+      headers: { Authorization: 'Bearer ' + process.env[phase === 'phrase' ? 'OPENROUTER_API_KEY' : 'DEEPINFRA_TOKEN'],
+        'Content-Type': 'application/json', ...(phase === 'phrase' ? {
+          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://vercel.app', 'X-Title': 'Taboo Realm',
+        } : {}) }, body,
+    })
+    controller.signal.throwIfAborted()
+    if (!response.ok) { await response.body?.cancel(); throw new Error('audio_' + phase + '_provider_failed') }
+    const data = await readDurableAudioJSON(response, phase === 'phrase' ? 65536 : 12 * 1024 * 1024, controller.signal)
+    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('audio_provider_response_invalid')
+    if ((data.error !== undefined && data.error !== null) || (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length))) {
+      throw new Error('audio_' + phase + '_provider_failed')
+    }
+    return data
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('audio_provider_deadline_exceeded')
+    if (error instanceof Error && ['audio_provider_response_too_large', 'audio_provider_response_invalid',
+        'audio_' + phase + '_provider_failed'].includes(error.message)) throw error
+    throw new Error('audio_' + phase + '_transport_failed')
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', abort) }
+}
+
+function buildShortAudioPrompt(characterPrompt: string, lang: 'es' | 'en', level: number): string {
   // Duración objetivo según nivel
   const targetWords = level >= 4 ? '38-45' : '25-30'
   const targetDuration = level >= 4 ? '15 segundos' : '10 segundos'
@@ -726,103 +928,34 @@ CRITICAL RULE:
 
 Respond ONLY with the line, nothing else.`
 
-  // Usar DeepSeek para generar la frase
-  const temperature = level >= 4 ? 0.9 : 0.85
-
-  for (const model of MODEL_CHAIN) {
-    signal?.throwIfAborted()
-    const result = await tryGenerateWithModel(
-      model,
-      recentMessages,
-      systemPrompt,
-      temperature, signal
-    )
-
-    if (result.ok && result.text) {
-      let cleanText = result.text
-        .replace(/\*[^*]*\*/g, '')   // quitar asteriscos residuales
-        .replace(/^["']|["']$/g, '')  // quitar comillas
-        .trim()
-
-      // Limitar a longitud segura (evita audios de 30s)
-      const maxChars = level >= 4 ? 320 : 240
-      if (cleanText.length > maxChars) {
-        cleanText = cleanText.slice(0, maxChars).trim()
-        // cortar en la última puntuación
-        const lastPunct = Math.max(
-          cleanText.lastIndexOf('.'),
-          cleanText.lastIndexOf('!'),
-          cleanText.lastIndexOf('?'),
-          cleanText.lastIndexOf('…')
-        )
-        if (lastPunct > maxChars * 0.6) {
-          cleanText = cleanText.slice(0, lastPunct + 1)
-        }
-      }
-
-      const { emotion, exaggeration } = detectEmotion(cleanText)
-
-      console.log(`[audio-line] ✅ Generated`, {
-        level,
-        chars: cleanText.length,
-        emotion,
-        exaggeration,
-        model: result.model,
-      })
-
-      return { text: cleanText, emotion, exaggeration }
-    }
-  }
-
-  throw new Error('No se pudo generar la frase de audio')
+  return systemPrompt
 }
 
-/**
- * Genera audio con Chatterbox Multilingual.
- * Acepta exaggeration opcional para ajustar la emoción.
- */
-export async function generateAudio(
-  text: string,
-  gender: 'male' | 'female' = 'female',
-  language: 'es' | 'en' = 'en',
-  exaggeration: number = 0.5,
-  signal?: AbortSignal
-): Promise<string> {
-  const langCode = language === 'es' ? 'es' : 'en'
+function cleanShortAudioLine(text: string, level: number): { text: string; emotion: string; exaggeration: number } {
+  let cleanText = text
+    .replace(/\*[^*]*\*/g, '')   // quitar asteriscos residuales
+    .replace(/^["']|["']$/g, '')  // quitar comillas
+    .trim()
 
-  const response = await fetch(
-    'https://api.deepinfra.com/v1/inference/ResembleAI/chatterbox-multilingual',
-    {
-      method: 'POST',
-      ...(signal ? {signal} : {}),
-      headers: {
-        Authorization: `Bearer ${process.env.DEEPINFRA_TOKEN}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        text,
-        language: langCode,
-        exaggeration,
-      }),
+  // Limitar a longitud segura (evita audios de 30s)
+  const maxChars = level >= 4 ? 320 : 240
+  if (cleanText.length > maxChars) {
+    cleanText = cleanText.slice(0, maxChars).trim()
+    // cortar en la última puntuación
+    const lastPunct = Math.max(
+      cleanText.lastIndexOf('.'),
+      cleanText.lastIndexOf('!'),
+      cleanText.lastIndexOf('?'),
+      cleanText.lastIndexOf('…')
+    )
+    if (lastPunct > maxChars * 0.6) {
+      cleanText = cleanText.slice(0, lastPunct + 1)
     }
-  )
-
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    console.error('[ai] Chatterbox error:', err)
-    throw new Error(err.error || 'Error DeepInfra Audio (Chatterbox)')
   }
 
-  const data = await response.json()
+  const { emotion, exaggeration } = detectEmotion(cleanText)
 
-  const audio = data.audio || data.result?.audio || data.output?.audio
-
-  if (!audio) {
-    console.error('[ai] Chatterbox respuesta sin audio:', JSON.stringify(data).slice(0, 500))
-    throw new Error('Chatterbox no devolvió audio')
-  }
-
-  return audio
+  return { text: cleanText, emotion, exaggeration }
 }
 
 /** Durable chat uses ONE provider attempt. A lost/invalid response is uncertain. */

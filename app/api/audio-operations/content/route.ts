@@ -1,6 +1,6 @@
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
-import { ownedAudioKey } from '@/lib/audio-access'
-import { privateAudioStorageReady, getPrivateAudio } from '@/lib/audio-r2'
+import * as audioAccess from '@/lib/audio-access'
+import * as audioR2 from '@/lib/audio-r2'
 
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
@@ -21,17 +21,20 @@ export async function GET(request: Request) {
     const value = operation[0] ?? message[0]
     if (operation.length + message.length !== 1 || !value || !/^[1-9][0-9]*$/.test(value) ||
         !Number.isSafeInteger(Number(value))) return errorReply('invalid_operation_input',400)
-    const key = await ownedAudioKey({ telegramId: auth.telegramId,
+    const identity = { telegramId: auth.telegramId,
       ...(operation.length ? { operationId: Number(value) } : { messageId: Number(value) }),
-    })
-    if (!key) return errorReply('audio_not_found',404)
-    if (!privateAudioStorageReady()) return errorReply('audio_storage_unavailable',503)
+    }
+    const artifact:{key:string;manifest?:import('@/lib/audio-storage').AudioArtifactManifest}|null=typeof audioAccess.ownedAudioArtifact==='function'
+      ?await audioAccess.ownedAudioArtifact(identity)
+      :await audioAccess.ownedAudioKey(identity).then(key=>key?{key}:null)
+    if (!artifact) return errorReply('audio_not_found',404)
+    if (!audioR2.privateAudioStorageReady()) return errorReply('audio_storage_unavailable',503)
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(30000)])
-    const data = await getPrivateAudio(key, signal)
-    if (!data) return errorReply('audio_not_found',404)
-    return new Response(new Uint8Array(data), { status:200, headers:{
-      ...headers, 'Content-Type':'audio/wav', 'Content-Length':String(data.byteLength),
-      'Content-Disposition':'inline; filename="audio.wav"', 'Accept-Ranges':'none',
-    } })
+    const manifest=artifact.manifest
+    if(manifest&&manifest.namespace!==audioR2.privateAudioNamespace())return errorReply('audio_not_found',404)
+    const streamed=await audioR2.streamPrivateAudio(artifact.key,signal,manifest)
+    if(!streamed)return errorReply('audio_not_found',404)
+    return new Response(streamed.body,{status:200,headers:{...headers,'Content-Type':'audio/wav',
+      'Content-Length':String(streamed.bytes),'Content-Disposition':'inline; filename="audio.wav"','Accept-Ranges':'none'}})
   } catch { return errorReply('audio_download_failed',502) }
 }

@@ -66,6 +66,7 @@ async function room(t,options={}) {
      return options.missingObject?null:(audioObjects.get(key)??null)
    }
  }
+ privateR2.streamPrivateAudio=async(key,signal)=>{const data=await privateR2.getPrivateAudio(key,signal);return data?{body:new Response(data).body,bytes:data.byteLength}:null}
  const storage=compile('lib/audio-storage.ts',{'@/lib/audio-r2':privateR2})
  const access=compile('lib/audio-access.ts',{'@/lib/turso':{db}})
  const ai={

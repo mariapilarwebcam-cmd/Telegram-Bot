@@ -37,7 +37,7 @@ export async function requestImage(input: {
       const pending: Pending = JSON.parse(saved)
       if (pending.version !== 1 || typeof pending.requestId !== 'string' ||
           !Number.isSafeInteger(pending.body?.character_id)) return pendingResponse()
-      const response = await input.send(audio ? '/api/audio-operations/reconcile' : pending.body.commercial_opportunity_id ? '/api/photos/opportunities/reconcile' : '/api/image-operations/reconcile', {
+      const response = await input.send(audio ? '/api/audio-operations/v2/reconcile' : pending.body.commercial_opportunity_id ? '/api/photos/opportunities/reconcile' : '/api/image-operations/reconcile', {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           request_id: pending.requestId, character_id: pending.body.character_id, ...(pending.body.commercial_opportunity_id?{commercial_opportunity_id:pending.body.commercial_opportunity_id}:{}),
@@ -63,7 +63,7 @@ export async function requestImage(input: {
     }
     // Durable write must succeed BEFORE sending any economic request.
     input.storage.setItem(key, JSON.stringify(pending))
-    const response = await input.send(audio ? '/api/audio-operations/generate' : pending.body.commercial_opportunity_id ? '/api/photos/opportunities/accept' : '/api/generate-image', {
+    const response = await input.send(audio ? '/api/audio-operations/v2/generate' : pending.body.commercial_opportunity_id ? '/api/photos/opportunities/accept' : '/api/generate-image', {
       method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...pending.body, ...(!audio ? {photo_protocol:1}:{}), request_id: pending.requestId }),
     })
@@ -80,7 +80,7 @@ export async function requestImage(input: {
       'premium_required', 'rest_mode', 'audio_token_unavailable',
     ])
     if ((response.status >= 400 && response.status < 500 && noConsumption.has(data?.error)) ||
-        (audio && response.status===503 && data?.error==='audio_storage_unavailable') ||
+        (audio && response.status===503 && ['audio_storage_unavailable','audio_services_unavailable','audio_operations_disabled','audio_legacy_operations_disabled'].includes(data?.error)) ||
         (!audio && ((response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable'].includes(data?.error)) ||
           (response.status===409 && data?.error==='photo_client_update_required')))) {
       input.storage.removeItem(key)

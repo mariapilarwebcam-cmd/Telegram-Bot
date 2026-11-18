@@ -86,7 +86,7 @@ function pickLimiter(pathname: string): Ratelimit | null {
   if (!ratelimiters) return null
   if (pathname.startsWith('/api/chat')) return ratelimiters.chat
   if (pathname.startsWith('/api/generate-image')||pathname==='/api/photos/opportunities/accept'||pathname==='/api/photos/opportunities/accept/') return ratelimiters.image
-  if (pathname.startsWith('/api/generate-audio')) return ratelimiters.audio
+  if (pathname.startsWith('/api/generate-audio')||pathname==='/api/audio-operations/generate'||pathname==='/api/audio-operations/v2/generate') return ratelimiters.audio
   if (pathname.startsWith('/api/init-user')) return ratelimiters.auth
   if (pathname.startsWith('/api/referral')) return ratelimiters.auth
   if (pathname.startsWith('/api/')) return ratelimiters.generic

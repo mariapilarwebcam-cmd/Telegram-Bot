@@ -242,6 +242,7 @@ export async function publishAudioOperation(tx: InventoryOperationTx, input: Rea
   characterId: number
   audioR2Key: string
   messageContent: string
+  beforePublish?: (tx:InventoryOperationTx,result:{messageId:number})=>Promise<void>
 }>): Promise<{ kind: 'published'; messageId: number } | { kind: 'already_published' }> {
   const operation = await assertPublishable(tx, input)
   if (!operation) return { kind: 'already_published' }
@@ -254,6 +255,8 @@ export async function publishAudioOperation(tx: InventoryOperationTx, input: Rea
   })
   if (message.rows.length !== 1) throw new Error('message_publication_failed')
   const messageId = Number(message.rows[0].id)
+
+  await input.beforePublish?.(tx,{messageId})
 
   const published = await publishOperation(tx, {
     operationId: input.operationId,

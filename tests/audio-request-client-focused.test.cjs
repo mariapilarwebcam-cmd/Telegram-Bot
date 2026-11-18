@@ -20,7 +20,7 @@ test('audio: result saved and replayed free; explicit new intent creates a new I
 for(const failure of ['network','html404','unknown','review','auth','redirect'])test('audio: '+failure+' retains pending ID across reload and explicit new click',async()=>{
  let consumed=0
  const h=setup(async(url,init,n)=>{
-  if(url==='/api/audio-operations/generate'){consumed++;throw Error('old server consumed then response lost')}
+  if(url==='/api/audio-operations/v2/generate'){consumed++;throw Error('versioned server consumed then response lost')}
   assert.equal(init.redirect,'error')
   if(failure==='network'||failure==='redirect')throw Error(failure)
   if(failure==='html404')return new Response('<html>old server</html>',{status:404})
@@ -30,12 +30,12 @@ for(const failure of ['network','html404','unknown','review','auth','redirect'])
  assert.equal((await h.api.requestAudio(h.input)).status,409)
  const reloaded=compile('lib/image-request-client.ts',{})
  assert.equal((await reloaded.requestAudio({...h.input,newIntent:true,body:{character_id:7,text:'different'}})).status,409)
- assert.equal(consumed,1);assert.equal(h.calls[1].url,'/api/audio-operations/reconcile')
+ assert.equal(consumed,1);assert.equal(h.calls[1].url,'/api/audio-operations/v2/reconcile')
  assert.equal(h.calls[0].body.request_id,h.calls[1].body.request_id)
  assert.equal(h.values.has('a33:pending-audio:'+h.input.scope),true)
 })
 test('audio: lost response reconciles published message without consuming or appending twice',async()=>{
- const h=setup(async(url)=>{if(url==='/api/audio-operations/generate')throw Error('response lost');return success()})
+ const h=setup(async(url)=>{if(url==='/api/audio-operations/v2/generate')throw Error('response lost');return success()})
  await h.api.requestAudio(h.input)
  const r=await h.api.requestAudio(h.input);assert.equal(r.status,200)
  const data=await r.json();let messages=[{id:42,content:'existing'}]
@@ -84,7 +84,7 @@ test('audio: old server missing versioned generation endpoint cannot ignore toke
  assert.equal((await h.api.requestAudio(input)).status,409)
  assert.equal((await h.api.requestAudio({...input,newIntent:true})).status,409)
  assert.equal(legacyCalls,0)
- assert.deepEqual(h.calls.map(x=>x.url),['/api/audio-operations/generate','/api/audio-operations/reconcile'])
+ assert.deepEqual(h.calls.map(x=>x.url),['/api/audio-operations/v2/generate','/api/audio-operations/v2/reconcile'])
 })
 
 test('audio: stale public URL in session never plays or triggers another generation',async()=>{
@@ -93,4 +93,17 @@ test('audio: stale public URL in session never plays or triggers another generat
  const r=await h.api.requestAudio(h.input)
  assert.equal(r.status,409);assert.equal((await r.json()).error,'private_audio_reference_required')
  assert.equal(h.calls.length,0)
+})
+
+
+test('audio BL08: server3.3 with old economic endpoint cannot consume through an absent v2 endpoint',async()=>{
+ let legacy=0;const h=setup(async url=>{if(url==='/api/audio-operations/generate'||url==='/api/generate-audio'){legacy++;return success()}return new Response('not found',{status:404})})
+ assert.equal((await h.api.requestAudio(h.input)).status,409)
+ assert.equal((await h.api.requestAudio({...h.input,newIntent:true})).status,409)
+ assert.equal(legacy,0);assert.deepEqual(h.calls.map(x=>x.url),['/api/audio-operations/v2/generate','/api/audio-operations/v2/reconcile'])
+ assert.equal(h.calls[0].body.request_id,h.calls[1].body.request_id)
+})
+for(const error of ['audio_operations_disabled','audio_services_unavailable'])test('audio BL08 preflight '+error+' closes only unconsumed intent without fallback',async()=>{
+ const h=setup(async()=>Response.json({error},{status:503}));const r=await h.api.requestAudio(h.input)
+ assert.equal(r.status,503);assert.equal(h.values.size,0);assert.equal(h.calls.length,1);assert.equal(h.calls[0].url,'/api/audio-operations/v2/generate')
 })
