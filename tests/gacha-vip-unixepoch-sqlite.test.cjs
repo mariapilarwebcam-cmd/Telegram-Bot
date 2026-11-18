@@ -9,7 +9,7 @@ const { createClient } = require('@libsql/client/sqlite3')
 const USER_ID = 'synthetic-vip-user'
 const routePath = path.resolve(
   __dirname,
-  '../app/api/gacha/spin/route.ts'
+  '../lib/gacha-rewards.ts'
 )
 const source = readFileSync(routePath, 'utf8')
 const queryMatch = source.match(

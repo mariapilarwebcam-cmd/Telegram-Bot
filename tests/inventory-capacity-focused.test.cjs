@@ -360,6 +360,7 @@ function routeHarness(options = {}) {
     '@/lib/telegram-auth': { authenticateTelegramRequest: async () => ({ ok: true, telegramId: USER }) },
     '@/lib/inventory-capacity': capacity,
   }
+  deps['@/lib/gacha-rewards'] = loadTs('lib/gacha-rewards.ts',deps,{Math:scriptedMath})
   const route = loadTs('app/api/gacha/spin/route.ts', deps, { Math: scriptedMath })
   return {
     database, dir,

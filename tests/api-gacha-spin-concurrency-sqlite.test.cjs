@@ -445,7 +445,10 @@ async function runScenario(t, options) {
     })
 
     const exports = {}
-    vm.runInNewContext(compiledRoute, {
+    const rewards = {}
+  vm.runInNewContext(require('typescript').transpileModule(require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../lib/gacha-rewards.ts'),'utf8'),{compilerOptions:{target:require('typescript').ScriptTarget.ES2020,module:require('typescript').ModuleKind.CommonJS}}).outputText,{exports:rewards,require:n=>dependencies[n],Math:isolatedMath},{filename:'lib/gacha-rewards.ts'})
+  dependencies['@/lib/gacha-rewards']=rewards
+  vm.runInNewContext(compiledRoute, {
       exports,
       require(name) {
         if (!Object.prototype.hasOwnProperty.call(dependencies, name)) {

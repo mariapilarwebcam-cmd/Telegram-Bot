@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'   
 import { useUser } from '@/lib/UserContext'
 import { tgFetch } from '@/lib/telegram-fetch'
+import { requestGacha, hasPendingGacha } from '@/lib/gacha-request-client'
 import { getTranslations } from '@/lib/i18n'
 import { AnimatedNumber } from '@/components/AnimatedNumber'
 import { OutfitCard } from '@/components/OutfitCard'
@@ -96,6 +97,20 @@ export default function GachaPage() {
   const t = getTranslations(lang)
 
   const [spinning, setSpinning] = useState(false)
+  const [pendingSpin, setPendingSpin] = useState(false)
+  const spinBusy = useRef(false)
+  useEffect(() => {
+    if (!user?.telegram_id) return
+    let cancelled=false
+    const owner=String(user.telegram_id)
+    try {
+      setPendingSpin(hasPendingGacha(localStorage,owner))
+      requestGacha({owner,intent:{protocol:1,kind:'standard',interested_in:user.interested_in??null},storage:localStorage,send:tgFetch,recoverOnly:true})
+       .then(async response=>{const data=await response.json();if(cancelled)return;if(response.ok){setResult(data);refresh().catch(()=>{})}setPendingSpin(hasPendingGacha(localStorage,owner))})
+       .catch(()=>{if(!cancelled)setPendingSpin(true)})
+    } catch {setPendingSpin(true)}
+    return ()=>{cancelled=true}
+  },[user?.telegram_id])
   const [result, setResult] = useState<any>(null)
   const [error, setError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'characters' | 'outfits'>('characters')
@@ -320,13 +335,14 @@ export default function GachaPage() {
   }
 
   const handleSpin = async () => {
-    if (!user || spinning) return
+    if (!user || spinning || spinBusy.current) return
 
-    if (!isVip && (user.purchased_gems || 0) < COST) {
+    if (!pendingSpin && !isVip && (user.purchased_gems || 0) < COST) {
       setError(lang === 'es' ? 'Necesitas 50 gemas compradas para tirar.' : 'You need 50 purchased gems to spin.')
       return
     }
 
+    spinBusy.current = true
     setSpinning(true)
     setResult(null)
     setError(null)
@@ -338,7 +354,7 @@ export default function GachaPage() {
     currentResultData.current = null
 
     try {
-      const res = await tgFetch('/api/gacha/spin', { method: 'POST' })
+      const res = await requestGacha({owner:String(user.telegram_id),intent:{protocol:1,kind:'standard',interested_in:user.interested_in??null},storage:localStorage,send:tgFetch})
       const data = await res.json()
 
       if (!res.ok) {
@@ -346,7 +362,7 @@ export default function GachaPage() {
         if (res.status === 402 || data.error === 'insufficient_gems') {
           setError(lang === 'es' ? 'Necesitas 50 gemas compradas para tirar.' : 'You need 50 purchased gems to spin.')
         } else {
-          setError(data.message || 'Error al girar')
+          setError(data.message || (hasPendingGacha(localStorage,String(user.telegram_id)) ? 'Giro pendiente: recupera el resultado antes de iniciar otro.' : 'Error al girar'))
         }
         return
       }
@@ -357,12 +373,14 @@ export default function GachaPage() {
         setUser({
           ...user,
           purchased_gems: data.remaining_purchased_gems,
-          gems: data.remaining_gems ?? user.gems
+          gems: data.remaining_gems ?? user.gems,
+          bonus_gems: data.remaining_bonus_gems ?? user.bonus_gems
         })
       } else {
         refresh().catch(() => {})
       }
 
+      refresh().catch(() => {})
       const resultPrize = getResultPrize(data)
       currentPrize.current = resultPrize
 
@@ -417,6 +435,9 @@ export default function GachaPage() {
     } catch (e) {
       setSpinning(false)
       setError('Error de conexión')
+    } finally {
+      spinBusy.current=false
+      try {setPendingSpin(hasPendingGacha(localStorage,String(user.telegram_id)))} catch {setPendingSpin(true)}
     }
   }
 
@@ -540,7 +561,7 @@ export default function GachaPage() {
               ) : (
                 <>
                   <span className="spin-emoji">⚡</span>
-                  <span className="spin-text">GIRAR</span>
+                  <span className="spin-text">{pendingSpin ? 'RECUPERAR GIRO' : 'GIRAR'}</span>
                   <span className="spin-emoji">⚡</span>
                 </>
               )}

@@ -1,0 +1,1 @@
+const {workerData,parentPort}=require('node:worker_threads'),{modules,connect}=require('./gacha-operations-fixture.cjs');modules().api.spinOnce(connect(workerData.file),'u',workerData.input).then(r=>parentPort.postMessage(r)).catch(e=>{console.error(e);process.exitCode=1})
