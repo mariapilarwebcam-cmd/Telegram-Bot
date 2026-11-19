@@ -627,6 +627,7 @@ export default function ChatPage() {
 
           if (wasFirstMessage && character) {
             Analytics.firstMessageSent({
+              event_id: "message:" + data.reply.id,
               character_id: characterId,
               archetype: character.archetype,
               level: data.level || 1,
@@ -640,6 +641,7 @@ export default function ChatPage() {
             })
 
             Analytics.levelUp({
+              event_id: "level:" + data.reply.id,
               character_id: characterId,
               new_level: data.new_level,
               total_messages: data.total_user_messages || 0,
@@ -974,7 +976,7 @@ export default function ChatPage() {
       // UI refresh is separate from delivery; failure must not lose a confirmed result.
       if(data.remaining_gems!==undefined)setGems(data.remaining_gems)
       refresh().catch(()=>{})
-      if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost??0,level:data.level??currentLevel.level})
+      if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost,level:data.level??currentLevel.level,event_id:'audio:'+data.message_id})
     } catch { if(isCurrent())alert(confirmed ? (lang==='es'?'Audio confirmado. Reintenta la reproduccion.':'Audio confirmed. Retry playback.') : (lang==='es'?'Audio pendiente de confirmacion':'Audio awaiting confirmation')) }
     finally {audioRequestInFlight.current=false;if(isCurrent())setGeneratingAudio(false)}
   }
@@ -1039,12 +1041,13 @@ export default function ChatPage() {
           setSeenImageCount((prev) => prev + 1)
         }
 
-        Analytics.imageGenerated({
+        if (!data.replay) Analytics.imageGenerated({
+          event_id: 'image:' + data.message_id,
           character_id: characterId,
           source: data.source || 'r2_static',
           image_index: data.image_index ?? null,
-          cost: data.cost || 0,
-          free: !!data.free,
+          cost: data.cost,
+          free: data.free,
           level: currentLevel.level,
         })
       } else if (data.error === 'premium_required') {

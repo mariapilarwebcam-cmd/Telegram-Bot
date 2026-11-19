@@ -261,10 +261,14 @@ function PrivacyES() {
             (temporal, máx 24h).
           </li>
           <li>
-            <strong>Sentry:</strong> captura errores técnicos
-            (anonimizados).
+            <strong>Sentry:</strong> captura diagnósticos técnicos limitados, sin cuerpos de solicitudes, mensajes privados ni detalles de usuario.
           </li>
         </ul>
+      </Section>
+
+      <Section title="Analítica opcional">
+        <p>PostHog solo se inicializa si activas la analítica en Ajustes. Está desactivada por defecto. Envía eventos limitados y contadores con un identificador aleatorio de sesión, sin tu ID Telegram, género, intereses, conversaciones ni URLs privadas. Puedes desactivarla en cualquier momento. La preferencia y hasta 256 identificadores opacos de eventos permanecen en el almacenamiento local de este navegador para reducir duplicados; no se sincronizan con tu cuenta.</p>
+        <p>Los registros económicos, derechos y controles de seguridad son independientes. La analítica es orientativa, no contabilidad ni entrega garantizada de eventos.</p>
       </Section>
 
       <Section title="6. Retención de datos">
@@ -554,10 +558,14 @@ function PrivacyEN() {
             (temporary, max 24h).
           </li>
           <li>
-            <strong>Sentry:</strong> captures technical errors
-            (anonymized).
+            <strong>Sentry:</strong> captures minimized technical diagnostics without request bodies, private messages or user details.
           </li>
         </ul>
+      </Section>
+
+      <Section title="Optional analytics">
+        <p>PostHog initializes only if you enable analytics in Settings. It is off by default. It sends limited events and counters with a random session identifier, without your Telegram ID, gender, interests, conversations or private URLs. You can disable it at any time. This browser stores your preference and up to 256 opaque event identifiers locally to reduce duplicates; they are not synchronized with your account.</p>
+        <p>Economic records, rights and security controls are independent. Analytics is indicative, not accounting or guaranteed event delivery.</p>
       </Section>
 
       <Section title="6. Data Retention">

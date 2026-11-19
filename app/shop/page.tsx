@@ -19,7 +19,7 @@ import {
 import { getTranslations } from '@/lib/i18n'
 import { useUser } from '@/lib/UserContext'
 import { useTonConnectUI } from '@tonconnect/ui-react'
-import { Analytics } from '@/lib/posthog'
+import { Analytics, recordConfirmedVipCredit, recordConfirmedGemCredit } from '@/lib/posthog'
 import { AnimatedNumber } from '@/components/AnimatedNumber'
 
 const purchaseCache: Record<string, boolean> = {}
@@ -246,15 +246,8 @@ export default function ShopPage() {
           await refresh()
           setTimeout(() => setShowVipSuccess(false), 5000)
 
-          const plan = VIP_PLANS.find((p) => p.id === planId)
-          if (plan) {
-            Analytics.vipPurchased({
-              plan: planId,
-              method: 'crypto',
-              price_usd: plan.crypto_price,
-              stars: plan.stars,
-            })
-          }
+          // Confirmed durable credit only; omit nominal catalogue prices.
+          recordConfirmedVipCredit(data, reference, planId)
         } else {
           setVipPendingStatus(lang === 'es' ? `Confirmando en la blockchain… (${attempts}/${MAX_ATTEMPTS})` : `Confirming on-chain… (${attempts}/${MAX_ATTEMPTS})`)
         }
@@ -388,20 +381,8 @@ export default function ShopPage() {
               if (user.telegram_id) purchaseCache[user.telegram_id] = true
               setHasPurchased(true)
 
-              const pkgAnalytics = premiumCategory === 'hybrid' 
-                ? HYBRID_PACKAGES[idx] 
-                : premiumCategory === 'gems' 
-                  ? STAR_PACKAGES[idx] 
-                  : MESSAGE_PACKAGES[idx]
-                  
-              if (pkgAnalytics && premiumCategory === 'gems') {
-                Analytics.gemsPurchased({
-                  package_index: idx,
-                  gems: getFinalGems(pkgAnalytics as any),
-                  method: 'stars',
-                  amount: pkgAnalytics.stars,
-                })
-              }
+              // Telegram paid is a receipt callback, not confirmation of internal credit.
+              // No purchase telemetry until a durable credit can be linked to this invoice.
             } else {
               setPurchasing(null)
             }
@@ -464,9 +445,7 @@ export default function ShopPage() {
           if (user?.telegram_id) purchaseCache[user.telegram_id] = true
           setHasPurchased(true)
 
-          if(!data.already && data.gems_added>0 && typeof data.usdt_amount==='number'){
-            Analytics.gemsPurchased({package_index:data.package_index,gems:data.gems_added,method:'crypto',amount:data.usdt_amount})
-          }
+          recordConfirmedGemCredit(data, reference)
 
           alert(lang === 'es' ? `✅ Pago confirmado.` : `✅ Payment confirmed.`)
         } else if(data.review_required){

@@ -86,16 +86,16 @@ test('opaque replay snapshot events are dropped even if session recording is lat
 
 for (const file of ['sentry.client.config.ts', 'sentry.server.config.ts', 'sentry.edge.config.ts']) test(file + ' sanitizes errors, transactions, child spans and breadcrumbs, without R2 trace propagation', () => {
   let options
-  compile(file, { '@sentry/nextjs': { init(value) { options = value } }, '@/lib/photo-telemetry': api() }, { NODE_ENV: 'production', NEXT_PUBLIC_SENTRY_DSN: 'synthetic-dsn' })
+  compile(file, { '@sentry/nextjs': { init(value) { options = value } }, '@/lib/sentry-privacy': compile('lib/sentry-privacy.ts', {'./photo-telemetry': api()}) }, { NODE_ENV: 'production', NEXT_PUBLIC_SENTRY_DSN: 'synthetic-dsn' })
   assert.equal(options.debug, false)
   assert.equal(options.sendDefaultPii, false)
   assert.equal(options.tracePropagationTargets.length, 0)
   for (const hook of ['beforeSend', 'beforeSendTransaction', 'beforeSendSpan', 'beforeBreadcrumb']) {
     const source = { message: 'failure ' + signed, request: { url: '/api/photos/delivery', data: { url: signed } }, data: { 'http.url': signed }, extra: { source: 'pool', cost: 15 } }
     const safe = options[hook](source)
-    assertNoAccess(safe)
-    assert.equal(safe.extra.cost, 15)
-    assert.equal(safe.extra.source, 'pool')
+    if(safe) assertNoAccess(safe)
+    if (hook==='beforeSend'||hook==='beforeSendTransaction') assert.equal(safe.extra.cost, 15)
+    if (hook==='beforeSend'||hook==='beforeSendTransaction') assert.equal(safe.extra.source, 'pool')
     assert.equal(source.data['http.url'], signed)
   }
   if (file.includes('client')) {
@@ -119,20 +119,20 @@ function posthogFixture() {
     identify(id, properties) { identities.push({ id, properties }) },
     reset() { reset++ },
   }
-  const h = compile('lib/posthog.ts', { 'posthog-js': sdk, './photo-telemetry': api() }, { NEXT_PUBLIC_POSTHOG_KEY: 'synthetic-key', NEXT_PUBLIC_POSTHOG_HOST: 'https://analytics.invalid', NODE_ENV: 'development' }, { window: {} })
+  const h = compile('lib/posthog.ts', { 'posthog-js': sdk, './photo-telemetry': api() }, { NEXT_PUBLIC_POSTHOG_KEY: 'synthetic-key', NEXT_PUBLIC_POSTHOG_HOST: 'https://analytics.invalid', NODE_ENV: 'development' }, { window: { localStorage: {getItem:()=> 'enabled'} } })
   h.initPostHog()
   return { h, sdk, config, outgoing, incoming, identities, stopped: () => stopped, reset: () => reset }
 }
 
-test('PostHog preserves autocapture and remote flags, but blocks local replay/network/body/header capture', () => {
+test('PostHog uses explicit anonymous events, but blocks local replay/network/body/header capture', () => {
   const p = posthogFixture(), c = p.config
-  assert.equal(c.autocapture, true)
+  assert.equal(c.autocapture, false)
   assert.equal(c.mask_all_text, true)
   assert.equal(c.mask_all_element_attributes, true)
-  assert.equal(c.capture_pageleave, true)
-  assert.equal(c.advanced_disable_flags, undefined)
+  assert.equal(c.capture_pageleave, false)
+  assert.equal(c.advanced_disable_flags, true)
   assert.equal(c.disable_web_experiments, undefined)
-  assert.equal(c.disable_external_dependency_loading, undefined)
+  assert.equal(c.disable_external_dependency_loading, true)
   assert.equal(c.disable_session_recording, true)
   assert.equal(c.capture_performance, false)
   assert.equal(c.enable_recording_console_log, false)
@@ -148,8 +148,8 @@ test('PostHog preserves autocapture and remote flags, but blocks local replay/ne
 
 test('manual PostHog Analytics events remain available and are sanitized before SDK logging/serialization', () => {
   const p = posthogFixture()
-  p.h.Analytics.imageGenerated({ character_id: 7, source: 'generated', image_index: 2, cost: 15, free: false, level: 2, unexpected_url: signed })
-  p.h.Analytics.vipPurchased({ plan: 'week', method: 'stars', price_usd: 1, stars: 100 })
+  p.h.Analytics.imageGenerated({ character_id: 7, source: 'generated', image_index: 2, cost: 15, free: false, level: 2, unexpected_url: signed, event_id:'image:12' })
+  p.h.Analytics.vipPurchased({ plan: 'week', method: 'stars', price_usd: 1, stars: 100, event_id:'vip:11111111-1111-4111-8111-111111111111' })
   p.h.capturePageView()
   assert.equal(p.outgoing.length, 3)
   for (const event of [...p.incoming, ...p.outgoing]) assertNoAccess(event)
@@ -159,8 +159,7 @@ test('manual PostHog Analytics events remain available and are sanitized before 
   assert.equal(p.outgoing[1].event, 'vip_purchased')
   p.h.identifyUser('123', { language: 'es', photo: signed })
   assertNoAccess(p.identities)
-  assert.equal(p.identities[0].id, '123')
-  assert.equal(p.identities[0].properties.language, 'es')
+  assert.equal(p.identities.length, 0)
   p.h.resetUser()
   assert.equal(p.reset(), 1)
 })

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
 import { getTranslations } from '@/lib/i18n'
+import { optionalAnalyticsEnabled, setOptionalAnalyticsEnabled, ANALYTICS_PREFERENCE_EVENT } from '@/lib/posthog'
 
 type Gender = 'male' | 'female'
 type Interest = 'male' | 'female' | 'both'
@@ -16,6 +17,13 @@ export default function SettingsPage() {
   const { user, loading: userLoading, lang, setUser, refresh } = useUser()
   const t = getTranslations(lang)
 
+  const [analyticsEnabled, setAnalyticsEnabled] = useState(false)
+  const [analyticsError, setAnalyticsError] = useState(false)
+  useEffect(() => {
+    const update = () => setAnalyticsEnabled(optionalAnalyticsEnabled())
+    update(); window.addEventListener(ANALYTICS_PREFERENCE_EVENT, update); window.addEventListener('storage', update)
+    return () => { window.removeEventListener(ANALYTICS_PREFERENCE_EVENT, update); window.removeEventListener('storage', update) }
+  }, [])
   const [gender, setGender] = useState<Gender | null>(null)
   const [interest, setInterest] = useState<Interest | null>(null)
   const [saving, setSaving] = useState<'gender' | 'interest' | null>(null)
@@ -134,6 +142,15 @@ export default function SettingsPage() {
         </h1>
         <div style={{ width: 22 }} />
       </header>
+
+      <section style={{ padding: 16 }} aria-label={lang === 'es' ? 'Privacidad' : 'Privacy'}>
+        <label><input type="checkbox" checked={analyticsEnabled} onChange={event => {
+          const ok = setOptionalAnalyticsEnabled(event.target.checked)
+          setAnalyticsError(!ok); setAnalyticsEnabled(optionalAnalyticsEnabled())
+        }} /> {lang === 'es' ? 'Permitir analítica opcional de uso' : 'Allow optional usage analytics'}</label>
+        <p>{lang === 'es' ? 'Desactivada por defecto. Este dispositivo envía solo eventos limitados, sin tu identidad Telegram ni conversaciones. No afecta pagos, derechos ni registros de seguridad.' : 'Off by default. This device sends limited events, without your Telegram identity or conversations. Payments, rights and security records are unaffected.'}</p>
+        {analyticsError && <p role="alert">{lang === 'es' ? 'No se pudo guardar la preferencia. La analítica permanece desactivada si no hay permiso guardado.' : 'Could not save preference. Analytics stays off without saved permission.'}</p>}
+      </section>
 
       {/* ─── Toast "Guardado" ─── */}
       {savedAt && (

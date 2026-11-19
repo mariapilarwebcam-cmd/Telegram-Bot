@@ -230,12 +230,6 @@ export default function HomePage() {
     const key = `${c.gender}_${c.archetype}`
     setCreating(key)
 
-    Analytics.characterSelected({
-      archetype: c.archetype,
-      gender: c.gender,
-      is_vip_archetype: isVipChar,
-    })
-
     try {
       const res = await tgFetch('/api/select-character', {
         method: 'POST',
@@ -255,6 +249,7 @@ export default function HomePage() {
       }
 
       if (res.ok && data.character_id) {
+        Analytics.characterSelected({ archetype: c.archetype, gender: c.gender, is_vip_archetype: isVipChar })
         router.push(`/chat/${data.character_id}`)
       } else if (data.error === 'vip_required') {
         setVipBlockedChar(c)

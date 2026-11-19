@@ -1,7 +1,7 @@
 // sentry.edge.config.ts
 
 import * as Sentry from '@sentry/nextjs'
-import { sanitizePhotoTelemetry } from '@/lib/photo-telemetry'
+import { minimizeSentryEvent, minimizeSentryBreadcrumb, minimizeSentrySpan } from '@/lib/sentry-privacy'
 
 Sentry.init({
   dsn: process.env.NEXT_PUBLIC_SENTRY_DSN,
@@ -10,9 +10,9 @@ Sentry.init({
   sendDefaultPii: false,
   // Signed object requests must never receive sentry-trace/baggage headers.
   tracePropagationTargets: [],
-  beforeSend: (event) => sanitizePhotoTelemetry(event),
-  beforeSendTransaction: (event) => sanitizePhotoTelemetry(event),
-  beforeSendSpan: (span) => sanitizePhotoTelemetry(span),
-  beforeBreadcrumb: (breadcrumb) => sanitizePhotoTelemetry(breadcrumb),
+  beforeSend: (event) => minimizeSentryEvent(event),
+  beforeSendTransaction: (event) => minimizeSentryEvent(event),
+  beforeSendSpan: (span) => minimizeSentrySpan(span),
+  beforeBreadcrumb: (breadcrumb) => minimizeSentryBreadcrumb(breadcrumb),
   enabled: process.env.NODE_ENV === 'production',
 })

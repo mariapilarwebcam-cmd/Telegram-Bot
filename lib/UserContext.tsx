@@ -4,7 +4,6 @@ import {useRouter,usePathname} from 'next/navigation'
 import {getLanguage,Language} from '@/lib/i18n'
 import {setInitDataRaw,tgFetch} from '@/lib/telegram-fetch'
 import {submitReferral,pendingReferralCode} from '@/lib/referral-request-client'
-import {identifyUser} from '@/lib/posthog'
 import {onboardingState} from '@/lib/onboarding-state'
 export interface UserData {
  telegram_id:string;first_name:string;username:string|null;gems:number;purchased_gems?:number;bonus_gems?:number;language:string
@@ -77,7 +76,6 @@ export function UserProvider({children}:{children:ReactNode}){
     if(!current(signal)||session.current!==s)return
     if(!validUserSnapshot(data?.user,s.owner))throw Error('invalid_user_snapshot')
     applyUser(data.user);setStatus('ready');setError(null);setLoading(false);setIsTelegram(true);retryAt.current=0;setRetryAfter(0)
-    identifyUser(data.user.telegram_id,{language:data.user.language,gender:data.user.gender||'unknown',interested_in:data.user.interested_in||'unknown',is_vip:!!data.user.is_vip})
     void recoverReferral()
    }catch{if(current(signal)&&session.current===s)setFailure('temporary_error','account_temporarily_unavailable')}
   })()

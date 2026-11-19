@@ -18,7 +18,8 @@ async function bl12_GET(request:Request){try{
   if(!key)return reply('photo_not_found',404)
   const bytes=await getPrivatePhoto(key,AbortSignal.any([request.signal,AbortSignal.timeout(30000)]))
   if(!bytes)return reply('photo_not_found',404)
-  try{await (await import('@/lib/commercial-observations')).observeCommercialContent((await import('@/lib/turso')).db,auth.telegramId,ref.photoId,ref.variant==='preview')}catch{/* Best-effort read telemetry never triggers generation or payment. */}
+  // Do not await optional GET analytics before delivering private bytes.
+  // Authenticated exposure/delivery acknowledgements remain in /api/photos/events.
   return new Response(new Uint8Array(bytes),{headers:{...headers,'Content-Type':'image/webp',
     'Content-Length':String(bytes.length),'Content-Disposition':'inline; filename="photo.webp"'}})
 }catch{return reply('photo_unavailable',503)}}
