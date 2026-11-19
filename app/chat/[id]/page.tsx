@@ -5,6 +5,7 @@ import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
+import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,type PendingReport} from '@/lib/feedback-client'
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
@@ -219,6 +220,11 @@ export default function ChatPage() {
   const [reportDetails, setReportDetails] = useState('')
   const [reportSending, setReportSending] = useState(false)
   const [reportSent, setReportSent] = useState(false)
+  const reportAttempt = useRef(0)
+  const reportBusy = useRef(false)
+  const reactionBusy = useRef(new Set<number>())
+  const [pendingContentReport,setPendingContentReport] = useState<PendingReport|null>(null)
+  useEffect(() => { reportAttempt.current++; reportBusy.current=false; setPendingContentReport(null); setReportSending(false); setReportSent(false); setReportError(null); return () => { reportAttempt.current++ } }, [characterId,user?.telegram_id])
   const [reportError, setReportError] = useState<string | null>(null)
 
   const [characterLoading, setCharacterLoading] = useState(true)
@@ -1108,26 +1114,15 @@ export default function ChatPage() {
 
   const handleReaction = async (msg: Message, emoji: string) => {
     setActiveReactionMsg(null)
-    if (!msg.id) return
-    
-    const prev = msg.reaction ?? null
-    const next = prev === emoji ? null : emoji
-
-    const apply = (r: string | null) =>
-      setMessages((p) => p.map((m) => (m.id === msg.id ? { ...m, reaction: r } : m)))
-
-    apply(next)
-
+    if (!msg.id || reactionBusy.current.has(msg.id)) return
+    const id=msg.id,scope=imageScope,next=msg.reaction===emoji?null:emoji
+    reactionBusy.current.add(id)
     try {
-      const res = await tgFetch('/api/react', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ message_id: msg.id, reaction: next }),
-      })
-      if (!res.ok) throw new Error('react failed')
-    } catch {
-      apply(prev)
-    }
+      const result=await changeReactionClient(id,next,tgFetch)
+      if(imageScopeRef.current!==scope)return
+      if(result.kind==='confirmed')setMessages(p=>p.map(m=>m.id===id?{...m,reaction:result.state.reaction}:m))
+      // An uncertain response never restores a stale optimistic value or repeats the write.
+    } finally { reactionBusy.current.delete(id) }
   }
 
   const startPress = (i: number, e: React.PointerEvent<HTMLDivElement>) => {
@@ -1219,50 +1214,52 @@ export default function ChatPage() {
     }
   }
 
-  const submitReport = async () => {
-    if (!reportReason) {
-      setReportError(lang === 'es' ? 'Selecciona una razón' : 'Select a reason')
-      return
+  useEffect(() => {
+    if(!showReportModal||!user)return
+    let cancelled=false
+    const owner=user.telegram_id
+    const recover=async()=>{
+      const attempt=reportAttempt.current
+      if(reportBusy.current)return
+      try{
+        const pending=pendingReport(sessionStorage,owner,characterId)
+        if(!pending||cancelled||attempt!==reportAttempt.current)return
+        setPendingContentReport(pending);setReportReason(pending.body.reason);setReportDetails(pending.body.details||'')
+        if(pending.stage==='sent'){
+          const result=await recoverReportClient(sessionStorage,pending,tgFetch)
+          if(cancelled||attempt!==reportAttempt.current)return
+          if(result.kind==='received'){setPendingContentReport(null);setReportSent(true);setReportError(null)}
+          else if(pending.rejection)setReportError(lang==='es'?'La solicitud fue rechazada. Puedes contactar con soporte o preparar otra cuando sea seguro.':'The request was rejected. You can contact support or prepare another when safe.')
+          else setReportError(lang==='es'?'Hay un reporte pendiente. Puedes recuperar o reintentar la misma solicitud.':'A report is pending. You can recover or retry the same request.')
+        }
+      }catch{if(!cancelled&&attempt===reportAttempt.current)setReportError(lang==='es'?'No se pudo recuperar el reporte pendiente.':'The pending report could not be recovered.')}
     }
-    if (reportSending) return
+    void recover();window.addEventListener('focus',recover)
+    return()=>{cancelled=true;window.removeEventListener('focus',recover)}
+  },[showReportModal,user?.telegram_id,characterId,lang])
 
-    setReportSending(true)
-    setReportError(null)
-
-    const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
-
+  const submitReport = async () => {
+    if (!user || reportBusy.current) return
+    if (!reportReason) { setReportError(lang==='es'?'Selecciona una razón':'Select a reason');return }
+    const attempt=++reportAttempt.current
+    reportBusy.current=true;setReportSending(true);setReportError(null)
     try {
-      const res = await tgFetch('/api/report', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          character_id: characterId,
-          message_content: lastAssistant?.content || null,
-          reason: reportReason,
-          details: reportDetails.trim() || null,
-        }),
-      })
-
-      const data = await res.json().catch(() => ({}))
-
-      if (!res.ok) {
-        setReportError(data?.error || `Error HTTP ${res.status}`)
-        setReportSending(false)
+      const lastAssistant=[...messages].reverse().find(m=>m.role==='assistant')
+      const messageId=lastAssistant&&typeof lastAssistant.id==='number'&&Number.isSafeInteger(lastAssistant.id)&&lastAssistant.id>0?lastAssistant.id:null
+      const pending=pendingReport(sessionStorage,user.telegram_id,characterId)||prepareReport(sessionStorage,user.telegram_id,{character_id:characterId,message_id:messageId,reason:reportReason,details:reportDetails.trim()||null})
+      setPendingContentReport(pending)
+      const result=await submitReportClient(sessionStorage,pending,tgFetch,true)
+      if(attempt!==reportAttempt.current)return
+      if(result.kind==='rejected'){setPendingContentReport(result.pending);setReportError(lang==='es'?'La solicitud fue rechazada; no es un error temporal.':'The request was rejected; this is not a temporary error.');return}
+      if(result.kind!=='received'){
+        setPendingContentReport(result.pending||pending)
+        setReportError(result.status===429?(lang==='es'?'Has alcanzado el límite de reportes. Inténtalo más tarde.':'You have reached the report limit. Try again later.'):(lang==='es'?'No se pudo confirmar. Conservamos la misma solicitud para recuperarla.':'Not confirmed. The same request is kept for recovery.'))
         return
       }
-
-      setReportSent(true)
-      setTimeout(() => {
-        setShowReportModal(false)
-        setReportReason(null)
-        setReportDetails('')
-        setReportSent(false)
-      }, 2000)
-    } catch (e: any) {
-      setReportError(e?.message || 'Error de conexión')
-    } finally {
-      setReportSending(false)
-    }
+      setPendingContentReport(null);setReportSent(true)
+      setTimeout(()=>{if(attempt!==reportAttempt.current)return;setShowReportModal(false);setReportReason(null);setReportDetails('');setReportSent(false)},2000)
+    }catch{if(attempt===reportAttempt.current)setReportError(lang==='es'?'No se pudo confirmar. No se creará otra solicitud automáticamente.':'Not confirmed. Another request will not be created automatically.')}
+    finally{if(attempt===reportAttempt.current){reportBusy.current=false;setReportSending(false)}}
   }
 
   const openSupport = () => {
@@ -1698,6 +1695,7 @@ export default function ChatPage() {
                 className="menu-item"
                 onClick={() => {
                   setMenuOpen(false)
+                  reportAttempt.current++
                   setShowReportModal(true)
                   setReportReason(null)
                   setReportDetails('')
@@ -2403,8 +2401,8 @@ export default function ChatPage() {
                 </h3>
                 <p className="modal-desc" style={{ textAlign: 'center', margin: 0 }}>
                   {lang === 'es'
-                    ? 'Nuestro equipo lo revisará en un plazo máximo de 48 horas. Gracias por ayudarnos a mantener la comunidad segura.'
-                    : 'Our team will review it within a maximum of 48 hours. Thanks for helping us keep the community safe.'}
+                    ? 'Tu reporte ha quedado registrado. Gracias por ayudarnos a mantener la comunidad segura.'
+                    : 'Your report has been recorded. Thanks for helping us keep the community safe.'}
                 </p>
               </div>
             ) : (
@@ -2418,8 +2416,8 @@ export default function ChatPage() {
 
                 <p className="modal-desc" style={{ marginBottom: 16 }}>
                   {lang === 'es'
-                    ? '¿Qué quieres reportar? Tu reporte es anónimo.'
-                    : 'What do you want to report? Your report is anonymous.'}
+                    ? '¿Qué quieres reportar? Es confidencial frente a otros usuarios; el equipo de soporte puede identificar tu cuenta.'
+                    : 'What do you want to report? It is confidential from other users; the support team can identify your account.'}
                 </p>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 16 }}>
@@ -2430,7 +2428,7 @@ export default function ChatPage() {
                       <button
                         key={r.key}
                         onClick={() => setReportReason(r.key)}
-                        disabled={reportSending}
+                        disabled={reportSending || !!pendingContentReport}
                         style={{
                           textAlign: 'left',
                           padding: '10px 12px',
@@ -2485,7 +2483,7 @@ export default function ChatPage() {
                   value={reportDetails}
                   onChange={(e) => setReportDetails(e.target.value.slice(0, 500))}
                   placeholder={lang === 'es' ? 'Cuéntanos más sobre el problema...' : 'Tell us more about the issue...'}
-                  disabled={reportSending}
+                  disabled={reportSending || !!pendingContentReport}
                   maxLength={500}
                   className="modal-textarea"
                   style={{ marginBottom: 6 }}
@@ -2500,6 +2498,13 @@ export default function ChatPage() {
                   </p>
                 )}
 
+                {pendingContentReport?.rejection?.retry_safe && <button className="modal-btn secondary" disabled={reportSending} onClick={async()=>{
+                  const pending=pendingContentReport,attempt=++reportAttempt.current
+                  reportBusy.current=true;setReportSending(true)
+                  try{const result=await clearRejectedReport(sessionStorage,pending,tgFetch);if(attempt!==reportAttempt.current)return;if(result.kind==='cleared'){setPendingContentReport(null);setReportReason(null);setReportDetails('');setReportError(null)}else if(result.kind==='received'){setPendingContentReport(null);setReportSent(true)}else setReportError(lang==='es'?'No se pudo verificar el estado. Conservamos la solicitud.':'Could not verify the state. The request is retained.')}
+                  catch{if(attempt===reportAttempt.current)setReportError(lang==='es'?'No se pudo verificar el estado. Conservamos la solicitud.':'Could not verify the state. The request is retained.')}
+                  finally{if(attempt===reportAttempt.current){reportBusy.current=false;setReportSending(false)}}
+                }}>{lang==='es'?'Preparar otra denuncia':'Prepare another report'}</button>}
                 <div className="modal-btn-row">
                   <button onClick={() => setShowReportModal(false)} disabled={reportSending} className="modal-btn secondary">
                     {t.cancel || (lang === 'es' ? 'Cancelar' : 'Cancel')}
