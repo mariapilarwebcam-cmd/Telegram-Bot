@@ -84,6 +84,23 @@ logger = logging.getLogger(__name__)
 
 router = Router()
 
+def private_callback(callback):
+    message = callback.message
+    return bool(callback.from_user and not callback.from_user.is_bot and message
+                and message.chat.type == 'private' and message.chat.id == callback.from_user.id
+                and getattr(message, 'sender_chat', None) is None and getattr(message, 'from_user', None) and message.from_user.is_bot
+                and message.from_user.id == callback.bot.id)
+
+router.callback_query.filter(private_callback)
+
+async def _notify_verified_commission(result, buyer_id, charge_id, bot):
+    try:
+        from api.bot.notification_delivery import notify_commission
+        await notify_commission(result, buyer_id, charge_id, bot)
+    except Exception:
+        logger.warning('commission_delivery_unconfirmed')
+
+
 
 # ==================== HELPERS ====================
 
@@ -98,14 +115,14 @@ def detect_language(language_code: Optional[str]) -> str:
 
 
 async def get_user(telegram_id: int):
-    return turso_query_one(
+    return await asyncio.to_thread(turso_query_one,
         "SELECT * FROM users WHERE telegram_id = ? LIMIT 1",
         [str(telegram_id)]
     )
 
 
 async def get_user_by_referral_code(referral_code: str):
-    return turso_query_one(
+    return await asyncio.to_thread(turso_query_one,
         "SELECT * FROM users WHERE referral_code = ? LIMIT 1",
         [referral_code]
     )
@@ -115,7 +132,7 @@ async def get_user_by_username(username: str):
     clean = username.replace('@', '').strip()
     if not clean:
         return None
-    return turso_query_one(
+    return await asyncio.to_thread(turso_query_one,
         "SELECT * FROM users WHERE LOWER(username) = LOWER(?) LIMIT 1",
         [clean]
     )
@@ -123,28 +140,25 @@ async def get_user_by_username(username: str):
 
 async def update_last_active(telegram_id: int):
     try:
-        turso_execute(
+        await asyncio.to_thread(turso_execute,
             "UPDATE users SET last_active = datetime('now') WHERE telegram_id = ?",
             [str(telegram_id)]
         )
     except Exception as e:
-        logger.warning(f"update_last_active falló para {telegram_id}: {e}")
+        logger.warning('bot_operation_unconfirmed')
 
 
-async def has_prior_purchase(telegram_id: int) -> bool:
-    """Verifica compras previas Y suscripciones VIP."""
+async def has_prior_purchase(telegram_id: int) -> Optional[bool]:
     try:
-        row = turso_query_one(
-            """SELECT id FROM star_purchases WHERE telegram_id = ? LIMIT 1
-               UNION
-               SELECT id FROM subscriptions WHERE telegram_id = ? LIMIT 1
-               LIMIT 1""",
-            [str(telegram_id), str(telegram_id)]
-        )
-        return row is not None
-    except Exception as e:
-        logger.warning(f"has_prior_purchase failed for {telegram_id}: {e}")
-        return False
+        row = await asyncio.to_thread(turso_query_one,
+            'SELECT EXISTS(SELECT 1 FROM star_purchases WHERE telegram_id=?) OR EXISTS(SELECT 1 FROM subscriptions WHERE telegram_id=?) AS purchased',
+            [str(telegram_id), str(telegram_id)])
+        if not row or type(row.get('purchased')) is not int or row['purchased'] not in (0, 1):
+            return None
+        return bool(row['purchased'])
+    except Exception:
+        logger.warning('purchase_eligibility_unavailable')
+        return None
 
 
 async def create_user_immediately(
@@ -154,7 +168,7 @@ async def create_user_immediately(
     language: str,
     pending_referral_code: Optional[str] = None,
 ):
-    return create_registered_user(telegram_id, username, first_name, language,
+    return await asyncio.to_thread(create_registered_user, telegram_id, username, first_name, language,
                                   generate_referral_code(), pending_referral_code)
 
 
@@ -221,16 +235,18 @@ async def _call_gem_processor(payment_facts: dict) -> dict:
     }
 
     last_error: Optional[Exception] = None
+    deadline = time.monotonic() + 45
 
     for attempt in range(1, GEM_PROCESSOR_ATTEMPTS + 1):
+        if time.monotonic() + 1 >= deadline:
+            break
         try:
             # AsyncClient: no bloquea el event loop del bot.
-            async with httpx.AsyncClient(timeout=GEM_PROCESSOR_TIMEOUT) as client:
+            async with httpx.AsyncClient(timeout=min(8.0, max(0.1, deadline-time.monotonic())), follow_redirects=False) as client:
                 response = await client.post(url, headers=headers, json=payment_facts)
         except Exception as e:  # red, DNS, timeout
             last_error = e
-            logger.warning(f'[stars] procesador inaccesible (intento {attempt}): {e}')
-            await asyncio.sleep(0.5 * attempt)
+            logger.warning('bot_operation_unconfirmed')
             continue
 
         if response.status_code == 200:
@@ -238,8 +254,7 @@ async def _call_gem_processor(payment_facts: dict) -> dict:
                 return response.json()
             except Exception as e:
                 last_error = e
-                logger.warning(f'[stars] respuesta no-JSON (intento {attempt}): {e}')
-                await asyncio.sleep(0.5 * attempt)
+                logger.warning('bot_operation_unconfirmed')
                 continue
 
         if response.status_code == 409:
@@ -250,7 +265,7 @@ async def _call_gem_processor(payment_facts: dict) -> dict:
                 reason = str((response.json() or {}).get('reason') or '')
             except Exception:
                 reason = ''
-            logger.error(f'[stars] cargo en conflicto (HTTP 409): {reason}')
+            logger.error('payment_conflict')
             return {'status': 'conflict', 'reason': reason, 'http_status': 409}
 
         if response.status_code in (400, 401, 404):
@@ -268,7 +283,6 @@ async def _call_gem_processor(payment_facts: dict) -> dict:
 
         last_error = RuntimeError(f'HTTP {response.status_code}')
         logger.warning(f'[stars] procesador HTTP {response.status_code} (intento {attempt})')
-        await asyncio.sleep(0.5 * attempt)
 
     raise StarPurchaseTransientError(f'procesador no disponible: {last_error}')
 
@@ -279,6 +293,8 @@ async def _call_gem_processor(payment_facts: dict) -> dict:
 
 
 # ==================== REFERRAL NOTIFICATION (Stars) ====================
+# Legacy compatibility implementation only. Runtime consumers use notification_delivery.
+# Migration 027 rejects these old claims; never use them as a fallback.
 # Python NO mueve dinero: solo lee referral_commissions/users y escribe en
 # referral_commission_notifications. La comisión la acredita TypeScript.
 #
@@ -817,32 +833,24 @@ async def record_star_purchase(
         # transacción del procesador (applyGemPurchaseAtomic): Python no vuelve
         # a mover gemas ni a insertar comisiones. La notificación al referidor
         # se trata aparte (Parche 4b).
-        await _notify_referral_commission(result, telegram_id, charge_id, bot)
+        await _notify_verified_commission(result, telegram_id, charge_id, bot)
         return 'applied'
 
     if status == 'duplicate':
         return 'duplicate'
 
     if status == 'conflict':
-        logger.error(
-            f'[stars] cargo {charge_id} requiere conciliación: {result.get("reason")}'
-        )
+        logger.error('payment_result_unconfirmed')
         return 'conflict'
 
     if status == 'rejected':
-        logger.error(
-            f'[stars] cargo {charge_id} rechazado (HTTP {result.get("http_status")}) '
-            f'reason={result.get("reason")} payload={invoice_payload} '
-            f'stars={stars} currency={currency}'
-        )
+        logger.error('payment_result_unconfirmed')
         return 'rejected'
 
     if status == 'review_required':
         # Pago verificado pero no acreditable automáticamente (p. ej. referidor
         # inexistente). No es transitorio: reintentar no cambia el resultado.
-        logger.error(
-            f'[stars] cargo {charge_id} requiere revisión: {result.get("reason")}'
-        )
+        logger.error('payment_result_unconfirmed')
         return 'review_required'
 
     raise StarPurchaseTransientError(
@@ -987,7 +995,7 @@ async def route_onboarding_state(message: Message, user: dict, language: str, is
 # ==================== REFERRAL APPLICATION ====================
 
 async def apply_pending_referral(telegram_id: int, ref_code: str, bot: Optional[Bot] = None) -> bool:
-    result = attribute_referral(telegram_id, ref_code)
+    result = await asyncio.to_thread(attribute_referral, telegram_id, ref_code)
     if result["status"] == "review_required":
         logger.warning("Referral requires review; no attribution changed")
         return False
@@ -1012,7 +1020,7 @@ async def apply_pending_referral(telegram_id: int, ref_code: str, bot: Optional[
                     )
                 await bot.send_message(int(referrer['telegram_id']), text, parse_mode="Markdown")
             except Exception as e:
-                logger.error(f"Error notificando referido: {e}")
+                logger.error('bot_operation_unconfirmed')
 
     return True
 
@@ -1072,7 +1080,7 @@ async def send_mini_app_message(message: Message, lang: str, is_new_user: bool =
 
 # ==================== HANDLERS ====================
 
-@router.message(CommandStart())
+@router.message(CommandStart(), F.chat.type == "private")
 async def cmd_start(message: Message, command: CommandObject = None):
     telegram_id = message.from_user.id
     username = message.from_user.username or ""
@@ -1100,7 +1108,7 @@ async def cmd_start(message: Message, command: CommandObject = None):
             user = await get_user(telegram_id)
 
         if not user:
-            logger.error(f"❌ No se pudo crear ni recuperar usuario {telegram_id}")
+            logger.error('bot_operation_unconfirmed')
             await message.answer(
                 "❌ Error al crear tu cuenta. Intenta de nuevo con /start\n"
                 "Si el problema persiste, contacta soporte."
@@ -1109,13 +1117,13 @@ async def cmd_start(message: Message, command: CommandObject = None):
 
     if ref_code and onboarding_state(user)['next'] == 'age':
         try:
-            turso_execute(
+            await asyncio.to_thread(turso_execute,
                 "UPDATE users SET pending_referral_code = ? WHERE telegram_id = ?",
                 [ref_code, str(telegram_id)]
             )
             user['pending_referral_code'] = ref_code
         except Exception as e:
-            logger.error(f"Error updating pending_referral: {e}")
+            logger.error('bot_operation_unconfirmed')
 
     await route_onboarding_state(message, user, language, is_new_user=is_new_user)
 
@@ -1132,7 +1140,7 @@ async def on_age_confirm(callback: CallbackQuery):
         if not user:
             await callback.answer("\u26a0 Usa /start primero", show_alert=True)
             return
-        result = advance_onboarding(telegram_id, 'age', True)
+        result = await asyncio.to_thread(advance_onboarding, telegram_id, 'age', True)
     except Exception:
         logger.warning('onboarding_transition_unavailable')
         await callback.answer("\u26a0 Error. Intenta de nuevo con /start", show_alert=True)
@@ -1213,8 +1221,8 @@ async def on_interest_select(callback: CallbackQuery):
                                  is_new_user=not result['was_complete'])
 
 
-@router.message(Command("balance", "saldo", "gems"))
-@router.message(F.text.in_({"💎 Balance", "💎 Saldo"}))
+@router.message(Command("balance", "saldo", "gems"), F.chat.type == "private")
+@router.message(F.text.in_({"💎 Balance", "💎 Saldo"}), F.chat.type == "private")
 async def cmd_balance(message: Message):
     await update_last_active(message.from_user.id)
 
@@ -1229,8 +1237,8 @@ async def cmd_balance(message: Message):
     await message.answer(text, parse_mode="Markdown")
 
 
-@router.message(Command("shop", "tienda", "store"))
-@router.message(F.text.in_({"🛒 Tienda", "🛒 Shop"}))
+@router.message(Command("shop", "tienda", "store"), F.chat.type == "private")
+@router.message(F.text.in_({"🛒 Tienda", "🛒 Shop"}), F.chat.type == "private")
 async def cmd_shop(message: Message):
     await update_last_active(message.from_user.id)
 
@@ -1242,6 +1250,8 @@ async def cmd_shop(message: Message):
     telegram_id = message.from_user.id
 
     prior_purchase = await has_prior_purchase(telegram_id)
+    if prior_purchase is None:
+        return await message.answer("La tienda no esta disponible temporalmente. Intenta mas tarde.", request_timeout=8, parse_mode=None)
 
     builder = InlineKeyboardBuilder()
 
@@ -1310,7 +1320,7 @@ async def process_purchase(callback: CallbackQuery):
         )
         await callback.answer("✅ Factura enviada")
     except Exception as e:
-        logger.error(f"Error al enviar invoice: {e}")
+        logger.error('bot_operation_unconfirmed')
         await callback.answer("❌ Error al enviar la factura", show_alert=True)
 
 
@@ -1369,10 +1379,7 @@ async def process_successful_payment(message: Message):
             result_details=result_details,
         )
     except StarPurchaseTransientError as e:
-        logger.critical(
-            f"[stars] acreditación no confirmada charge={charge_id} user={telegram_id} "
-            f"payload={payload} stars={total_paid} currency={currency}: {e}"
-        )
+        logger.critical('payment_result_unconfirmed')
         return await message.answer(
             "⚠️ Hemos recibido tu pago, pero aún no pudimos confirmar la acreditación. "
             f"Guarda este identificador y contacta a soporte: {charge_id}"
@@ -1384,10 +1391,7 @@ async def process_successful_payment(message: Message):
         return await message.answer("⚠️ Esta compra ya fue procesada anteriormente.")
 
     if purchase_status in ('conflict', 'rejected', 'review_required'):
-        logger.critical(
-            f"[stars] pago no confirmado charge={charge_id} user={telegram_id} "
-            f"status={purchase_status} payload={payload} stars={total_paid} currency={currency}"
-        )
+        logger.critical('payment_result_unconfirmed')
         return await message.answer(
             "⚠️ No pudimos confirmar la acreditación de tu pago. "
             f"Contacta a soporte con este identificador: {charge_id}"
@@ -1395,10 +1399,7 @@ async def process_successful_payment(message: Message):
 
     if purchase_status != 'applied':
         # Defensivo: nunca se confirma una compra sin estado 'applied'.
-        logger.critical(
-            f"[stars] estado inesperado charge={charge_id} status={purchase_status} "
-            f"payload={payload} stars={total_paid} currency={currency}"
-        )
+        logger.critical('payment_result_unconfirmed')
         return await message.answer(
             "⚠️ No pudimos confirmar tu compra. "
             f"Contacta a soporte con este identificador: {charge_id}"
@@ -1431,8 +1432,8 @@ async def process_successful_payment(message: Message):
     await message.answer(text, parse_mode="Markdown", reply_markup=get_main_keyboard(lang))
 
 
-@router.message(Command("invite", "invitar", "referral", "ref"))
-@router.message(F.text.in_({"🎁 Invitar", "🎁 Invite"}))
+@router.message(Command("invite", "invitar", "referral", "ref"), F.chat.type == "private")
+@router.message(F.text.in_({"🎁 Invitar", "🎁 Invite"}), F.chat.type == "private")
 async def cmd_invite(message: Message):
     await update_last_active(message.from_user.id)
 
@@ -1508,7 +1509,7 @@ async def cmd_paysupport(message: Message):
 
 
 @router.message(Command("help", "ayuda", "start_help"))
-@router.message(F.text.in_({"❓ Ayuda", "❓ Help"}))
+@router.message(F.text.in_({"❓ Ayuda", "❓ Help"}), F.chat.type == "private")
 async def cmd_help(message: Message):
     await update_last_active(message.from_user.id)
 

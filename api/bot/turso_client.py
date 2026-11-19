@@ -67,14 +67,18 @@ def _parse_cell(cell: Any) -> Any:
         return None
     if t == "integer":
         try:
-            return int(v) if v is not None else 0
+            if not isinstance(v, str) or str(int(v)) != v:
+                raise ValueError()
+            return int(v)
         except (ValueError, TypeError):
-            return 0
+            raise RuntimeError("db_integer_invalid") from None
     if t == "real":
         try:
-            return float(v) if v is not None else 0.0
+            if v is None:
+                raise ValueError()
+            return float(v)
         except (ValueError, TypeError):
-            return 0.0
+            raise RuntimeError("db_number_invalid") from None
     if t == "text":
         return v if v is not None else ""
     if t == "blob":
@@ -91,7 +95,7 @@ def _pipeline(sql: str, args: Optional[List[Any]] = None) -> Dict[str, Any]:
     body = {"requests": [{"type": "execute", "stmt": stmt}, {"type": "close"}]}
 
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with httpx.Client(timeout=5.0, follow_redirects=False) as client:
             r = client.post(
                 PIPELINE_URL,
                 headers={
@@ -101,21 +105,21 @@ def _pipeline(sql: str, args: Optional[List[Any]] = None) -> Dict[str, Any]:
                 json=body,
             )
     except httpx.RequestError as e:
-        raise RuntimeError(f"Turso HTTP request error: {e}")
+        raise RuntimeError("db_transport_unavailable") from None
 
     if r.status_code != 200:
-        raise RuntimeError(f"Turso HTTP {r.status_code}: {r.text[:300]}")
+        raise RuntimeError("db_transport_unavailable")
 
     try:
         data = r.json()
     except Exception:
-        raise RuntimeError(f"Turso respuesta no-JSON: {r.text[:300]}")
+        raise RuntimeError("db_response_invalid") from None
 
     for res in (data.get("results") or []):
         if res.get("type") == "error":
             err = res.get("error") or {}
             msg = err.get("message") or str(err)
-            raise RuntimeError(f"Turso error: {msg}")
+            raise RuntimeError("db_statement_unconfirmed")
         if res.get("type") == "ok":
             response = res.get("response") or {}
             if response.get("type") == "execute":

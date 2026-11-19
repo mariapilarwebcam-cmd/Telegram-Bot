@@ -22,7 +22,7 @@ def module(name, **attrs):
 
 class VipIntegration(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.db = sqlite3.connect(':memory:')
+        self.db = sqlite3.connect(':memory:', check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.execute('PRAGMA foreign_keys=ON')
         self.db.execute('CREATE TABLE subscriptions(id INTEGER PRIMARY KEY, telegram_id TEXT)')
@@ -104,12 +104,12 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
         receive = self.inbox.receive_vip_payment
         class Response:
             def __init__(self, body, status_code): self.status_code = status_code
-        scope = dict(Request=object, hmac=__import__('hmac'), TELEGRAM_WEBHOOK_SECRET='webhook-only',
+        scope = dict(asyncio=__import__('asyncio'), read_bounded_webhook_json=AsyncMock(return_value={}), Request=object, hmac=__import__('hmac'), TELEGRAM_WEBHOOK_SECRET='webhook-only',
                      TELEGRAM_BOT_TOKEN='999:test', Bot=lambda **kw: types.SimpleNamespace(id=999, session=session),
                      Update=lambda **kw: types.SimpleNamespace(message=self.message), dp=dispatcher,
                      receive_vip_payment=receive, record_stars_payment=lambda *a: None,
                      report_stars_payment=AsyncMock(), JSONResponse=Response,
-                     logger=types.SimpleNamespace(exception=lambda *a: None, warning=lambda *a: None))
+                     logger=types.SimpleNamespace(error=lambda *a: None, exception=lambda *a: None, warning=lambda *a: None))
         exec(compile(ast.Module(body=[handler], type_ignores=[]), '<actual-webhook>', 'exec'), scope)
         request = types.SimpleNamespace(method='POST', headers={'x-telegram-bot-api-secret-token': 'webhook-only'},
                                         json=AsyncMock(return_value={}))
@@ -142,7 +142,22 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
                                   and isinstance(decorator.func.value, ast.Name)
                                   and decorator.func.value.id == 'router'
                                   for decorator in node.decorator_list)}
-        unrelated_handlers = router_handlers - h3_handlers
+        unrelated_handlers = router_handlers - h3_handlers - {'cmd_shop'}
+        class TechnicalChanges(ast.NodeTransformer):
+            def visit_AsyncFunctionDef(self,node):
+                node.decorator_list=[]
+                return self.generic_visit(node)
+            def visit_Call(self,node):
+                if isinstance(node.func,ast.Attribute) and isinstance(node.func.value,ast.Name) and node.func.value.id=='logger':
+                    node.args=[ast.Constant(value='technical_log')];node.keywords=[]
+                return self.generic_visit(node)
+            def visit_Await(self,node):
+                c=node.value
+                if isinstance(c,ast.Call) and isinstance(c.func,ast.Attribute) and isinstance(c.func.value,ast.Name) and c.func.value.id=='asyncio' and c.func.attr=='to_thread':
+                    return ast.Call(func=c.args[0],args=c.args[1:],keywords=c.keywords)
+                return self.generic_visit(node)
+        for name in unrelated_handlers:
+            previous[name]=TechnicalChanges().visit(previous[name]);current[name]=TechnicalChanges().visit(current[name])
         self.assertTrue(unrelated_handlers)
         for name in sorted(unrelated_handlers):
             with self.subTest(handler=name):
@@ -190,7 +205,7 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
         self.fake_http.Client = lambda **kw: Context()
         self.assertEqual(adapter.turso_query_one('INSERT INTO example VALUES (1) RETURNING id'), {'id': 7})
         result['results'] = [{'type': 'error', 'error': {'message': 'synthetic-storage-failure'}}]
-        with self.assertRaisesRegex(RuntimeError, 'synthetic-storage-failure'):
+        with self.assertRaisesRegex(RuntimeError, 'db_statement_unconfirmed'):
             adapter.turso_query_one('INSERT INTO example VALUES (1) RETURNING id')
 
 

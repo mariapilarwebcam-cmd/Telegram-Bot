@@ -66,20 +66,26 @@ async def catch_all(request: Request, path: str):
 
     body = await read_bounded_webhook_json(request)
     bot = Bot(token=TELEGRAM_BOT_TOKEN)
+    bot.session.timeout = 8
     stars_receipt_id = None
     processing_error = True
+    deadline = asyncio.get_running_loop().time() + 45
     try:
-        update = Update(**body)
-        # Persist outside Dispatcher handlers. Failed storage reaches HTTP 500.
-        if await receive_vip_payment(update.message, bot.id):
+        async with asyncio.timeout_at(deadline):
+            update = Update(**body)
+            # Persist outside Dispatcher handlers. Failed storage reaches HTTP 500.
+            if await asyncio.to_thread(lambda: asyncio.run(receive_vip_payment(update.message, bot.id))):
+                return {"status": "ok"}
+            stars_receipt_id = await asyncio.to_thread(record_stars_payment, update.message, bot.id)
+            await dp.feed_update(bot, update)
+            processing_error = False
             return {"status": "ok"}
-        stars_receipt_id = record_stars_payment(update.message, bot.id)
-        await dp.feed_update(bot, update)
-        processing_error = False
-        return {"status": "ok"}
     except Exception:
         logger.error("bot_update_processing_failed")
         return JSONResponse({"status": "error"}, status_code=500)
     finally:
-        await report_stars_payment(stars_receipt_id, processing_error)
+        try:
+            await asyncio.wait_for(asyncio.to_thread(lambda: asyncio.run(report_stars_payment(stars_receipt_id, processing_error))), timeout=max(0.1, deadline-asyncio.get_running_loop().time()))
+        except Exception:
+            logger.warning('receipt_observation_unconfirmed')
         await bot.session.close()

@@ -205,16 +205,15 @@ class RealStartupTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(review.router, support.router.sub_routers)
                 self.assertIn(support.router, webhook.dp.sub_routers)
                 self.assertTrue(review.router.callback_query.handlers)
-                msg = SimpleNamespace(from_user=SimpleNamespace(id=123, full_name='Test'),
-                                      bot=SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=10))),
-                                      forward=AsyncMock(return_value=SimpleNamespace(message_id=11)), answer=AsyncMock())
-                await support.handle_user_message(msg)
-                msg.forward.assert_awaited_once_with(chat_id='-100')
-                adapter.turso_execute.assert_called_once()
-                reply = SimpleNamespace(reply_to_message=SimpleNamespace(message_id=10),
-                                        copy_to=AsyncMock(), reply=AsyncMock())
-                await support.handle_admin_reply(reply)
-                reply.copy_to.assert_awaited_once_with(chat_id=123)
+                msg = SimpleNamespace(reply_to_message=SimpleNamespace(message_id=10))
+                with patch.object(support,'register_message',AsyncMock(return_value='durable-operation')) as register, patch.object(support,'process_support',AsyncMock()) as process:
+                    msg.bot=SimpleNamespace(id=777)
+                    await support.handle_user_message(msg)
+                    register.assert_awaited_once_with(support.delivery_db,msg,None)
+                    process.assert_awaited_once()
+                    await support.handle_admin_reply(msg)
+                    self.assertEqual(register.await_count,2)
+
             finally:
                 sys.modules.pop('support_bot', None)
                 sys.modules.pop('stars_review', None)

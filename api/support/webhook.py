@@ -36,6 +36,7 @@ if not is_valid_webhook_secret(SUPPORT_WEBHOOK_SECRET):
 
 # Validar la configuración antes de importar los handlers y su acceso a Turso.
 from support_bot import router
+from api.support.delivery_db import DeliveryUnavailable
 
 dp = Dispatcher()
 dp.include_router(router)
@@ -63,6 +64,35 @@ async def read_bounded_webhook_json(request: Request):
     except asyncio.TimeoutError:
         raise HTTPException(status_code=408, detail="request_body_timeout") from None
 
+@app.post('/api/support/webhook/recover')
+@app.post('/recover')
+async def recover_delivery(request: Request):
+    # Manual/internal recovery only. No schedule and no admission of new operations.
+    secret = os.getenv('CRON_SECRET', '')
+    if not secret or not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + secret):
+        raise HTTPException(status_code=403, detail='Forbidden')
+    body = await read_bounded_webhook_json(request)
+    import uuid
+    from api.support.delivery_operations import process_support, inspect_support
+    from api.support.delivery_db import DeliveryDB
+    try:
+        value = body.get('operation_id') if isinstance(body, dict) else None
+        if not isinstance(value, str) or str(uuid.UUID(value, version=4)) != value:
+            raise ValueError()
+    except (ValueError, TypeError, AttributeError):
+        raise HTTPException(status_code=400, detail='invalid_operation') from None
+    bot = Bot(token=SUPPORT_BOT_TOKEN)
+    bot.session.timeout = 8
+    try:
+        async with asyncio.timeout(45):
+            await process_support(DeliveryDB(), value, bot)
+            states = await inspect_support(DeliveryDB(), value, bot.id)
+        return {'status': 'checked', 'deliveries': states}
+    except Exception:
+        return JSONResponse({'status': 'unconfirmed'}, status_code=503)
+    finally:
+        await bot.session.close()
+
 @app.api_route("/{path:path}", methods=["GET", "POST"])
 async def catch_all(request: Request, path: str):
     if request.method == "GET":
@@ -79,11 +109,16 @@ async def catch_all(request: Request, path: str):
 
     body = await read_bounded_webhook_json(request)
     bot = Bot(token=SUPPORT_BOT_TOKEN)
+    bot.session.timeout = 8
 
     try:
         update = Update(**body)
-        await dp.feed_update(bot, update)
+        async with asyncio.timeout(45):
+            await dp.feed_update(bot, update)
         return {"status": "ok"}
+    except DeliveryUnavailable as error:
+        limited = str(error) == 'request_rate_limited'
+        return JSONResponse({'status': 'unavailable'}, status_code=429 if limited else 503, headers={'Retry-After': '60' if limited else '5'})
     except Exception:
         logger.error("Error procesando actualización del webhook de soporte")
         return JSONResponse({"status": "error"}, status_code=500)

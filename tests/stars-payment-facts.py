@@ -24,12 +24,12 @@ def harness():
     nodes, found = [], set()
     scope = {
         'Optional': Optional, 'Bot': object, 'Message': object, 'logger': Mock(),
-        'GEM_PROCESSOR_TIMEOUT': 20.0, 'GEM_PROCESSOR_ATTEMPTS': 3,
+        'time':types.SimpleNamespace(monotonic=lambda:0),'GEM_PROCESSOR_TIMEOUT': 20.0, 'GEM_PROCESSOR_ATTEMPTS': 3,
         'MINI_APP_URL': 'https://offline.invalid',
         'os': types.SimpleNamespace(getenv=lambda *a: 'synthetic-secret'),
         'asyncio': types.SimpleNamespace(sleep=AsyncMock()),
         'httpx': types.SimpleNamespace(AsyncClient=forbidden),
-        '_notify_referral_commission': AsyncMock(),
+        '_notify_verified_commission': AsyncMock(),
         'has_prior_purchase': AsyncMock(return_value=False),
         'get_user': AsyncMock(return_value={'language': 'es'}),
         'get_main_keyboard': lambda lang: None,
@@ -159,7 +159,7 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(f'*{gems} gemas*', text)
                 if pkg.get('messages', 0):
                     self.assertIn(f"*{pkg['messages']} mensajes", text)
-                scope['_notify_referral_commission'].assert_awaited_once()
+                scope['_notify_verified_commission'].assert_awaited_once()
 
     async def test_non_applied_states_never_send_success(self):
         for status in ['duplicate', 'conflict', 'rejected', 'review_required', 'unknown']:
@@ -170,7 +170,7 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
                 msg = message(payload, pkg['stars'])
                 await scope['process_successful_payment'](msg)
                 self.assertNotIn('Compra exitosa', msg.answer.await_args.args[0])
-                scope['_notify_referral_commission'].assert_not_awaited()
+                scope['_notify_verified_commission'].assert_not_awaited()
 
     async def test_rejection_message_does_not_claim_durable_review(self):
         scope = harness()
@@ -190,14 +190,14 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('confirmar', msg.answer.await_args.args[0])
         self.assertIn('synthetic-charge', msg.answer.await_args.args[0])
 
-    async def test_uncertain_diagnostic_preserves_original_currency(self):
+    async def test_uncertain_diagnostic_minimizes_payment_details(self):
         scope = harness()
         scope['_call_gem_processor'] = AsyncMock(side_effect=scope['StarPurchaseTransientError']('timeout'))
         payload, pkg, _ = next(package_cases(scope))
         await scope['process_successful_payment'](message(payload, pkg['stars'], 'USD'))
         diagnostic = str(scope['logger'].critical.call_args)
         for value in ['synthetic-charge', payload, str(pkg['stars']), 'USD']:
-            self.assertIn(value, diagnostic)
+            self.assertNotIn(value, diagnostic)
 
     async def test_vip_delegation_is_unchanged(self):
         scope = harness()
@@ -221,7 +221,7 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(result['reason'], 'purchase_mismatch')
                 self.assertEqual(client.post.await_count, 1)
                 scope['asyncio'].sleep.assert_not_awaited()
-                factory.assert_called_once_with(timeout=20.0)
+                factory.assert_called_once_with(timeout=8.0, follow_redirects=False)
 
     async def test_http_400_preserves_known_economic_reason(self):
         for reason in ['amount_mismatch', 'invalid_currency']:
@@ -249,10 +249,10 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
                 facts = {'total_amount': 17, 'currency': 'USD', 'telegram_charge_id': 'same-charge'}
                 self.assertEqual((await scope['_call_gem_processor'](facts))['status'], 'applied')
                 self.assertEqual(client.post.await_count, 2)
-                scope['asyncio'].sleep.assert_awaited_once_with(0.5)
+                scope['asyncio'].sleep.assert_not_awaited()
                 self.assertEqual(factory.call_count, 2)
                 for call in factory.call_args_list:
-                    self.assertEqual(call.kwargs, {'timeout': 20.0})
+                    self.assertEqual(call.kwargs, {'timeout': 8.0, 'follow_redirects': False})
                 for call in client.post.await_args_list:
                     self.assertEqual(call.args[0], 'https://offline.invalid/api/bot/gem-payments')
                     self.assertEqual(call.kwargs['json'], facts)
@@ -264,7 +264,7 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(scope['StarPurchaseTransientError']):
             await scope['_call_gem_processor']({})
         self.assertEqual(client.post.await_count, 3)
-        self.assertEqual([c.args[0] for c in scope['asyncio'].sleep.await_args_list], [0.5, 1.0, 1.5])
+        scope['asyncio'].sleep.assert_not_awaited()
         scope['os'] = types.SimpleNamespace(getenv=lambda *args: '')
         factory.reset_mock()
         with self.assertRaises(scope['StarPurchaseTransientError']):
@@ -309,8 +309,14 @@ class FactsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(query.answer.await_args.kwargs['ok'])
         service.reset_mock()
         query.invoice_payload = 'vip_sub_weekly_123_synthetic'
-        await scope['process_pre_checkout'](query)
-        self.assertTrue(query.answer.await_args.kwargs['ok'])
+        validator = AsyncMock()
+        with patch.dict('sys.modules', {'vip_inbox':types.SimpleNamespace(validate_vip_precheckout=validator)}):
+            await scope['process_pre_checkout'](query)
+            self.assertTrue(query.answer.await_args.kwargs['ok'])
+            validator.assert_awaited_once_with(query)
+            validator.side_effect=RuntimeError('unverified')
+            await scope['process_pre_checkout'](query)
+            self.assertFalse(query.answer.await_args.kwargs['ok'])
         service.assert_not_awaited()
 
 

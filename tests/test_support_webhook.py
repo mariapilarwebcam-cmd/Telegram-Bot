@@ -68,8 +68,14 @@ class SupportWebhookConfigurationTests(unittest.TestCase):
 
 
 class SupportWebhookRequestTests(unittest.IsolatedAsyncioTestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Reuse the valid route graph, not Bot sessions or per-request mocks.
+        # Configuration tests above still load every invalid/boundary case afresh.
+        cls.valid_webhook = load_webhook()
+
     async def asyncSetUp(self):
-        self.module = load_webhook()
+        self.module = self.valid_webhook
         self.module.dp.feed_update = AsyncMock()
         self.bot = MagicMock()
         self.bot.session.close = AsyncMock()
@@ -245,6 +251,20 @@ class SupportWebhookRequestTests(unittest.IsolatedAsyncioTestCase):
         self.bot_factory.assert_not_called()
         self.module.dp.feed_update.assert_not_awaited()
 
+
+    async def test_recovery_alias_requires_header_before_body_or_bot(self):
+        for route in ('/recover','/api/support/webhook/recover'):
+            response=await self.client.post(route,headers={'Authorization':'Bearer invalid'},content=b'not-json')
+            self.assertEqual(response.status_code,403)
+        self.bot_factory.assert_not_called()
+
+    async def test_recovery_returns_existing_state_without_admission(self):
+        from api.support import delivery_operations as operations
+        with patch.dict(os.environ,{'CRON_SECRET':'synthetic_recovery_secret'}),patch.object(operations,'process_support',AsyncMock()) as process,patch.object(operations,'inspect_support',AsyncMock(return_value=[{'step':'forward','state':'uncertain','review_due':1}])) as inspect:
+            response=await self.client.post('/api/support/webhook/recover',headers={'Authorization':'Bearer synthetic_recovery_secret'},json={'operation_id':'11111111-1111-4111-8111-111111111111'})
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.json()['deliveries'][0]['state'],'uncertain')
+        process.assert_awaited_once();inspect.assert_awaited_once()
 
 if __name__ == '__main__':
     unittest.main()

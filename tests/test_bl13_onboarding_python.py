@@ -156,7 +156,7 @@ class BotCallbacks(unittest.IsolatedAsyncioTestCase):
         wanted={'route_onboarding_state','on_age_confirm','on_gender_select','on_interest_select','cmd_start'}
         nodes=[n for n in source.body if isinstance(n,ast.AsyncFunctionDef) and n.name in wanted]
         for node in nodes:node.decorator_list=[]
-        self.ns={'Message':object,'CallbackQuery':object,'CommandObject':object,'Optional':__import__('typing').Optional,
+        self.ns={'asyncio':asyncio,'Message':object,'CallbackQuery':object,'CommandObject':object,'Optional':__import__('typing').Optional,
           'onboarding_state':self.h.module.onboarding_state,'advance_onboarding':self.h.module.advance_onboarding,
           'logger':SimpleNamespace(warning=lambda *a:None,error=lambda *a:None),
           'get_user':AsyncMock(side_effect=lambda owner:self.h.row()),'create_user_immediately':AsyncMock(),

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class InboxTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.db = sqlite3.connect(':memory:')
+        self.db = sqlite3.connect(':memory:', check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         sql = (ROOT / 'migrations/009_stars_payment_inbox.sql').read_text()
         self.db.executescript(sql)
@@ -108,7 +108,7 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
             def __init__(self, body, status_code): self.status_code = status_code
         class HttpError(RuntimeError):
             def __init__(self, **kwargs): super().__init__('unauthenticated')
-        scope = dict(Request=object, hmac=__import__('hmac'), TELEGRAM_WEBHOOK_SECRET='test',
+        scope = dict(asyncio=__import__('asyncio'), read_bounded_webhook_json=AsyncMock(return_value={}), Request=object, hmac=__import__('hmac'), TELEGRAM_WEBHOOK_SECRET='test',
             TELEGRAM_BOT_TOKEN='999:test', Bot=lambda **kw: types.SimpleNamespace(id=999,
                 session=types.SimpleNamespace(close=AsyncMock())),
             Update=lambda **kw: types.SimpleNamespace(message=self.message),
@@ -117,7 +117,7 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
             record_stars_payment=self.inbox.record_stars_payment,
             report_stars_payment=self.inbox.report_stars_payment,
             JSONResponse=Response, HTTPException=HttpError,
-            logger=types.SimpleNamespace(exception=lambda *a: None, warning=lambda *a: None))
+            logger=types.SimpleNamespace(error=lambda *a: None, exception=lambda *a: None, warning=lambda *a: None))
         exec(compile(ast.Module(body=[handler], type_ignores=[]), '<webhook>', 'exec'), scope)
         request = types.SimpleNamespace(method='POST', headers={'x-telegram-bot-api-secret-token': 'test'},
             json=AsyncMock(return_value={}))
@@ -162,7 +162,7 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(adapter.turso_query_one('UPDATE synthetic SET status = ? RETURNING *', ['uncertain']),
                          {'id': 1, 'status': 'uncertain', 'total_amount': 150})
         result['results'] = [{'type': 'error', 'error': {'message': 'offline-storage-error'}}]
-        with self.assertRaisesRegex(RuntimeError, 'offline-storage-error'):
+        with self.assertRaisesRegex(RuntimeError, 'db_statement_unconfirmed'):
             adapter.turso_query_one('INSERT INTO synthetic VALUES (?) RETURNING id', [1])
 
 

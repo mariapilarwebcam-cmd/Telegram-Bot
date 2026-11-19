@@ -1,95 +1,46 @@
+"""Authenticated support handlers. Delivery state is owned by BL17 helpers."""
+import asyncio
 import os
-import logging
-from datetime import datetime, timezone
-from typing import Optional
-from dotenv import load_dotenv
-from aiogram import Bot, Dispatcher, Router, F
-from aiogram.filters import Command, CommandStart
-from aiogram.types import Message
-from turso_client import turso_execute, turso_query_one
-
-load_dotenv()
+import time
+from aiogram import Router, F
+from aiogram.filters import CommandStart
+from aiogram.types import Message, Update
+from api.support.delivery_db import DeliveryDB, DeliveryUnavailable
+from api.support.delivery_operations import register_message, process_support, throttle
+from stars_review import router as stars_review_router
 
 SUPPORT_BOT_TOKEN = os.getenv('SUPPORT_BOT_TOKEN')
 ADMIN_CHAT_ID = os.getenv('ADMIN_CHAT_ID')
-
-if not SUPPORT_BOT_TOKEN:
-    raise RuntimeError("❌ Falta SUPPORT_BOT_TOKEN")
-if not ADMIN_CHAT_ID:
-    raise RuntimeError("❌ Falta ADMIN_CHAT_ID")
-
-logger = logging.getLogger(__name__)
+if not SUPPORT_BOT_TOKEN or not ADMIN_CHAT_ID:
+    raise RuntimeError('support_configuration_unavailable')
 router = Router()
-from stars_review import router as stars_review_router
 router.include_router(stars_review_router)
+delivery_db = DeliveryDB()
 
-# --- Helper para guardar el estado en Turso ---
-def save_conversation_state(user_id: int, admin_msg_id: int, user_msg_id: int):
-    try:
-        turso_execute(
-            "INSERT OR REPLACE INTO support_conversations (admin_message_id, user_id, user_message_id) VALUES (?, ?, ?)",
-            [str(admin_msg_id), str(user_id), str(user_msg_id)]
-        )
-    except Exception as e:
-        logger.error(f"Error saving support conversation state: {e}")
-
-# --- Handlers ---
-
-@router.message(CommandStart())
+@router.message(CommandStart(), F.chat.type == 'private')
 async def cmd_start(message: Message):
-    await message.answer(
-        "👋 *Soporte de Taboo Realm*\n\n"
-        "Describe tu problema o duda y nuestro equipo te responderá lo antes posible. "
-        "Si tu consulta es sobre una compra, por favor incluye el ID de la transacción."
-    )
-
-@router.message(F.chat.type == "private")
-async def handle_user_message(message: Message):
-    """Reenvía el mensaje del usuario al grupo de administradores."""
-    user = message.from_user
-    if not user:
+    if not message.from_user or message.from_user.is_bot or message.sender_chat is not None:
         return
+    await throttle(str(message.from_user.id), 'welcome:' + str(message.message_id))
+    await message.answer('Soporte de Taboo Realm. Describe tu consulta. No envies claves, tokens ni datos bancarios.', request_timeout=8, parse_mode=None)
 
-    header = (
-        f"📩 *Nuevo mensaje de soporte*\n\n"
-        f"👤 *Usuario:* {user.full_name}\n"
-        f"🆔 `{user.id}`\n"
-        f"🕒 {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S')} UTC\n\n"
-        f"--- MENSAJE ---\n"
-    )
+async def deliver(message, event_update=None):
+    deadline = time.monotonic() + 45
+    async with asyncio.timeout(45):
+        operation = await register_message(delivery_db, message, getattr(event_update, 'update_id', None))
+        await process_support(delivery_db, operation, message.bot, deadline)
 
-    admin_notice = await message.bot.send_message(
-        chat_id=ADMIN_CHAT_ID,
-        text=header
-    )
-
-    forwarded_msg = await message.forward(chat_id=ADMIN_CHAT_ID)
-
-    save_conversation_state(user.id, admin_notice.message_id, forwarded_msg.message_id)
-
-    await message.answer("✅ Tu mensaje ha sido enviado al equipo de soporte.")
+@router.message(F.chat.type == 'private')
+async def handle_user_message(message: Message, event_update: Update = None):
+    await deliver(message, event_update)
 
 @router.message(F.chat.id == int(ADMIN_CHAT_ID))
-async def handle_admin_reply(message: Message):
-    """Reenvía la respuesta del admin al usuario correspondiente."""
+async def handle_admin_reply(message: Message, event_update: Update = None):
     if not message.reply_to_message:
         return
-
-    admin_msg_id = message.reply_to_message.message_id
-    
-    # ✅ FIX: Busca por admin_message_id (aviso) o user_message_id (mensaje reenviado)
-    conversation = turso_query_one(
-        "SELECT user_id FROM support_conversations WHERE admin_message_id = ? OR user_message_id = ?",
-        [str(admin_msg_id), str(admin_msg_id)]
-    )
-
-    if conversation and conversation.get('user_id'):
-        user_id = int(conversation['user_id'])
-        try:
-            await message.copy_to(chat_id=user_id)
-            await message.reply("✅ Respuesta enviada al usuario.")
-        except Exception as e:
-            logger.error(f"Error sending admin reply to {user_id}: {e}")
-            await message.reply("❌ No se pudo enviar la respuesta al usuario.")
-    else:
-        await message.reply("⚠️ No se encontró el usuario para este mensaje.")
+    try:
+        await deliver(message, event_update)
+    except DeliveryUnavailable as error:
+        # Invalid actors/targets never initiate delivery. No untracked Telegram reply.
+        if str(error) not in ('support_agent_unauthorized', 'support_identity_invalid', 'support_reference_unverified'):
+            raise

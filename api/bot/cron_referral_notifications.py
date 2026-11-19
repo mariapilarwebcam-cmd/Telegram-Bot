@@ -20,7 +20,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 load_dotenv()
 
-from telegrabot import sweep_referral_notifications
+from api.bot.notification_delivery import sweep_commissions as sweep_referral_notifications
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -51,10 +51,11 @@ async def run_referral_notifications_cron(request: Request, path: str = ""):
             {"status": "error", "reason": "bot_not_configured"}, status_code=503)
 
     bot = Bot(token=TELEGRAM_BOT_TOKEN)
+    bot.session.timeout = 8
     try:
         summary = await sweep_referral_notifications(bot)
     except Exception:
-        logger.exception("Barrido fallido")
+        logger.error("commission_delivery_unconfirmed")
         return JSONResponse(
             {"status": "error", "reason": "sweep_failed"}, status_code=503)
     finally:
