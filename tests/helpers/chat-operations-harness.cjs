@@ -42,6 +42,7 @@ async function setup(t,options={}){
  CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT,gender TEXT,archetype TEXT,character_name TEXT);
  INSERT INTO user_characters VALUES(1,'123456789','female','best_friends_gf','Synthetic'),(2,'123456789','male','nerd','Synthetic2');
  `.replace('DEFAULT0','DEFAULT 0'))
+ if(!options.incompleteProfile)await h.db.execute("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1")
  if(options.migration!==false)await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/018_chat_operations.sql'),'utf8'))
  await h.db.execute({sql:'UPDATE users SET bonus_gems=?,hook_messages_remaining=?,hook_used=? WHERE telegram_id=?',
   args:[options.bonus??10,options.hook??0,options.hookUsed===false?0:1,OWNER]})

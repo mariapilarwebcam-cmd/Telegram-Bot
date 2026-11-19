@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
-import { useUser } from '@/lib/UserContext'
+import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
 import { getTranslations } from '@/lib/i18n'
 
 type Gender = 'male' | 'female'
@@ -13,7 +13,7 @@ const SUPPORT_URL = 'https://t.me/TabooRealmSupport'
 
 export default function SettingsPage() {
   const router = useRouter()
-  const { user, loading: userLoading, lang, setUser } = useUser()
+  const { user, loading: userLoading, lang, setUser, refresh } = useUser()
   const t = getTranslations(lang)
 
   const [gender, setGender] = useState<Gender | null>(null)
@@ -21,6 +21,8 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState<'gender' | 'interest' | null>(null)
   const [savedAt, setSavedAt] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [retrySeconds, setRetrySeconds] = useState(0)
+  useEffect(() => { if(retrySeconds<=0)return; const timer=setTimeout(()=>setRetrySeconds(n=>Math.max(0,n-1)),1000); return()=>clearTimeout(timer) },[retrySeconds])
 
   // Estado del modal de eliminación
   const [showDeleteModal, setShowDeleteModal] = useState(false)
@@ -46,7 +48,7 @@ export default function SettingsPage() {
   }, [savedAt])
 
   const saveField = async (step: 'gender' | 'interest', value: Gender | Interest) => {
-    if (saving) return
+    if (saving || retrySeconds > 0) return
     setSaving(step)
     setError(null)
 
@@ -59,22 +61,20 @@ export default function SettingsPage() {
 
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setError(data?.error || `HTTP ${res.status}`)
+        if(res.status===409&&data?.error==='onboarding_out_of_order'&&user)setUser(validatedOnboardingUser(data,user.telegram_id,true))
+        setRetrySeconds(responseRetryAfter(res))
+        setError(lang==='es'?'No se pudo guardar. Espera y vuelve a intentarlo.':'Could not save. Wait and try again.')
         setSaving(null)
         return
       }
 
-      if (user) {
-        if (step === 'gender') {
-          setUser({ ...user, gender: value })
-        } else {
-          setUser({ ...user, interested_in: value, onboarding_complete: true })
-        }
-      }
+      if (!user) throw Error('account_not_ready')
+      setUser(validatedOnboardingUser(data,user.telegram_id))
 
       setSavedAt(Date.now())
     } catch (e: any) {
-      setError(e?.message || 'Error de conexión')
+      setError(lang==='es'?'No se pudo confirmar el cambio. Estamos recuperando el estado guardado.':'The change could not be confirmed. Recovering the saved state.')
+      await refresh()
     } finally {
       setSaving(null)
     }
@@ -101,15 +101,7 @@ export default function SettingsPage() {
     )
   }
 
-  if (!user) {
-    return (
-      <div className="spinner-full">
-        <p style={{ color: '#8b8b9e' }}>
-          {lang === 'es' ? 'Cargando tu cuenta...' : 'Loading your account...'}
-        </p>
-      </div>
-    )
-  }
+  if (!user) return <BootstrapNotice />
 
   return (
     <div className="page" style={{ paddingBottom: 32 }}>
@@ -196,7 +188,7 @@ export default function SettingsPage() {
               setGender('male')
               saveField('gender', 'male')
             }}
-            disabled={saving !== null}
+            disabled={saving !== null || retrySeconds > 0}
             style={{
               flex: 1,
               padding: '18px 12px',
@@ -231,7 +223,7 @@ export default function SettingsPage() {
               setGender('female')
               saveField('gender', 'female')
             }}
-            disabled={saving !== null}
+            disabled={saving !== null || retrySeconds > 0}
             style={{
               flex: 1,
               padding: '18px 12px',
@@ -303,7 +295,7 @@ export default function SettingsPage() {
                   setInterest(opt.id)
                   saveField('interest', opt.id)
                 }}
-                disabled={saving !== null}
+                disabled={saving !== null || retrySeconds > 0}
                 style={{
                   flex: 1,
                   padding: '18px 8px',
@@ -618,6 +610,7 @@ export default function SettingsPage() {
         </button>
       </section>
 
+      {retrySeconds>0 && <p role="status">{retrySeconds}s</p>}
       {error && (
         <p
           style={{

@@ -1,0 +1,241 @@
+"""BL13: real helper/callback AST with disposable SQLite; no network, dotenv or bot SDK."""
+import ast
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+import importlib.util
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import AsyncMock, patch
+ROOT = Path(__file__).resolve().parents[1]
+class Fixture:
+    def __init__(self):
+        self.directory = tempfile.TemporaryDirectory(prefix='bl13-python-',dir=ROOT / '.local-test-tmp')
+        self.file = Path(self.directory.name) / 'fixture.sqlite'
+        self.statements, self.fail_update, self.lose_commit, self.guard_hook = [], False, False, None
+        with closing(self.open()) as db:
+            db.executescript("""CREATE TABLE users(telegram_id TEXT PRIMARY KEY, age_verified,age_verified_at TEXT,
+              gender TEXT,interested_in TEXT,onboarding_complete,updated_at TEXT,language TEXT,
+              pending_referral_code TEXT,gems INTEGER DEFAULT10,bonus_gems INTEGER DEFAULT0);
+              INSERT INTO users(telegram_id,age_verified,onboarding_complete,updated_at,language) VALUES('1',0,0,'original','es');""".replace('DEFAULT10','DEFAULT 10').replace('DEFAULT0','DEFAULT 0'))
+        fixture = self
+        class Tx:
+            def __enter__(self):
+                self.db=fixture.open();self.db.execute('BEGIN IMMEDIATE');return self
+            def query_one(self,sql,args=None,required_columns=None):
+                fixture.statements.append(sql)
+                row=self.db.execute(sql,args or []).fetchone()
+                result=dict(row) if row is not None else None
+                if result is not None and not set(required_columns or ()).issubset(result):
+                    raise RuntimeError('incomplete_result')
+                return result
+            def execute(self,sql,args=None):
+                fixture.statements.append(sql)
+                if fixture.fail_update:
+                    raise RuntimeError('synthetic_update_failure')
+                if fixture.guard_hook:
+                    hook=fixture.guard_hook;fixture.guard_hook=None;hook(self.db)
+                return {'affected_row_count':self.db.execute(sql,args or []).rowcount}
+            def __exit__(self,kind,error,tb):
+                try:
+                    self.db.execute('ROLLBACK' if kind else 'COMMIT')
+                    if kind is None and fixture.lose_commit:
+                        fixture.lose_commit=False
+                        raise RuntimeError('commit_uncertain')
+                finally:
+                    self.db.close()
+                return False
+        self.Tx=Tx
+        spec=importlib.util.spec_from_file_location('bl13_python_onboarding',ROOT/'api/bot/onboarding_state.py')
+        self.module=importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules,{'turso_client':SimpleNamespace(turso_write_transaction=Tx)}):
+            spec.loader.exec_module(self.module)
+    def open(self):
+        db=sqlite3.connect(self.file,isolation_level=None,timeout=10)
+        db.row_factory=sqlite3.Row
+        return db
+    def row(self):
+        with closing(self.open()) as db:
+            return dict(db.execute("SELECT * FROM users WHERE telegram_id='1'").fetchone())
+    def seed(self,**values):
+        with closing(self.open()) as db:
+            db.execute('UPDATE users SET '+','.join(k+'=?' for k in values)+" WHERE telegram_id='1'",list(values.values()))
+    def updates(self):
+        return [sql for sql in self.statements if sql.lstrip().upper().startswith('UPDATE')]
+    def close(self):
+        self.directory.cleanup()
+class StateAndTransactions(unittest.TestCase):
+    def setUp(self):
+        self.h=Fixture();self.addCleanup(self.h.close);self.api=self.h.module
+    def test_real_state_not_flag_alone_and_strict_values(self):
+        for user,next_step in [({},'age'),({'age_verified':'0'},'age'),({'age_verified':1,'gender':'MALE'},'gender'),
+            ({'age_verified':1,'gender':'male','interested_in':'women','onboarding_complete':1},'interest'),
+            ({'age_verified':1,'gender':'male','interested_in':'both','onboarding_complete':0},'interest')]:
+            with self.subTest(user=user):
+                self.assertEqual(self.api.onboarding_state(user),{'complete':False,'next':next_step})
+        for flag in (True,1,'1'):
+            self.assertEqual(self.api.onboarding_state(dict(age_verified=flag,gender='female',interested_in='both',onboarding_complete=flag)),{'complete':True,'next':None})
+    def test_out_of_order_and_invalid_actions_never_update(self):
+        for step,value in [('gender','female'),('interest','both'),('gender',' MALE'),('interest','female '),('interest',True),('other','male')]:
+            with self.subTest(step=step,value=value):
+                with self.assertRaises((RuntimeError,ValueError)):
+                    self.api.advance_onboarding('1',step,value)
+        self.assertEqual(self.h.updates(),[])
+        self.assertEqual(self.h.row()['gems'],10)
+    def test_order_and_interest_complete_share_one_conditional_update(self):
+        self.assertEqual(self.api.advance_onboarding('1','age',True)['state']['next'],'gender')
+        self.assertEqual(self.api.advance_onboarding('1','gender','male')['state']['next'],'interest')
+        before=len(self.h.updates())
+        result=self.api.advance_onboarding('1','interest','both')
+        self.assertTrue(result['state']['complete'])
+        self.assertEqual(len(self.h.updates()),before+1)
+        sql=self.h.updates()[-1]
+        self.assertIn('interested_in=?,onboarding_complete=1',sql)
+        self.assertIn("age_verified IN (1,'1')",sql)
+        self.assertIn("gender IN ('male','female')",sql)
+        self.assertEqual((self.h.row()['gems'],self.h.row()['bonus_gems']),(10,0))
+    def test_replays_preserve_age_marker_and_do_not_rewrite_complete(self):
+        self.h.seed(age_verified='1',age_verified_at='historical-marker',gender='male',interested_in='both',onboarding_complete='1')
+        for step,value in [('age',True),('gender','male'),('interest','both')]:
+            self.assertFalse(self.api.advance_onboarding('1',step,value)['changed'])
+        self.assertEqual(self.h.updates(),[])
+        self.assertEqual(self.h.row()['age_verified_at'],'historical-marker')
+    def test_valid_preferences_without_complete_require_explicit_interest(self):
+        self.h.seed(age_verified=1,gender='male',interested_in='female',onboarding_complete=0)
+        self.assertFalse(self.api.advance_onboarding('1','gender','male')['state']['complete'])
+        self.assertEqual(self.h.row()['onboarding_complete'],0)
+        self.assertTrue(self.api.advance_onboarding('1','interest','female')['state']['complete'])
+    def test_gender_can_be_edited_after_age_including_partial_and_complete_profiles(self):
+        for complete,interest in [(0,None),(1,'both')]:
+            self.h.seed(age_verified=1,gender='male',interested_in=interest,onboarding_complete=complete)
+            result=self.api.advance_onboarding('1','gender','female')
+            self.assertEqual(result['user']['gender'],'female')
+            self.assertEqual(result['user']['onboarding_complete'],complete)
+            self.assertEqual(result['user']['interested_in'],interest)
+            self.assertEqual(self.h.row()['gems'],10)
+    def test_update_error_rolls_back_without_false_complete(self):
+        self.h.seed(age_verified=1,gender='male');self.h.fail_update=True
+        with self.assertRaisesRegex(RuntimeError,'synthetic_update_failure'):
+            self.api.advance_onboarding('1','interest','both')
+        self.assertEqual((self.h.row()['interested_in'],self.h.row()['onboarding_complete']),(None,0))
+    def test_sql_preconditions_detect_changed_age_and_gender_and_rollback(self):
+        for column,value in [('age_verified',0),('gender','invalid')]:
+            self.h.seed(age_verified=1,gender='male',interested_in=None,onboarding_complete=0)
+            self.h.guard_hook=lambda db,column=column,value=value:db.execute('UPDATE users SET '+column+'=?',[value])
+            with self.assertRaisesRegex(RuntimeError,'transition_not_confirmed'):
+                self.api.advance_onboarding('1','interest','both')
+            self.assertEqual((self.h.row()['age_verified'],self.h.row()['gender']),(1,'male'))
+            self.assertEqual(self.h.row()['onboarding_complete'],0)
+    def test_uncertain_commit_is_not_reported_success_but_retry_recovers_durable_snapshot(self):
+        self.h.seed(age_verified=1,gender='male');self.h.lose_commit=True
+        with self.assertRaisesRegex(RuntimeError,'commit_uncertain'):
+            self.api.advance_onboarding('1','interest','both')
+        result=self.api.advance_onboarding('1','interest','both')
+        self.assertTrue(result['state']['complete']);self.assertFalse(result['changed'])
+        self.assertEqual(len(self.h.updates()),1)
+    def test_two_physical_connections_confirm_once_and_recover_identical_snapshot(self):
+        self.h.seed(age_verified=1,gender='male');barrier=threading.Barrier(2)
+        def run():
+            barrier.wait(timeout=5)
+            return self.api.advance_onboarding('1','interest','both')
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results=list(workers.map(lambda _:run(),range(2)))
+        self.assertEqual(sum(x['changed'] for x in results),1)
+        self.assertTrue(all(x['state']['complete'] for x in results))
+        self.assertEqual(len(self.h.updates()),1)
+        self.assertEqual(self.h.row()['gems'],10)
+class BotCallbacks(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.h=Fixture();self.addCleanup(self.h.close)
+        source=ast.parse((ROOT/'api/bot/telegrabot.py').read_text(encoding='utf-8'))
+        wanted={'route_onboarding_state','on_age_confirm','on_gender_select','on_interest_select','cmd_start'}
+        nodes=[n for n in source.body if isinstance(n,ast.AsyncFunctionDef) and n.name in wanted]
+        for node in nodes:node.decorator_list=[]
+        self.ns={'Message':object,'CallbackQuery':object,'CommandObject':object,'Optional':__import__('typing').Optional,
+          'onboarding_state':self.h.module.onboarding_state,'advance_onboarding':self.h.module.advance_onboarding,
+          'logger':SimpleNamespace(warning=lambda *a:None,error=lambda *a:None),
+          'get_user':AsyncMock(side_effect=lambda owner:self.h.row()),'create_user_immediately':AsyncMock(),
+          'update_last_active':AsyncMock(),'detect_language':lambda x:'es',
+          'apply_pending_referral':AsyncMock(return_value=True),
+          'send_age_warning':AsyncMock(),'send_gender_question':AsyncMock(),'send_interest_question':AsyncMock(),
+          'send_mini_app_message':AsyncMock()}
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),'bot_callbacks','exec'),self.ns)
+        self.message=SimpleNamespace(bot=object(),delete=AsyncMock(),answer=AsyncMock())
+        self.callback=SimpleNamespace(from_user=SimpleNamespace(id=1,username='test',first_name='Test',language_code='es'),
+          message=self.message,bot=self.message.bot,answer=AsyncMock(),data='interest_both')
+    async def test_out_of_order_callback_never_writes_or_claims_success(self):
+        await self.ns['on_interest_select'](self.callback)
+        self.assertEqual(self.h.updates(),[])
+        self.ns['update_last_active'].assert_not_awaited()
+        self.ns['send_mini_app_message'].assert_not_awaited()
+        self.assertTrue(self.callback.answer.await_args.kwargs['show_alert'])
+    async def test_callback_write_failure_does_not_announce_completion(self):
+        self.h.seed(age_verified=1,gender='male');self.h.fail_update=True
+        await self.ns['on_interest_select'](self.callback)
+        self.ns['send_mini_app_message'].assert_not_awaited()
+        self.ns['update_last_active'].assert_not_awaited()
+        self.assertEqual(self.h.row()['onboarding_complete'],0)
+    async def test_success_uses_committed_snapshot_and_next_state(self):
+        self.h.seed(age_verified=1,gender='male')
+        await self.ns['on_interest_select'](self.callback)
+        self.assertEqual(self.h.row()['onboarding_complete'],1)
+        self.ns['send_mini_app_message'].assert_awaited_once()
+        self.ns['send_age_warning'].assert_not_awaited()
+    async def test_complete_profile_edits_do_not_repeat_new_account_welcome(self):
+        self.h.seed(age_verified=1,gender='male',interested_in='female',onboarding_complete=1)
+        await self.ns['on_interest_select'](self.callback)
+        self.assertFalse(self.ns['send_mini_app_message'].await_args.kwargs['is_new_user'])
+        self.assertEqual(self.h.row()['gems'],10)
+    async def test_start_routes_actual_historical_fields_without_inventing_completion(self):
+        self.message.from_user=self.callback.from_user
+        for age,gender,interest,complete,next_step in [(0,'male','both',1,'age'),(1,'MALE','both',1,'gender'),(1,'male','invalid',1,'interest'),(1,'male','both',0,'interest')]:
+            self.h.seed(age_verified=age,gender=gender,interested_in=interest,onboarding_complete=complete)
+            for name in ('send_age_warning','send_gender_question','send_interest_question','send_mini_app_message'):self.ns[name].reset_mock()
+            await self.ns['cmd_start'](self.message)
+            self.ns[{'age':'send_age_warning','gender':'send_gender_question','interest':'send_interest_question'}[next_step]].assert_awaited_once()
+            self.ns['send_mini_app_message'].assert_not_awaited()
+            self.assertEqual(self.h.row()['onboarding_complete'],complete)
+        self.assertEqual(self.h.updates(),[])
+        self.ns['create_user_immediately'].assert_not_awaited()
+    async def test_age_confirmation_preserves_pending_referral_recovery_and_snapshot(self):
+        self.h.seed(pending_referral_code='existing-code')
+        self.callback.data='age_confirm'
+        await self.ns['on_age_confirm'](self.callback)
+        self.assertEqual(self.h.row()['age_verified'],1)
+        self.ns['apply_pending_referral'].assert_awaited_once_with(1,'existing-code',bot=self.message.bot)
+        self.ns['send_gender_question'].assert_awaited_once()
+        self.assertEqual(self.h.row()['gems'],10)
+class TursoTransactionCompatibility(unittest.TestCase):
+    def test_real_bl04_stream_confirms_snapshot_and_replay_after_lost_commit(self):
+        spec=importlib.util.spec_from_file_location('bl04_wire_reused',ROOT/'tests/registration-referrals-python.test.py')
+        wire_module=importlib.util.module_from_spec(spec);spec.loader.exec_module(wire_module)
+        wire=wire_module.Wire();self.addCleanup(wire.db.close)
+        wire.db.executescript("""CREATE TABLE users(telegram_id TEXT PRIMARY KEY,age_verified INTEGER,
+          age_verified_at TEXT,gender TEXT,interested_in TEXT,onboarding_complete INTEGER,updated_at TEXT,
+          language TEXT,pending_referral_code TEXT,gems INTEGER);
+          INSERT INTO users VALUES('1',1,'original-age','male',NULL,0,'original','es',NULL,10);""")
+        def client(**kwargs):
+            wire.baton=None;return wire
+        with patch.dict(__import__('os').environ,{'TURSO_DATABASE_URL':'libsql://local.invalid','TURSO_AUTH_TOKEN':'synthetic'},clear=True),patch.dict(sys.modules,{'httpx':SimpleNamespace(Client=client)}):
+            spec=importlib.util.spec_from_file_location('real_bl04_turso',ROOT/'api/bot/turso_client.py')
+            turso=importlib.util.module_from_spec(spec);spec.loader.exec_module(turso)
+            spec=importlib.util.spec_from_file_location('onboarding_with_real_bl04',ROOT/'api/bot/onboarding_state.py')
+            api=importlib.util.module_from_spec(spec)
+            with patch.dict(sys.modules,{'turso_client':turso}):spec.loader.exec_module(api)
+            wire.lost_commit=True
+            with self.assertRaisesRegex(RuntimeError,'registration_commit_uncertain'):
+                api.advance_onboarding('1','interest','both')
+            result=api.advance_onboarding('1','interest','both')
+            self.assertTrue(result['state']['complete'])
+            self.assertFalse(result['changed'])
+            self.assertEqual(result['user']['age_verified_at'],'original-age')
+            self.assertEqual(wire.db.execute('SELECT gems FROM users').fetchone()[0],10)
+            self.assertEqual(sum(sql.startswith('UPDATE users SET interested_in') for sql in wire.calls),1)
+            self.assertIn('BEGIN IMMEDIATE',wire.calls)
+            self.assertIn('COMMIT',wire.calls)
+if __name__=='__main__':unittest.main()

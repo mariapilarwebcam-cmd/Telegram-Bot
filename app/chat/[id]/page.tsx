@@ -5,6 +5,8 @@ import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
+import { onboardingState } from '@/lib/onboarding-state'
+import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
@@ -21,7 +23,7 @@ import {
 } from '@/lib/constants'
 import { getLevelFromMessages, getImageCost, getAudioCost } from '@/lib/levels'
 import { getTranslations } from '@/lib/i18n'
-import { useUser } from '@/lib/UserContext'
+import { useUser,BootstrapNotice } from '@/lib/UserContext'
 import { Analytics } from '@/lib/posthog'
 import { AnimatedNumber } from '@/components/AnimatedNumber'
 import { OutfitCard } from '@/components/OutfitCard'
@@ -222,7 +224,8 @@ export default function ChatPage() {
   const [characterLoading, setCharacterLoading] = useState(true)
   const [characterError, setCharacterError] = useState<string | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState(false)
-  const [autoStartAttempted, setAutoStartAttempted] = useState(false)
+  const [openingNotice,setOpeningNotice]=useState<'first_reply'|'messages_required'|'onboarding_required'|'unavailable'|null>(null)
+  const [openingWaitUntil,setOpeningWaitUntil]=useState(0)
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null)
   
@@ -254,6 +257,9 @@ export default function ChatPage() {
   const longPressFired = useRef(false)
   const pressOrigin = useRef<{ x: number; y: number } | null>(null)
   const autoStartRef = useRef(false)
+  const openingBusyRef=useRef(false)
+  const openingScopeRef=useRef('')
+  const openingAbortRef=useRef<AbortController|null>(null)
   const recentlyUnlockedTimer = useRef<NodeJS.Timeout | null>(null)
 
   useEffect(() => {
@@ -299,6 +305,11 @@ export default function ChatPage() {
     if (userLoading) return
     if (!user?.telegram_id) return
 
+    const scope=JSON.stringify([String(user.telegram_id),characterId])
+    if(openingScopeRef.current!==scope){
+      openingScopeRef.current=scope;autoStartRef.current=false;openingBusyRef.current=false
+      openingAbortRef.current?.abort();setOpeningNotice(null);setOpeningWaitUntil(0);setLoading(false)
+    }
     let active = true
     setCharacterLoading(true)
     setCharacterError(null)
@@ -408,66 +419,61 @@ export default function ChatPage() {
     return () => document.removeEventListener('mousedown', handler)
   }, [menuOpen])
 
-  useEffect(() => {
-    if (!historyLoaded || !user || !character) return
-    if (messages.length > 0 || loading) return
-    if (autoStartRef.current) return
-
-    const startChat = async () => {
-      autoStartRef.current = true
-      setAutoStartAttempted(true)
-      const bonusGems = (user as any)?.bonus_gems || 0
-      const gems = user.gems || 0
-      const hookRemaining = user.hook_messages_remaining || 0
-
-      if (!isVip && (bonusGems + gems) < GEM_COSTS.message && hookRemaining <= 0 && !activePass) {
+  useEffect(()=>()=>{openingScopeRef.current='';openingAbortRef.current?.abort()},[])
+  useEffect(()=>{
+    if(!openingWaitUntil)return
+    const timer=setTimeout(()=>setOpeningWaitUntil(0),Math.max(1,openingWaitUntil-Date.now()))
+    return ()=>clearTimeout(timer)
+  },[openingWaitUntil])
+  const applyOpeningHistory=(data:OpeningSnapshot)=>{
+    setCharacter(data.character)
+    setMessages(current=>mergeOpeningMessages(current,data.messages))
+    if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
+    if(data.active_pass===null||typeof data.active_pass==='object')setActivePass(data.active_pass)
+    if(Number.isSafeInteger(data.user_message_count)&&data.user_message_count>=0)setTotalUserMessages(data.user_message_count)
+    if(Number.isSafeInteger(data.vip_messages_today))setVipMessagesToday(data.vip_messages_today)
+    setHistoryLoaded(true)
+  }
+  const startOpening=async(recoverFirst=false)=>{
+    if(!historyLoaded||!user||!character||messages.length||openingBusyRef.current||sendingRef.current)return
+    const scope=JSON.stringify([String(user.telegram_id),characterId])
+    autoStartRef.current=true
+    if(!onboardingState(user).complete){setOpeningNotice('onboarding_required');return}
+    const mode=openingMode(user,isVip,activePass,GEM_COSTS.message)
+    if(mode!=='opening'){setOpeningNotice(mode);return}
+    if(openingWaitUntil>Date.now())return
+    const controller=new AbortController();openingAbortRef.current=controller;openingBusyRef.current=true
+    setLoading(true);setOpeningNotice(null)
+    try{
+      const result=await requestChatOpening({characterId,send:tgFetch,recoverFirst,signal:controller.signal})
+      if(openingScopeRef.current!==scope)return
+      if(result.kind==='history'){
+        applyOpeningHistory(result.snapshot);setOpeningNotice(null)
+        await refresh().catch(()=>{})
+      }else if(result.kind==='opened'){
+        const data=result.data
+        setMessages(current=>appendUniqueMessage(current,{id:data.assistant_message_id,role:'assistant',content:data.response}))
+        if(Number.isFinite(data.remaining_gems))setGems(data.remaining_gems)
+        if(Number.isFinite(data.hook_messages_remaining))setHookRemaining(data.hook_messages_remaining)
+        if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
+        if(Number.isSafeInteger(data.vip_messages_today))setVipMessagesToday(data.vip_messages_today)
+        await refresh().catch(()=>{})
+      }else if(result.kind==='blocked'){
+        if(result.message)setBlockedMessage(result.message)
         setBlocked(true)
-        return
+      }else{
+        setOpeningNotice(result.kind)
+        if(result.kind==='unavailable'&&result.retryAfter>0)setOpeningWaitUntil(Date.now()+result.retryAfter*1000)
       }
-
-      setLoading(true)
-      try {
-        const res = await tgFetch('/api/start-chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ character_id: characterId }),
-        })
-        const data = await res.json()
-        
-        if (res.ok) {
-          if (data.blocked) { 
-            if (data.response) setBlockedMessage(data.response)
-            setBlocked(true); 
-            return 
-          }
-          if (data.already_started) return
-          if (data.response) {
-            setMessages([{ 
-              id: data.assistant_message_id, 
-              role: 'assistant', 
-              content: data.response 
-            }])
-            setGems(data.remaining_gems)
-            setHookRemaining(data.hook_messages_remaining ?? 0)
-            
-            if (data.is_vip !== undefined) setIsVip(!!data.is_vip)
-            if (data.vip_messages_today !== undefined) setVipMessagesToday(data.vip_messages_today)
-            
-            if (data.remaining_bonus_gems !== undefined) {
-              await refresh()
-            }
-          }
-        }
-      } catch (e) {
-        console.error('Error auto-start:', e)
-      } finally {
-        setLoading(false)
-      }
-    }
-
-    startChat()
+    }catch{if(openingScopeRef.current===scope)setOpeningNotice('unavailable')}
+    finally{if(openingScopeRef.current===scope){openingBusyRef.current=false;setLoading(false)}}
+  }
+  useEffect(()=>{
+    if(!historyLoaded||!user||!character||messages.length||loading||autoStartRef.current)return
+    void startOpening()
+    // Only one automatic opening attempt per character; an uncertain result requires an explicit recovery.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [historyLoaded, user, character, messages.length, isVip, activePass])
+  },[historyLoaded,user,character,messages.length,isVip,activePass,loading])
 
   const handleInputFocus = () => {
     setTimeout(() => {
@@ -510,6 +516,11 @@ export default function ChatPage() {
       const res=await requestChat({scope,body:{character_id:characterId,message:text,accept_penalty:acceptPenalty},
         send:tgFetch,storage:window.localStorage,reconcileOnly})
       const data = await res.json()
+      if(res.status===409&&data.error==='onboarding_required'){
+        setOpeningNotice('onboarding_required');setInput(text);setChatRecovery(true)
+        setMessages(current=>current.filter(m=>!!m.id||m.request_id!==requestIdForView))
+        return
+      }
       
       if(data.status==='pending'||data.status==='refunded'){
         setChatRecovery(data.status!=='refunded');setInput(text)
@@ -1445,6 +1456,8 @@ export default function ChatPage() {
   const currentImageCost = getImageCost(currentLevel.level)
   const currentAudioCost = getAudioCost(currentLevel.level)
 
+  if(!userLoading&&!user)return <BootstrapNotice/>
+
   if (characterError) {
     return (
       <div className="spinner-full" style={{ flexDirection: 'column', gap: 16, padding: 24 }}>
@@ -1790,6 +1803,22 @@ export default function ChatPage() {
           </div>
         )}
 
+        {openingNotice&&messages.length===0&&(
+          <div role="status" aria-live="polite" style={{padding:16,marginBottom:16,borderRadius:12,background:'rgba(124,92,255,0.1)',fontSize:14}}>
+            <p>{openingNotice==='first_reply'
+              ?(lang==='es'?'Tu primera respuesta al escribir es gratuita. El saludo automatico requiere mensajes disponibles o los beneficios de tu pase/VIP.':'Your first reply when you write is free. The automatic greeting requires available messages or your pass/VIP benefits.')
+              :openingNotice==='messages_required'
+              ?(lang==='es'?'El saludo inicial requiere mensajes disponibles, un pase o acceso VIP. Tus gemas no se canjean automaticamente.':'The opening greeting needs available messages, a pass or VIP access. Gems are not exchanged automatically.')
+              :openingNotice==='onboarding_required'
+              ?(lang==='es'?'Completa tu perfil para iniciar una conversacion nueva. Tu historial y contenido adquirido se conservan.':'Complete your profile to open a new conversation. Your history and acquired content are preserved.')
+              :(lang==='es'?'No pudimos confirmar el saludo. Puedes consultar su estado y reintentar de forma segura.':'We could not confirm the greeting. You can check its status and retry safely.')}</p>
+            {openingNotice==='first_reply'&&<button type="button" className="btn-primary" onClick={()=>textareaRef.current?.focus()}>{lang==='es'?'Escribir primer mensaje':'Write first message'}</button>}
+            {openingNotice==='messages_required'&&<button type="button" className="btn-primary" onClick={()=>setShowExchangeModal(true)}>{lang==='es'?'Ver mensajes disponibles':'View available messages'}</button>}
+            {openingNotice==='onboarding_required'&&<button type="button" className="btn-primary" onClick={()=>router.push('/onboarding')}>{lang==='es'?'Completar perfil':'Complete profile'}</button>}
+            {openingNotice==='unavailable'&&<button type="button" className="btn-primary" disabled={loading||openingWaitUntil>Date.now()} onClick={()=>void startOpening(true)}>{openingWaitUntil>Date.now()?(lang==='es'?'Espera para reintentar':'Wait before retrying'):(lang==='es'?'Consultar y reintentar':'Check and retry')}</button>}
+          </div>
+        )}
+
         {loading && messages.length === 0 && (
           <div style={{ textAlign: 'center', padding: '32px 24px' }}>
             <div className="avatar-xl" style={{ background: gradient, margin: '0 auto 16px', overflow: 'hidden', position: 'relative' }}>
@@ -2097,9 +2126,12 @@ export default function ChatPage() {
             <span>{lang==='es'?'Hay un mensaje pendiente.':'A message is pending.'}</span>
             <button disabled={loading} onClick={()=>{
               try{const pending=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]))
-                if(pending)void send(pending.body.accept_penalty,pending.body.message,true)
+                if(pending){
+                  if(pending.stage==='prepared'&&!onboardingState(user).complete){setOpeningNotice('onboarding_required');return}
+                  void send(pending.body.accept_penalty,pending.body.message,pending.stage!=='prepared')
+                }
               }catch{alert('No se pudo consultar el mensaje pendiente')}
-            }}>{lang==='es'?'Revisar estado':'Check status'}</button>
+            }}>{lang==='es'?'Revisar o reintentar':'Check or retry'}</button>
             <button disabled={loading} onClick={()=>{
               if(!confirm(lang==='es'?'Iniciar otro mensaje no cancela ni devuelve el anterior. Continuar?':'A new message does not cancel or refund the pending one. Continue?'))return
               abandonChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]));setChatRecovery(false)

@@ -39,7 +39,7 @@ const isUniqueError = (e: any): boolean => {
 // USERS
 // ═══════════════════════════════════════════════════════════════
 
-const USER_COLS = `
+export const USER_COLS = `
   telegram_id, first_name, username, gems, purchased_gems, bonus_gems, language,
   hook_messages_remaining, hook_used, referral_code, total_referrals,
   paying_referrals_count, age_verified, streak_count, longest_streak,

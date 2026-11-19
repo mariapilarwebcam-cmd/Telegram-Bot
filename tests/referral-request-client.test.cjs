@@ -8,11 +8,11 @@ for(const kind of ['network','http','malformed','legacy'])test('client '+kind+' 
  const send=async(_url,init)=>{calls++;assert.equal(init.redirect,'error');if(kind==='network')throw Error('lost response');if(kind==='http')return Response.json({error:'unavailable'},{status:503});if(kind==='malformed')return new Response('not JSON');return Response.json({ok:true})}
  await assert.rejects(submitReferral({owner,code,storage,send}));assert.equal(storage.getItem(key),null);assert.equal(pendingReferralCode(storage,owner),code);assert.equal(calls,1)
 })
-test('durable response alone marks processed and removes its pending intent',async()=>{
+test('only fresh server acknowledgements confirm retries; stored markers are not proof',async()=>{
  const storage=store();let calls=0
  const send=async()=>{calls++;return Response.json({ok:true,durable:true,already:true})}
  await submitReferral({owner,code,storage,send});await submitReferral({owner,code,storage,send})
- assert.equal(calls,1);assert.equal(storage.getItem(key),'confirmed:v2');assert.equal(pendingReferralCode(storage,owner),null)
+ assert.equal(calls,2);assert.equal(storage.getItem(key),'confirmed:v2');assert.equal(pendingReferralCode(storage,owner),null)
 })
 test('legacy early marker1 does not suppress recovery',async()=>{
  const storage=store();storage.setItem(key,'1');let calls=0

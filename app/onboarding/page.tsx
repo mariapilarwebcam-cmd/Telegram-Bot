@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
-import { useUser } from '@/lib/UserContext'
+import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
+import { onboardingState } from '@/lib/onboarding-state'
 import { getTranslations } from '@/lib/i18n'
 import { Analytics } from '@/lib/posthog'                       // ✅ PostHog
 
@@ -11,12 +12,14 @@ type Step = 'loading' | 'age' | 'gender' | 'interest' | 'declined'
 
 export default function OnboardingPage() {
   const router = useRouter()
-  const { user, loading: userLoading, lang, setUser } = useUser()
+  const { user, loading: userLoading, lang, setUser, refresh } = useUser()
   const t = getTranslations(lang)
 
   const [step, setStep] = useState<Step>('loading')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retrySeconds, setRetrySeconds] = useState(0)
+  useEffect(() => { if(retrySeconds<=0)return; const timer=setTimeout(()=>setRetrySeconds(n=>Math.max(0,n-1)),1000); return()=>clearTimeout(timer) },[retrySeconds])
 
   // ✅ PostHog: medir tiempo del onboarding
   const [onboardingStartTime] = useState(Date.now())
@@ -26,26 +29,13 @@ export default function OnboardingPage() {
     if (userLoading) return
     if (!user) return
 
-    const ageOk = user.age_verified === true || (user.age_verified as any) === 1
-    const hasGender = !!user.gender
-    const hasInterest = !!user.interested_in
-    const onboarded =
-      user.onboarding_complete === true ||
-      (user.onboarding_complete as any) === 1
-
-    if (onboarded) {
-      router.replace('/')
-      return
-    }
-
-    if (!ageOk) setStep('age')
-    else if (!hasGender) setStep('gender')
-    else if (!hasInterest) setStep('interest')
-    else setStep('interest')
+    const state = onboardingState(user)
+    if (state.complete) { router.replace('/'); return }
+    setStep(state.next === 'done' ? 'interest' : state.next)
   }, [user, userLoading, router])
 
   const submit = async (stepName: 'age' | 'gender' | 'interest', value: string) => {
-    if (saving) return
+    if (saving || retrySeconds > 0) return
     setSaving(true)
     setError(null)
 
@@ -58,39 +48,22 @@ export default function OnboardingPage() {
 
       const data = await res.json().catch(() => ({}))
 
-      if (!res.ok) {
-        setError(data?.error || `HTTP ${res.status}`)
-        setSaving(false)
+      if (!user) throw Error('account_not_ready')
+      if (!res.ok && !(res.status===409&&data?.error==='onboarding_out_of_order')) {
+        setRetrySeconds(responseRetryAfter(res))
+        setError(lang==='es'?'No se pudo guardar. Espera y vuelve a intentarlo.':'Could not save. Wait and try again.')
         return
       }
-
-      // Actualizar el user local para que el gate no redirija en bucle
-      if (user) {
-        if (stepName === 'age') {
-          setUser({ ...user, age_verified: true })
-          setStep('gender')
-        } else if (stepName === 'gender') {
-          setUser({ ...user, gender: value })
-          setStep('interest')
-        } else if (stepName === 'interest') {
-          setUser({
-            ...user,
-            interested_in: value,
-            onboarding_complete: true,
-          })
-
-          // ✅ PostHog: onboarding completado
-          Analytics.onboardingCompleted({
-            gender: user.gender || 'unknown',
-            interested_in: value,
-            time_seconds: Math.round((Date.now() - onboardingStartTime) / 1000),
-          })
-
-          router.replace('/')
-        }
-      }
+      const snapshot=validatedOnboardingUser(data,user.telegram_id,res.status===409)
+      setUser(snapshot)
+      const state=onboardingState(snapshot)
+      if(state.complete){
+        Analytics.onboardingCompleted({gender:snapshot.gender||'unknown',interested_in:snapshot.interested_in||'unknown',time_seconds:Math.round((Date.now()-onboardingStartTime)/1000)})
+        router.replace('/')
+      }else setStep(state.next==='done'?'interest':state.next)
     } catch (e: any) {
-      setError(e?.message || 'Error de conexión')
+      setError(lang==='es'?'No se pudo confirmar el cambio. Estamos recuperando el estado guardado.':'The change could not be confirmed. Recovering the saved state.')
+      await refresh()
     } finally {
       setSaving(false)
     }
@@ -103,6 +76,8 @@ export default function OnboardingPage() {
       tg?.close?.()
     } catch {}
   }
+
+  if (!user) return <BootstrapNotice />
 
   if (step === 'loading' || userLoading) {
     return (
@@ -279,7 +254,7 @@ export default function OnboardingPage() {
             <div className="onb-buttons">
               <button
                 className="onb-btn primary"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('age', 'confirm')}
               >
                 {saving
@@ -290,7 +265,7 @@ export default function OnboardingPage() {
               </button>
               <button
                 className="onb-btn secondary"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={handleDecline}
               >
                 {lang === 'es' ? '❌ No, soy menor' : '❌ No, I am underage'}
@@ -313,14 +288,14 @@ export default function OnboardingPage() {
             <div className="onb-buttons">
               <button
                 className="onb-btn primary icon"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('gender', 'male')}
               >
                 👨 {lang === 'es' ? 'Hombre' : 'Man'}
               </button>
               <button
                 className="onb-btn primary icon"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('gender', 'female')}
               >
                 👩 {lang === 'es' ? 'Mujer' : 'Woman'}
@@ -343,21 +318,21 @@ export default function OnboardingPage() {
             <div className="onb-buttons">
               <button
                 className="onb-btn primary icon"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('interest', 'male')}
               >
                 👨 {lang === 'es' ? 'Hombres' : 'Men'}
               </button>
               <button
                 className="onb-btn primary icon"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('interest', 'female')}
               >
                 👩 {lang === 'es' ? 'Mujeres' : 'Women'}
               </button>
               <button
                 className="onb-btn primary icon"
-                disabled={saving}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('interest', 'both')}
               >
                 👥 {lang === 'es' ? 'Ambos' : 'Both'}
@@ -380,6 +355,7 @@ export default function OnboardingPage() {
           </>
         )}
 
+        {retrySeconds>0 && <p className="onb-error">{retrySeconds}s</p>}
         {error && <p className="onb-error">⚠️ {error}</p>}
       </div>
     </div>

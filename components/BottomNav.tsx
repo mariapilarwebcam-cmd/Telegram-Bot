@@ -2,27 +2,13 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useEffect, useState } from 'react'
-import { getTranslations, getLanguage, Language } from '@/lib/i18n'
-import { loadTelegramSdk } from '@/lib/telegram'
+import { getTranslations } from '@/lib/i18n'
+import { useUser } from '@/lib/UserContext'
 
 export default function BottomNav() {
   const pathname = usePathname()
-  const [lang, setLang] = useState<Language>('es')
-  const [hide, setHide] = useState(false)
-
-  useEffect(() => {
-    loadTelegramSdk().then((WebApp) => {
-      const tgUser = WebApp?.initDataUnsafe?.user
-      if (tgUser) setLang(getLanguage(tgUser.language_code))
-    }).catch(() => {})
-  }, [])
-
-  useEffect(() => {
-    setHide(pathname?.startsWith('/chat/') ?? false)
-  }, [pathname])
-
-  if (hide) return null
+  const { lang, user, loading } = useUser()
+  if (loading || !user || pathname?.startsWith('/chat/') || pathname?.startsWith('/onboarding')) return null
 
   const t = getTranslations(lang)
 

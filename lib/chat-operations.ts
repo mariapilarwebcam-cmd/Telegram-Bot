@@ -1,3 +1,4 @@
+import {onboardingState} from './onboarding-state'
 import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
 type Row=Record<string,any>
@@ -58,8 +59,10 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   const intent=chatIntent(input.characterId,input.message,input.penalty)
   const old=await getChatOperation(tx,input.owner,input.requestId)
   if(old){if(old.intent_hash!==intent)throw Error('chat_intent_conflict');return {operation:old,replay:true}}
-  const user=await one(tx,'SELECT bonus_gems,hook_messages_remaining,hook_used FROM users WHERE telegram_id=?',[input.owner])
+  const user=await one(tx,'SELECT bonus_gems,hook_messages_remaining,hook_used,age_verified,gender,interested_in,onboarding_complete FROM users WHERE telegram_id=?',[input.owner])
   if(!user)throw Error('chat_user_missing')
+  const history=await one(tx,'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',[input.owner,input.characterId])
+  if(!history&&!onboardingState(user).complete)throw Object.assign(new Error('onboarding_required'),{onboarding:onboardingState(user)})
   const cost=1+input.penalty
   let mode='',units=0,passId:number|null=null
   const pass=await one(tx,`SELECT id FROM message_passes WHERE user_id=?

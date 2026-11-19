@@ -20,7 +20,7 @@ test('official catalog contains72 unique pairs and unchanged VIP/gacha partition
 })
 function active(h){return h.native.prepare("SELECT id FROM user_characters WHERE telegram_id='u' AND is_active=1 ORDER BY id").all().map(r=>r.id)}
 test('selection insert/update failures roll back prior deactivation and preserve archived records',async t=>{
- const h=room(t),post=select(h.db);h.native.exec("UPDATE user_characters SET is_active=0 WHERE telegram_id='u';UPDATE user_characters SET is_active=1 WHERE id=1;INSERT INTO user_characters(telegram_id,character_name,gender,archetype,is_active)VALUES('u','Ruby','female','demon_girl',0)")
+ const h=room(t),post=select(h.db);h.native.exec("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1 WHERE telegram_id='u'");h.native.exec("UPDATE user_characters SET is_active=0 WHERE telegram_id='u';UPDATE user_characters SET is_active=1 WHERE id=1;INSERT INTO user_characters(telegram_id,character_name,gender,archetype,is_active)VALUES('u','Ruby','female','demon_girl',0)")
  const ruby=h.native.prepare("SELECT * FROM user_characters WHERE archetype='demon_girl'").get()
  h.native.exec("CREATE TRIGGER fail_insert BEFORE INSERT ON user_characters BEGIN SELECT RAISE(ABORT,'synthetic insert failure');END")
  assert.equal((await post(request({gender:'female',archetype:'nurse'}))).status,500);assert.deepEqual(active(h),[1])
@@ -29,14 +29,14 @@ test('selection insert/update failures roll back prior deactivation and preserve
  assert.deepEqual(h.native.prepare("SELECT * FROM user_characters WHERE archetype='demon_girl'").get(),ruby)
 })
 test('concurrent official selections leave exactly one active character and replay reuses its row',async t=>{
- const h=room(t),post=select(h.db);h.native.exec("UPDATE user_characters SET is_active=0 WHERE telegram_id='u';UPDATE user_characters SET is_active=1 WHERE id=1")
+ const h=room(t),post=select(h.db);h.native.exec("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1 WHERE telegram_id='u'");h.native.exec("UPDATE user_characters SET is_active=0 WHERE telegram_id='u';UPDATE user_characters SET is_active=1 WHERE id=1")
  const {Worker}=require('node:worker_threads'),gate=new Int32Array(new SharedArrayBuffer(4));let ready=0
  const workerSource="const{parentPort,workerData}=require('node:worker_threads');const{modules,compile}=require(workerData.harness),constants=require(workerData.catalog).constants;const h=modules(workerData.file);const endpoint=compile('app/api/select-character/route.ts',{'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},'@/lib/turso':{db:h.db},'@/lib/constants':constants}).POST;const gate=new Int32Array(workerData.gate);parentPort.postMessage('ready');Atomics.wait(gate,0,0);endpoint(new Request('https://local.invalid/select',{method:'POST',headers:{'x-telegram-id-validated':'u'},body:JSON.stringify({gender:'female',archetype:'nurse'})})).then(r=>parentPort.postMessage({status:r.status})).catch(e=>{throw e})"
  const work=()=>new Promise((resolve,reject)=>{let result;const w=new Worker(workerSource,{eval:true,workerData:{file:h.file,gate:gate.buffer,harness:require.resolve('./helpers/photo-rights-harness.cjs'),catalog:require.resolve('./helpers/character-catalog.cjs')}});w.on('message',r=>{if(r==='ready'){if(++ready===2){Atomics.store(gate,0,1);Atomics.notify(gate,0,2)}}else result=r});w.on('error',reject);w.on('exit',c=>c?reject(Error('worker failed '+c)):resolve(result))})
  const responses=await Promise.all([work(),work()]);assert(responses.every(r=>r.status===200));assert.equal(active(h).length,1);assert.equal(h.native.prepare("SELECT COUNT(*) n FROM user_characters WHERE telegram_id='u' AND archetype='nurse'").get().n,1)
 })
 test('VIP/gacha access rules reject atomically then admit existing authorized evidence',async t=>{
- const h=room(t),post=select(h.db);h.native.exec("UPDATE user_characters SET is_active=0 WHERE telegram_id='u';UPDATE user_characters SET is_active=1 WHERE id=1")
+ const h=room(t),post=select(h.db);h.native.exec("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1 WHERE telegram_id='u'");h.native.exec("UPDATE user_characters SET is_active=0 WHERE telegram_id='u';UPDATE user_characters SET is_active=1 WHERE id=1")
  assert.equal((await post(request({gender:'female',archetype:'witch'}))).status,403)
  assert.equal((await post(request({gender:'female',archetype:'succubus'}))).status,403);assert.deepEqual(active(h),[1])
  h.native.exec("INSERT INTO subscriptions(telegram_id,status,expires_at)VALUES('u','active',datetime('now','+1 day'));INSERT INTO user_inventory(user_id,item_type,item_key)VALUES('u','gacha_character','succubus')")
@@ -46,7 +46,7 @@ test('VIP/gacha access rules reject atomically then admit existing authorized ev
 function archive(h){h.native.exec("UPDATE user_characters SET archetype='demon_girl' WHERE id=1")}
 test('chat rejects archived identity before user/activity/consumption/provider writes',async()=>{
  const queries=new Proxy({getCharacter:async()=>({gender:'female',archetype:'demon_girl'})},{get:(o,k)=>k in o?o[k]:()=>assert.fail('Unexpected side effect '+String(k))})
- const post=compile('app/api/chat/route.ts',{...next,'@/lib/chat-operations':compile('lib/chat-operations.ts',{'node:crypto':crypto}),'@/lib/db-queries':queries,'@/lib/turso':{},'@/lib/gender':{},'@/lib/constants':{},'@/lib/levels':{},'@/lib/ai':{}}).POST
+ const post=compile('app/api/chat/route.ts',{...next,'@/lib/chat-operations':compile('lib/chat-operations.ts',{'node:crypto':crypto,'./constants':constants}),'@/lib/db-queries':queries,'@/lib/turso':{},'@/lib/gender':{},'@/lib/constants':{},'@/lib/levels':{},'@/lib/ai':{}}).POST
  const r=await post(request({character_id:1,message:'hola'}));assert.equal(r.status,410);assert.equal((await r.json()).error,'character_archived')
 })
 test('archived chat opening only replays existing history and cannot create a new opening',async()=>{
@@ -127,8 +127,8 @@ test('archived operation before provider start can refund exactly once under exi
 })
 test('proactive cron skips archived identity before claim, writes or external delivery',async()=>{
  let writes=0
- const cron=compile('app/api/cron/proactive/route.ts',{...next,'@/lib/db-queries':{getInactiveUsers:async()=>[{telegram_id:'u',character_gender:'female',character_archetype:'demon_girl'}]},'@/lib/turso':{execute:()=>{writes++;assert.fail('archived proactive write')}},'@/lib/constants':constants},{TELEGRAM_BOT_TOKEN:'synthetic',MINI_APP_URL:'https://local.invalid',CRON_SECRET:'synthetic'})
+ const cron=compile('app/api/cron/proactive/route.ts',{...next,'@/lib/vip-inbox':compile('lib/vip-inbox.ts',{'crypto':crypto,'./vip-payments':{}}),'@/lib/db-queries':{getInactiveUsers:async()=>[{telegram_id:'u',character_gender:'female',character_archetype:'demon_girl'}]},'@/lib/turso':{execute:()=>{writes++;assert.fail('archived proactive write')}},'@/lib/constants':constants},{TELEGRAM_BOT_TOKEN:'synthetic',MINI_APP_URL:'https://local.invalid',CRON_SECRET:'synthetic'})
  const response=await cron.GET(new Request('https://local.invalid/cron',{headers:{authorization:'Bearer synthetic'}}));assert.equal(response.status,200);assert.equal((await response.json()).stats.sent,0);assert.equal(writes,0)
 })
 
-test('nullable legacy display name preserves default without weakening exact catalog identity',async t=>{const h=room(t),response=await select(h.db)(request({gender:'female',archetype:'nurse',character_name:null}));assert.equal(response.status,200);assert.equal(h.native.prepare("SELECT character_name FROM user_characters WHERE archetype='nurse'").get().character_name,'Character')})
+test('nullable legacy display name preserves default without weakening exact catalog identity',async t=>{const h=room(t);h.native.exec("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1 WHERE telegram_id='u'");const response=await select(h.db)(request({gender:'female',archetype:'nurse',character_name:null}));assert.equal(response.status,200);assert.equal(h.native.prepare("SELECT character_name FROM user_characters WHERE archetype='nurse'").get().character_name,'Character')})

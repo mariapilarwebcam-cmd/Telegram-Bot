@@ -1,3 +1,4 @@
+import { assertOnboardingReady,OnboardingError } from '@/lib/onboarding'
 import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/start-chat/route.ts
@@ -38,10 +39,10 @@ async function bl12_POST(request: Request) {
       return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
     }
 
-    if(!isOfficialCharacter(character.gender,character.archetype)){
-      const existing=await db.execute({sql:'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',args:[tid,character_id]})
-      return existing.rows.length?NextResponse.json({already_started:true}):NextResponse.json({error:'character_archived'},{status:410})
-    }
+    // Recover a published opening/history even after consent/profile/VIP changes.
+    const prior=await db.execute({sql:'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',args:[tid,character_id]})
+    if(prior.rows.length)return NextResponse.json({already_started:true})
+    if(!isOfficialCharacter(character.gender,character.archetype))return NextResponse.json({error:'character_archived'},{status:410})
 
     const user = await ensureUser(tid)
     if (!user) {
@@ -94,6 +95,8 @@ async function bl12_POST(request: Request) {
         await tx.rollback()
         return NextResponse.json({ already_started: true })
       }
+
+      await assertOnboardingReady(tx,tid)
 
       // 2. Determinar método de cobro
       let charged = false
@@ -228,7 +231,8 @@ async function bl12_POST(request: Request) {
       throw txError
     }
   } catch (e: any) {
-    console.error('Error en start-chat:', e)
+    if(e instanceof OnboardingError)return NextResponse.json({error:e.code,onboarding:e.onboarding},{status:e.status})
+    console.error('[start-chat] request_failed')
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }

@@ -64,6 +64,11 @@ export async function requestChat(input:{scope:string;body:PendingChat['body'];s
  input.storage.setItem(key(input.scope),JSON.stringify(p))
  const response=await input.send('/api/chat/operations/send',{method:'POST',redirect:'error',signal:AbortSignal.timeout(45000),headers:{'Content-Type':'application/json'},body:JSON.stringify({...p.body,request_id:p.requestId})})
  const data=await response.clone().json().catch(()=>({}))
+ if(response.status===409&&data.error==='onboarding_required'&&data.retry_safe===true&&data.request_id===p.requestId){
+  // Proven rejection before a reservation; keep this exact intention for an explicit retry.
+  if(pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.setItem(key(input.scope),JSON.stringify({...p,stage:'prepared'}))
+  return response
+ }
  if(data.requires_penalty){p.stage='consent';if(pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.setItem(key(input.scope),JSON.stringify(p))}
  else if(data.blocked&&pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.removeItem(key(input.scope)) // Proven rejection before reservation.
  else if(data.response||data.status==='refunded')settleChat(input.storage,input.scope,p.requestId,data)

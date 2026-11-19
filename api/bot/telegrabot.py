@@ -23,6 +23,7 @@ from aiogram.exceptions import (
 
 from turso_client import turso_query, turso_query_one, turso_execute
 from registration_referrals import create_registered_user, attribute_referral
+from onboarding_state import onboarding_state, advance_onboarding
 
 load_dotenv()
 
@@ -967,25 +968,20 @@ async def send_interest_question(message: Message, language: str):
 
 async def route_onboarding_state(message: Message, user: dict, language: str, is_new_user: bool = False):
     lang = user.get('language', language) or language
-    if user.get('age_verified') and user.get('pending_referral_code'):
+    state = onboarding_state(user)
+    if state['next'] != 'age' and user.get('pending_referral_code'):
         try:
             await apply_pending_referral(int(user['telegram_id']), user['pending_referral_code'], bot=message.bot)
         except Exception:
             logger.warning('Pending referral recovery deferred; original intent retained')
-
-    if not user.get('age_verified'):
+    if state['next'] == 'age':
         await send_age_warning(message, lang)
-        return
-
-    if not user.get('gender'):
+    elif state['next'] == 'gender':
         await send_gender_question(message, lang)
-        return
-
-    if not user.get('interested_in'):
+    elif state['next'] == 'interest':
         await send_interest_question(message, lang)
-        return
-
-    await send_mini_app_message(message, lang, is_new_user=is_new_user)
+    else:
+        await send_mini_app_message(message, lang, is_new_user=is_new_user)
 
 
 # ==================== REFERRAL APPLICATION ====================
@@ -1111,7 +1107,7 @@ async def cmd_start(message: Message, command: CommandObject = None):
             )
             return
 
-    if ref_code and not user.get('age_verified'):
+    if ref_code and onboarding_state(user)['next'] == 'age':
         try:
             turso_execute(
                 "UPDATE users SET pending_referral_code = ? WHERE telegram_id = ?",
@@ -1127,58 +1123,28 @@ async def cmd_start(message: Message, command: CommandObject = None):
 @router.callback_query(F.data == "age_confirm")
 async def on_age_confirm(callback: CallbackQuery):
     telegram_id = callback.from_user.id
-    await update_last_active(telegram_id)
-
-    user = await get_user(telegram_id)
-
-    if not user:
-        user = await create_user_immediately(
-            telegram_id,
-            callback.from_user.username or "",
-            callback.from_user.first_name or "",
-            detect_language(callback.from_user.language_code),
-        )
-        if not user:
-            await callback.answer("⚠️ Usa /start primero", show_alert=True)
-            return
-
-    lang = user.get('language', 'es') or 'es'
-
     try:
-        now_iso = datetime.now(timezone.utc).isoformat()
-        turso_execute(
-            """UPDATE users
-             SET age_verified = 1, age_verified_at = ?, updated_at = ?
-             WHERE telegram_id = ?""",
-            [now_iso, now_iso, str(telegram_id)]
-        )
-    except Exception as e:
-        logger.error(f"Error updating age_verified: {e}")
-        await callback.answer("⚠️ Error. Intenta de nuevo", show_alert=True)
+        user = await get_user(telegram_id)
+        if not user:
+            user = await create_user_immediately(
+                telegram_id, callback.from_user.username or "", callback.from_user.first_name or "",
+                detect_language(callback.from_user.language_code))
+        if not user:
+            await callback.answer("\u26a0 Usa /start primero", show_alert=True)
+            return
+        result = advance_onboarding(telegram_id, 'age', True)
+    except Exception:
+        logger.warning('onboarding_transition_unavailable')
+        await callback.answer("\u26a0 Error. Intenta de nuevo con /start", show_alert=True)
         return
-
-    verify = await get_user(telegram_id)
-    if not verify or not verify.get('age_verified'):
-        logger.error(f"age_verified no se guardó para {telegram_id}")
-        await callback.answer("⚠️ Error guardando. Intenta de nuevo", show_alert=True)
-        return
-
-    pending_ref = user.get('pending_referral_code')
-    if pending_ref:
-        try:
-            await apply_pending_referral(telegram_id, pending_ref, bot=callback.bot)
-        except Exception:
-            logger.warning('Pending referral recovery deferred; original intent retained')
-
+    await update_last_active(telegram_id)
     try:
         if callback.message:
             await callback.message.delete()
     except Exception:
         pass
-
-    await callback.answer("✅")
-
-    await send_gender_question(callback.message, lang)
+    await callback.answer("\u2705")
+    await route_onboarding_state(callback.message, result['user'], result['user'].get('language', 'es') or 'es')
 
 
 @router.callback_query(F.data == "age_decline")
@@ -1210,82 +1176,41 @@ async def on_age_decline(callback: CallbackQuery):
 @router.callback_query(F.data.in_({"gender_male", "gender_female"}))
 async def on_gender_select(callback: CallbackQuery):
     telegram_id = callback.from_user.id
-    await update_last_active(telegram_id)
-
-    user = await get_user(telegram_id)
-
-    if not user:
-        await callback.answer("⚠️ Usa /start primero", show_alert=True)
-        return
-
-    lang = user.get('language', 'es') or 'es'
-    gender = "male" if callback.data == "gender_male" else "female"
-
     try:
-        now_iso = datetime.now(timezone.utc).isoformat()
-        turso_execute(
-            """UPDATE users SET gender = ?, updated_at = ?
-             WHERE telegram_id = ?""",
-            [gender, now_iso, str(telegram_id)]
-        )
-    except Exception as e:
-        logger.error(f"Error updating gender: {e}")
-        await callback.answer("⚠️ Error. Intenta de nuevo", show_alert=True)
+        result = advance_onboarding(telegram_id, 'gender', {'gender_male': 'male', 'gender_female': 'female'}.get(callback.data))
+    except Exception:
+        logger.warning('onboarding_transition_unavailable')
+        await callback.answer("\u26a0 Completa el paso anterior o vuelve a /start", show_alert=True)
         return
-
+    await update_last_active(telegram_id)
     try:
         if callback.message:
             await callback.message.delete()
     except Exception:
         pass
-
-    await callback.answer("✅")
-
-    await send_interest_question(callback.message, lang)
+    await callback.answer("\u2705")
+    await route_onboarding_state(callback.message, result['user'], result['user'].get('language', 'es') or 'es',
+                                 is_new_user=not result['was_complete'])
 
 
 @router.callback_query(F.data.in_({"interest_male", "interest_female", "interest_both"}))
 async def on_interest_select(callback: CallbackQuery):
     telegram_id = callback.from_user.id
-    await update_last_active(telegram_id)
-
-    user = await get_user(telegram_id)
-
-    if not user:
-        await callback.answer("⚠️ Usa /start primero", show_alert=True)
-        return
-
-    lang = user.get('language', 'es') or 'es'
-
-    interest_map = {
-        "interest_male": "male",
-        "interest_female": "female",
-        "interest_both": "both",
-    }
-    interested_in = interest_map.get(callback.data, "both")
-
     try:
-        now_iso = datetime.now(timezone.utc).isoformat()
-        turso_execute(
-            """UPDATE users
-             SET interested_in = ?, onboarding_complete = 1, updated_at = ?
-             WHERE telegram_id = ?""",
-            [interested_in, now_iso, str(telegram_id)]
-        )
-    except Exception as e:
-        logger.error(f"Error updating interested_in: {e}")
-        await callback.answer("⚠️ Error. Intenta de nuevo", show_alert=True)
+        result = advance_onboarding(telegram_id, 'interest', {'interest_male': 'male', 'interest_female': 'female', 'interest_both': 'both'}.get(callback.data))
+    except Exception:
+        logger.warning('onboarding_transition_unavailable')
+        await callback.answer("\u26a0 Completa el paso anterior o vuelve a /start", show_alert=True)
         return
-
+    await update_last_active(telegram_id)
     try:
         if callback.message:
             await callback.message.delete()
     except Exception:
         pass
-
-    await callback.answer("✅")
-
-    await send_mini_app_message(callback.message, lang, is_new_user=True)
+    await callback.answer("\u2705")
+    await route_onboarding_state(callback.message, result['user'], result['user'].get('language', 'es') or 'es',
+                                 is_new_user=not result['was_complete'])
 
 
 @router.message(Command("balance", "saldo", "gems"))

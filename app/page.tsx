@@ -14,7 +14,8 @@ import {
   sortByPopularity,
 } from '@/lib/constants'
 import { getTranslations } from '@/lib/i18n'
-import { useUser } from '@/lib/UserContext'
+import { useUser, BootstrapNotice } from '@/lib/UserContext'
+import { onboardingState } from '@/lib/onboarding-state'
 import { Analytics } from '@/lib/posthog'
 
 interface Char {
@@ -272,51 +273,8 @@ export default function HomePage() {
     }
   }
 
-  if (userLoading && !user) {
-    return (
-      <div className="spinner-full">
-        <div className="spinner" />
-      </div>
-    )
-  }
-
-  if (!isTelegram) {
-    return (
-      <div className="spinner-full" style={{ padding: 24 }}>
-        <div style={{ textAlign: 'center', maxWidth: 340 }}>
-          <div
-            style={{
-              width: 56,
-              height: 56,
-              borderRadius: 16,
-              margin: '0 auto 16px',
-              background: 'linear-gradient(135deg, #7c5cff 0%, #a855f7 100%)',
-            }}
-          />
-          <h1 style={{ fontSize: 20, fontWeight: 600, marginBottom: 8 }}>
-            {t.openFromTelegram}
-          </h1>
-          <p style={{ fontSize: 14, color: '#8b8b9e', marginBottom: 24 }}>
-            {t.openFromTelegramDesc}
-          </p>
-          <a
-            href="https://t.me/TabooRealmBot"
-            style={{
-              display: 'inline-block',
-              background: 'linear-gradient(135deg, #7c5cff 0%, #a855f7 100%)',
-              color: '#fff',
-              padding: '12px 24px',
-              borderRadius: 12,
-              fontWeight: 500,
-              textDecoration: 'none',
-            }}
-          >
-            Abrir en Telegram
-          </a>
-        </div>
-      </div>
-    )
-  }
+  if (!user) return <BootstrapNotice />
+  if (!onboardingState(user).complete) return <div className="spinner-full"><div className="spinner" /></div>
 
   const gems = user?.gems || 0
   const messages = (user as any)?.bonus_gems || 0

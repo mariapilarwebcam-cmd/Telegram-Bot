@@ -34,7 +34,7 @@ function authenticated() {
     telegramId: VERIFIED_ID,
     data: {
       auth_date: 1800000000,
-      user: { id: Number(VERIFIED_ID) },
+      user: { id: Number(VERIFIED_ID), first_name: 'Signed name', username: 'signed_user', language_code: 'en' },
     },
   }
 }
@@ -85,12 +85,12 @@ function loadRoute(t, options = {}) {
       },
     },
     '@/lib/db-queries': {
-      async ensureUser(telegramId) {
+      async ensureUser(telegramId, profile) {
         calls.ensureUser.push(telegramId)
         calls.order.push('ensureUser')
 
         if (options.ensureUser) {
-          return options.ensureUser(telegramId)
+          return options.ensureUser(telegramId, profile)
         }
 
         return USER
@@ -369,4 +369,11 @@ test('does not expose private business exception details in response or logs', a
     assert.equal(calls.logs[0].length, 1)
     assert.equal(JSON.stringify(calls.logs).includes(detail), false)
   }
+})
+// Signed Telegram metadata is used only by the existing idempotent creator.
+test('bootstrap passes signed metadata while preserving the existing stored language/preferences',async t=>{
+ const stored={...USER,language:'es',gender:'female',interested_in:'both',onboarding_complete:1};let received;
+ const {GET}=loadRoute(t,{ensureUser(id,profile){assert.equal(id,VERIFIED_ID);received=profile;return stored}});
+ await assertResponse(await GET(requestFor({Authorization:'tma synthetic-mocked-init-data'})),200,{user:stored});
+ assert.equal(received.first_name,'Signed name');assert.equal(received.username,'signed_user');assert.equal(received.language,'en');assert.equal(stored.language,'es');assert.equal(stored.interested_in,'both');
 })

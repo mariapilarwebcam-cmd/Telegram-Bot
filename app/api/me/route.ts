@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic'
 
 async function bl12_GET(request: Request) {
   let tid: string
+  let profile: {first_name:string;username:string|null;language:string}
 
   try {
     const authentication = await authenticateTelegramRequest(request)
@@ -22,6 +23,7 @@ async function bl12_GET(request: Request) {
     }
 
     tid = authentication.telegramId
+    profile={first_name:authentication.data.user.first_name,username:authentication.data.user.username??null,language:authentication.data.user.language_code==='en'?'en':'es'}
   } catch {
     return NextResponse.json(
       { error: 'Error interno del servidor' },
@@ -31,7 +33,7 @@ async function bl12_GET(request: Request) {
 
   try {
     // ensureUser lee el user; si no existe lo crea
-    const user = await ensureUser(tid)
+    const user = await ensureUser(tid,profile)
 
     if (!user) {
       return NextResponse.json({ error: 'No se pudo cargar la cuenta' }, { status: 500 })

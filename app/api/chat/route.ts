@@ -415,6 +415,7 @@ async function bl12_POST(request: Request) {
         }
       }catch{/* Preserve persisted state; never guess whether commit/provider happened. */}
     }
+    if(error?.message==='onboarding_required')return NextResponse.json({error:'onboarding_required',onboarding:error.onboarding,request_id:requestForRecovery,retry_safe:true},{status:409})
     if(error?.message==='chat_vip_eligibility_changed')return NextResponse.json({error:'chat_vip_eligibility_changed',request_id:requestForRecovery},{status:409})
     if(error?.message==='chat_resource_unavailable'||error?.message==='chat_pass_unavailable'||error?.message==='chat_hook_unavailable'){
       return NextResponse.json({blocked:true,response:'No hay mensajes disponibles para esta solicitud.'},{status:200})

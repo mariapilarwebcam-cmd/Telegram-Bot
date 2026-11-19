@@ -127,3 +127,18 @@ test('proved pre-reservation block clears pending even when it includes display 
  await client.requestChat({scope,body,storage,send:async()=>Response.json({blocked:true,response:'No resources'})})
  assert.equal(client.pendingChat(storage,scope),null)
 })
+
+test('BL13 proved onboarding rejection preserves UUID and body for one explicit retry after completion',async()=>{
+ const storage=memory(),calls=[];let original
+ const first=await client.requestChat({scope,body,storage,send:async(url,init)=>{calls.push(url);const sent=JSON.parse(init.body);original=sent.request_id;return Response.json({error:'onboarding_required',request_id:original,retry_safe:true},{status:409})}})
+ assert.equal(first.status,409);const pending=client.pendingChat(storage,scope);assert.equal(pending.stage,'prepared');assert.equal(pending.requestId,original);assert.equal(pending.body.message,body.message);assert.equal(calls.length,1)
+ await client.requestChat({scope,body,storage,send:async(url,init)=>{calls.push(url);const sent=JSON.parse(init.body);assert.equal(sent.request_id,original);return Response.json(published({requestId:original}))}})
+ assert.deepEqual(calls,['/api/chat/operations/send','/api/chat/operations/send']);assert.equal(client.pendingChat(storage,scope),null)
+})
+for(const bad of ['mismatched','missing-proof'])test('BL13 '+bad+' rejection stays ambiguous and never authorizes an automatic economic retry',async()=>{
+ const storage=memory(),calls=[];let original
+ await client.requestChat({scope,body,storage,send:async(url,init)=>{calls.push(url);original=JSON.parse(init.body).request_id;return Response.json({error:'onboarding_required',request_id:bad==='mismatched'?'another-request':original,retry_safe:bad!=='missing-proof'},{status:409})}})
+ assert.equal(client.pendingChat(storage,scope).stage,'sent')
+ await client.requestChat({scope,body,storage,reconcileOnly:true,send:async url=>{calls.push(url);return Response.json({error:'chat_operation_not_found',protocol:'chat_v1'},{status:404})}})
+ assert.deepEqual(calls,['/api/chat/operations/send','/api/chat/operations/reconcile']);assert.equal(client.pendingChat(storage,scope).requestId,original)
+})
