@@ -1,10 +1,11 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { db } from '@/lib/turso'
 import { HOOK_MODE_MESSAGES } from '@/lib/constants'
 import { validChatRequestId,chatSchemaReady,getChatOperation,publishChat,refundChat,markChatReview,recoverChatPresentation,chatOperationStatus,chatOperationBody } from '@/lib/chat-operations'
-export async function POST(request:Request){
+async function bl12_POST(request:Request){
  try{
   const auth=await authenticateTelegramRequest(request)
   if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
@@ -25,3 +26,5 @@ export async function POST(request:Request){
   return NextResponse.json(chatOperationBody(op),{status:chatOperationStatus(op)})
  }catch{return NextResponse.json({error:'chat_reconciliation_unavailable'},{status:503})}
 }
+
+export const POST=withPrivateRoute('recovery',bl12_POST)

@@ -3,8 +3,8 @@ export const PRIVATE_PHOTO_TELEMETRY_REDACTED = '[private-photo-access-redacted]
 const MAX_DEPTH = 14
 const MAX_NODES = 6000
 const MAX_STRING = 32768
-const accessMarker = /x[-_]?amz[-_]?|aws4-hmac-sha256|r2\.cloudflarestorage\.com|\/api\/photos\/delivery(?:[/?#\s]|$)/i
-const blockedKeys = new Set(['authorization','proxyauthorization','cookie','setcookie','secret','secretaccesskey','accesskeyid','access','securitytoken','signature','credential','credentials','password'])
+const accessMarker = /x[-_]?amz[-_]?|aws4-hmac-sha256|r2\.cloudflarestorage\.com|\/api\/photos\/delivery(?:[/?#\s]|$)|(?:[?&#]|^)(?:initdata|tgwebappdata|x-admin-secret|api[_-]?key|access[_-]?token)=|\b(?:tma|bearer)\s+[^\s,]+|api\.telegram\.org\/(?:file\/)?bot[^/\s]+/i
+const blockedKeys = new Set(['authorization','proxyauthorization','cookie','setcookie','secret','secretaccesskey','accesskeyid','access','securitytoken','signature','credential','credentials','password','token','apikey','bottoken','xadminsecret','xtelegrambotapisecrettoken','initdata','tgwebappdata'])
 
 function sensitiveText(input: string): boolean {
   let text = input

@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
@@ -7,7 +8,7 @@ import { resolveCryptoPurchase } from '@/lib/gem-payments'
 import { CRYPTO_PACKAGES,MESSAGE_PACKAGES,HYBRID_PACKAGES } from '@/lib/constants'
 import { canonicalCryptoRecipient,CRYPTO_USDT_MASTER,validateCryptoInvoice,type CryptoInvoice } from '@/lib/crypto-invoices'
 
-export async function POST(request:Request) {
+async function bl12_POST(request:Request) {
   try {
     const auth=await authenticateTelegramRequest(request)
     if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
@@ -72,3 +73,5 @@ export async function POST(request:Request) {
     return NextResponse.json({error:'Servicio de facturas no disponible',reason:'crypto_invoice_unavailable'},{status:503})
   }
 }
+
+export const POST=withPrivateRoute('purchase',bl12_POST)

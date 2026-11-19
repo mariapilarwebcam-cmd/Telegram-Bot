@@ -1,3 +1,4 @@
+import { readBoundedJson, HttpBodyError } from '@/lib/request-body'
 import { randomBytes } from 'crypto'
 import { NextResponse } from 'next/server'
 import { createStarsInvoice, getLastPurchase, getStarsInvoice } from '@/lib/db-queries'
@@ -12,7 +13,9 @@ export async function POST(request: Request) {
   if (!authorizedGemWorker(request.headers.get('authorization'), secret)) {
     return NextResponse.json({ ok: false }, { status: 401 })
   }
-  const body = await request.json().catch(() => null)
+  let body:any
+  try { body=await readBoundedJson(request,16*1024) }
+  catch(error){ return NextResponse.json({error:error instanceof HttpBodyError?error.code:'invalid_json'}, {status:error instanceof HttpBodyError?error.status:400}) }
   const botId = process.env.TELEGRAM_BOT_TOKEN?.split(':')[0]
   if (!botId || !/^\d+$/.test(botId)) return NextResponse.json({ ok: false }, { status: 503 })
   if (!body || typeof body.telegram_id !== 'string' || !/^\d{1,32}$/.test(body.telegram_id) || body.bot_id !== botId) {

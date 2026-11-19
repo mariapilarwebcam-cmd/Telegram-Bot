@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/character/[id]/route.ts
 import { NextResponse } from 'next/server'
 import {
@@ -14,7 +15,7 @@ import { db,queryOne } from '@/lib/turso'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(
+async function bl12_GET(
   request: Request,
   { params }: { params: { id: string } }
 ) {
@@ -80,10 +81,12 @@ export async function GET(
       vip_messages_today: vipMessagesToday, // ✅ NUEVO: Para la barra de progreso
     }, { headers: { 'Cache-Control': 'no-store' } })
   } catch (e: any) {
-    console.error('[character/[id]] error:', e)
+    console.error('[character/[id]] error:')
     return NextResponse.json(
-      { error: 'Error interno', detail: e?.message || String(e) },
+      { error: 'Error interno' },
       { status: 500 }
     )
   }
 }
+
+export const GET=withPrivateRoute('read',bl12_GET)

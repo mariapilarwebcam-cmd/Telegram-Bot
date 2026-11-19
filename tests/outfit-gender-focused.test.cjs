@@ -13,7 +13,7 @@ function load(file, dependencies = {}, env = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   }).outputText
   vm.runInNewContext(compiled, { exports, process: { env }, console: { error() {} },
-    require(name) {
+    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       assert.ok(Object.hasOwn(dependencies, name), `Unexpected dependency: ${name}`)
       return dependencies[name]

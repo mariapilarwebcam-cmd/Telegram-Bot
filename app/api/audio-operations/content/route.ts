@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import * as audioAccess from '@/lib/audio-access'
 import * as audioR2 from '@/lib/audio-r2'
@@ -12,7 +13,7 @@ const headers = {
 }
 const errorReply = (error: string, status: number) => Response.json({ error }, { status, headers })
 
-export async function GET(request: Request) {
+async function bl12_GET(request: Request) {
   try {
     const auth = await authenticateTelegramRequest(request)
     if (auth.ok === false) return errorReply(auth.error, auth.status)
@@ -38,3 +39,5 @@ export async function GET(request: Request) {
       'Content-Length':String(streamed.bytes),'Content-Disposition':'inline; filename="audio.wav"','Accept-Ranges':'none'}})
   } catch { return errorReply('audio_download_failed',502) }
 }
+
+export const GET=withPrivateRoute('read',bl12_GET)

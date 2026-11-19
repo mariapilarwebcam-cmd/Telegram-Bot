@@ -25,7 +25,7 @@ function loader(dependencies, env = {}, globals = {}) {
     vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
       target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true,
     } }).outputText, {
-      exports, require: dep => load(dep.startsWith('.') ? path.posix.normalize(path.posix.dirname(name) + '/' + dep) : dep), process: { env }, Buffer, URL, Error, AggregateError,
+      exports, require: dep => {if(dep==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(dep==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};return load(dep.startsWith('.') ? path.posix.normalize(path.posix.dirname(name) + '/' + dep) : dep)}, process: { env }, Buffer, URL, Error, AggregateError,
       Set, Map, WeakMap, Date, Math, AbortController, setTimeout, clearTimeout,
       console: { log() {}, warn() {}, error() {} },
       fetch() { assert.fail('Network forbidden') }, ...globals,

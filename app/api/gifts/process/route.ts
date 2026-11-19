@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { GiftError } from '@/lib/gift-events'
@@ -15,7 +16,7 @@ function disabled() {
   )
 }
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   const deadlineAt = Date.now() + 150_000
   try {
     // Never derive identity from client-controlled internal headers or JSON.
@@ -106,3 +107,4 @@ export async function POST(request: Request) {
     )
   }
 }
+export const POST=withPrivateRoute('gift',bl12_POST)

@@ -1,3 +1,4 @@
+import { limitPrivateRequest } from '@/lib/request-limits'
 import { photoOfferCurrent } from '@/lib/photo-offer-validity'
 import { checkPrivatePhotoAvailable } from '@/lib/photo-r2'
 import { isOfficialCharacter } from '@/lib/character-catalog'
@@ -9,7 +10,7 @@ import { commercialEpoch,commercialMoney,acquiredCommercialPhoto,recoverCommerci
 import { photoRightsSchemaPresent,resolveCanonicalPhoto,assertPhotoCharacter,hasPhotoRight,grantPhotoRight,assertPhotoOfferEligibility,photoDeliveryReference } from '@/lib/photo-rights'
 
 export class HttpError extends Error {
-  constructor(public status: number, public code: string) {
+  constructor(public status: number, public code: string, public retryAfter?:number) {
     super(code)
   }
 }
@@ -135,6 +136,8 @@ async function unlockOfferChecked(userId:string,offerId:number,checked?:string):
     const identity=JSON.stringify([offer.id,offer.image_id,offer.character_id,offer.price_gems,offer.source,offer.created_at,key,canonical?.storage_namespace,vipEligible])
     if(checked===undefined){
       await tx.rollback()
+      const admission=await limitPrivateRequest(userId,'unlock')
+      if(admission.ok===false)throw new HttpError(admission.status,admission.code,admission.retryAfter)
       const available=await checkPrivatePhotoAvailable(key,canonical?.storage_namespace)
       if(available!=='available')throw new HttpError(available==='missing'?404:available==='timeout'?504:503,'photo_object_'+available)
       return unlockOfferChecked(userId,offerId,identity)

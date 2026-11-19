@@ -13,7 +13,7 @@ function load(file, mocks = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText
   vm.runInNewContext(code, { exports, Buffer, setTimeout, Date, process, AbortSignal,
-    fetch: (...args) => global.fetch(...args), require: name => {
+    fetch: (...args) => global.fetch(...args), require: name => {if(name==='@/lib/request-body')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (name in mocks) return mocks[name]
       if (name === '@/lib/vip-payments') return load('lib/vip-payments.ts', mocks)
       if (name === '@/lib/vip-availability') return load('lib/vip-availability.ts', mocks)

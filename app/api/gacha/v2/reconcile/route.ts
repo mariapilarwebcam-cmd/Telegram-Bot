@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/turso'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
@@ -5,7 +6,7 @@ import { parseSpinInput, reconcileSpin } from '@/lib/gacha-operations'
 export const runtime='nodejs'
 export const maxDuration=30
 const headers={'Cache-Control':'private, no-store','Vary':'Authorization'}
-export async function POST(request:Request){
+async function bl12_POST(request:Request){
  try{
   const auth=await authenticateTelegramRequest(request)
   if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status,headers})
@@ -16,3 +17,5 @@ export async function POST(request:Request){
   return NextResponse.json(response.body,{status:response.status,headers})
  }catch{return NextResponse.json({error:'gacha_operation_unconfirmed'},{status:503,headers})}
 }
+
+export const POST=withPrivateRoute('recovery',bl12_POST)

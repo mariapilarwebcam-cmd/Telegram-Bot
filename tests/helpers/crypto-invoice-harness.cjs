@@ -15,7 +15,7 @@ function loader(overrides={},env={}) {
     }).outputText
     vm.runInNewContext(code,{exports,Buffer,AbortController,AbortSignal,setTimeout,clearTimeout,process:{env},
       crypto:require('node:crypto').webcrypto,console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),
-      require(id){
+      require(id){if(id==='@/lib/private-route')return require('./private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
         if(id in overrides)return overrides[id]
         if(id==='crypto')return require('node:crypto')
         if(id==='@ton/core')return require('@ton/core')

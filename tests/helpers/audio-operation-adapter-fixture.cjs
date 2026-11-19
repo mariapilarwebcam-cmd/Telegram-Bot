@@ -18,7 +18,7 @@ function fixture(t,settings={}){
   if(cache.has(file))return cache.get(file)
   const exports={};cache.set(file,exports)
   const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
-  vm.runInNewContext(source,{exports,process:{env},Buffer,URL,Response,Request,TextEncoder,Uint8Array,AbortSignal,AbortController,Date,Error,AggregateError,console:{error(){},warn(){},log(){}},setTimeout,clearTimeout,fetch(){assert.fail('Real network forbidden')},require(id){
+  vm.runInNewContext(source,{exports,process:{env},Buffer,URL,Response,Request,TextEncoder,Uint8Array,AbortSignal,AbortController,Date,Error,AggregateError,console:{error(){},warn(){},log(){}},setTimeout,clearTimeout,fetch(){assert.fail('Real network forbidden')},require(id){if(id==='@/lib/private-route')return require('./private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
    if(id==='node:crypto')return crypto
    if(id==='next/server')return {NextResponse:{json:(body,init)=>Response.json(body,init)}}
    if(id==='@/lib/telegram-auth')return {authenticateTelegramRequest:async request=>{calls.auth++;const value=request.headers.get('Authorization');return value==='synthetic-u'?{ok:true,telegramId:'u'}:value==='synthetic-other'?{ok:true,telegramId:'other'}:{ok:false,status:401,error:'unauthorized'}}}

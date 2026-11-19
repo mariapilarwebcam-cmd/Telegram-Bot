@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { db } from '@/lib/turso'
 import { privatePhotoReferenceForKey } from '@/lib/photo-contracts'
@@ -5,7 +6,7 @@ export const dynamic='force-dynamic'
 const headers={'Cache-Control':'private, no-store, max-age=0',Vary:'Authorization'}
 const reply=(body:unknown,status=200)=>Response.json(body,{status,headers})
 // Read-only metadata: never calls unlock, generation, quota, preferences or providers.
-export async function GET(request:Request){try{
+async function bl12_GET(request:Request){try{
  const auth=await authenticateTelegramRequest(request)
  if(auth.ok===false)return reply({error:auth.error},auth.status)
  const params=new URL(request.url).searchParams,values=params.getAll('offer_id')
@@ -34,3 +35,4 @@ export async function GET(request:Request){try{
  }
  return reply({offer_id:Number(row.id),price_gems:price,state:acquired?'unlocked':row.state,...(content?{image_url:content}:{})})
 }catch{return reply({error:'offer_unavailable'},503)}}
+export const GET=withPrivateRoute('read',bl12_GET)

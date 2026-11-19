@@ -28,7 +28,7 @@ function compile(file, dependencies, env = {}) {
   const compiled = ts.transpileModule(fs.readFileSync(path.join(root, file), 'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS } })
   vm.runInNewContext(compiled.outputText, { module, exports: module.exports,
-    require: id => { assert.ok(id in dependencies, `Forbidden import ${id}`); return dependencies[id] },
+    require: id => {if(id==='@/lib/request-body')return require('./helpers/private-route-fixture.cjs');if(id==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})}; assert.ok(id in dependencies, `Forbidden import ${id}`); return dependencies[id] },
     process: { env }, Buffer, URL, Error, console: { error() {} } }, { filename: file })
   return module.exports
 }

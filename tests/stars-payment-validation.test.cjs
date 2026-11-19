@@ -45,7 +45,9 @@ function harness(overrides = {}, fetchMock) {
     assert.equal((compiled.diagnostics || []).filter(d => d.category === ts.DiagnosticCategory.Error).length, 0)
     const module = { exports: {} }
     cache.set(file, module.exports)
+    // Explicit HTTP-boundary fixtures; economic assertions and processors remain real.
     function requireAllowed(id) {
+      if(id==='@/lib/request-body'||id==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs')
       if (id === 'crypto') return { timingSafeEqual: crypto.timingSafeEqual, randomBytes: crypto.randomBytes }
       if (id === './levels') return load('lib/levels.ts')
       if (id === './constants') return load('lib/constants.ts')

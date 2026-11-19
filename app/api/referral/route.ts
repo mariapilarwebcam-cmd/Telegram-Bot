@@ -1,8 +1,9 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/turso'
 import { attributeReferral,recoverReferralBenefits } from '@/lib/registration-referrals'
 import { REFERRAL_MIN_MESSAGES } from '@/lib/constants'
-export async function POST(request:Request){
+async function bl12_POST(request:Request){
  try{
   const owner=request.headers.get('x-telegram-id-validated')
   if(!owner)return NextResponse.json({error:'No autorizado'},{status:401})
@@ -24,3 +25,5 @@ export async function POST(request:Request){
   return NextResponse.json({error:'referral_unavailable'},{status:503})
  }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

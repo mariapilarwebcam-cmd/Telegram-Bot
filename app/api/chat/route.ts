@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
 import { validChatRequestId,chatIntent,chatSchemaReady,getChatOperation,reserveChat,chatVipUsage,
  beginChatProvider,storeChatResponse,markChatReview,refundChat,publishChat,chatPresentation,recoverChatPresentation,chatOperationStatus,chatOperationBody,type ChatOperation } from '@/lib/chat-operations'
@@ -99,12 +100,12 @@ async function getLearnedTriggers(): Promise<{ heat: string[], purchase: string[
       purchase: purchaseRows.map(r => r.word),
     }
   } catch (e) {
-    console.warn('[chat] Error leyendo learned_triggers:', e)
+    console.warn('[chat] Error leyendo learned_triggers:')
     return { heat: [], purchase: [] }
   }
 }
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   let operation:ChatOperation|undefined
   let ownerForRecovery='',requestForRecovery=''
   try {
@@ -182,7 +183,7 @@ export async function POST(request: Request) {
     }
 
     updateLastActive(tid).catch((err) =>
-      console.warn('[chat] updateLastActive failed:', err)
+      console.warn('[chat] updateLastActive failed:')
     )
 
     const lang = (user.language || 'es') as 'es' | 'en'
@@ -419,7 +420,9 @@ export async function POST(request: Request) {
       return NextResponse.json({blocked:true,response:'No hay mensajes disponibles para esta solicitud.'},{status:200})
     }
     if(error?.message==='chat_intent_conflict')return NextResponse.json({error:'chat_intent_conflict'},{status:409})
-    console.error('Error en chat:',error?.message)
+    console.error('Error en chat:')
     return NextResponse.json({error:'chat_operation_unavailable',request_id:requestForRecovery||undefined},{status:503})
   }
 }
+
+export const POST=withPrivateRoute('chat',bl12_POST)

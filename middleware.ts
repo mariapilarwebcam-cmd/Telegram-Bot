@@ -62,7 +62,7 @@ try {
     )
   }
 } catch (e: any) {
-  console.error('[middleware] ❌ Error inicializando Upstash:', e?.message)
+  console.error('[middleware] ip_rate_limit_initialization_failed')
 }
 
 const PUBLIC_ENDPOINTS = [
@@ -133,7 +133,7 @@ export async function middleware(req: NextRequest) {
         )
       }
     } catch (e: any) {
-      console.error('[middleware] rate limit error (fail-open):', e?.message)
+      console.error('[middleware] ip_rate_limit_unavailable')
     }
   }
 
@@ -148,6 +148,8 @@ export async function middleware(req: NextRequest) {
       )
     }
 
+    const supplied=req.headers.get('x-telegram-id-validated')
+    if(supplied!==null&&supplied!==authentication.telegramId)return NextResponse.json({error:'identity_mismatch'},{status:401})
     const requestHeaders = new Headers(req.headers)
     requestHeaders.set('x-telegram-id-validated', authentication.telegramId)
     requestHeaders.set(

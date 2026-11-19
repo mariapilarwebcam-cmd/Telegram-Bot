@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { authorizedPhotoKey } from '@/lib/photo-catalog'
 import { privatePhotoStorageReady,getPrivatePhoto } from '@/lib/photo-r2'
@@ -7,7 +8,7 @@ export const dynamic='force-dynamic'
 const headers={'Cache-Control':'private, no-store, max-age=0',Pragma:'no-cache',Expires:'0',Vary:'Authorization',
  'X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin'}
 const reply=(error:string,status:number)=>Response.json({error},{status,headers})
-export async function GET(request:Request){try{
+async function bl12_GET(request:Request){try{
   const auth=await authenticateTelegramRequest(request)
   if(auth.ok===false)return reply(auth.error,auth.status)
   const url=new URL(request.url),ref=parsePhotoReference(url.pathname+url.search)
@@ -21,3 +22,4 @@ export async function GET(request:Request){try{
   return new Response(new Uint8Array(bytes),{headers:{...headers,'Content-Type':'image/webp',
     'Content-Length':String(bytes.length),'Content-Disposition':'inline; filename="photo.webp"'}})
 }catch{return reply('photo_unavailable',503)}}
+export const GET=withPrivateRoute('read',bl12_GET)

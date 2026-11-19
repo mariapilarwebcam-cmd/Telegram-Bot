@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/me/route.ts
 // Endpoint usado por UserContext para cargar al usuario.
 
@@ -7,7 +8,7 @@ import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(request: Request) {
+async function bl12_GET(request: Request) {
   let tid: string
 
   try {
@@ -38,10 +39,11 @@ export async function GET(request: Request) {
 
     return NextResponse.json({ user })
   } catch (e: any) {
-    console.error('[me] error:', e)
+    console.error('[me] error:')
     return NextResponse.json(
-      { error: 'Error interno', detail: e?.message || String(e) },
+      { error: 'Error interno' },
       { status: 500 }
     )
   }
 }
+export const GET=withPrivateRoute('read',bl12_GET)

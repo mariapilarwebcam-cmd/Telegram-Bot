@@ -1,54 +1,29 @@
-// app/api/health/route.ts
-
 import { NextResponse } from 'next/server'
-import { query } from '@/lib/turso'
+import { timingSafeEqual } from 'node:crypto'
 
-export const dynamic = 'force-dynamic'
-
-function isAuthorized(request: Request): boolean {
-  const secret = process.env.ADMIN_API_SECRET
-  if (!secret) {
-    return process.env.NODE_ENV !== 'production'
-  }
-
-  const headerSecret = request.headers.get('x-admin-secret')
-  const url = new URL(request.url)
-  const querySecret = url.searchParams.get('x-admin-secret')
-
-  return headerSecret === secret || querySecret === secret
+export const dynamic='force-dynamic'
+export const runtime='nodejs'
+const headers={'Cache-Control':'private, no-store, max-age=0',Pragma:'no-cache',Vary:'x-admin-secret','X-Content-Type-Options':'nosniff'}
+const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers})
+function authorized(request:Request){
+  const secret=process.env.ADMIN_API_SECRET,provided=request.headers.get('x-admin-secret')
+  if(!secret||!provided)return false
+  const expected=Buffer.from(secret),received=Buffer.from(provided)
+  return expected.length===received.length&&timingSafeEqual(expected,received)
 }
-
-export async function GET(request: Request) {
-  if (!isAuthorized(request)) {
-    return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-  }
-
-  const result: any = {
-    timestamp: new Date().toISOString(),
-    env: {
-      TURSO_DATABASE_URL: process.env.TURSO_DATABASE_URL ? '✅' : '❌',
-      TURSO_AUTH_TOKEN: process.env.TURSO_AUTH_TOKEN ? '✅' : '❌',
-      TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN ? '✅' : '❌',
-      TELEGRAM_WEBHOOK_SECRET: process.env.TELEGRAM_WEBHOOK_SECRET ? '✅' : '❌',
-      ADMIN_API_SECRET: process.env.ADMIN_API_SECRET ? '✅' : '❌',
-      OPENROUTER_API_KEY: process.env.OPENROUTER_API_KEY ? '✅' : '❌',
-      DEEPINFRA_TOKEN: process.env.DEEPINFRA_TOKEN ? '✅' : '❌',
-      WIRO_API_KEY: process.env.WIRO_API_KEY ? '✅' : '❌',
-      NEXT_PUBLIC_R2_PUBLIC_URL: process.env.NEXT_PUBLIC_R2_PUBLIC_URL ? '✅' : '❌',
-    },
-  }
-
-  try {
-    // ✅ FIX: Solo lectura. No insertamos ni borramos nada en producción.
-    const users = await query<{ telegram_id: string }>(
-      'SELECT telegram_id FROM users LIMIT 1'
-    )
-    result.select_test = { status: 'ok', rowCount: users.length }
-    result.overall = 'ok'
-  } catch (e: any) {
-    result.fatal = e?.message || String(e)
-    result.overall = 'fatal'
-  }
-
-  return NextResponse.json(result, { status: 200 })
+export async function GET(request:Request){
+  // Query parameters never authenticate. Liveness remains an operator-only endpoint.
+  if(!authorized(request))return reply({error:'unauthorized'},401)
+  const mode=new URL(request.url).searchParams.get('mode')??'ready'
+  if(mode==='live')return reply({status:'alive',mode:'live'})
+  if(mode!=='ready')return reply({error:'invalid_health_mode'},400)
+  const required=['TURSO_DATABASE_URL','TURSO_AUTH_TOKEN','TELEGRAM_BOT_TOKEN','UPSTASH_REDIS_REST_URL','UPSTASH_REDIS_REST_TOKEN']
+  if(required.some(name=>!process.env[name]?.trim()))return reply({status:'not_ready',mode:'ready',code:'required_configuration_missing'},503)
+  try{
+    // Explicit readiness request only; no background timers or provider/R2 probes.
+    const {query}=await import('@/lib/turso')
+    const result=await query<{ok:number}>('SELECT 1 AS ok')
+    if(Number(result[0]?.ok)!==1)return reply({status:'not_ready',mode:'ready',code:'database_unavailable'},503)
+    return reply({status:'ready',mode:'ready',database:'available',scope:'database_and_required_configuration',verification:'redis_and_telegram_configuration_only'})
+  }catch{return reply({status:'not_ready',mode:'ready',code:'database_unavailable'},503)}
 }

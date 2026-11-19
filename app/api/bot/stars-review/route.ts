@@ -1,3 +1,4 @@
+import { readBoundedJson, HttpBodyError } from '@/lib/request-body'
 import { randomBytes } from 'crypto'
 import { NextResponse } from 'next/server'
 import { authorizedGemWorker } from '@/lib/gem-payments'
@@ -27,7 +28,9 @@ export async function POST(request: Request) {
   } catch { /* Invalid review configuration disables this endpoint only. */ }
   if (!validUrl || !admins?.length || admins.some(s => !id(s)) || !chat || !/^-?[1-9]\d{0,19}$/.test(chat) ||
       !id(supportBot) || !id(botId)) return json({ status: 'unavailable' }, 503)
-  const b = await request.json().catch(() => null)
+  let b:any
+  try { b=await readBoundedJson(request,16*1024) }
+  catch(error){ return NextResponse.json({error:error instanceof HttpBodyError?error.code:'invalid_json'}, {status:error instanceof HttpBodyError?error.status:400}) }
   if (!b || typeof b !== 'object' || Array.isArray(b)) return json({ status: 'blocked', reason: 'invalid_body' }, 400)
   if (!id(b.admin_id) || !admins.includes(b.admin_id) || b.chat_id !== chat ||
       !id(b.message_id) || b.message_bot_id !== supportBot) return json({ status: 'unauthorized' }, 403)

@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/daily/route.ts
 
 import { NextResponse } from 'next/server'
@@ -5,7 +6,7 @@ import { ensureUser } from '@/lib/db-queries'
 import { db, queryOne } from '@/lib/turso'
 import { DAILY_MESSAGES, HOURS_BETWEEN_CLAIMS } from '@/lib/constants'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -135,3 +136,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

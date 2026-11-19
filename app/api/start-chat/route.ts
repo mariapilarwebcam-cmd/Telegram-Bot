@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/start-chat/route.ts
 
@@ -17,7 +18,7 @@ import {
   VIP_DAILY_MESSAGE_LIMIT,
 } from '@/lib/constants'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -231,3 +232,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

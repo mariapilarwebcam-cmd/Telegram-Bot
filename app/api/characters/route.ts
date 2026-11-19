@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/characters/route.ts
 // GET /api/characters         → lista de personajes del usuario
 // GET /api/characters?active=1 → solo el activo
@@ -7,7 +8,7 @@ import { getAllUserCharacters, getActiveCharacter } from '@/lib/db-queries'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(request: Request) {
+async function bl12_GET(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -25,10 +26,11 @@ export async function GET(request: Request) {
     const characters = await getAllUserCharacters(tid)
     return NextResponse.json({ characters })
   } catch (e: any) {
-    console.error('[characters] error:', e)
+    console.error('[characters] error:')
     return NextResponse.json(
-      { error: 'Error interno', detail: e?.message || String(e) },
+      { error: 'Error interno' },
       { status: 500 }
     )
   }
 }
+export const GET=withPrivateRoute('read',bl12_GET)

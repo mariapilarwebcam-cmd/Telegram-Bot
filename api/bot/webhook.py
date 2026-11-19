@@ -1,3 +1,5 @@
+import asyncio
+import json
 import sys
 import os
 import hmac
@@ -32,6 +34,26 @@ dp.include_router(router)
 app = FastAPI()
 
 
+
+# Transport-only limit; no economic action is allowed before this parser succeeds.
+async def read_bounded_webhook_json(request: Request):
+    async def read():
+        chunks = []
+        size = 0
+        async for chunk in request.stream():
+            size += len(chunk)
+            if size > 256 * 1024:
+                raise HTTPException(status_code=413, detail="request_body_too_large")
+            chunks.append(chunk)
+        try:
+            return json.loads(b"".join(chunks).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raise HTTPException(status_code=400, detail="invalid_json") from None
+    try:
+        return await asyncio.wait_for(read(), timeout=5.0)
+    except asyncio.TimeoutError:
+        raise HTTPException(status_code=408, detail="request_body_timeout") from None
+
 @app.api_route("/{path:path}", methods=["GET", "POST"])
 async def catch_all(request: Request, path: str):
     if request.method == "GET":
@@ -42,11 +64,11 @@ async def catch_all(request: Request, path: str):
         logger.warning("Webhook rechazado: secret ausente o invalido")
         raise HTTPException(status_code=403, detail="Forbidden")
 
+    body = await read_bounded_webhook_json(request)
     bot = Bot(token=TELEGRAM_BOT_TOKEN)
     stars_receipt_id = None
     processing_error = True
     try:
-        body = await request.json()
         update = Update(**body)
         # Persist outside Dispatcher handlers. Failed storage reaches HTTP 500.
         if await receive_vip_payment(update.message, bot.id):
@@ -56,7 +78,7 @@ async def catch_all(request: Request, path: str):
         processing_error = False
         return {"status": "ok"}
     except Exception:
-        logger.exception("Error procesando webhook")
+        logger.error("bot_update_processing_failed")
         return JSONResponse({"status": "error"}, status_code=500)
     finally:
         await report_stars_payment(stars_receipt_id, processing_error)

@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/create-invoice/route.ts
 
 import { NextResponse } from 'next/server'
@@ -12,7 +13,7 @@ import {
   getFinalStarMessages, // ✅ FIX #1: Importamos el helper
 } from '@/lib/constants'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -120,3 +121,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('purchase',bl12_POST)

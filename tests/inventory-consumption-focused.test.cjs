@@ -27,7 +27,7 @@ function loadRoute(file, dependencies) {
   }).outputText
   vm.runInNewContext(compiled, {
     exports, Buffer, Set, Map, Date, Math, Error, AbortController, setTimeout, clearTimeout,
-    require(name) {
+    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
       if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')

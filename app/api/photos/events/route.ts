@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { db } from '@/lib/turso'
 import { observeCommercialEvent } from '@/lib/commercial-observations'
@@ -5,7 +6,7 @@ import { recoverCommercialPreferences } from '@/lib/commercial-events'
 export const dynamic='force-dynamic'
 const headers={'Cache-Control':'private, no-store',Vary:'Authorization'}
 const id=(v:unknown)=>Number.isSafeInteger(v)&&Number(v)>0
-export async function POST(request:Request){try{
+async function bl12_POST(request:Request){try{
  const auth=await authenticateTelegramRequest(request)
  if(auth.ok===false)return Response.json({error:auth.error},{status:auth.status,headers})
  const body=await request.json().catch(()=>null)
@@ -20,3 +21,4 @@ export async function POST(request:Request){try{
  const result=await observeCommercialEvent(db,auth.telegramId,{kind:body.kind,offerId:body.offer_id,messageId:body.message_id})
  return Response.json({ok:true,...result},{headers})
 }catch(error){const message=error instanceof Error?error.message:'';const status=message==='commercial_context_not_found'?404:message==='invalid_commercial_observation'?400:503;return Response.json({error:status===503?'commercial_observation_unavailable':message},{status,headers})}}
+export const POST=withPrivateRoute('write',bl12_POST)

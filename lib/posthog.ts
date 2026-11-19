@@ -27,6 +27,9 @@ export function initPostHog() {
     capture_pageview: false, // lo controlamos manualmente
     capture_pageleave: true,
     autocapture: true,
+    // Keep click counts, never collect conversation text or private DOM attributes.
+    mask_all_text: true,
+    mask_all_element_attributes: true,
     // Replay/network capture is disabled locally; autocapture and remote feature flags are preserved.
     disable_session_recording: true,
     capture_performance: false,

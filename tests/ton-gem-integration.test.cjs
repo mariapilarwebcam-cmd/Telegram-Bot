@@ -43,10 +43,10 @@ function route(lib, provider, fetcher, beforeApply){
     '@/lib/constants':{CRYPTO_PACKAGES:[{usdt:1.79},{usdt:2.69}],MESSAGE_PACKAGES:[],HYBRID_PACKAGES:[]},
   }
   vm.runInNewContext(code,{exports,process:{env:{TON_RECIPIENT_WALLET:provider.dependencies.recipient}},
-    fetch:fetcher,console:{log(){},warn(){},error(){}},require(id){
+    fetch:fetcher,console:{log(){},warn(){},error(){}},require(id){if(id==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if(id==='@/lib/crypto-purchase-service'){
         const service={};const serviceCode=ts.transpileModule(fs.readFileSync(path.join(ROOT,'lib/crypto-purchase-service.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText
-        vm.runInNewContext(serviceCode,{exports:service,process:{env:{TON_RECIPIENT_WALLET:provider.dependencies.recipient}},fetch:fetcher,console:{log(){},warn(){},error(){}},require:n=>{if(n in mocks)return mocks[n];throw Error('Unexpected service module '+n)}})
+        vm.runInNewContext(serviceCode,{exports:service,process:{env:{TON_RECIPIENT_WALLET:provider.dependencies.recipient}},fetch:fetcher,console:{log(){},warn(){},error(){}},require:n=>{if(n==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(n==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};if(n in mocks)return mocks[n];throw Error('Unexpected service module '+n)}})
         return service
       }
       if(!(id in mocks))throw Error('Unexpected module '+id)

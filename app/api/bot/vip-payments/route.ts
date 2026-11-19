@@ -1,3 +1,4 @@
+import { readBoundedJson, HttpBodyError } from '@/lib/request-body'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/turso'
 import { authorizedVipWorker, processVipInbox } from '@/lib/vip-inbox'
@@ -13,7 +14,9 @@ export async function POST(request: Request) {
   if (!botId || !/^\d+$/.test(botId)) {
     return NextResponse.json({ error: 'Configuración incompleta' }, { status: 503 })
   }
-  const body = await request.json().catch(() => null)
+  let body:any
+  try { body=await readBoundedJson(request,16*1024) }
+  catch(error){ return NextResponse.json({error:error instanceof HttpBodyError?error.code:'invalid_json'}, {status:error instanceof HttpBodyError?error.status:400}) }
   if (!Number.isSafeInteger(body?.inboxId) || body.inboxId <= 0) {
     return NextResponse.json({ error: 'inboxId inválido' }, { status: 400 })
   }

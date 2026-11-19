@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { vipHistoricalCancellationExists } from '@/lib/vip-payments'
 // app/api/subscription/route.ts
 
@@ -36,7 +37,7 @@ function parseCryptoVipReference(reference: string): { planId: string; tid: stri
   return { planId: parts[1], tid: parts[2] }
 }
 
-export async function GET(request: Request) {
+async function bl12_GET(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -71,12 +72,12 @@ export async function GET(request: Request) {
       },
     })
   } catch (e: any) {
-    console.error('[subscription GET] error:', e)
-    return NextResponse.json({ error: 'Error interno', detail: e?.message || String(e) }, { status: 500 })
+    console.error('[subscription GET] error:')
+    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -276,3 +277,6 @@ async function handleCancel(tid: string) {
   if (!cancelled) return NextResponse.json({ error: 'No tienes suscripción activa para cancelar' }, { status: 404 })
   return NextResponse.json({ ok: true, message: 'Suscripción cancelada. Mantendrás acceso VIP hasta la fecha de expiración.' })
 }
+
+export const GET=withPrivateRoute('read',bl12_GET)
+export const POST=withPrivateRoute('purchase',bl12_POST)

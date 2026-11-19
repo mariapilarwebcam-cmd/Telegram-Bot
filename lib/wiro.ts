@@ -54,14 +54,8 @@ export async function generateWiroImage(
   })()
 
   if (!run.result) {
-    // ✅ FIX TYPESCRIPT: Extraemos el mensaje de error correctamente
-    const errorObj = run.errors?.[0]
-    const errorMessage = typeof errorObj === 'string' 
-      ? errorObj 
-      : (errorObj as any)?.message || 'Error desconocido en Wiro'
-      
-    console.error('[Wiro] Error al iniciar tarea:', run.errors)
-    throw new Error(errorMessage)
+    console.error('[image-provider]', { provider:'wiro', code:'start_failed' })
+    throw new Error('wiro_start_failed')
   }
 
   // taskid is the SDK task identifier, never its socket access credential.
@@ -91,13 +85,13 @@ export async function generateWiroImage(
   const task = result.tasklist[0]
 
   if (!task || task.pexit !== '0') {
-    console.error('[Wiro] Tarea fallida o timeout:', task)
+    console.error('[image-provider]', { provider:'wiro', code:'task_unconfirmed' })
     throw new Error('La generación en Wiro falló o expiró')
   }
 
   const imageUrl = task.outputs?.[0]?.url
   if (!imageUrl) {
-    console.error('[Wiro] Respuesta sin URL de imagen:', task)
+    console.error('[image-provider]', { provider:'wiro', code:'output_missing' })
     throw new Error('Wiro no devolvió una URL de imagen válida')
   }
 

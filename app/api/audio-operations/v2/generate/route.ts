@@ -1,9 +1,10 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import {authenticateTelegramRequest} from '@/lib/telegram-auth'
 import {dispatchProtectedAudio} from '@/lib/audio-operation-adapter'
 export const runtime='nodejs'
 export const maxDuration=60
 const headers={'Cache-Control':'private, no-store',Vary:'Authorization'}
-export async function POST(request:Request){try{
+async function bl12_POST(request:Request){try{
  const auth=await authenticateTelegramRequest(request)
  if(auth.ok===false)return Response.json({error:auth.error},{status:auth.status,headers})
  const body=await request.json().catch(()=>null)
@@ -11,3 +12,5 @@ export async function POST(request:Request){try{
  const result=await dispatchProtectedAudio({owner:auth.telegramId,characterId:body.character_id,requestId:body.request_id,body,signal:request.signal,deadlineAt:Date.now()+50000})
  return Response.json(result.body,{status:result.status,headers})
 }catch{return Response.json({error:'audio_operation_unavailable',retry_safe:false},{status:503,headers})}}
+
+export const POST=withPrivateRoute('audio',bl12_POST)

@@ -114,7 +114,7 @@ function loadRoute(t, options = {}) {
 
   vm.runInNewContext(compiledRoute, {
     exports,
-    require(name) {
+    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (!Object.prototype.hasOwnProperty.call(dependencies, name)) {
         return forbidden(`require:${name}`)
       }
@@ -597,7 +597,7 @@ test('preserves the business error when ensureUser returns no user', async t => 
   }
 })
 
-test('preserves business exception details and existing logging', async t => {
+test('business failures preserve generic status without private response or log details', async t => {
   const failures = [
     {
       thrown: new Error('synthetic database failure'),
@@ -618,15 +618,15 @@ test('preserves business exception details and existing logging', async t => {
 
     const request = requestFor()
 
-    await assertResponse(await POST(request), 500, {
-      error: 'Error interno',
-      detail,
-    })
+    const response = await POST(request)
+    assert.ok(!(await response.clone().text()).includes(detail))
+    await assertResponse(response, 500, { error: 'Error interno' })
 
     assertAuthenticatedLookup(calls, request, DEFAULT_PROFILE)
     assert.equal(calls.logs.length, 1)
     assert.equal(calls.logs[0][0], '[init-user] error:')
-    assert.equal(calls.logs[0][1], thrown)
+    assert.deepEqual(calls.logs, [['[init-user] error:']])
+    assert.ok(!JSON.stringify(calls.logs).includes(detail))
   }
 })
 
@@ -646,15 +646,6 @@ test('preserves the existing business failure for a null JSON body', async t => 
   assert.equal(calls.logs.length, 1)
   assert.equal(calls.logs[0][0], '[init-user] error:')
 
-  const error = calls.logs[0][1]
-  assert.equal(error.name, 'TypeError')
-  assert.equal(typeof error.message, 'string')
-  assert.ok(error.message.length > 0)
-
-  // No fijamos el texto de TypeError, que puede variar entre versiones.
-  // Sí comprobamos que la respuesta conserve el detalle del error registrado.
-  await assertResponse(response, 500, {
-    error: 'Error interno',
-    detail: error.message,
-  })
+  assert.deepEqual(calls.logs, [['[init-user] error:']])
+  await assertResponse(response, 500, { error: 'Error interno' })
 })

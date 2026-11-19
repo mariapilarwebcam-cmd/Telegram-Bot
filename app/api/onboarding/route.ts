@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { db } from '@/lib/turso'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
 // app/api/onboarding/route.ts
@@ -15,7 +16,7 @@ import {
 
 export const dynamic = 'force-dynamic'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -68,10 +69,11 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Step inválido' }, { status: 400 })
     }
   } catch (e: any) {
-    console.error('[onboarding] error:', e)
+    console.error('[onboarding] error:')
     return NextResponse.json(
-      { error: 'Error interno', detail: e?.message || String(e) },
+      { error: 'Error interno' },
       { status: 500 }
     )
   }
 }
+export const POST=withPrivateRoute('write',bl12_POST)

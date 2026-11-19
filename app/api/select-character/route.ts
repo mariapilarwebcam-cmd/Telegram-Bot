@@ -1,9 +1,10 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/turso'
 import { PERSONALITIES, isVipArchetype, GACHA_ARCHETYPES } from '@/lib/constants'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   const tid = request.headers.get('x-telegram-id-validated')
   if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   const body = await request.json().catch(() => null)
@@ -51,3 +52,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   } finally { tx?.close() }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

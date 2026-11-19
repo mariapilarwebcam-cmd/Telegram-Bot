@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-audio/route.ts
 
@@ -18,7 +19,7 @@ import { getLevelPersonality } from '@/lib/constants'
 
 export const maxDuration = 60
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -212,7 +213,7 @@ export async function POST(request: Request) {
       )
       if (!generatedLine?.text) throw new Error('Frase vacía')
     } catch (lineError: any) {
-      console.error('[generate-audio] generateShortAudioLine error:', lineError?.message)
+      console.error('[generate-audio] generateShortAudioLine error:')
       await refund()
       return NextResponse.json({ error: 'Error al preparar el audio' }, { status: 500 })
     }
@@ -228,7 +229,7 @@ export async function POST(request: Request) {
       )
       if (!audioData) throw new Error('Audio vacío')
     } catch (audioError: any) {
-      console.error('[generate-audio] Chatterbox error:', audioError?.message)
+      console.error('[generate-audio] Chatterbox error:')
       await refund()
       return NextResponse.json({ error: 'Error al generar audio' }, { status: 500 })
     }
@@ -253,7 +254,7 @@ export async function POST(request: Request) {
           description: `Audio TTS nivel ${level.level} (${generatedLine.emotion})`,
         })
       } catch (txErr) {
-        console.error('[generate-audio] insertGemTransaction failed, refunding:', txErr)
+        console.error('[generate-audio] insertGemTransaction failed, refunding:')
         await refund()
         return NextResponse.json(
           { error: 'Error registrando la transacción' },
@@ -278,7 +279,9 @@ export async function POST(request: Request) {
       free_token_used: paymentMode === 'free_token',
     })
   } catch (error: any) {
-    console.error('[generate-audio] Error fatal:', error)
+    console.error('[generate-audio] Error fatal:')
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('audio',bl12_POST)

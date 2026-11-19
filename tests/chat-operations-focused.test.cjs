@@ -315,7 +315,7 @@ test('versioned send authenticates directly and overwrites forged ownership head
   '../../route':{POST:async r=>{calls++;assert.equal(r.headers.get('x-telegram-id-validated'),OWNER);return Response.json({ok:true})}},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}}
  const endpoint={},code=require('typescript').transpileModule(fs.readFileSync(path.join(root,'app/api/chat/operations/send/route.ts'),'utf8'),{compilerOptions:{module:require('typescript').ModuleKind.CommonJS}}).outputText
- require('node:vm').runInNewContext(code,{exports:endpoint,Headers,Request,require:id=>{if(id in deps)return deps[id];throw Error('Unexpected '+id)}})
+ require('node:vm').runInNewContext(code,{exports:endpoint,Headers,Request,require:id=>{if(id==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};if(id in deps)return deps[id];throw Error('Unexpected '+id)}})
  const req=auth=>new Request('https://local.invalid/api/chat/operations/send',{method:'POST',headers:{'x-telegram-id-validated':'other',...(auth?{Authorization:'synthetic'}:{})},body:'{}'})
  assert.equal((await endpoint.POST(req(false))).status,401);assert.equal(calls,0)
  assert.equal((await endpoint.POST(req(true))).status,200);assert.equal(calls,1)

@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/report/route.ts
 // Endpoint para reportar contenido inapropiado (requisito de Telegram +18).
 // Recibe: { character_id, message_id?, message_content?, reason, details? }
@@ -19,7 +20,7 @@ const VALID_REASONS = [
 
 type Reason = (typeof VALID_REASONS)[number]
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -102,7 +103,6 @@ export async function POST(request: Request) {
         reporter_id: tid,
         character_id: characterId,
         message_id: messageId,
-        details,
       })
     }
 
@@ -112,10 +112,11 @@ export async function POST(request: Request) {
         'Reporte recibido. Nuestro equipo lo revisará en un plazo máximo de 48 horas.',
     })
   } catch (e: any) {
-    console.error('[report] error:', e)
+    console.error('[report] error:')
     return NextResponse.json(
-      { error: 'Error interno', detail: e?.message || String(e) },
+      { error: 'Error interno' },
       { status: 500 }
     )
   }
 }
+export const POST=withPrivateRoute('write',bl12_POST)

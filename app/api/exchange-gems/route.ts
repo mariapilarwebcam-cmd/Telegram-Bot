@@ -1,10 +1,11 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/exchange-gems/route.ts
 
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/turso'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   let tid: string
 
   try {
@@ -116,3 +117,5 @@ export async function POST(request: Request) {
     )
   }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

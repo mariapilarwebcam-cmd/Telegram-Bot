@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/gacha/spin/route.ts
 import { NextResponse } from 'next/server'
 import { db, execute } from '@/lib/turso'
@@ -5,7 +6,7 @@ import { ensureUser, insertGemTransaction } from '@/lib/db-queries'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { awardGacha, GachaRewardError } from '@/lib/gacha-rewards'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   let tid: string
 
   try {
@@ -47,3 +48,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('spin',bl12_POST)

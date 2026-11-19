@@ -1,3 +1,4 @@
+import { readBoundedJson, HttpBodyError } from '@/lib/request-body'
 // app/api/bot/gem-payments/route.ts
 // Procesador interno de compras de gemas / pases con Telegram Stars.
 // Lo invoca únicamente el bot, después de recibir un successful_payment
@@ -61,7 +62,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
   }
 
-  const body = await request.json().catch(() => null)
+  let body:any
+  try { body=await readBoundedJson(request,16*1024) }
+  catch(error){ return NextResponse.json({error:error instanceof HttpBodyError?error.code:'invalid_json'}, {status:error instanceof HttpBodyError?error.status:400}) }
   if (!body || typeof body !== 'object') {
     return NextResponse.json(
       { status: 'rejected', reason: 'invalid_body' },

@@ -166,16 +166,17 @@ class SupportWebhookRequestTests(unittest.IsolatedAsyncioTestCase):
         read_json.assert_not_awaited()
         self.bot_factory.assert_not_called()
 
-    async def test_malformed_json_closes_session_without_dispatch(self):
+    async def test_malformed_json_rejects_before_creating_bot(self):
         response = await self.client.post(
             '/api/support/webhook',
             headers={HEADER: TEST_SECRET},
             content=b'not-json',
         )
-        self.assertEqual(response.status_code, 500)
-        self.assertEqual(response.json(), {'status': 'error'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {'detail': 'invalid_json'})
         self.module.dp.feed_update.assert_not_awaited()
-        self.bot.session.close.assert_awaited_once()
+        self.bot_factory.assert_not_called()
+        self.bot.session.close.assert_not_awaited()
 
     async def test_update_validation_failure_closes_session(self):
         response = await self.client.post(

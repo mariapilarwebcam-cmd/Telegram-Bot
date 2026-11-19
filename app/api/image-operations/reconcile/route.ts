@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import * as inventoryOperations from '@/lib/inventory-operations-http'
@@ -9,7 +10,7 @@ function reply(body: unknown, status: number) {
 }
 
 // This endpoint can only reconcile an existing operation. It never dispatches generation.
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     // Validate the signed Telegram identity directly; never trust caller-supplied IDs.
     const authentication = await authenticateTelegramRequest(request)
@@ -39,3 +40,4 @@ export async function POST(request: Request) {
     return reply({ error: 'image_reconciliation_failed' }, 500)
   }
 }
+export const POST=withPrivateRoute('recovery',bl12_POST)

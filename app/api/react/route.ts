@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/react/route.ts
 import { NextResponse } from 'next/server'
 import { execute, queryOne } from '@/lib/turso'
@@ -6,7 +7,7 @@ const STOP_WORDS = new Set(['el', 'la', 'los', 'las', 'un', 'una', 'y', 'o', 'de
 
 const ALLOWED_REACTIONS = ['❤️', '🔥', '😈', '💦', '🍆', '🍑', '🥵', '💋']
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
@@ -69,3 +70,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

@@ -127,6 +127,8 @@ function posthogFixture() {
 test('PostHog preserves autocapture and remote flags, but blocks local replay/network/body/header capture', () => {
   const p = posthogFixture(), c = p.config
   assert.equal(c.autocapture, true)
+  assert.equal(c.mask_all_text, true)
+  assert.equal(c.mask_all_element_attributes, true)
   assert.equal(c.capture_pageleave, true)
   assert.equal(c.advanced_disable_flags, undefined)
   assert.equal(c.disable_web_experiments, undefined)
@@ -171,3 +173,8 @@ test('array proxy property getters are not invoked and oversized bags are droppe
   const bag = Object.fromEntries(Array.from({ length: 7000 }, (_, i) => ['key' + i, signed]))
   assert.equal(h.sanitizePhotoTelemetry(bag), h.PRIVATE_PHOTO_TELEMETRY_REDACTED)
 })
+
+for(const text of ['https://app.invalid/health?x-admin-secret=SYNTHETICADMIN','https://app.invalid/#tgWebAppData=user%3DSYNTHETICUSER%26hash%3DSYNTHETICHASH','tma SYNTHETICINITDATA','Bearer SYNTHETICPROVIDER','https://api.telegram.org/bot12345:SYNTHETICBOT/sendMessage'])test('BL12 telemetry removes bearer material: '+text.split(':')[0],()=>{const h=api();assert.equal(h.sanitizePhotoTelemetry({message:text}).message,h.PRIVATE_PHOTO_TELEMETRY_REDACTED)})
+test('BL12 telemetry drops credential aliases while preserving commercial counters',()=>{const safe=api().sanitizePhotoTelemetry({event:'purchase',cost:15,source:'pool',API_KEY:'SYNTHETIC',token:'SYNTHETIC',initData:'SYNTHETIC',tgWebAppData:'SYNTHETIC','x-admin-secret':'SYNTHETIC','x-telegram-bot-api-secret-token':'SYNTHETIC'});assert.equal(safe.cost,15);assert.equal(safe.source,'pool');assert(!JSON.stringify(safe).includes('SYNTHETIC'))})
+
+test('BL12 credential URL redaction also applies after repeated URI/base64 decoding',()=>{const h=api();const original='https://app.invalid/?x-admin-secret=SYNTHETICADMIN';let value=original;for(let i=0;i<6;i++){assert.equal(h.sanitizePhotoTelemetry({message:value}).message,h.PRIVATE_PHOTO_TELEMETRY_REDACTED);value=encodeURIComponent(value)}assert.equal(h.sanitizePhotoTelemetry({message:Buffer.from(original).toString('base64')}).message,h.PRIVATE_PHOTO_TELEMETRY_REDACTED)})

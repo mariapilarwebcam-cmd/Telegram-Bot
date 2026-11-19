@@ -1,8 +1,9 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { reconcileAudio,hasExtendedAudioOperation } from '@/lib/audio-operations'
 export const runtime = 'nodejs'
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   const reply = (body: unknown,status:number) => NextResponse.json(body,{status,headers:{'Cache-Control':'no-store'}})
   try {
     const auth = await authenticateTelegramRequest(request)
@@ -21,3 +22,5 @@ export async function POST(request: Request) {
     return reply(result.body,result.status)
   } catch { return reply({error:'audio_reconciliation_failed'},500) }
 }
+
+export const POST=withPrivateRoute('recovery',bl12_POST)

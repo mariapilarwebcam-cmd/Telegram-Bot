@@ -102,7 +102,7 @@ function loadRoute(t, options = {}) {
 
   vm.runInNewContext(compiledRoute, {
     exports,
-    require(name) {
+    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (!Object.prototype.hasOwnProperty.call(dependencies, name)) {
         return forbidden(`require:${name}`)
       }
@@ -337,7 +337,7 @@ test('preserves the business error when ensureUser returns no user', async t => 
   }
 })
 
-test('preserves business exception details and existing logging', async t => {
+test('does not expose private business exception details in response or logs', async t => {
   const failures = [
     {
       thrown: new Error('synthetic database failure'),
@@ -361,12 +361,12 @@ test('preserves business exception details and existing logging', async t => {
 
     await assertResponse(await GET(request), 500, {
       error: 'Error interno',
-      detail,
     })
 
     assertAuthenticatedLookup(calls, request)
     assert.equal(calls.logs.length, 1)
     assert.equal(calls.logs[0][0], '[me] error:')
-    assert.equal(calls.logs[0][1], thrown)
+    assert.equal(calls.logs[0].length, 1)
+    assert.equal(JSON.stringify(calls.logs).includes(detail), false)
   }
 })

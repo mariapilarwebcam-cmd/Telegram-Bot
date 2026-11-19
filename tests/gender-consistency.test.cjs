@@ -19,7 +19,7 @@ function loadTs(relativePath, mocks = {}) {
     exports: module.exports,
     console,
     process: { env: {} },
-    require: (id) => {
+    require: (id) => {if(id==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (Object.prototype.hasOwnProperty.call(mocks, id)) return mocks[id]
       throw new Error(`require inesperado: ${id}`)
     },

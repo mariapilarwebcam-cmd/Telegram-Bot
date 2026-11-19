@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/outfits/equip/route.ts
 import { NextResponse } from 'next/server'
 import { db } from '@/lib/turso'
@@ -11,7 +12,7 @@ function giftingUnavailable() {
   }, { status: 403 })
 }
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
@@ -146,3 +147,5 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('write',bl12_POST)

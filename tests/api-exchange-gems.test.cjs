@@ -160,7 +160,7 @@ function loadRoute(t, options = {}) {
   const exports = {}
   vm.runInNewContext(compiledRoute, {
     exports,
-    require(name) {
+    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (!Object.prototype.hasOwnProperty.call(dependencies, name)) {
         return forbidden(`require:${name}`)
       }
@@ -744,6 +744,7 @@ test('keeps expected imports authentication transaction and no identity header r
   visit(source)
 
   assert.deepEqual(imports, [
+    { module: '@/lib/private-route', bindings: ['withPrivateRoute'] },
     { module: 'next/server', bindings: ['NextResponse'] },
     { module: '@/lib/turso', bindings: ['db'] },
     {

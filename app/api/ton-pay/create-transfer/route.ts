@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/ton-pay/create-transfer/route.ts
 
 import { NextResponse } from 'next/server'
@@ -10,7 +11,7 @@ import { TonClient, JettonMaster } from '@ton/ton'
 const USDT_MASTER_ADDRESS = 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'
 const client = new TonClient({ endpoint: 'https://toncenter.com/api/v2/jsonRPC' })
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   try {
     const auth=await authenticateTelegramRequest(request)
     if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
@@ -91,10 +92,12 @@ export async function POST(request: Request) {
       payload: payload.toBoc().toString('base64'),
     })
   } catch (error: any) {
-    console.error('[ton-pay] create-transfer FATAL:', error)
+    console.error('[ton-pay] transfer_unavailable')
     return NextResponse.json(
-      { error: error.message || 'Error construyendo transferencia USDT' },
+      { error: 'transfer_unavailable' },
       { status: 500 }
     )
   }
 }
+
+export const POST=withPrivateRoute('purchase',bl12_POST)

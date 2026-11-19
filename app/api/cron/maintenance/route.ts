@@ -1,3 +1,4 @@
+import { authorizedVipWorker } from '@/lib/vip-inbox'
 import { EXPIRE_PHOTO_OFFERS_SQL } from '@/lib/photo-offer-validity'
 // app/api/cron/maintenance/route.ts
 import { NextResponse } from 'next/server'
@@ -13,15 +14,9 @@ const BATCH_SIZE = 5000
 const MAX_BATCHES = 5
 
 export async function GET(request: Request) {
-  if (!CRON_SECRET) {
-    if (process.env.NODE_ENV === 'production') {
-      return NextResponse.json({ error: 'Configuración incompleta' }, { status: 500 })
-    }
-  } else {
-    const authHeader = request.headers.get('authorization')
-    if (authHeader !== `Bearer ${CRON_SECRET}`) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-    }
+  if (!CRON_SECRET) return NextResponse.json({error:'cron_auth_unavailable'},{status:503})
+  if (!authorizedVipWorker(request.headers.get('authorization'),CRON_SECRET)) {
+    return NextResponse.json({error:'unauthorized'},{status:401})
   }
 
   const stats = { 
@@ -103,6 +98,6 @@ export async function GET(request: Request) {
 
   } catch (error: any) {
     console.error('[cron/maintenance] ❌ Error:', error)
-    return NextResponse.json({ error: 'Error interno', detail: error.message }, { status: 500 })
+    return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }

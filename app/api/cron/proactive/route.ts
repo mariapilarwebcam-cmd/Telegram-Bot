@@ -1,3 +1,4 @@
+import { authorizedVipWorker } from '@/lib/vip-inbox'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/cron/proactive/route.ts
 // Cron diario que envía mensajes proactivos a usuarios inactivos.
@@ -113,17 +114,9 @@ export async function GET(request: Request) {
   // Vercel manda automáticamente el header:
   //   Authorization: Bearer ${CRON_SECRET}
   // ═══════════════════════════════════════════════════════════════
-  if (!CRON_SECRET) {
-    if (process.env.NODE_ENV === 'production') {
-      console.error('[cron/proactive] ❌ CRON_SECRET no configurado en producción')
-      return NextResponse.json({ error: 'Configuración incompleta' }, { status: 500 })
-    }
-  } else {
-    const authHeader = request.headers.get('authorization')
-    if (authHeader !== `Bearer ${CRON_SECRET}`) {
-      console.warn('[cron/proactive] unauthorized attempt')
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
-    }
+  if (!CRON_SECRET) return NextResponse.json({error:'cron_auth_unavailable'},{status:503})
+  if (!authorizedVipWorker(request.headers.get('authorization'),CRON_SECRET)) {
+    return NextResponse.json({error:'unauthorized'},{status:401})
   }
 
   if (!TELEGRAM_BOT_TOKEN) {
@@ -313,7 +306,6 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         error: 'Error interno',
-        detail: e?.message || String(e),
         stats,
       },
       { status: 500 }

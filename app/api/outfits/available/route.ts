@@ -1,10 +1,11 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { query, queryOne } from '@/lib/turso'
 import { groupOutfitInventory, type OutfitUnit, type OutfitCatalogItem } from '@/lib/outfits'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(request: Request) {
+async function bl12_GET(request: Request) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
@@ -41,3 +42,4 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+export const GET=withPrivateRoute('read',bl12_GET)

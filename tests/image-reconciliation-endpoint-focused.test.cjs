@@ -30,7 +30,7 @@ function load(options = {}) {
     vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
       target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
     } }).outputText, {
-      exports, require(name) {
+      exports, require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
         assert(Object.hasOwn(dependencies, name), 'Unexpected import: ' + name)
         return dependencies[name]
       },

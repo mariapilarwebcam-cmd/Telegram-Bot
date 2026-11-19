@@ -1,3 +1,4 @@
+import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-image/route.ts  
 
@@ -128,7 +129,7 @@ async function consumeVipPhotoToken(tid: string, tx?:import('@/lib/photo-rights'
   return res.rowsAffected > 0
 }
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   // Leave platform headroom (60s); include pre-generation work in this deadline.
   const deadlineAt = Date.now() + 50_000
   let recoverPhotoTokenFailure: (() => Promise<void>) | null = null
@@ -399,7 +400,7 @@ export async function POST(request: Request) {
         }
       } catch (e) {
         if (usedPhotoToken) throw e
-        console.warn('[generate-image] photo_token check failed:', e)
+        console.warn('[generate-image] photo_token check failed:')
       }
     }
 
@@ -669,7 +670,7 @@ export async function POST(request: Request) {
             }
             try { await recoverConsumedPhotoToken() }
             catch (resolutionError) {
-              console.error('[generate-image] operation resolution failed:', resolutionError)
+              console.error('[generate-image] operation resolution failed:')
             }
             return NextResponse.json({ error: 'context_limit_reached', message: getContextLimitMessage(lang, character.character_name) }, { status: 429 })
           }
@@ -847,11 +848,11 @@ export async function POST(request: Request) {
             // La decisión de reembolso depende del estado PERSISTIDO del proveedor.
             try { await recoverConsumedPhotoToken() }
             catch (resolutionError) {
-              console.error('[generate-image] operation resolution failed:', resolutionError)
+              console.error('[generate-image] operation resolution failed:')
             }
             try { await releaseFailedTokenImageQuota(operationId) }
             catch { console.error('[generate-image] generation cleanup failed') }
-            console.error('[generate-image] generation pipeline failed:', imgError)
+            console.error('[generate-image] generation pipeline failed:')
             return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
           }
           
@@ -872,7 +873,7 @@ export async function POST(request: Request) {
             await execute(`INSERT INTO user_inventory (user_id, item_type, item_key) VALUES (?, 'fantasy_pass', 'level_5')`, [tid])
           }
           
-          console.error('[generate-image] generation pipeline failed:', imgError)
+          console.error('[generate-image] generation pipeline failed:')
           return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
         } finally {
           budget.dispose()
@@ -1009,9 +1010,11 @@ export async function POST(request: Request) {
     try {
       await recoverPhotoTokenFailure?.()
     } catch (resolutionError) {
-      console.error('[generate-image] operation resolution failed:', resolutionError)
+      console.error('[generate-image] operation resolution failed:')
     }
-    console.error('[generate-image] fatal error:', error)
+    console.error('[generate-image] fatal error:')
     return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('image',bl12_POST)

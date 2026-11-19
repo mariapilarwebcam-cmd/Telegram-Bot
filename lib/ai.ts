@@ -520,13 +520,13 @@ async function tryGenerateWithModel(
     }
 
     if (!response.ok) {
-      console.error(`[ai] ❌ ${model} HTTP ${response.status}:`, JSON.stringify(data).slice(0, 500))
-      return { ok: false, error: data, status: response.status }
+      console.error('[ai]', { model, code:'provider_http_error', status:response.status })
+      return { ok: false, error: { message:'ai_provider_http_error' }, status: response.status }
     }
 
     const choice = data?.choices?.[0]
     const message = choice?.message
-    const finishReason = choice?.finish_reason
+    const finishReason = ['stop','length','tool_calls','content_filter','error'].includes(choice?.finish_reason) ? choice.finish_reason : null
 
     const contentField = message?.content
     const reasoningField = message?.reasoning_content || message?.reasoning
@@ -540,8 +540,7 @@ async function tryGenerateWithModel(
         ? 'reasoning agotó tokens sin producir respuesta (finish_reason=length)'
         : `respuesta vacía (finish_reason=${finishReason})`
 
-      console.error(`[ai] ❌ ${model} ${reasonDetail}`)
-      console.error(`[ai] 📋 raw response:`, JSON.stringify(data).slice(0, 1500))
+      console.error('[ai]', { model, code:'provider_empty_response', finishReason, hadReasoning })
 
       return {
         ok: false,
@@ -549,7 +548,6 @@ async function tryGenerateWithModel(
           message: reasonDetail,
           finishReason,
           hadReasoning,
-          raw: data,
         },
         finishReason,
         hadReasoning,
@@ -559,15 +557,15 @@ async function tryGenerateWithModel(
     console.log(`[ai] ✅ ${model}`, {
       finish_reason: finishReason,
       had_reasoning: hadReasoning,
-      prompt: data.usage?.prompt_tokens,
-      completion: data.usage?.completion_tokens,
-      cached: data.usage?.prompt_tokens_details?.cached_tokens || 0,
+      prompt: Number.isSafeInteger(data.usage?.prompt_tokens) ? data.usage.prompt_tokens : undefined,
+      completion: Number.isSafeInteger(data.usage?.completion_tokens) ? data.usage.completion_tokens : undefined,
+      cached: Number.isSafeInteger(data.usage?.prompt_tokens_details?.cached_tokens) ? data.usage.prompt_tokens_details.cached_tokens : 0,
     })
 
     return { ok: true, text, model, finishReason, hadReasoning }
   } catch (e: any) {
-    console.error(`[ai] ❌ ${model} excepción:`, e?.message)
-    return { ok: false, error: { message: e?.message || String(e) } }
+    console.error('[ai]', { model, code:'provider_request_unconfirmed' })
+    return { ok: false, error: { message:'ai_provider_request_unconfirmed' } }
   }
 }
 
@@ -597,14 +595,9 @@ export async function generateAIResponse(
     console.warn(`[ai] ⚠️ Falló ${model}, probando siguiente...`)
   }
 
-  console.error('[ai] 🚨 TODOS LOS MODELOS FALLARON:', JSON.stringify(errors).slice(0, 2000))
+  console.error('[ai]', { code:'all_models_failed', attempts:errors.length })
 
-  const last = errors[errors.length - 1]
-  const errorMessage = last?.error?.error?.message
-    || last?.error?.message
-    || 'Todos los modelos fallaron'
-
-  throw new Error(errorMessage)
+  throw new Error('ai_generation_unavailable')
 }
 
 // ✅ FIX: Lógica de comillas corregida para evitar fallos de formato
@@ -774,9 +767,8 @@ export async function generateAudio(
   )
 
   if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    console.error('[ai] Chatterbox error:', err)
-    throw new Error(err.error || 'Error DeepInfra Audio (Chatterbox)')
+    console.error('[audio-provider]', { provider:'deepinfra', code:'tts_http_error', status:response.status })
+    throw new Error('audio_tts_failed')
   }
 
   const data = await response.json()
@@ -784,7 +776,7 @@ export async function generateAudio(
   const audio = data.audio || data.result?.audio || data.output?.audio
 
   if (!audio) {
-    console.error('[ai] Chatterbox respuesta sin audio:', JSON.stringify(data).slice(0, 500))
+    console.error('[audio-provider]', { provider:'deepinfra', code:'tts_audio_missing' })
     throw new Error('Chatterbox no devolvió audio')
   }
 

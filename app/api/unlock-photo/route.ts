@@ -1,9 +1,10 @@
+import { withPrivateRoute } from '@/lib/private-route'
 // app/api/unlock-photo/route.ts
 import { NextResponse } from 'next/server'
 import { unlockOffer, HttpError } from '@/lib/unlock-engine'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 
-export async function POST(request: Request) {
+async function bl12_POST(request: Request) {
   let tid: string
 
   try {
@@ -57,9 +58,11 @@ export async function POST(request: Request) {
 
   } catch (error: any) {
     if (error instanceof HttpError) {
-      return NextResponse.json({ error: error.code }, { status: error.status })
+      return NextResponse.json({ error: error.code }, { status: error.status, ...(error.retryAfter?{headers:{'Retry-After':String(error.retryAfter)}}:{}) })
     }
     console.error('[unlock-photo] error:', error)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })
   }
 }
+
+export const POST=withPrivateRoute('unlock',bl12_POST)
