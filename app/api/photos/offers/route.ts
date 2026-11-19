@@ -1,5 +1,6 @@
 import { withPrivateRoute } from '@/lib/private-route'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
+import { photoOfferCurrent } from '@/lib/photo-offer-validity'
 import { db } from '@/lib/turso'
 import { privatePhotoReferenceForKey } from '@/lib/photo-contracts'
 export const dynamic='force-dynamic'
@@ -11,7 +12,7 @@ async function bl12_GET(request:Request){try{
  if(auth.ok===false)return reply({error:auth.error},auth.status)
  const params=new URL(request.url).searchParams,values=params.getAll('offer_id')
  if([...params.keys()].some(k=>k!=='offer_id') || values.length!==1 || !/^[1-9][0-9]*$/.test(values[0]) || !Number.isSafeInteger(Number(values[0])))return reply({error:'invalid_offer_id'},400)
- const result=await db.execute({sql:`SELECT o.id,o.price_gems,o.state,o.image_id,o.character_id,i.r2_key FROM photo_offers o
+ const result=await db.execute({sql:`SELECT o.id,o.price_gems,o.state,o.image_id,o.character_id,o.created_at,unixepoch() now,i.r2_key FROM photo_offers o
    JOIN user_characters c ON c.id=o.character_id AND c.telegram_id=o.user_id
    LEFT JOIN generated_images i ON i.id=o.image_id WHERE o.id=? AND o.user_id=?`,args:[Number(values[0]),auth.telegramId]})
  const row=result.rows[0]
@@ -33,6 +34,6 @@ async function bl12_GET(request:Request){try{
      if(base)content=base+'/'+row.r2_key
    }
  }
- return reply({offer_id:Number(row.id),price_gems:price,state:acquired?'unlocked':row.state,...(content?{image_url:content}:{})})
+ return reply({offer_id:Number(row.id),price_gems:price,state:acquired||content?'unlocked':row.state==='locked'&&!photoOfferCurrent(row.created_at,Number(row.now))?'expired':row.state,expires_at:typeof row.created_at==='number'?row.created_at+86400:null,...(content?{image_url:content}:{})})
 }catch{return reply({error:'offer_unavailable'},503)}}
 export const GET=withPrivateRoute('read',bl12_GET)

@@ -1,0 +1,2 @@
+const {parentPort,workerData}=require('worker_threads'),{adapter,modules}=require('./bl16-automation-fixture.cjs')
+const db=adapter(workerData.file,{now:workerData.now}),m=modules(db);parentPort.postMessage('ready');Atomics.wait(new Int32Array(workerData.gate),0,0);(async()=>{const result=workerData.mode==='claim'?await m.proactive.claimNotification(db,'123'):await m.maintenance.runDecay(db,'tags',{batchSize:2});parentPort.postMessage({result})})().catch(e=>parentPort.postMessage({error:e.message}))

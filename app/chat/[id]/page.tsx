@@ -119,15 +119,31 @@ export default function ChatPage() {
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [commercialEnabled,setCommercialEnabled]=useState(false)
-  const [commercialOffer,setCommercialOffer]=useState<{id:string;mode:string;invitation:string;message_id:number}|null>(null)
+  const [commercialOffer,setCommercialOffer]=useState<{id:string;mode:string;invitation:string;message_id:number;expires_at?:number;status?:string}|null>(null)
   const [commercialReminders,setCommercialReminders]=useState<Record<number,number>>({})
+  const [commercialReminderExpires,setCommercialReminderExpires]=useState<Record<number,number>>({})
   const [commercialOpportunity,setCommercialOpportunity]=useState<number|undefined>()
   const commercialRoot=useRef<HTMLDivElement>(null),commercialSeen=useRef(new Set<string>())
   const unlockAttempts=useRef<Record<number,string>>({})
   const [photoBlobs,setPhotoBlobs]=useState<Record<string,string>>({})
   const [photoReload,setPhotoReload]=useState(0)
   const photoRequestSignature=messages.flatMap(m=>[...m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)|locked:[1-9][0-9]*@/g)].map(x=>x[0])).join('|')
-  const [offerMetadata,setOfferMetadata]=useState<Record<string,{price_gems:number;state:string;image_url?:string}>>({})
+  const [offerMetadata,setOfferMetadata]=useState<Record<string,{price_gems:number;state:string;image_url?:string;expires_at?:number}>>({})
+  useEffect(()=>{
+    const now=Math.floor(Date.now()/1000)
+    const offerTimes=Object.values(offerMetadata).filter(m=>m.state==='locked'&&typeof m.expires_at==='number').map(m=>m.expires_at!+1)
+    const times=[...offerTimes,...Object.values(commercialReminderExpires),...(commercialOffer?.status==='ready'&&commercialOffer.expires_at?[commercialOffer.expires_at]:[])].filter(n=>Number.isSafeInteger(n))
+    if(!times.length)return
+    const next=Math.min(...times)
+    const timer=setTimeout(()=>{
+      const at=Math.floor(Date.now()/1000)
+      setOfferMetadata(old=>Object.fromEntries(Object.entries(old).map(([id,m])=>[id,m.state==='locked'&&typeof m.expires_at==='number'&&m.expires_at<at?{...m,state:'expired'}:m])))
+      setCommercialReminders(old=>Object.fromEntries(Object.entries(old).filter(([id])=>!Number.isFinite(commercialReminderExpires[Number(id)])||commercialReminderExpires[Number(id)]>at)))
+      setCommercialReminderExpires(old=>Object.fromEntries(Object.entries(old).filter(([,expiry])=>expiry>at)))
+      if(commercialOffer?.status==='ready'&&commercialOffer.expires_at&&commercialOffer.expires_at<=at){setCommercialOffer(null);setPhotoOfferActive(false)}
+    },Math.min(2147483647,Math.max(10,(next-now)*1000)))
+    return()=>clearTimeout(timer)
+  },[offerMetadata,commercialReminderExpires,commercialOffer])
   useEffect(()=>{
     const controller=new AbortController(),objects:string[]=[],pending=new Map<string,Promise<Blob>>()
     const loadPhoto=(ref:string)=>{let p=pending.get(ref);if(!p){p=loadAuthorizedPhoto(ref,tgFetch,controller.signal);pending.set(ref,p)}return p}
@@ -342,6 +358,7 @@ export default function ChatPage() {
           setCommercialOpportunity(data.commercial_offer?.message_id)
           setPhotoOfferActive(!!data.commercial_offer)
           setCommercialReminders(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.offer_id])))
+          setCommercialReminderExpires(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.expires_at])))
           setNewName(getDisplayName(data.character))
         }
 
@@ -607,7 +624,7 @@ export default function ChatPage() {
           setPhotoOfferActive(!!data.photo_offer_available)
       setCommercialOpportunity(data.commercial_opportunity_message_id)
       setCommercialOffer(data.commercial_offer??null)
-      if(data.commercial_reminder)setCommercialReminders(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.offer_id}))
+      if(data.commercial_reminder){setCommercialReminders(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.offer_id}));setCommercialReminderExpires(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.expires_at-599}))}
           setLowGemsWarning(!!data.low_gems_warning)
           setLowGemsCount(data.low_gems_count || 0)
 
@@ -1304,6 +1321,8 @@ export default function ChatPage() {
             images.push(`<div data-image-url="${recovered}" role="img" aria-label="${safeAlt}" style="width:100%;aspect-ratio:832/1216;background-image:url('${recovered}');background-size:cover;border-radius:16px"></div>`)
             return `@@IMG${idx}@@`
           }
+          if(metadata?.state==='expired' || metadata?.state==='locked'&&typeof metadata.expires_at==='number'&&metadata.expires_at<Math.floor(Date.now()/1000)) { images.push('<div role="status">'+(lang==='es'?'Oferta vencida':'Offer expired')+'</div>'); return `@@IMG${idx}@@` }
+          if(!metadata||metadata.state!=='locked'||typeof metadata.expires_at!=='number'){images.push('<button type="button" data-photo-retry="1">'+(lang==='es'?'Comprobar disponibilidad':'Check availability')+'</button>');return `@@IMG${idx}@@`}
           const blurUrl=parsePhotoReference(rawBlurUrl)?photoBlobs[rawBlurUrl]??'':/^https?:\/\/[^\s'"<>]+$/.test(rawBlurUrl)?rawBlurUrl:''
           const price=metadata?.price_gems
           
@@ -1780,6 +1799,8 @@ export default function ChatPage() {
           if (lockedTarget) {
             const lockedId = parseInt(lockedTarget.getAttribute('data-locked-id') || '0')
             const price = parseInt(lockedTarget.getAttribute('data-unlock-price') || '0')
+            const metadata=offerMetadata[String(lockedId)]
+            if(!metadata || metadata.state!=='locked' || typeof metadata.expires_at!=='number' || metadata.expires_at<Math.floor(Date.now()/1000)){setPhotoReload(n=>n+1);return}
             handleUnlockPhoto(lockedId, price)
             return
           }
@@ -2057,7 +2078,7 @@ export default function ChatPage() {
                   textShadow: '0 2px 10px rgba(0,0,0,0.8)',
                   lineHeight: 1.2,
                 }}>
-                  {commercialOffer?.invitation ?? (lang==='es'?'Consultar fotografia':'View photo option')}
+                  {commercialOffer?.status==='started'?(lang==='es'?'Recuperar resultado':'Recover result'):commercialOffer?.invitation ?? (lang==='es'?'Consultar fotografia':'View photo option')}
                 </p>
                 <p style={{
                   fontSize: 13,

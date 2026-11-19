@@ -12,6 +12,29 @@ type Interest = 'male' | 'female' | 'both'
 
 const SUPPORT_URL = 'https://t.me/TabooRealmSupport'
 
+
+function ProactiveNotificationSettings({lang}:{lang:string}){
+ const [open,setOpen]=useState(false),[version,setVersion]=useState<number|null>(null),[enabled,setEnabled]=useState(false),[zone,setZone]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(false)
+ const load=async()=>{setOpen(true);setBusy(true);setError(false);try{
+  const r=await tgFetch('/api/notification-preferences',{cache:'no-store'}),data=await r.json()
+  if(!r.ok||data.ok!==true||typeof data.preference?.enabled!=='boolean'||!Number.isSafeInteger(data.preference?.version)||data.preference.version<0||!(data.preference.timezone===null||typeof data.preference.timezone==='string'))throw Error('unavailable')
+  setVersion(data.preference.version);setEnabled(data.preference.enabled);setZone(data.preference.timezone??'');setConfirmed(false)
+ }catch{setVersion(null);setError(true)}finally{setBusy(false)}}
+ const save=async()=>{if(version===null||busy||enabled&&!confirmed)return;setBusy(true);setError(false);try{
+  const r=await tgFetch('/api/notification-preferences',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,timezone:zone||null,version})}),data=await r.json()
+  if(!r.ok||data.ok!==true||data.preference?.version!==version+1||data.preference.enabled!==enabled||data.preference.timezone!==(zone||null))throw Error('unconfirmed')
+  setVersion(data.preference.version)
+ }catch{setVersion(null);setError(true)}finally{setBusy(false)}}
+ return <section style={{padding:16}}><button type="button" onClick={()=>void load()}>{lang==='es'?'Notificaciones proactivas':'Proactive notifications'}</button>
+ {open&&<div><p>{lang==='es'?'Desactivadas por defecto. Solo avisos generales entre las 10:00 y las 20:00 de la zona que confirmes. Un envio ya en curso puede llegar despues de desactivar.':'Off by default. Generic notices only from 10:00 to 20:00 in your confirmed time zone. An in-flight delivery may arrive after disabling.'}</p>
+ <label><input type="checkbox" checked={enabled} disabled={busy||version===null} onChange={e=>setEnabled(e.target.checked)}/>{lang==='es'?'Permitir avisos':'Allow notices'}</label>
+ <label>{lang==='es'?'Zona IANA elegida':'Selected IANA zone'}<input value={zone} placeholder="America/Santiago" disabled={busy} onChange={e=>{setZone(e.target.value);setConfirmed(false)}}/></label>
+ <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{lang==='es'?'Confirmo esta zona horaria':'I confirm this time zone'}</label>
+ <button type="button" disabled={busy||version===null||enabled&&!confirmed} onClick={()=>void save()}>{lang==='es'?'Guardar avisos':'Save notices'}</button>
+ {error&&<p role="alert">{lang==='es'?'No se confirmo el cambio. Recupera el estado con el boton de notificaciones; no se repetira automaticamente.':'Change not confirmed. Reload using the notifications button; it will not be retried automatically.'}</p>}</div>}
+ </section>
+}
+
 export default function SettingsPage() {
   const router = useRouter()
   const { user, loading: userLoading, lang, setUser, refresh } = useUser()
@@ -769,6 +792,7 @@ export default function SettingsPage() {
           </div>
         </div>
       )}
+      <ProactiveNotificationSettings lang={lang} />
     </div>
   )
 }
