@@ -88,6 +88,13 @@ function ddlHash(sql: string) {
   return createHash('sha256').update(normalized).digest('hex')
 }
 const reviewedAttemptSequenceHash = ddlHash(reviewedAttemptSequence)
+// Optional BL14/025 writers on the shared history table. Only the complete,
+// reviewed definitions are accepted; no runtime migration or broad trigger bypass.
+const reviewedReactionDDL: Record<string, string> = {
+  reaction_receipt_new_message: 'cf8cc674795e62a2edfe014b6087972974249c088acd2481573d0ffbe9360b87',
+  reaction_write_guard: '4f5f5233ef4789d63cc8f12741cda29bb45b5a9939d59b510abdfe25354bca3b',
+  reaction_write_publish: '6ff79b606aca01d1a2dc0be1d8315c75430a5fe2665d840f5ec793784e06156e',
+}
 const extendedGiftDDL:Record<string,string> = {
   "gift_photo_operation_details": "7a30d98fb6b101c0e59af17a97ed4be3610bf56c1be3931af69a01142864ca9a",
   "gift_photo_operation_recovery": "6f17a42c27af6f08b52019e184b81e12593c4d48751c617e4ea3c15b2675748e",
@@ -114,7 +121,17 @@ export async function checkGiftSchema(db: SQL) {
     const row=rows.find(r=>r.name===name)
     if(!row||typeof row.sql!=='string'||ddlHash(row.sql)!==hash)issues.push('definition:'+name)
   }
+  const reactions = rows.some(row => Object.hasOwn(reviewedReactionDDL, String(row.name)) ||
+    row.name === 'reaction_learning_frontier' || row.name === 'message_reaction_receipts')
+  if (reactions) for (const [name, hash] of Object.entries(reviewedReactionDDL)) {
+    const row = rows.find(row => row.name === name)
+    if (!row || row.type !== 'trigger' || row.tbl_name !== 'conversation_history' ||
+        typeof row.sql !== 'string' || ddlHash(row.sql) !== hash) issues.push('definition:' + name)
+  }
   for (const row of rows) {
+    if (row.type === 'trigger' && row.tbl_name === 'conversation_history' &&
+        Object.hasOwn(reviewedReactionDDL, String(row.name)) && typeof row.sql === 'string' &&
+        ddlHash(row.sql) === reviewedReactionDDL[String(row.name)]) continue
     if(extended && String(row.name) in extendedGiftDDL)continue
     if(row.type==='index' && row.sql==null && String(row.name).startsWith('sqlite_autoindex_gift_photo_operation_details_'))continue
     if ((String(row.tbl_name)==='gift_photo_operation_details')) {issues.push('unreviewed:'+String(row.name));continue}

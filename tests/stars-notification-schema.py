@@ -144,7 +144,7 @@ class SchemaCompatibility(unittest.TestCase):
             self.assertIsNone(pattern.search(sql),
                               f'{name} escribe en tablas economicas: {sql}')
 
-    def test_07_notification_call_inside_applied_branch(self):
+    def test_07_verified_notification_call_inside_applied_branch(self):
         tree = load_tree()
         function = next((n for n in tree.body
                          if isinstance(n, ast.AsyncFunctionDef)
@@ -162,7 +162,7 @@ class SchemaCompatibility(unittest.TestCase):
         for index, stmt in enumerate(applied.body):
             if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Await):
                 call = stmt.value.value
-                if isinstance(call, ast.Call) and getattr(call.func, 'id', None) == '_notify_referral_commission':
+                if isinstance(call, ast.Call) and getattr(call.func, 'id', None) == '_notify_verified_commission':
                     call_index = index
                     names = [getattr(arg, 'id', None) for arg in call.args]
                     self.assertEqual(names, ['result', 'telegram_id', 'charge_id', 'bot'])
@@ -171,10 +171,26 @@ class SchemaCompatibility(unittest.TestCase):
                     and stmt.value.value == 'applied'):
                 return_index = index
 
-        self.assertIsNotNone(call_index, 'falta la llamada a _notify_referral_commission')
+        self.assertIsNotNone(call_index, 'falta la llamada a _notify_verified_commission')
         self.assertIsNotNone(return_index, "falta return 'applied'")
         self.assertLess(call_index, return_index,
                         'la notificacion debe ejecutarse antes de return applied')
+
+        # BL17 delegates delivery to its durable coordinator, never to the legacy sender.
+        calls = [n for n in ast.walk(function) if isinstance(n, ast.Call)]
+        self.assertEqual(sum(getattr(n.func, 'id', None) == '_notify_verified_commission' for n in calls), 1)
+        self.assertFalse(any(getattr(n.func, 'id', None) == '_notify_referral_commission' for n in calls))
+        wrapper = next(n for n in tree.body if isinstance(n, ast.AsyncFunctionDef)
+                       and n.name == '_notify_verified_commission')
+        imports = [n for n in ast.walk(wrapper) if isinstance(n, ast.ImportFrom)]
+        self.assertTrue(any(n.module == 'api.bot.notification_delivery'
+                            and any(a.name == 'notify_commission' for a in n.names) for n in imports))
+        delegated = [n.value for n in ast.walk(wrapper) if isinstance(n, ast.Await)
+                     and isinstance(n.value, ast.Call)
+                     and getattr(n.value.func, 'id', None) == 'notify_commission']
+        self.assertEqual(len(delegated), 1)
+        self.assertEqual([getattr(arg, 'id', None) for arg in delegated[0].args],
+                         ['result', 'buyer_id', 'charge_id', 'bot'])
 
     def test_08_five_error_codes_documented(self):
         constants = []

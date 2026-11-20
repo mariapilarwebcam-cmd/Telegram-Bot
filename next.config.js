@@ -19,18 +19,7 @@ const nextConfig = {
     serverComponentsExternalPackages: ['sharp'],
   },
 
-  // ✅ Ayuda a Vercel a manejar los binarios nativos en las funciones Serverless
-  outputFileTracingExcludes: {
-    '*': [
-      'node_modules/@swc/core-linux-x64-gnu',
-      'node_modules/@swc/core-linux-x64-musl',
-      'node_modules/esbuild/linux',
-      'node_modules/webpack',
-      'node_modules/rollup',
-      'node_modules/terser',
-      'node_modules/sharp/**/*',
-    ],
-  },
+  // Keep traced dependencies: excluding external sharp would remove its runtime binary.
 
   async headers() {
     return [
@@ -53,7 +42,7 @@ module.exports = withSentryConfig(
     project: 'javascript-nextjs',
     silent: true,
     widenClientFileUpload: true,
-    hideSourceMaps: true,
+    sourcemaps: { deleteSourcemapsAfterUpload: true },
     disableLogger: true,
   }
 )

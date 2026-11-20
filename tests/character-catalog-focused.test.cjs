@@ -125,10 +125,18 @@ test('archived operation before provider start can refund exactly once under exi
  assert.equal(p.kind,'consumed');assert.equal(await api.http.resolveOperationFailure(p.operationId),'refunded');await api.http.resolveOperationFailure(p.operationId)
  assert.equal(h.native.prepare("SELECT COUNT(*) n FROM user_inventory WHERE item_key=' exact '").get().n,1)
 })
-test('proactive cron skips archived identity before claim, writes or external delivery',async()=>{
- let writes=0
- const cron=compile('app/api/cron/proactive/route.ts',{...next,'@/lib/vip-inbox':compile('lib/vip-inbox.ts',{'crypto':crypto,'./vip-payments':{}}),'@/lib/db-queries':{getInactiveUsers:async()=>[{telegram_id:'u',character_gender:'female',character_archetype:'demon_girl'}]},'@/lib/turso':{execute:()=>{writes++;assert.fail('archived proactive write')}},'@/lib/constants':constants},{TELEGRAM_BOT_TOKEN:'synthetic',MINI_APP_URL:'https://local.invalid',CRON_SECRET:'synthetic'})
- const response=await cron.GET(new Request('https://local.invalid/cron',{headers:{authorization:'Bearer synthetic'}}));assert.equal(response.status,200);assert.equal((await response.json()).stats.sent,0);assert.equal(writes,0)
+test('proactive cron skips archived identity before claim, writes or external delivery',async t=>{
+ const h=require('./helpers/bl16-automation-fixture.cjs').setup(t)
+ await h.consent()
+ assert(await h.proactive.eligibleNotification(h.db,'123'),'otherwise eligible opted-in user')
+ h.native.exec("UPDATE user_characters SET archetype='demon_girl' WHERE id=1")
+ let runs=0
+ h.options.failSql=sql=>/INSERT INTO proactive_deliveries|UPDATE users SET proactive_count/.test(sql)
+ const cron=compile('app/api/cron/proactive/route.ts',{...next,'@/lib/vip-inbox':compile('lib/vip-inbox.ts',{'crypto':crypto,'./vip-payments':{}}),'@/lib/turso':{db:h.db},'@/lib/proactive-notifications':{runProactiveNotifications:async(...args)=>{runs++;return h.proactive.runProactiveNotifications(...args)}}},{PROACTIVE_NOTIFICATIONS_ENABLED:'true',TELEGRAM_BOT_TOKEN:'synthetic',MINI_APP_URL:'https://local.invalid',CRON_SECRET:'synthetic'})
+ const response=await cron.GET(new Request('https://local.invalid/cron',{headers:{authorization:'Bearer synthetic'}}))
+ assert.equal(response.status,200);assert.equal((await response.json()).sent,0);assert.equal(runs,1)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM proactive_deliveries').get().n,0)
+ assert.equal(h.native.prepare("SELECT proactive_count FROM users WHERE telegram_id='123'").get().proactive_count,0)
 })
 
 test('nullable legacy display name preserves default without weakening exact catalog identity',async t=>{const h=room(t);h.native.exec("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1 WHERE telegram_id='u'");const response=await select(h.db)(request({gender:'female',archetype:'nurse',character_name:null}));assert.equal(response.status,200);assert.equal(h.native.prepare("SELECT character_name FROM user_characters WHERE archetype='nurse'").get().character_name,'Character')})

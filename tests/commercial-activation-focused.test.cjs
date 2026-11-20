@@ -200,7 +200,7 @@ test('local read fixtures wait for a brief competing SQLite writer instead of re
 
 test('disabled pool suppresses new and recovered reminders without deleting reminder state',async t=>{
  const env=active(),h=live(t,env)
- h.image(1);h.offer(1,1);h.native.exec("UPDATE photo_offers SET created_at=unixepoch()-90000")
+ h.image(1);h.offer(1,1);h.native.exec("UPDATE photo_offers SET created_at=unixepoch()-46800") // 13h: past the 12h reminder minimum, inside the 24h offer lifetime.
  const id=message(h),tx=await h.db.transaction('write'),photo=await h.rights.resolveCanonicalPhoto(tx,1)
  await h.commerce.commercialPublication(tx,{userId:'u',characterId:1,photoId:photo.id,imageId:1,offerId:1,messageId:id,mode:'none',unlocked:false,source:'pool',offerCreated:true})
  await h.commerce.appendCommercialEvent(tx,{key:'shown',userId:'u',characterId:1,photoId:photo.id,imageId:1,offerId:1,messageId:id,kind:'offer_shown'});await tx.commit()
