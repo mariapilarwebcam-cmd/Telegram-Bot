@@ -11,7 +11,7 @@ function controller(storage,options={}){
  const start=source.indexOf('  const buyWithCrypto ='),end=source.indexOf('  useEffect(()=>{',start)
  assert.ok(start>=0&&end>start)
  const exports={},calls={issue:[],transfer:0,wallet:0,poll:[],alerts:[]}
- const sandbox={exports,...client,localStorage:storage,user:{telegram_id:'123'},cryptoSubmitting:{current:false},premiumCategory:'gems',lang:'es',
+ const sandbox={exports,...client,localStorage:storage,sessionVersion:1,user:{telegram_id:'123'},cryptoSubmitting:{current:false},premiumCategory:'gems',lang:'es',
   setPurchasing(){},setCryptoRecovery(){},startPolling:(...a)=>calls.poll.push(a),alert:s=>calls.alerts.push(s),
   tonConnectUI:{connected:true,account:{address:'synthetic-sender'},sendTransaction:async()=>{
     calls.wallet++;if(options.walletError)throw Error('Synthetic lost wallet response')
@@ -100,7 +100,7 @@ test('reload effect resumes a pending reference without creating another operati
  const start=source.indexOf('  useEffect(()=>{',source.indexOf('  const buyWithCrypto ='))
  const end=source.indexOf('  const handleExchange =',start),poll=[]
  const code=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2020}}).outputText
- vm.runInNewContext(code,{...client,localStorage:storage,user:{telegram_id:'123'},setCryptoRecovery(){},
+ vm.runInNewContext(code,{...client,localStorage:storage,sessionVersion:1,user:{telegram_id:'123'},setCryptoRecovery(){},
    startPolling:(...a)=>poll.push(a),useEffect:callback=>callback(),cryptoPollGeneration:{current:0},pollRef:{current:null},clearInterval(){}})
  assert.deepEqual(poll,[['saved-reference',1]])
 })

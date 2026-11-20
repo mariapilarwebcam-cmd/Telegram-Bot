@@ -23,6 +23,18 @@ export async function confirmVipCrypto(db: Client, tid: string, body: any, recip
   if (!invoice || invoice.plan !== body.plan) return { status: 'review_required', reason: 'invoice_mismatch' }
   const existing = await findCreditedVip(db, reference, tid)
   if (existing) return { status: 'paid', already: true, subscription: existing }
+  // New invoices carry their original recipient; legacy invoices are never backfilled.
+  const durableSchema=await db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name='vip_ton_intents'")
+  if(durableSchema.rows.length){
+    const context=(await db.execute({sql:'SELECT * FROM vip_ton_intents WHERE reference=? AND telegram_id=?',args:[reference,tid]})).rows[0]
+    if(context){
+      if(context.plan!==invoice.plan || context.days!==invoice.days || context.expected_amount_units!==invoice.expected_amount_units ||
+         context.currency!=='USDT'||context.network!=='ton-mainnet'||context.jetton_master!=='EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'||typeof context.recipient!=='string'){
+        return {status:'review_required',reason:'vip_ton_snapshot_mismatch'}
+      }
+      recipient=context.recipient
+    }
+  }
   if (!recipient) throw new Error('recipient_not_configured')
   let traceId: string | undefined
   let cursor: unknown = body.discovery_cursor ?? null

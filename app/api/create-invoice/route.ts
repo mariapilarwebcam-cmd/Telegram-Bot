@@ -115,7 +115,7 @@ async function bl12_POST(request: Request) {
       )
     }
 
-    return NextResponse.json({ invoice_link: data.result })
+    return NextResponse.json({ invoice_link: data.result, reference: invoice.invoice_payload })
   } catch (error: any) {
     console.error('Error creando invoice:', error)
     return NextResponse.json({ error: 'Error interno' }, { status: 500 })

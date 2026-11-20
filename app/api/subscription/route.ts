@@ -211,31 +211,8 @@ async function handleConfirm(tid: string, body: any) {
   })
 }
 
-async function handleCreateCryptoInvoice(tid: string, body: any, user: any) {
-  const planId = String(body?.plan || '')
-  const plan = VIP_PLANS.find((p) => p.id === planId)
-
-  if (!plan) return NextResponse.json({ error: 'Plan inválido' }, { status: 400 })
-  if (!RECIPIENT_WALLET || RECIPIENT_WALLET.length < 40) return NextResponse.json({ error: 'Configuración incompleta: falta wallet de destino' }, { status: 500 })
-
-  const reference = `VIP_${planId}_${tid}_${randomUUID()}`
-  const units = usdtToUnits(plan.crypto_price)
-  await db.execute({
-    sql: `INSERT INTO vip_invoices
-          (reference, telegram_id, payment_method, plan, days, expected_amount_units, currency)
-          VALUES (?, ?, 'crypto', ?, ?, ?, 'USDT')`,
-    args: [reference, tid, plan.id, plan.days, units],
-  })
-
-  return NextResponse.json({
-    payment_data: {
-      amount: plan.crypto_price,
-      amountUnits: units,
-      recipientAddr: RECIPIENT_WALLET,
-      reference,
-    },
-    plan: { id: plan.id, label: plan.label, crypto_price: plan.crypto_price, days: plan.days },
-  })
+async function handleCreateCryptoInvoice(_tid: string, _body: any, _user: any) {
+  return NextResponse.json({error:'vip_client_update_required',protocol:'vip_ton_v2'},{status:409})
 }
 
 async function handleConfirmCrypto(tid: string, body: any) {

@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
@@ -14,22 +14,29 @@ const SUPPORT_URL = 'https://t.me/TabooRealmSupport'
 
 
 function ProactiveNotificationSettings({lang}:{lang:string}){
+ const {user,sessionVersion}=useUser(),owner=user?.telegram_id==null?null:String(user.telegram_id)
+ const renderedSession=useRef(sessionVersion)
+ const view=useRef({owner,generation:0,live:false}),flight=useRef(false)
+ if(view.current.owner!==owner||renderedSession.current!==sessionVersion){view.current={owner,generation:view.current.generation+1,live:false};flight.current=false;renderedSession.current=sessionVersion}
+ useEffect(()=>{view.current.live=true;setVersion(null);setEnabled(false);setZone('');setConfirmed(false);setBusy(false);setError(false);return()=>{view.current.live=false;view.current.generation++;flight.current=false}},[owner,sessionVersion])
+ const begin=()=>{if(flight.current||!view.current.live||!owner)return null;flight.current=true;const generation=view.current.generation;return ()=>view.current.live&&view.current.owner===owner&&view.current.generation===generation}
+
  const [open,setOpen]=useState(false),[version,setVersion]=useState<number|null>(null),[enabled,setEnabled]=useState(false),[zone,setZone]=useState(''),[confirmed,setConfirmed]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(false)
- const load=async()=>{setOpen(true);setBusy(true);setError(false);try{
+ const load=async()=>{const current=begin();if(!current)return;setOpen(true);setBusy(true);setError(false);try{
   const r=await tgFetch('/api/notification-preferences',{cache:'no-store'}),data=await r.json()
   if(!r.ok||data.ok!==true||typeof data.preference?.enabled!=='boolean'||!Number.isSafeInteger(data.preference?.version)||data.preference.version<0||!(data.preference.timezone===null||typeof data.preference.timezone==='string'))throw Error('unavailable')
-  setVersion(data.preference.version);setEnabled(data.preference.enabled);setZone(data.preference.timezone??'');setConfirmed(false)
- }catch{setVersion(null);setError(true)}finally{setBusy(false)}}
- const save=async()=>{if(version===null||busy||enabled&&!confirmed)return;setBusy(true);setError(false);try{
+  if(current()){setVersion(data.preference.version);setEnabled(data.preference.enabled);setZone(data.preference.timezone??'');setConfirmed(false)}
+ }catch{if(current()){setVersion(null);setError(true)}}finally{if(current()){flight.current=false;setBusy(false)}}}
+ const save=async()=>{if(version===null||busy||enabled&&!confirmed)return;const current=begin();if(!current)return;setBusy(true);setError(false);try{
   const r=await tgFetch('/api/notification-preferences',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled,timezone:zone||null,version})}),data=await r.json()
   if(!r.ok||data.ok!==true||data.preference?.version!==version+1||data.preference.enabled!==enabled||data.preference.timezone!==(zone||null))throw Error('unconfirmed')
-  setVersion(data.preference.version)
- }catch{setVersion(null);setError(true)}finally{setBusy(false)}}
- return <section style={{padding:16}}><button type="button" onClick={()=>void load()}>{lang==='es'?'Notificaciones proactivas':'Proactive notifications'}</button>
+  if(current())setVersion(data.preference.version)
+ }catch{if(current()){setVersion(null);setError(true)}}finally{if(current()){flight.current=false;setBusy(false)}}}
+ return <section style={{padding:16}}><button type="button" disabled={busy} onClick={()=>void load()}>{lang==='es'?'Notificaciones proactivas':'Proactive notifications'}</button>
  {open&&<div><p>{lang==='es'?'Desactivadas por defecto. Solo avisos generales entre las 10:00 y las 20:00 de la zona que confirmes. Un envio ya en curso puede llegar despues de desactivar.':'Off by default. Generic notices only from 10:00 to 20:00 in your confirmed time zone. An in-flight delivery may arrive after disabling.'}</p>
  <label><input type="checkbox" checked={enabled} disabled={busy||version===null} onChange={e=>setEnabled(e.target.checked)}/>{lang==='es'?'Permitir avisos':'Allow notices'}</label>
  <label>{lang==='es'?'Zona IANA elegida':'Selected IANA zone'}<input value={zone} placeholder="America/Santiago" disabled={busy} onChange={e=>{setZone(e.target.value);setConfirmed(false)}}/></label>
- <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>{lang==='es'?'Confirmo esta zona horaria':'I confirm this time zone'}</label>
+ <label><input type="checkbox" checked={confirmed} disabled={busy} onChange={e=>setConfirmed(e.target.checked)}/>{lang==='es'?'Confirmo esta zona horaria':'I confirm this time zone'}</label>
  <button type="button" disabled={busy||version===null||enabled&&!confirmed} onClick={()=>void save()}>{lang==='es'?'Guardar avisos':'Save notices'}</button>
  {error&&<p role="alert">{lang==='es'?'No se confirmo el cambio. Recupera el estado con el boton de notificaciones; no se repetira automaticamente.':'Change not confirmed. Reload using the notifications button; it will not be retried automatically.'}</p>}</div>}
  </section>
@@ -37,7 +44,7 @@ function ProactiveNotificationSettings({lang}:{lang:string}){
 
 export default function SettingsPage() {
   const router = useRouter()
-  const { user, loading: userLoading, lang, setUser, refresh } = useUser()
+  const { sessionVersion, user, loading: userLoading, lang, setUser, refresh } = useUser()
   const t = getTranslations(lang)
 
   const [analyticsEnabled, setAnalyticsEnabled] = useState(false)
@@ -792,7 +799,7 @@ export default function SettingsPage() {
           </div>
         </div>
       )}
-      <ProactiveNotificationSettings lang={lang} />
+      <ProactiveNotificationSettings key={JSON.stringify([user.telegram_id,sessionVersion])} lang={lang} />
     </div>
   )
 }

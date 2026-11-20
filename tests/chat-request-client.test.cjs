@@ -67,8 +67,9 @@ function ui(status){
  const storage=memory(),source=fs.readFileSync(path.join(__dirname,'../app/chat/[id]/page.tsx'),'utf8')
  const start=source.indexOf('  const send ='),end=source.indexOf('  useEffect(()=>{',start)
  assert.ok(start>=0&&end>start)
+ const scopeGuard=loader()('lib/frontend-operation-scope.ts').createViewScope();scopeGuard.enter('owner:1')
  const setters={},exports={},sandbox={exports,...client,window:{localStorage:storage,confirm:()=>true},user:{telegram_id:'owner'},input:'hola',loading:false,
-  sendingRef:{current:false},characterId:1,totalUserMessages:10,chatRecovery:false,isVip:false,activePass:null,lang:'es',
+  viewScope:{current:scopeGuard},sendingRef:{current:false},characterId:1,totalUserMessages:10,chatRecovery:false,isVip:false,activePass:null,lang:'es',
   messages:[],alert(){},Analytics:{},tgFetch:async(_url,init)=>{
    const p={requestId:JSON.parse(init.body).request_id}
    return status==='published'?Response.json(published(p)):Response.json({status,operation_id:'op',request_id:p.requestId},{status:status==='refunded'?409:202})

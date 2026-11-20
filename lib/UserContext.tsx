@@ -13,10 +13,10 @@ export interface UserData {
 }
 export type BootstrapStatus='loading'|'ready'|'sdk_unavailable'|'outside_telegram'|'auth_error'|'temporary_error'|'error'
 interface UserContextType {
- user:UserData|null;loading:boolean;lang:Language;isTelegram:boolean;status:BootstrapStatus;error:string|null;retryAfter:number
+ sessionVersion:number;user:UserData|null;loading:boolean;lang:Language;isTelegram:boolean;status:BootstrapStatus;error:string|null;retryAfter:number
  setGems:(n:number)=>void;setHookRemaining:(n:number)=>void;setUser:(u:UserData)=>void;refresh:()=>Promise<void>;retry:()=>Promise<void>
 }
-const UserContext=createContext<UserContextType>({user:null,loading:true,lang:'es',isTelegram:false,status:'loading',error:null,retryAfter:0,setGems:()=>{},setHookRemaining:()=>{},setUser:()=>{},refresh:async()=>{},retry:async()=>{}})
+const UserContext=createContext<UserContextType>({sessionVersion:0,user:null,loading:true,lang:'es',isTelegram:false,status:'loading',error:null,retryAfter:0,setGems:()=>{},setHookRemaining:()=>{},setUser:()=>{},refresh:async()=>{},retry:async()=>{}})
 export function validUserSnapshot(value:any,owner:string):value is UserData{
  return !!value&&typeof value==='object'&&value.telegram_id===owner&&typeof value.first_name==='string'&&
   ['es','en'].includes(value.language)&&typeof value.gems==='number'&&Number.isFinite(value.gems)&&
@@ -40,6 +40,7 @@ function wait(ms:number,signal:AbortSignal):Promise<void>{return new Promise((re
  signal.addEventListener('abort',abort,{once:true})
 })}
 export function UserProvider({children}:{children:ReactNode}){
+ const [sessionVersion,setSessionVersion]=useState(0)
  const [user,setUserState]=useState<UserData|null>(null),[loading,setLoading]=useState(true),[lang,setLang]=useState<Language>('es')
  const [isTelegram,setIsTelegram]=useState(false),[status,setStatus]=useState<BootstrapStatus>('loading'),[error,setError]=useState<string|null>(null),[retryAfter,setRetryAfter]=useState(0)
  const router=useRouter(),pathname=usePathname(),live=useRef(false),lifecycle=useRef<AbortController|null>(null)
@@ -97,6 +98,7 @@ export function UserProvider({children}:{children:ReactNode}){
    const owner=String(tg.initDataUnsafe.user.id),raw=String(tg.initData)
    if(session.current?.owner!==owner||session.current?.raw!==raw){
     if(session.current?.owner!==owner){userRef.current=null;setUserState(null)}
+    setSessionVersion(v=>v+1)
     session.current={owner,raw,start:typeof tg.initDataUnsafe.start_param==='string'?tg.initDataUnsafe.start_param:null}
     referralConfirmed.current=null;referralAttempts.current=0;referralRetryAt.current=0;if(referralTimer.current)clearTimeout(referralTimer.current)
    }
@@ -116,9 +118,10 @@ export function UserProvider({children}:{children:ReactNode}){
  useEffect(()=>{if(retryAfter<=0)return;const timer=setTimeout(()=>setRetryAfter(n=>Math.max(0,n-1)),1000);return()=>clearTimeout(timer)},[retryAfter])
  useEffect(()=>{if(loading||!user)return;if(pathname==='/'&&!onboardingState(user).complete)router.replace('/onboarding')},[pathname,user,loading,router])
  const setUser=(value:UserData)=>{if(value.telegram_id===session.current?.owner){const before=onboardingState(userRef.current);applyUser(value);if(!before.complete&&onboardingState(value).complete)void recoverReferral()}}
- const setGems=(n:number)=>{if(userRef.current)setUser({...userRef.current,gems:n})}
- const setHookRemaining=(n:number)=>{if(userRef.current)setUser({...userRef.current,hook_messages_remaining:n})}
- return <UserContext.Provider value={{user,loading,lang,isTelegram,status,error,retryAfter,setGems,setHookRemaining,setUser,refresh,retry:refresh}}>{children}</UserContext.Provider>
+ const renderSession=session.current
+ const setGems=(n:number)=>{if(renderSession===session.current&&user?.telegram_id===userRef.current?.telegram_id&&userRef.current&&Number.isFinite(n))setUser({...userRef.current,gems:n})}
+ const setHookRemaining=(n:number)=>{if(renderSession===session.current&&user?.telegram_id===userRef.current?.telegram_id&&userRef.current&&Number.isFinite(n))setUser({...userRef.current,hook_messages_remaining:n})}
+ return <UserContext.Provider value={{sessionVersion,user,loading,lang,isTelegram,status,error,retryAfter,setGems,setHookRemaining,setUser,refresh,retry:refresh}}>{children}</UserContext.Provider>
 }
 export function useUser(){return useContext(UserContext)}
 export function BootstrapNotice(){

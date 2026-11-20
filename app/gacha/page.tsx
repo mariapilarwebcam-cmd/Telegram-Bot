@@ -4,7 +4,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { flushSync } from 'react-dom'
 import { useRouter } from 'next/navigation'   
-import { useUser } from '@/lib/UserContext'
+import { useUser, BootstrapNotice } from '@/lib/UserContext'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { requestGacha, hasPendingGacha } from '@/lib/gacha-request-client'
 import { getTranslations } from '@/lib/i18n'
@@ -93,12 +93,23 @@ const SHOWCASE_OUTFITS = [
 
 export default function GachaPage() {
   const router = useRouter()
-  const { user, loading: userLoading, lang, refresh, setUser } = useUser()
+  const { sessionVersion, user, loading: userLoading, lang, refresh, setUser } = useUser()
   const t = getTranslations(lang)
 
   const [spinning, setSpinning] = useState(false)
   const [pendingSpin, setPendingSpin] = useState(false)
   const spinBusy = useRef(false)
+  const owner = user?.telegram_id == null ? null : String(user.telegram_id)
+  const sessionScope=JSON.stringify([owner,sessionVersion])
+  const [visibleScope,setVisibleScope]=useState(sessionScope)
+  const renderedSession=useRef(sessionVersion)
+  const view = useRef({owner,generation:0,live:false})
+  if(view.current.owner!==owner||renderedSession.current!==sessionVersion){view.current={owner,generation:view.current.generation+1,live:false};renderedSession.current=sessionVersion}
+  const timers=useRef(new Set<ReturnType<typeof setTimeout>>())
+  const spinSequence=useRef(0)
+  const particleFrame=useRef(0)
+  const animationGeneration=useRef(0)
+  const schedule=(fn:()=>void,delay:number)=>{const generation=view.current.generation,sequence=spinSequence.current;const id=setTimeout(()=>{timers.current.delete(id);if(view.current.live&&view.current.generation===generation&&spinSequence.current===sequence)fn()},delay);timers.current.add(id);return id}
   useEffect(() => {
     if (!user?.telegram_id) return
     let cancelled=false
@@ -110,7 +121,7 @@ export default function GachaPage() {
        .catch(()=>{if(!cancelled)setPendingSpin(true)})
     } catch {setPendingSpin(true)}
     return ()=>{cancelled=true}
-  },[user?.telegram_id])
+  },[user?.telegram_id,sessionVersion])
   const [result, setResult] = useState<any>(null)
   const [error, setError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<'characters' | 'outfits'>('characters')
@@ -145,6 +156,12 @@ export default function GachaPage() {
   
   const currentResultData = useRef<any>(null)
   const hasFinished = useRef(false)
+  useEffect(()=>{
+    view.current.live=true;setVisibleScope(sessionScope);spinBusy.current=false;hasFinished.current=true
+    setSpinning(false);setShowSkip(false);setIsShaking(false);setResult(null);setPendingSpin(false);setError(null);setIsVip(false);setOwnedCharacters([]);setShowInventory(false)
+    currentResultData.current=null;currentPrize.current=null
+    return()=>{view.current.live=false;view.current.generation++;spinBusy.current=false;for(const id of timers.current)clearTimeout(id);timers.current.clear();cancelAnimationFrame(rafId.current);cancelAnimationFrame(particleFrame.current)}
+  },[owner,sessionVersion])
 
   // Fetch on each opening so quantities never come from the showcase or spin results.
   useEffect(() => {
@@ -167,15 +184,17 @@ export default function GachaPage() {
       .catch(() => { if (!cancelled) setInventoryError(true) })
       .finally(() => { if (!cancelled) setInventoryLoading(false) })
     return () => { cancelled = true }
-  }, [showInventory, user?.telegram_id])
+  }, [showInventory, user?.telegram_id,sessionVersion])
 
   useEffect(() => {
     if (!user?.telegram_id) return
+    let cancelled=false
     tgFetch('/api/subscription')
-      .then(res => res.json())
-      .then(data => setIsVip(!!data.active))
-      .catch(console.error)
-  }, [user?.telegram_id])
+      .then(res => {if(!res.ok)throw Error('subscription_unavailable');return res.json()})
+      .then(data => {if(!cancelled)setIsVip(!!data.active)})
+      .catch(()=>{})
+    return()=>{cancelled=true}
+  }, [user?.telegram_id,sessionVersion])
 
   useEffect(() => {
     if (reelItems.length === 0) {
@@ -185,13 +204,15 @@ export default function GachaPage() {
 
   useEffect(() => {
     if (!user?.telegram_id) return
+    let cancelled=false
     tgFetch('/api/characters')
-      .then(res => res.json())
+      .then(res => {if(!res.ok)throw Error('characters_unavailable');return res.json()})
       .then(data => {
-        if (data.characters) setOwnedCharacters(data.characters.map((c: any) => c.archetype))
+        if (!cancelled && data.characters) setOwnedCharacters(data.characters.map((c: any) => c.archetype))
       })
-      .catch(console.error)
-  }, [user?.telegram_id])
+      .catch(()=>{})
+    return()=>{cancelled=true}
+  }, [user?.telegram_id,sessionVersion])
 
   useEffect(() => {
     const cv = bgCanvasRef.current
@@ -265,7 +286,9 @@ export default function GachaPage() {
       })
     }
 
+    const generation=view.current.generation
     const loop = () => {
+      if(!view.current.live||view.current.generation!==generation)return
       cx.clearRect(0, 0, cv.width, cv.height)
       parts = parts.filter(p => p.life > 0)
       parts.forEach(p => {
@@ -276,15 +299,13 @@ export default function GachaPage() {
         else { cx.fillRect(p.x - p.r / 2, p.y - p.r / 4, p.r, p.r / 2) }
       })
       cx.globalAlpha = 1
-      if (parts.length > 0) requestAnimationFrame(loop)
+      if (parts.length > 0) particleFrame.current=requestAnimationFrame(loop)
       else cx.clearRect(0, 0, cv.width, cv.height)
     }
     loop()
   }
 
-  const onLanded = () => {
-    if (!currentPrize.current) return
-    const p = currentPrize.current
+  const onLanded = (confirmedResult:any, p:Prize) => {
 
     setGlowClass(`glow-${p.tier}`)
     setTierLabel(p.tier === 'common' ? '· COMÚN ·' : p.tier === 'rare' ? '· RARO ·' : p.tier === 'epic' ? '· ÉPICO ·' : p.tier === 'legendary' ? '· LEGENDARIO ·' : '· MÍTICO ·')
@@ -301,24 +322,26 @@ export default function GachaPage() {
     }
 
     setIsShaking(true)
-    setTimeout(() => setIsShaking(false), 400)
+    schedule(() => setIsShaking(false), 400)
 
-    setTimeout(() => {
-      setResult(currentResultData.current)
+    schedule(() => {
+      setResult(confirmedResult)
+      setSpinning(false)
     }, 600)
   }
 
   const finishSpin = () => {
-    if (hasFinished.current) return
+    if (hasFinished.current || !view.current.live || animationGeneration.current!==view.current.generation) return
     hasFinished.current = true
 
     cancelAnimationFrame(rafId.current)
-    setSpinning(false)
     setShowSkip(false)
-    onLanded()
+    if(currentPrize.current && currentResultData.current)onLanded(currentResultData.current,currentPrize.current)
+    else setSpinning(false)
   }
 
   const frame = (now: number) => {
+    if(!view.current.live||animationGeneration.current!==view.current.generation)return
     const t = Math.min(1, Math.max(0, (now - animStart.current) / SPIN_DURATION))
     const eased = 1 - Math.pow(1 - t, 3)
     const pos = startPos.current + (targetPos.current - startPos.current) * eased
@@ -343,6 +366,10 @@ export default function GachaPage() {
     }
 
     spinBusy.current = true
+    spinSequence.current++
+    const generation=view.current.generation
+    const current=()=>view.current.live&&view.current.generation===generation&&view.current.owner===String(user.telegram_id)
+    animationGeneration.current=generation
     setSpinning(true)
     setResult(null)
     setError(null)
@@ -356,6 +383,7 @@ export default function GachaPage() {
     try {
       const res = await requestGacha({owner:String(user.telegram_id),intent:{protocol:1,kind:'standard',interested_in:user.interested_in??null},storage:localStorage,send:tgFetch})
       const data = await res.json()
+      if(!current())return
 
       if (!res.ok) {
         setSpinning(false)
@@ -417,7 +445,7 @@ export default function GachaPage() {
           reelRef.current.style.transition = 'none'
           reelRef.current.style.transform = 'translateX(0px)'
         }
-        setTimeout(() => {
+        schedule(() => {
           const cw = reelWindowRef.current?.offsetWidth || 340
           targetPos.current = (cw / 2) - (WIN_INDEX * ITEM_WIDTH + ITEM_WIDTH / 2)
           startPos.current = 0
@@ -426,22 +454,24 @@ export default function GachaPage() {
           rafId.current = requestAnimationFrame(frame)
           setShowSkip(true)
           
-          setTimeout(() => {
-            if (spinning) finishSpin()
+          schedule(() => {
+            if (!hasFinished.current) finishSpin()
           }, SPIN_DURATION + 1000)
         }, 50)
       }
 
     } catch (e) {
+      if(!current())return
       setSpinning(false)
       setError('Error de conexión')
     } finally {
-      spinBusy.current=false
-      try {setPendingSpin(hasPendingGacha(localStorage,String(user.telegram_id)))} catch {setPendingSpin(true)}
+      if(current()){spinBusy.current=false
+      try {setPendingSpin(hasPendingGacha(localStorage,String(user.telegram_id)))} catch {setPendingSpin(true)}}
     }
   }
 
-  if (userLoading || !user) return <div className="spinner-full"><div className="spinner" /></div>
+  if (!user) return <BootstrapNotice />
+  if(visibleScope!==sessionScope)return <div className="spinner-full"><div className="spinner" /></div>
 
   return (
     <div className="page" style={{ paddingBottom: 32, minHeight: '100vh', overflow: 'hidden' }}>

@@ -1,5 +1,9 @@
 // app/chat/[id]/page.tsx
 "use client"
+import {createViewScope} from '@/lib/frontend-operation-scope'
+import {multimediaPointerStore} from '@/lib/multimedia-pointer-store'
+import {trustedImageReference} from '@/lib/trusted-image-reference'
+import {requestGemExchange,hasPendingExchange,pendingExchangeAmount} from '@/lib/gem-exchange-client'
 import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-request-client'
 
 import { useEffect, useState, useRef } from 'react'
@@ -114,7 +118,7 @@ export default function ChatPage() {
   const router = useRouter()
   const characterId = parseInt(id as string)
 
-  const { user, loading: userLoading, lang, setGems, setHookRemaining, refresh } = useUser()
+  const { sessionVersion, user, loading: userLoading, lang, setGems, setHookRemaining, refresh } = useUser()
 
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
@@ -353,6 +357,7 @@ export default function ChatPage() {
 
         if (data.character) {
           setCharacter(data.character)
+          setHasPhotoToken(data.has_photo_token===true)
           setCommercialEnabled(data.commercial_events_enabled===true)
           setCommercialOffer(data.commercial_offer??null)
           setCommercialOpportunity(data.commercial_offer?.message_id)
@@ -513,9 +518,16 @@ export default function ChatPage() {
     }, 1000)
   }
 
+  const viewScope = useRef(createViewScope())
+  const viewKey=JSON.stringify([user?.telegram_id,characterId,sessionVersion])
+  const renderedViewKey=useRef(viewKey)
+  if(renderedViewKey.current!==viewKey){viewScope.current.leave();renderedViewKey.current=viewKey}
+  useEffect(()=>{viewScope.current.enter(viewKey);sendingRef.current=false;setGeneratingImage(false);setGeneratingAudio(false);setExchanging(false);setUnlockingPhoto(null);setLoading(false);return()=>{viewScope.current.leave();sendingRef.current=false}},[viewKey])
+
   const send = async (acceptPenalty = false, textOverride?: string,reconcileOnly=false) => {
     const text = textOverride || input.trim()
     if (!text || !user || loading || sendingRef.current) return
+    const isCurrent=viewScope.current.capture()
     sendingRef.current = true
 
     let requestIdForView=''
@@ -539,6 +551,7 @@ export default function ChatPage() {
       const res=await requestChat({scope,body:{character_id:characterId,message:text,accept_penalty:acceptPenalty},
         send:tgFetch,storage:window.localStorage,reconcileOnly})
       const data = await res.json()
+      if(!isCurrent())return
       if(res.status===409&&data.error==='onboarding_required'){
         setOpeningNotice('onboarding_required');setInput(text);setChatRecovery(true)
         setMessages(current=>current.filter(m=>!!m.id||m.request_id!==requestIdForView))
@@ -611,6 +624,7 @@ export default function ChatPage() {
           
           if (typeof data.remaining_bonus_gems === 'number') {
             await refresh()
+            if(!isCurrent())return
           }
 
           // ✅ FIX #2: Actualizar el badge del pase localmente
@@ -642,27 +656,23 @@ export default function ChatPage() {
             })
           }
 
+          if(data.level_up&&data.new_level&&data.new_level_badge)setLevelUpModal({level:data.new_level,badgeKey:data.new_level_badge})
           if (wasFirstMessage && character) {
-            Analytics.firstMessageSent({
-              event_id: "message:" + data.reply.id,
+            try { void Promise.resolve(Analytics.firstMessageSent({
+              event_id: "message:" + data.assistant_message_id,
               character_id: characterId,
               archetype: character.archetype,
               level: data.level || 1,
-            })
+            })).catch(()=>{}) } catch { /* Optional telemetry never changes a confirmed chat result. */ }
           }
 
           if (data.level_up && data.new_level && data.new_level_badge) {
-            setLevelUpModal({
-              level: data.new_level,
-              badgeKey: data.new_level_badge,
-            })
-
-            Analytics.levelUp({
-              event_id: "level:" + data.reply.id,
+            try { void Promise.resolve(Analytics.levelUp({
+              event_id: "level:" + data.assistant_message_id,
               character_id: characterId,
               new_level: data.new_level,
               total_messages: data.total_user_messages || 0,
-            })
+            })).catch(()=>{}) } catch { /* Optional telemetry. */ }
           }
         }
       } else {
@@ -674,10 +684,12 @@ export default function ChatPage() {
         if (!acceptPenalty && !reconcileOnly && !chatRecovery) setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
       }
     } catch (err: any) {
+      if(!isCurrent())return
       console.error('[chat] fetch error:', err)
       alert('Error de conexión: ' + (err?.message || 'desconocido'))
       if (!acceptPenalty) setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
     } finally {
+      if(!isCurrent())return
       try{setChatRecovery(!!pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId])))}catch{setChatRecovery(true)}
       sendingRef.current = false
       setLoading(false)
@@ -698,7 +710,7 @@ export default function ChatPage() {
   const imageScopeRef = useRef(imageScope)
   imageScopeRef.current = imageScope
   useEffect(() => {
-    try { setLastAudio(JSON.parse(window.sessionStorage.getItem('a33:last-audio:'+imageScope)||'null')) }
+    try { setLastAudio(JSON.parse(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:last-audio:'+imageScope)||'null')) }
     catch { setLastAudio(null) }
     setIsPlayingAudio(false)
     setGeneratingAudio(false)
@@ -706,25 +718,27 @@ export default function ChatPage() {
     if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current)
     playingAudioUrl.current=null
     try {
-      if(window.sessionStorage.getItem('a33:pending-audio:'+imageScope)) {
+      if(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:pending-audio:'+imageScope)) {
+        const currentView=viewScope.current.capture()
         requestAudio({scope:imageScope,body:{character_id:characterId},send:tgFetch,
-          storage:window.sessionStorage,reconcileOnly:true}).then(async response=>{
+          storage:multimediaPointerStore(localStorage,sessionStorage),reconcileOnly:true}).then(async response=>{
           const data=await response.json()
-          if(imageScopeRef.current!==imageScope||!response.ok)return
+          if(!currentView()||imageScopeRef.current!==imageScope||!response.ok)return
           setLastAudio(data)
           if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
-            id:data.message_id,role:'assistant',content:data.audio_text+'\n\n[[audio:'+data.audio_url+']]'}))
+            id:data.message_id,role:'assistant',content:(data.audio_text||'')+'\n\n[[audio:'+data.audio_url+']]'}))
         }).catch(()=>{})
       }
     } catch { /* Pending remains until it can be reconciled. */ }
     return ()=>{playingAudio.current?.pause();if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current);playingAudioUrl.current=null}
   }, [imageScope])
   const requestPhoto = async (body: Record<string, unknown>) => {
+    const currentView=viewScope.current.capture()
     const scope = imageScope
     const response = await requestImage({
-      scope, body, send: tgFetch, storage: window.sessionStorage,
+      scope, body, send: tgFetch, storage: multimediaPointerStore(localStorage,sessionStorage),
     })
-    if (imageScopeRef.current !== scope) throw new Error('image_scope_changed')
+    if (!currentView()||imageScopeRef.current !== scope) throw new Error('image_scope_changed')
     return response
   }
 
@@ -958,7 +972,8 @@ export default function ChatPage() {
   const playAudio = async (newIntent = false) => {
     if (!user || audioRequestInFlight.current) return
     const scope=imageScope
-    const isCurrent=()=>imageScopeRef.current===scope
+    const currentView=viewScope.current.capture()
+    const isCurrent=()=>currentView()&&imageScopeRef.current===scope
     const lastAssistant = [...messages].reverse().find(m=>m.role==='assistant')
     const recentContext=messages.slice(-3).map(m=>({role:m.role,content:m.content
       .replace(/!\[[^\]]*\]\([^)]+\)/g,'').replace(/\[\[audio:[^\]]*\]\]/g,'')
@@ -967,7 +982,7 @@ export default function ChatPage() {
     let confirmed=false
     setGeneratingAudio(true)
     try {
-      const res=await requestAudio({scope,storage:window.sessionStorage,send:tgFetch,newIntent,
+      const res=await requestAudio({scope,storage:multimediaPointerStore(localStorage,sessionStorage),send:tgFetch,newIntent,
         body:{character_id:characterId,recent_messages:recentContext,text:lastAssistant?.content||'',
           // Preserve legacy premium/balance access, while allowing a real free token.
           audio_token_only:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
@@ -977,7 +992,7 @@ export default function ChatPage() {
       confirmed=true
       setLastAudio(data)
       if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
-        id:data.message_id,role:'assistant',content:data.audio_text+'\n\n[[audio:'+data.audio_url+']]'}))
+        id:data.message_id,role:'assistant',content:(data.audio_text||'')+'\n\n[[audio:'+data.audio_url+']]'}))
       playingAudio.current?.pause()
       const blob=await loadAuthorizedAudio(data,tgFetch)
       if(!isCurrent())return
@@ -995,22 +1010,25 @@ export default function ChatPage() {
       refresh().catch(()=>{})
       if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost,level:data.level??currentLevel.level,event_id:'audio:'+data.message_id})
     } catch { if(isCurrent())alert(confirmed ? (lang==='es'?'Audio confirmado. Reintenta la reproduccion.':'Audio confirmed. Retry playback.') : (lang==='es'?'Audio pendiente de confirmacion':'Audio awaiting confirmation')) }
-    finally {audioRequestInFlight.current=false;if(isCurrent())setGeneratingAudio(false)}
+    finally {if(isCurrent()){audioRequestInFlight.current=false;setGeneratingAudio(false)}}
   }
 
+  const [hasPhotoToken,setHasPhotoToken]=useState(false)
+  const photoPending=()=>{try{return !!multimediaPointerStore(localStorage,sessionStorage).getItem('s32:pending-image:'+JSON.stringify([String(user?.telegram_id??''),characterId]))}catch{return true}}
   const generateImage = async (isDirect: boolean = true, opportunityId?:string) => {
     if (!user || !character || generatingImage) return
 
+    const isCurrent=viewScope.current.capture()
     const isFirstImage = seenImageCount === 0
 
-    if (isDirect && !isFirstImage && !isPremium && !isVip) {
+    if (isDirect && !photoPending() && !hasPhotoToken && !isFirstImage && !isPremium && !isVip) {
       setPremiumModalReason('image')
       setShowPremiumModal(true)
       return
     }
 
     const purchasedGems = user.purchased_gems || 0
-    if (isDirect && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
+    if (isDirect && !photoPending() && !hasPhotoToken && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
       return alert(`Necesitas ${currentImageCost} gemas compradas`)
     }
 
@@ -1031,6 +1049,7 @@ export default function ChatPage() {
         character_id: characterId, recent_messages: recentMessages, is_direct_request: isDirect, photo_protocol:1, ...(opportunityId?{commercial_opportunity_id:opportunityId}:{}),
       })
       const data = await res.json()
+      if(!isCurrent())return
       if (res.ok) {
         if (data.is_locked) {
           setMessages((p) => appendUniqueMessage(p, {
@@ -1051,6 +1070,7 @@ export default function ChatPage() {
         if (typeof data.remaining_gems === 'number') setGems(data.remaining_gems)
         if (data.remaining_purchased_gems !== undefined) {
            await refresh()
+        if(!isCurrent())return
         }
         
         setPhotoOfferActive(false)
@@ -1078,6 +1098,7 @@ export default function ChatPage() {
     } catch {
       alert('Error de conexión')
     } finally {
+      if(!isCurrent())return
       setGeneratingImage(false)
     }
   }
@@ -1180,13 +1201,13 @@ export default function ChatPage() {
     const isFirstImage = seenImageCount === 0
     const purchasedGems = user?.purchased_gems || 0
 
-    if (!isFirstImage && !isPremium && !isVip) {
+    if (!photoPending() && !hasPhotoToken && !isFirstImage && !isPremium && !isVip) {
       setPremiumModalReason('image')
       setShowPremiumModal(true)
       return
     }
     
-    if (!isFirstImage && !isVip && purchasedGems < currentImageCost) {
+    if (!photoPending() && !hasPhotoToken && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
       router.push('/shop')
       return
     }
@@ -1316,21 +1337,21 @@ export default function ChatPage() {
           const metadata=offerMetadata[offerId]
           if(metadata?.state==='unlocked' && metadata.image_url){
             const recovered=parsePhotoReference(metadata.image_url)?photoBlobs[metadata.image_url]
-              : /^https?:\/\/[^\s'"<>]+$/.test(metadata.image_url)?encodeURI(metadata.image_url):null
+              : trustedImageReference(metadata.image_url)
             if(!recovered)return '<button type="button" data-photo-retry="1">Recuperar foto</button>'
             images.push(`<div data-image-url="${recovered}" role="img" aria-label="${safeAlt}" style="width:100%;aspect-ratio:832/1216;background-image:url('${recovered}');background-size:cover;border-radius:16px"></div>`)
             return `@@IMG${idx}@@`
           }
           if(metadata?.state==='expired' || metadata?.state==='locked'&&typeof metadata.expires_at==='number'&&metadata.expires_at<Math.floor(Date.now()/1000)) { images.push('<div role="status">'+(lang==='es'?'Oferta vencida':'Offer expired')+'</div>'); return `@@IMG${idx}@@` }
           if(!metadata||metadata.state!=='locked'||typeof metadata.expires_at!=='number'){images.push('<button type="button" data-photo-retry="1">'+(lang==='es'?'Comprobar disponibilidad':'Check availability')+'</button>');return `@@IMG${idx}@@`}
-          const blurUrl=parsePhotoReference(rawBlurUrl)?photoBlobs[rawBlurUrl]??'':/^https?:\/\/[^\s'"<>]+$/.test(rawBlurUrl)?rawBlurUrl:''
+          const blurUrl=parsePhotoReference(rawBlurUrl)?photoBlobs[rawBlurUrl]??'':trustedImageReference(rawBlurUrl)||''
           const price=metadata?.price_gems
           
           images.push(
             `<div 
               data-locked-id="${offerId}"
               data-unlock-price="${price ?? ''}"
-              role="button"
+              role="button" tabindex="0" aria-label="${lang==='es'?'Desbloquear fotografia':'Unlock photo'}"
               style="
                 position: relative;
                 width: 100%; 
@@ -1377,9 +1398,9 @@ export default function ChatPage() {
           )
         } else {
           const privateReference=parsePhotoReference(url)
-          if (!privateReference && !url.match(/^https?:\/\//)) return '@@INVALID@@'
+          if (!privateReference && !trustedImageReference(url)) return '@@INVALID@@'
           if(privateReference&&!photoBlobs[url])return '<button type="button" data-photo-retry="1">Recuperar foto</button>'
-          const safeUrl = privateReference?photoBlobs[url]:encodeURI(url).replace(/"/g, '&quot;')
+          const safeUrl = privateReference?photoBlobs[url]:trustedImageReference(url)!
 
           const isRecentlyUnlocked = url === recentlyUnlocked
           const animStyle = isRecentlyUnlocked ? 'animation: unlockReveal 0.8s ease-out;' : ''
@@ -1429,26 +1450,25 @@ export default function ChatPage() {
 
   const handleExchange = async () => {
     if (!user || exchanging) return
-    if (exchangeAmount < 2 || exchangeAmount % 2 !== 0) {
+    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0)) {
       alert(lang === 'es' ? 'Debes cambiar un número par de gemas (mínimo 2).' : 'You must exchange an even number of gems (min 2).')
       return
     }
-    if (user.gems < exchangeAmount) {
+    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && user.gems < exchangeAmount) {
       alert(lang === 'es' ? 'No tienes suficientes gemas.' : 'Not enough gems.')
       return
     }
 
+    const isCurrent=viewScope.current.capture()
     setExchanging(true)
     try {
-      const res = await tgFetch('/api/exchange-gems', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gems: exchangeAmount }),
-      })
+      const res = await requestGemExchange({owner:String(user.telegram_id),gems:exchangeAmount,storage:localStorage,send:tgFetch})
       const data = await res.json()
+      if(!isCurrent())return
 
       if (res.ok) {
         await refresh()
+        if(!isCurrent())return
         setShowExchangeModal(false)
         setExchangeAmount(2)
         setBlocked(false) 
@@ -1459,9 +1479,10 @@ export default function ChatPage() {
         alert(data.error || 'Error al cambiar')
       }
     } catch {
+      if(!isCurrent())return
       alert('Error de conexión')
     } finally {
-      setExchanging(false)
+      if(isCurrent())setExchanging(false)
     }
   }
 
@@ -1506,7 +1527,7 @@ export default function ChatPage() {
   const characterDescription = getCharacterDescription(character.archetype, character.gender, lang)
 
   const isFirstImage = seenImageCount === 0
-  const canAfford = isVip || purchasedGems >= currentImageCost || isFirstImage
+  const canAfford = photoPending() || hasPhotoToken || isVip || purchasedGems >= currentImageCost || isFirstImage
 
   let headerBadgeText = ''
   let headerBadgeVariant: 'hook' | 'low-gems' | null = null
@@ -1887,6 +1908,7 @@ export default function ChatPage() {
                 <div
                   className={isUser ? 'bubble-user' : 'bubble-ai'}
                   style={{ maxWidth: '100%' }}
+                  onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
                   dangerouslySetInnerHTML={{ __html: formatMessage(m.content.replace(/\[\[audio:[^\]]*\]\]/g,'')) }}
                 />
 
@@ -2646,13 +2668,13 @@ export default function ChatPage() {
               </button>
               <button 
                 onClick={handleExchange} 
-                disabled={exchanging || exchangeAmount < 2 || exchangeAmount % 2 !== 0 || gems < exchangeAmount} 
+                disabled={exchanging || (!hasPendingExchange(localStorage,String(user?.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0 || gems < exchangeAmount))}
                 className="modal-btn primary"
                 style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 16px rgba(34, 197, 94, 0.4)' }}
               >
                 {exchanging 
                   ? (lang === 'es' ? 'Cambiando...' : 'Exchanging...') 
-                  : (lang === 'es' ? 'Confirmar Cambio' : 'Confirm Exchange')}
+                  : hasPendingExchange(localStorage,String(user?.telegram_id)) ? (lang==='es'?`Recuperar conversion anterior (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gemas)`:`Recover previous exchange (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gems)`) : (lang === 'es' ? 'Confirmar Cambio' : 'Confirm Exchange')}
               </button>
             </div>
           </div>

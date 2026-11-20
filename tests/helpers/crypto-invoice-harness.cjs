@@ -42,6 +42,7 @@ function routes(lib,options={}) {
     },
     fetch:options.fetch,
   }
+  if(options.db)overrides['@/lib/turso']={db:options.db}
   if(options.catalog){
     overrides['@/lib/constants']=options.catalog
     overrides['./constants']=options.catalog

@@ -1,6 +1,10 @@
 // app/shop/page.tsx
 "use client"
 
+import {createViewScope} from '@/lib/frontend-operation-scope'
+import {startPaymentPoll} from '@/lib/payment-poll-client'
+import {requestGemExchange,hasPendingExchange,pendingExchangeAmount} from '@/lib/gem-exchange-client'
+import {requestVipTon,vipTonKey} from '@/lib/vip-ton-client'
 import { useEffect, useState, useRef } from 'react'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { readCryptoIntent,selectCryptoIntent,saveCryptoIntent,finishCryptoIntent,archiveCryptoIntent } from '@/lib/crypto-request-client'
@@ -17,7 +21,7 @@ import {
   type VipPlanId,
 } from '@/lib/constants'
 import { getTranslations } from '@/lib/i18n'
-import { useUser } from '@/lib/UserContext'
+import { useUser,BootstrapNotice } from '@/lib/UserContext'
 import { useTonConnectUI } from '@tonconnect/ui-react'
 import { Analytics, recordConfirmedVipCredit, recordConfirmedGemCredit } from '@/lib/posthog'
 import { AnimatedNumber } from '@/components/AnimatedNumber'
@@ -25,7 +29,7 @@ import { AnimatedNumber } from '@/components/AnimatedNumber'
 const purchaseCache: Record<string, boolean> = {}
 
 export default function ShopPage() {
-  const { user, loading: userLoading, lang, refresh } = useUser()
+  const { sessionVersion, user, loading: userLoading, lang, refresh } = useUser()
   const [purchasing, setPurchasing] = useState<number | null>(null)
   const [hasPurchased, setHasPurchased] = useState(false)
   const [checking, setChecking] = useState(true)
@@ -90,181 +94,109 @@ export default function ShopPage() {
     }
     loadVipStatus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.telegram_id, userLoading])
+  }, [user?.telegram_id, userLoading,sessionVersion])
 
+  const vipStatusGeneration=useRef(0),renderOwner=useRef(user?.telegram_id)
+  renderOwner.current=user?.telegram_id
+  useEffect(()=>()=>{vipStatusGeneration.current++},[user?.telegram_id,sessionVersion])
   const loadVipStatus = async () => {
+    const generation=++vipStatusGeneration.current,owner=user?.telegram_id
+    const current=()=>generation===vipStatusGeneration.current&&owner===renderOwner.current
     try {
       const res = await tgFetch('/api/subscription')
       if (res.ok) {
         const data = await res.json()
+        if(!current())return
         setVipSub(data)
         Analytics.vipPageViewed({ is_vip: !!data.active })
       }
     } catch (e) {
       console.warn('[shop] vip status error:', e)
     } finally {
-      setVipLoading(false)
+      if(current())setVipLoading(false)
     }
   }
 
-  const buyVipWithStars = async (planId: VipPlanId) => {
-    if (!user || vipPurchasing) return
-    setVipPurchasing(planId)
-
-    try {
-      const res = await tgFetch('/api/subscription', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'create_invoice', plan: planId }),
-      })
-      const data = await res.json()
-
-      if (!res.ok || !data.invoice_link) {
-        alert(data.error || 'Error creando factura')
-        setVipPurchasing(null)
-        return
-      }
-
-      const mod = await import('@twa-dev/sdk')
-      const WebApp = mod.default
-
-      WebApp.openInvoice(data.invoice_link, async (status: string) => {
-        if (status === 'paid') {
-          let attempts = 0;
-          const checkSub = setInterval(async () => {
-             attempts++;
-             await loadVipStatus();
-             await refresh();
-             if (attempts >= 4) {
-               clearInterval(checkSub);
-               setVipPurchasing(null);
-             }
-          }, 2000);
-        } else if (status === 'failed') {
-          alert(lang === 'es' ? 'Pago fallido' : 'Payment failed')
-          setVipPurchasing(null)
-        } else {
-          setVipPurchasing(null)
-        }
-      })
-    } catch (e: any) {
-      alert('Error: ' + (e?.message || 'desconocido'))
-      setVipPurchasing(null)
-    }
+  const view=useRef(createViewScope()),viewKey=JSON.stringify([user?.telegram_id,sessionVersion]),renderedKey=useRef(viewKey)
+  const starsStop=useRef<(()=>void)|null>(null),vipStop=useRef<(()=>void)|null>(null),paymentBusy=useRef(false)
+  if(renderedKey.current!==viewKey){view.current.leave();renderedKey.current=viewKey}
+  useEffect(()=>{view.current.enter(viewKey);paymentBusy.current=false;setPurchasing(null);setVipPurchasing(null);setVipPendingRef(null);setVipPendingStatus('');setVipPollActive(false);setExchanging(false);setStarsPending(false);setVipSub(null);setVipLoading(true);return()=>{view.current.leave();starsStop.current?.();vipStop.current?.();paymentBusy.current=false}},[viewKey])
+  const checkStars=async(reference:string,vip:boolean)=>{
+    if(!vip)return tgFetch('/api/stars/invoices/status?reference='+encodeURIComponent(reference))
+    const r=await tgFetch('/api/subscription',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'confirm',reference})}),data=await r.json()
+    return Response.json({...data,...(r.ok&&data.ok===true&&data.already===true?{status:'paid',reference}:{})},{status:r.status,headers:r.headers})
   }
-
-  const buyVipWithCrypto = async (planId: VipPlanId) => {
-    if (!user || vipPurchasing) return
-    setVipPurchasing(planId)
-
-    try {
-      const res = await tgFetch('/api/subscription', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'create_crypto_invoice', plan: planId }),
-      })
-      const data = await res.json()
-
-      if (!res.ok || !data.payment_data) {
-        alert(data.error || 'Error creando pago crypto')
-        setVipPurchasing(null)
-        return
-      }
-
-      const { payment_data } = data
-
-      if (!tonConnectUI.connected) {
-        await tonConnectUI.connectWallet()
-      }
-      
-      const senderAddr = tonConnectUI.account?.address
-      if (!senderAddr) throw new Error('Billetera no conectada')
-
-      const transferRes = await tgFetch('/api/ton-pay/create-transfer', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          amount: payment_data.amount,
-          recipientAddr: payment_data.recipientAddr,
-          reference: payment_data.reference,
-          senderAddr,
-        }),
-      })
-
-      const transferData = await transferRes.json()
-      if (!transferRes.ok) throw new Error(transferData.error || 'Error backend')
-
-      await tonConnectUI.sendTransaction({
-        validUntil: Math.floor(Date.now() / 1000) + 600,
-        messages: [
-          {
-            address: transferData.address, 
-            amount: transferData.amount, 
-            payload: transferData.payload,
-          },
-        ],
-      })
-
-      console.log('[shop] vip crypto sent')
-      startVipPolling(planId, payment_data.reference)
-    } catch (cryptoErr: any) {
-      handleCryptoError(cryptoErr)
-    } finally {
-      setVipPurchasing(null)
-    }
+  const [starsPending,setStarsPending]=useState(false)
+  const [vipPollActive,setVipPollActive]=useState(false)
+  const trackStars=(reference:string,vip:boolean)=>{
+    if(!user)return
+    const owner=user.telegram_id,current=view.current.capture(),key='taboo:stars:pending:'+owner
+    const previous=localStorage.getItem(key)
+    if(previous&&JSON.parse(previous).reference!==reference)return
+    localStorage.setItem(key,JSON.stringify({version:1,reference,vip}))
+    setStarsPending(true)
+    starsStop.current?.()
+    starsStop.current=startPaymentPoll({current,check:()=>checkStars(reference,vip),
+      confirmed:async data=>{if(data.reference!==reference)throw Error('stars_credit_unconfirmed');const latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).reference===reference)localStorage.removeItem(key);await refresh();if(!current())return;await loadVipStatus();if(!current())return;setPurchasing(null);setVipPurchasing(null);purchaseCache[owner]=true;setHasPurchased(true);setStarsPending(false)},
+      pending:()=>{if(current()){setPurchasing(null);setVipPurchasing(null)}},max:20})
   }
+  useEffect(()=>{if(!user)return;try{const p=JSON.parse(localStorage.getItem('taboo:stars:pending:'+user.telegram_id)||'null');if(p?.version===1&&typeof p.reference==='string')trackStars(p.reference,p.vip===true)}catch{};return()=>starsStop.current?.()},[user?.telegram_id,sessionVersion])
 
-  const startVipPolling = (planId: VipPlanId, reference: string) => {
-    setVipPendingRef(reference)
-    setVipPendingStatus(lang === 'es' ? 'Verificando pago VIP…' : 'Verifying VIP payment…')
-
-    let attempts = 0
-    const MAX_ATTEMPTS = 25
-    let discoveryCursor: unknown = null
-
-    vipPollRef.current = setInterval(async () => {
-      attempts++
-      if (attempts > MAX_ATTEMPTS) {
-        stopVipPolling()
-        alert(lang === 'es' ? 'No hemos detectado el pago todavía. Si ya pagaste, contacta soporte.' : "We haven't detected the payment yet. If you already paid, contact support.")
-        return
-      }
-
-      try {
-        const res = await tgFetch('/api/subscription', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action: 'confirm_crypto', plan: planId, reference, discovery_cursor: discoveryCursor }),
-        })
-        const data = await res.json()
-
-        if ('discovery_cursor' in data) discoveryCursor = data.discovery_cursor
-        if (data.status === 'paid') {
-          stopVipPolling()
-          setShowVipSuccess(true)
-          await loadVipStatus()
-          await refresh()
-          setTimeout(() => setShowVipSuccess(false), 5000)
-
-          // Confirmed durable credit only; omit nominal catalogue prices.
-          recordConfirmedVipCredit(data, reference, planId)
-        } else {
-          setVipPendingStatus(lang === 'es' ? `Confirmando en la blockchain… (${attempts}/${MAX_ATTEMPTS})` : `Confirming on-chain… (${attempts}/${MAX_ATTEMPTS})`)
-        }
-      } catch (e) {
-        console.error('[shop] vip poll error:', e)
-      }
-    }, 4000)
+  const buyVipWithStars = async (planId:VipPlanId)=>{
+    if(!user||paymentBusy.current)return
+    paymentBusy.current=true;setVipPurchasing(planId);const current=view.current.capture()
+    let openingStarted=false,createdReference:string|null=null
+    try{
+      const previous=localStorage.getItem('taboo:stars:pending:'+user.telegram_id)
+      if(previous){const p=JSON.parse(previous);if(p?.version!==1||typeof p.reference!=='string')throw Error('pointer_invalid');trackStars(p.reference,p.vip===true);return}
+      const r=await tgFetch('/api/subscription',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'create_invoice',plan:planId})}),data=await r.json()
+      if(!current())return
+      if(!r.ok||typeof data.invoice_link!=='string'||typeof data.reference!=='string')throw Error('invoice_unconfirmed')
+      const key='taboo:stars:pending:'+user.telegram_id
+      localStorage.setItem(key,JSON.stringify({version:1,reference:data.reference,vip:true}))
+      createdReference=data.reference
+      const {default:WebApp}=await import('@twa-dev/sdk')
+      if(!current())return
+      openingStarted=true
+      await Promise.resolve(WebApp.openInvoice(data.invoice_link,()=>{if(current()){try{trackStars(data.reference,true)}catch{setVipPurchasing(null)}}}))
+    }catch{if(!openingStarted&&createdReference){const key='taboo:stars:pending:'+user.telegram_id;try{const latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).reference===createdReference)localStorage.removeItem(key)}catch{}}if(current())alert(lang==='es'?'No se pudo abrir el pago. Puedes recuperar su estado sin pagar otra vez.':'Unable to open payment. You can recover its state without paying again.')}
+    finally{if(!openingStarted&&createdReference){const key='taboo:stars:pending:'+user.telegram_id;try{const latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).reference===createdReference)localStorage.removeItem(key)}catch{}}if(current()){paymentBusy.current=false;setVipPurchasing(null)}}
   }
-
-  const stopVipPolling = () => {
-    if (vipPollRef.current) {
-      clearInterval(vipPollRef.current)
-      vipPollRef.current = null
-    }
-    setVipPendingRef(null)
-    setVipPendingStatus('')
+  const buyVipWithCrypto=async(planId:VipPlanId)=>{
+    if(!user||paymentBusy.current)return
+    paymentBusy.current=true;setVipPurchasing(planId);const current=view.current.capture()
+    try{
+      const result=await requestVipTon({owner:user.telegram_id,plan:planId,storage:localStorage,send:tgFetch,current,wallet:{connect:async()=>{if(!tonConnectUI.connected)await tonConnectUI.connectWallet();const a=tonConnectUI.account?.address;if(!a)throw Error('wallet_unavailable');return a},send:async t=>tonConnectUI.sendTransaction({validUntil:Math.floor(Date.now()/1000)+600,messages:[{address:t.address,amount:t.amount,payload:t.payload}]})}})
+      if(current())startVipPolling(result.plan as VipPlanId,result.request_id)
+    }catch{if(current()){void recoverVipTon();alert(lang==='es'?'No se ha iniciado otro pago. Recupera la factura pendiente o continua su plan original.':'No additional payment was started. Recover the pending invoice or continue its original plan.')}}
+    finally{if(current()){paymentBusy.current=false;setVipPurchasing(null)}}
   }
+  const startVipPolling=(planId:VipPlanId,requestId:string)=>{
+    if(!user)return
+    const owner=user.telegram_id,current=view.current.capture()
+    try{const pending=localStorage.getItem(vipTonKey(owner));if(pending&&JSON.parse(pending).request_id!==requestId)return}catch{return}
+    vipStop.current?.();setVipPollActive(true);setVipPendingRef(requestId);setVipPendingStatus(lang==='es'?'Pago pendiente; no vuelvas a enviarlo.':'Payment pending; do not send it again.')
+    vipStop.current=startPaymentPoll({current,check:()=>tgFetch('/api/vip-ton/v2/confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:requestId})}),
+      confirmed:async data=>{if(data.protocol!=='vip_ton_v2'||data.request_id!==requestId)throw Error('vip_unconfirmed');const key=vipTonKey(owner),latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).request_id===requestId)localStorage.removeItem(key);await refresh();if(!current())return;await loadVipStatus();if(!current())return;setShowVipSuccess(true);setVipPollActive(false);setVipPendingRef(null);setVipPendingStatus('');recordConfirmedVipCredit(data,data.reference,planId)},pending:()=>{if(current()){setVipPollActive(false);setVipPendingStatus(lang==='es'?'No se confirmo el pago. Comprueba de nuevo o contacta soporte; no vuelvas a enviarlo.':'Payment unconfirmed. Check again or contact support; do not send it again.')}},max:20})
+  }
+  const recoverVipTon=async()=>{
+    if(!user)return
+    const current=view.current.capture(),key=vipTonKey(user.telegram_id)
+    try{
+      const p=JSON.parse(localStorage.getItem(key)||'null')
+      if(!p)return
+      if(p.version!==2||!['weekly','monthly','quarterly','annual'].includes(p.plan)||typeof p.request_id!=='string')throw Error('invalid_pointer')
+      if(p.attempted){startVipPolling(p.plan,p.request_id);return}
+      setVipPendingRef(null);setVipPollActive(false)
+      setVipPendingStatus(lang==='es'?`Factura preparada (${p.plan}). Continua el mismo plan; no se ha reenviado ningun pago.`:`Invoice prepared (${p.plan}). Continue the same plan; no payment was resent.`)
+      const r=await tgFetch('/api/vip-ton/v2/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:p.request_id})}),data=await r.json()
+      if(!current()||JSON.parse(localStorage.getItem(key)||'null')?.request_id!==p.request_id)return
+      if(!r.ok||data.protocol!=='vip_ton_v2'||data.request_id!==p.request_id)throw Error('status_unavailable')
+      if(data.wallet_dispatched===true||data.status==='paid')startVipPolling(p.plan,p.request_id)
+    }catch{if(current())setVipPendingStatus(lang==='es'?'No se pudo comprobar la factura. Conservamos su identidad.':'Unable to check the invoice. Its identity is retained.')}
+  }
+  useEffect(()=>{void recoverVipTon();return()=>vipStop.current?.()},[user?.telegram_id,sessionVersion])
+  const stopVipPolling=()=>{vipStop.current?.();setVipPollActive(false);setVipPendingRef(null);setVipPendingStatus('')}
 
   const cancelVip = async () => {
     const confirmed = confirm(lang === 'es' ? '¿Cancelar tu suscripción VIP? Mantendrás acceso hasta la fecha de expiración.' : 'Cancel your VIP subscription? You will keep access until the expiration date.')
@@ -310,6 +242,7 @@ export default function ShopPage() {
           return
         }
         const data = await res.json()
+        if(cancelled)return
         const has = !!data.has_purchased
         purchaseCache[user.telegram_id] = has
         setHasPurchased(has)
@@ -340,62 +273,24 @@ export default function ShopPage() {
     }
   }, [])
 
-  const buyWithStars = async (idx: number) => {
-    if (!user) return
-    
-    // ✅ FIX: Validación de seguridad. Si es VIP y el paquete es "First Time", lo bloqueamos.
-    const pkg = premiumCategory === 'hybrid' 
-      ? HYBRID_PACKAGES[idx] 
-      : premiumCategory === 'gems' 
-        ? STAR_PACKAGES[idx] 
-        : MESSAGE_PACKAGES[idx]
-        
-    if ((pkg as any)?.first_time_only && isVipActive) {
-      alert(lang === 'es' ? 'Este paquete es solo para nuevos usuarios.' : 'This package is for new users only.')
-      return
-    }
-
-    setPurchasing(idx)
-    try {
-      const res = await tgFetch('/api/create-invoice', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ package_id: idx, package_type: premiumCategory }),
-      })
-      const data = await res.json()
-      if (res.ok && data.invoice_link) {
-        import('@twa-dev/sdk').then((mod) => {
-          const WebApp = mod.default
-          WebApp.openInvoice(data.invoice_link, async (status: string) => {
-            if (status === 'paid') {
-              let attempts = 0;
-              const checkBalance = setInterval(async () => {
-                attempts++;
-                await refresh();
-                if (attempts >= 5) {
-                  clearInterval(checkBalance);
-                  setPurchasing(null);
-                }
-              }, 1500);
-
-              if (user.telegram_id) purchaseCache[user.telegram_id] = true
-              setHasPurchased(true)
-
-              // Telegram paid is a receipt callback, not confirmation of internal credit.
-              // No purchase telemetry until a durable credit can be linked to this invoice.
-            } else {
-              setPurchasing(null)
-            }
-          })
-        })
-      } else {
-        alert(data.error || t.errorGeneric)
-        setPurchasing(null)
-      }
-    } catch {
-      alert(t.errorConnection)
-      setPurchasing(null)
-    }
+  const buyWithStars=async(idx:number)=>{
+    if(!user||paymentBusy.current)return
+    paymentBusy.current=true;setPurchasing(idx);const current=view.current.capture()
+    let openingStarted=false,createdReference:string|null=null
+    try{
+      const previous=localStorage.getItem('taboo:stars:pending:'+user.telegram_id)
+      if(previous){const p=JSON.parse(previous);if(p?.version!==1||typeof p.reference!=='string')throw Error('pointer_invalid');trackStars(p.reference,p.vip===true);return}
+      const r=await tgFetch('/api/create-invoice',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({package_id:idx,package_type:premiumCategory})}),data=await r.json()
+      if(!current())return
+      if(!r.ok||typeof data.invoice_link!=='string'||typeof data.reference!=='string')throw Error('invoice_unconfirmed')
+      localStorage.setItem('taboo:stars:pending:'+user.telegram_id,JSON.stringify({version:1,reference:data.reference,vip:false}))
+      createdReference=data.reference
+      const {default:WebApp}=await import('@twa-dev/sdk')
+      if(!current())return
+      openingStarted=true
+      await Promise.resolve(WebApp.openInvoice(data.invoice_link,()=>{if(current()){try{trackStars(data.reference,false)}catch{setPurchasing(null)}}}))
+    }catch{if(!openingStarted&&createdReference){const key='taboo:stars:pending:'+user.telegram_id;try{const latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).reference===createdReference)localStorage.removeItem(key)}catch{}}if(current())alert(lang==='es'?'No se pudo abrir el pago. Recupera el estado de la factura pendiente.':'Unable to open payment. Recover the pending invoice state.')}
+    finally{if(!openingStarted&&createdReference){const key='taboo:stars:pending:'+user.telegram_id;try{const latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).reference===createdReference)localStorage.removeItem(key)}catch{}}if(current()){paymentBusy.current=false;setPurchasing(null)}}
   }
 
   const stopPolling = () => {
@@ -437,7 +332,7 @@ export default function ShopPage() {
         const data = await res.json()
         if(generation!==cryptoPollGeneration.current)return
 
-        if (data.status === 'paid') {
+        if (res.ok && data.status === 'paid') {
           if(user?.telegram_id)finishCryptoIntent(localStorage,user.telegram_id,reference)
           setCryptoRecovery(false)
           stopPolling()
@@ -527,30 +422,29 @@ export default function ShopPage() {
     }catch{setCryptoRecovery(true)}
     return ()=>{cryptoPollGeneration.current++;if(pollRef.current)clearInterval(pollRef.current);pollRef.current=null}
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[user?.telegram_id])
+  },[user?.telegram_id,sessionVersion])
 
   const handleExchange = async () => {
     if (!user || exchanging) return
-    if (exchangeAmount < 2 || exchangeAmount % 2 !== 0) {
+    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0)) {
       alert(lang === 'es' ? 'Debes cambiar un número par de gemas (mínimo 2).' : 'You must exchange an even number of gems (min 2).')
       return
     }
-    if (user.gems < exchangeAmount) {
+    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && user.gems < exchangeAmount) {
       alert(lang === 'es' ? 'No tienes suficientes gemas.' : 'Not enough gems.')
       return
     }
 
+    const isCurrent=view.current.capture()
     setExchanging(true)
     try {
-      const res = await tgFetch('/api/exchange-gems', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ gems: exchangeAmount }),
-      })
+      const res = await requestGemExchange({owner:String(user.telegram_id),gems:exchangeAmount,storage:localStorage,send:tgFetch})
       const data = await res.json()
+      if(!isCurrent())return
 
       if (res.ok) {
         await refresh()
+        if(!isCurrent())return
         setShowExchangeModal(false)
         setExchangeAmount(2)
         alert(lang === 'es' 
@@ -560,11 +454,14 @@ export default function ShopPage() {
         alert(data.error || 'Error al cambiar')
       }
     } catch {
+      if(!isCurrent())return
       alert('Error de conexión')
     } finally {
-      setExchanging(false)
+      if(isCurrent())setExchanging(false)
     }
   }
+
+  if (!user) return <BootstrapNotice />
 
   if (userLoading && !user) {
     return (
@@ -597,6 +494,7 @@ export default function ShopPage() {
 
   return (
     <div className="page">
+      {starsPending&&<div role="status" style={{padding:12}}>{lang==='es'?'Factura pendiente de confirmacion. No vuelvas a pagar.':'Invoice awaiting confirmation. Do not pay again.'}<button onClick={()=>{if(!user)return;try{const p=JSON.parse(localStorage.getItem('taboo:stars:pending:'+user.telegram_id)||'null');if(p?.reference)trackStars(p.reference,p.vip===true)}catch{}}}>{lang==='es'?'Comprobar pago':'Check payment'}</button></div>}
       <header className="page-header">
         <h1 className="page-title">{t.shop}</h1>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -694,7 +592,7 @@ export default function ShopPage() {
             </h2>
           </div>
 
-          {vipPendingRef && (
+          {vipPendingStatus && (
             <div
               style={{
                 marginBottom: 12,
@@ -707,10 +605,11 @@ export default function ShopPage() {
                 gap: 10,
               }}
             >
-              <div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />
+              {vipPollActive&&<div className="spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />}
               <p style={{ fontSize: 13, color: '#fbbf24', margin: 0, flex: 1 }}>
                 {vipPendingStatus}
               </p>
+              <button onClick={()=>void recoverVipTon()}>{lang==='es'?'Comprobar':'Check'}</button>
             </div>
           )}
 
@@ -1300,13 +1199,13 @@ export default function ShopPage() {
               </button>
               <button 
                 onClick={handleExchange} 
-                disabled={exchanging || exchangeAmount < 2 || exchangeAmount % 2 !== 0 || gems < exchangeAmount} 
+                disabled={exchanging || (!hasPendingExchange(localStorage,String(user?.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0 || gems < exchangeAmount))}
                 className="modal-btn primary"
                 style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 16px rgba(34, 197, 94, 0.4)' }}
               >
                 {exchanging 
                   ? (lang === 'es' ? 'Cambiando...' : 'Exchanging...') 
-                  : (lang === 'es' ? 'Confirmar Cambio' : 'Confirm Exchange')}
+                  : hasPendingExchange(localStorage,String(user?.telegram_id)) ? (lang==='es'?`Recuperar conversion anterior (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gemas)`:`Recover previous exchange (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gems)`) : (lang === 'es' ? 'Confirmar Cambio' : 'Confirm Exchange')}
               </button>
             </div>
           </div>

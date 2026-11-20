@@ -61,6 +61,8 @@ async function bl12_GET(
       [tid]
     )
 
+    const photoStock = await queryOne<{n:number}>(`SELECT COUNT(*) AS n FROM user_inventory WHERE user_id=? AND item_type='photo_token' AND length(trim(item_key))>0`,[tid])
+
     const isVip = !!vipSub
 
     let commercialEventsEnabled=false
@@ -77,6 +79,7 @@ async function bl12_GET(
       seen_image_count: seenCount,
       active_pass: activePass || null,
       has_fantasy_pass: !!fantasyPass,
+      has_photo_token: Number(photoStock?.n||0)>0,
       is_vip: isVip,                        // ✅ NUEVO: Para pintar el badge VIP
       vip_messages_today: vipMessagesToday, // ✅ NUEVO: Para la barra de progreso
     }, { headers: { 'Cache-Control': 'no-store' } })

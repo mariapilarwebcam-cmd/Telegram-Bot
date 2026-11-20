@@ -19,10 +19,11 @@ const isResult = (data: any) => Number.isSafeInteger(data?.message_id) && data.m
 
 export async function requestImage(input: {
   scope: string; body: Record<string, unknown>; send: Send; storage: Store;
-  uuid?: () => string; media?: 'audio'; onResult?: (data: any) => void
+  uuid?: () => string; media?: 'audio'; onResult?: (data: any, requestId: string) => void
 }): Promise<Response> {
   const audio=input.media==='audio'
   const key = (audio ? 'a33:pending-audio:' : 's32:pending-image:') + input.scope
+  const clearPending=(requestId:string)=>{const current=input.storage.getItem(key);if(current&&JSON.parse(current).requestId===requestId)input.storage.removeItem(key)}
   const validResult = audio ? (data: any) =>
     (Number.isSafeInteger(data?.message_id) && data.message_id>0 &&
       typeof data.audio_url==='string' && /^\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*$/.test(data.audio_url)) ||
@@ -47,8 +48,8 @@ export async function requestImage(input: {
       const data = await response.clone().json()
       if ((response.ok && validResult(data)) ||
           (response.status === 409 && data.error === 'operation_failed')) {
-        if(response.ok) input.onResult?.(data)
-        input.storage.removeItem(key)
+        if(response.ok) input.onResult?.(data,pending.requestId)
+        clearPending(pending.requestId)
         return response
       }
       // Includes unknown/untracked legacy requests, pending, review and conflicts.
@@ -69,8 +70,8 @@ export async function requestImage(input: {
     })
     const data = await response.clone().json()
     if (response.ok && validResult(data)) {
-      input.onResult?.(data)
-      input.storage.removeItem(key)
+      input.onResult?.(data,pending.requestId)
+      clearPending(pending.requestId)
       return response
     }
     // Explicit pre-consumption rejections are safe to close. Everything else reconciles.
@@ -83,7 +84,7 @@ export async function requestImage(input: {
         (audio && response.status===503 && ['audio_storage_unavailable','audio_services_unavailable','audio_operations_disabled','audio_legacy_operations_disabled'].includes(data?.error)) ||
         (!audio && ((response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable'].includes(data?.error)) ||
           (response.status===409 && data?.error==='photo_client_update_required')))) {
-      input.storage.removeItem(key)
+      clearPending(pending.requestId)
       return response
     }
     return pendingResponse()
@@ -112,6 +113,9 @@ export async function requestAudio(input: {
       const saved=input.storage.getItem(key)
       if(saved) {
         const data=JSON.parse(saved)
+        if(typeof data.legacy_request_id==='string'){
+          return input.send('/api/audio-operations/v2/reconcile',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:data.legacy_request_id,character_id:input.body.character_id})})
+        }
         if(data.audio_url!==undefined &&
           (typeof data.audio_url!=='string'||!/^\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*$/.test(data.audio_url))) {
           return Response.json({error:'private_audio_reference_required'},{status:409})
@@ -122,10 +126,9 @@ export async function requestAudio(input: {
     if(input.reconcileOnly && !input.storage.getItem('a33:pending-audio:'+input.scope)) {
       return Response.json({error:'operation_unknown'},{status:409})
     }
-    const response=await requestImage({...input,media:'audio',onResult(data) {
+    const response=await requestImage({...input,media:'audio',onResult(data,requestId) {
       // Persist a small durable pointer before clearing pending. Legacy results remain session-only.
-      const saved={...data}
-      if(saved.audio_url) delete saved.audio
+      const saved=data.audio_url?{message_id:data.message_id,audio_url:data.audio_url}:{legacy_request_id:requestId}
       input.storage.setItem(key,JSON.stringify(saved))
     }})
     return response

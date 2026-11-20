@@ -177,7 +177,7 @@ test('transfer/confirm deny unauthenticated or foreign owner before provider use
 })
 test('existing VIP transfer shape remains compatible',async t=>{
  const h=await setup(t)
- const r=await routes(h.lib).post(TRANSFER,{reference:'VIP_weekly_'+OWNER+'_test',amount:2,
+ const r=await routes(h.lib,{db:h.db}).post(TRANSFER,{reference:'VIP_weekly_'+OWNER+'_test',amount:2,
    recipientAddr:chain.owner.toRawString(),senderAddr:chain.sender.toRawString()})
  assert.equal(r.status,200);assert.ok(r.body.payload);assert.ok(r.body.address);assert.equal(typeof r.body.amount,'string')
 })
@@ -327,7 +327,7 @@ test('legacy messages and hybrid applied purchases keep replay without original 
 })
 test('VIP builder stays independent of new017 schema',async t=>{
  const h=await setup(t,{migration:false})
- const r=await routes(h.lib).post(TRANSFER,{reference:'VIP_weekly_'+OWNER+'_test',amount:2,
+ const r=await routes(h.lib,{db:h.db}).post(TRANSFER,{reference:'VIP_weekly_'+OWNER+'_test',amount:2,
    recipientAddr:chain.owner.toRawString(),senderAddr:chain.sender.toRawString()})
  assert.equal(r.status,200);assert.ok(r.body.payload)
 })

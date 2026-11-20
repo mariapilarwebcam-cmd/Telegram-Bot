@@ -216,7 +216,8 @@ test('H3 issuance persists before Telegram, emits saved terms, preserves respons
   finishSave()
   const result = await pending
   assert.equal(result.body.invoice_link, 'synthetic-invoice-link')
-  assert.deepEqual(Object.keys(result.body), ['invoice_link'])
+  assert.deepEqual(Object.keys(result.body), ['invoice_link', 'reference'])
+  assert.equal(result.body.reference, stored.invoice_payload)
   assert.equal(sent[0].payload, stored.invoice_payload)
   assert.equal(sent[0].currency, stored.currency)
   assert.equal(sent[0].prices[0].amount, stored.total_amount)

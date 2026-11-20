@@ -1,11 +1,11 @@
 "use client"
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { getTranslations } from '@/lib/i18n'
 import { getRelationshipLevel, getDisplayName, getCharacterImageUrl } from '@/lib/constants'
-import { useUser } from '@/lib/UserContext'
+import { useUser, BootstrapNotice } from '@/lib/UserContext'
 
 interface ChatRow {
   id: number
@@ -35,37 +35,37 @@ function getGradient(key: string) {
 
 export default function ChatsPage() {
   const router = useRouter()
-  const { user, loading: userLoading, lang } = useUser()
+  const { sessionVersion, user, loading: userLoading, lang } = useUser()
   const [chats, setChats] = useState<ChatRow[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState(false)
+  const [retry, setRetry] = useState(0)
+  const [loadedScope, setLoadedScope] = useState<string | null>(null)
+  const owner = user?.telegram_id == null ? null : String(user.telegram_id)
+  const scopeKey=JSON.stringify([owner,sessionVersion])
+  const renderedSession=useRef(sessionVersion)
+  const view = useRef({ owner, generation: 0 })
+  if (view.current.owner !== owner || renderedSession.current !== sessionVersion) { view.current = { owner, generation: view.current.generation + 1 }; renderedSession.current=sessionVersion }
 
   useEffect(() => {
-    if (userLoading) return
-    if (!user?.telegram_id) {
-      setLoading(false)
-      return
-    }
-    loadChats()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.telegram_id, userLoading])
-
-  const loadChats = async () => {
-    try {
-      const res = await tgFetch('/api/chat-list')
-      if (!res.ok) {
-        console.error('[chats] HTTP', res.status)
-        setChats([])
-        return
-      }
-      const data = await res.json()
-      setChats(data.chats || [])
-    } catch (e) {
-      console.error('[chats] loadChats error:', e)
-      setChats([])
-    } finally {
-      setLoading(false)
-    }
-  }
+    const generation = ++view.current.generation
+    const controller = new AbortController()
+    const current = () => !controller.signal.aborted && view.current.owner === owner && view.current.generation === generation
+    setChats([]); setLoadedScope(null); setLoadError(false)
+    if (userLoading || !owner) { setLoading(false); return () => controller.abort() }
+    setLoading(true)
+    void (async () => {
+      try {
+        const res = await tgFetch('/api/chat-list', { signal: controller.signal })
+        if (!res.ok) throw Error('chat_list_unavailable')
+        const data = await res.json()
+        if (!Array.isArray(data.chats)) throw Error('chat_list_unconfirmed')
+        if (current()) { setChats(data.chats); setLoadedScope(scopeKey) }
+      } catch { if (current()) setLoadError(true) }
+      finally { if (current()) setLoading(false) }
+    })()
+    return () => controller.abort()
+  }, [owner, userLoading, retry,sessionVersion])
 
   const t = getTranslations(lang)
 
@@ -93,13 +93,17 @@ export default function ChatsPage() {
       .slice(0, 60)
   }
 
+  if (!user) return <BootstrapNotice />
+
   return (
     <div className="page">
       <header className="page-header">
         <h1 className="page-title">{t.chats}</h1>
       </header>
 
-      {loading ? (
+      {loadError ? (
+        <div role="alert" className="empty-state"><p>{lang === 'es' ? 'No se pudieron cargar tus conversaciones.' : 'Your conversations could not be loaded.'}</p><button className="btn-primary" onClick={() => setRetry(n => n + 1)}>{lang === 'es' ? 'Reintentar' : 'Retry'}</button></div>
+      ) : loading || loadedScope !== scopeKey ? (
         <div className="spinner-wrap">
           <div className="spinner" />
         </div>

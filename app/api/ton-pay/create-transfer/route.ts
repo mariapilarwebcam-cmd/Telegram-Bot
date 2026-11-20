@@ -42,6 +42,16 @@ async function bl12_POST(request: Request) {
       return NextResponse.json({error:'Referencia no autorizada'},{status:400})
     }
 
+    // Durable VIP identities may only dispatch through their versioned contract.
+    if(typeof reference==='string' && reference.startsWith('VIP_')){
+      const {db}=await import('@/lib/turso')
+      const schema=await db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name='vip_ton_intents'")
+      if(schema.rows.length){
+        const durable=await db.execute({sql:'SELECT reference FROM vip_ton_intents WHERE reference=?',args:[reference]})
+        if(durable.rows.length)return NextResponse.json({error:'vip_ton_versioned_dispatch_required'},{status:409})
+      }
+    }
+
     if (!amount || !recipientAddr || !reference || !senderAddr) {
       return NextResponse.json(
         { error: 'Faltan parámetros: amount, recipientAddr, reference, senderAddr' },
