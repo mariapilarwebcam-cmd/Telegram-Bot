@@ -2,3 +2,32 @@
 # Local recovery and isolated tests; never publish or commit these copies.
 .public-assets-recovery-*/
 .local-test-tmp/
+
+# Private recovery artifacts; source migrations remain versionable.
+backups/
+*.db
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+*.bak
+*.sql.gz
+*.db-wal
+*.db-shm
+*.db-journal
+*.pem
+*.key
+*.p12
+*.pfx
+.env.*
+.env
+dumps/
+
+# Known SQL dumps; keep versioned migration sources eligible.
+production-paused.sql
+*backup*.sql
+*dump*.sql
+!/migrations/*.sql
+
+# Encrypted local recovery catalogs; never publish or commit.
+*.bl20catalog
