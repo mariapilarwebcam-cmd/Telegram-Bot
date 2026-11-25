@@ -16,7 +16,7 @@ import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/cha
 import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
-import { loadAuthorizedPhoto } from '@/lib/photo-playback'
+import { createPhotoMemoryCache, PhotoMemoryCache } from '@/lib/photo-memory-cache'
 import { parsePhotoReference } from '@/lib/photo-contracts'
 import { observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
 import {
@@ -118,7 +118,7 @@ export default function ChatPage() {
   const router = useRouter()
   const characterId = parseInt(id as string)
 
-  const { sessionVersion, user, loading: userLoading, lang, setGems, setHookRemaining, refresh } = useUser()
+  const { sessionVersion, user, loading: userLoading, status: userStatus, lang, setGems, setHookRemaining, refresh } = useUser()
 
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
@@ -129,10 +129,25 @@ export default function ChatPage() {
   const [commercialOpportunity,setCommercialOpportunity]=useState<number|undefined>()
   const commercialRoot=useRef<HTMLDivElement>(null),commercialSeen=useRef(new Set<string>())
   const unlockAttempts=useRef<Record<number,string>>({})
-  const [photoBlobs,setPhotoBlobs]=useState<Record<string,string>>({})
+  const [photoState,setPhotoState]=useState<{key:string;photos:Record<string,string>}>({key:'',photos:{}})
+    const [photoVisible,setPhotoVisible]=useState(true)
+    const [photoVisibilityEpoch,setPhotoVisibilityEpoch]=useState(0)
   const [photoReload,setPhotoReload]=useState(0)
+  const [photoRecovery,setPhotoRecovery]=useState<{scope:string;reference:string}|null>(null)
+  const [photoLimitKey,setPhotoLimitKey]=useState('')
+  const photoRecoveryScope=JSON.stringify([user?.telegram_id,characterId,sessionVersion])
+  const photoRecoveryReference=photoRecovery?.scope===photoRecoveryScope?photoRecovery.reference:null
+  const requestPhotoRecovery=(reference?:string)=>{
+    if(reference&&!parsePhotoReference(reference))return
+    setPhotoRecovery(reference?{scope:photoRecoveryScope,reference}:null);setPhotoReload(n=>n+1)
+  }
+  const photoRecoveryButton=(reference:string)=>'<button type="button" data-photo-retry="1" data-photo-retry-ref="'+encodeURIComponent(reference)+'">'+(lang==='es'?'Cargar solo esta foto (libera las otras)':'Load only this photo (releases others)')+'</button>'
+  const photoContextKey=JSON.stringify([user?.telegram_id,characterId,sessionVersion,photoReload,photoVisibilityEpoch,userStatus,userLoading,photoVisible,photoRecoveryReference])
   const photoRequestSignature=messages.flatMap(m=>[...m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)|locked:[1-9][0-9]*@/g)].map(x=>x[0])).join('|')
-  const [offerMetadata,setOfferMetadata]=useState<Record<string,{price_gems:number;state:string;image_url?:string;expires_at?:number}>>({})
+  type PhotoOfferMetadata=Record<string,{price_gems:number;state:string;image_url?:string;expires_at?:number}>
+  const [photoOfferState,setPhotoOfferState]=useState<{key:string;metadata:PhotoOfferMetadata}>({key:'',metadata:{}})
+  const offerMetadata=photoOfferState.key===photoContextKey?photoOfferState.metadata:{}
+  const setOfferMetadata=(next:PhotoOfferMetadata|((old:PhotoOfferMetadata)=>PhotoOfferMetadata))=>setPhotoOfferState(old=>({key:photoContextKey,metadata:typeof next==='function'?next(old.key===photoContextKey?old.metadata:{}):next}))
   useEffect(()=>{
     const now=Math.floor(Date.now()/1000)
     const offerTimes=Object.values(offerMetadata).filter(m=>m.state==='locked'&&typeof m.expires_at==='number').map(m=>m.expires_at!+1)
@@ -148,36 +163,49 @@ export default function ChatPage() {
     },Math.min(2147483647,Math.max(10,(next-now)*1000)))
     return()=>clearTimeout(timer)
   },[offerMetadata,commercialReminderExpires,commercialOffer])
+  // BL23-B2: context lifetime is independent from history reconciliation.
+  const photoBlobs=photoState.key===photoContextKey&&photoVisible&&userStatus==='ready'&&!userLoading?photoState.photos:{}
+  const photoCache=useRef<{key:string;manager:PhotoMemoryCache;consumer:ReturnType<PhotoMemoryCache['consumer']>}|null>(null)
   useEffect(()=>{
-    const controller=new AbortController(),objects:string[]=[],pending=new Map<string,Promise<Blob>>()
-    const loadPhoto=(ref:string)=>{let p=pending.get(ref);if(!p){p=loadAuthorizedPhoto(ref,tgFetch,controller.signal);pending.set(ref,p)}return p}
-    const references=new Set<string>(),offers=new Set<string>()
+    const changed=()=>{photoCache.current?.manager.invalidate();setPhotoState({key:'',photos:{}});setOfferMetadata({});setPhotoVisible(document.visibilityState!=='hidden');setPhotoVisibilityEpoch(n=>n+1)}
+    document.addEventListener('visibilitychange',changed)
+    return()=>document.removeEventListener('visibilitychange',changed)
+  },[])
+  useEffect(()=>{
+    if(!user?.telegram_id||!Number.isSafeInteger(characterId)||!photoVisible||userLoading||userStatus!=='ready')return
+    let live=true
+    const manager=createPhotoMemoryCache({send:tgFetch,onLimit:()=>{if(live)setPhotoLimitKey(photoContextKey)}})
+    const consumer=manager.consumer(photos=>{if(live)setPhotoState({key:photoContextKey,photos})})
+    const scope={key:photoContextKey,manager,consumer};photoCache.current=scope
+    setOfferMetadata({})
+    return()=>{live=false;consumer.close();manager.dispose();if(photoCache.current===scope)photoCache.current=null}
+  },[photoContextKey])
+  useEffect(()=>{
+    const scope=photoCache.current
+    if(!scope||scope.key!==photoContextKey)return
+    const controller=new AbortController(),references=new Set<string>(),offers=new Set<string>()
     for(const m of messages){
-      for(const match of m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)/g))
-        if(parsePhotoReference(match[0]))references.add(match[0])
+      for(const match of m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)/g))if(parsePhotoReference(match[0]))references.add(match[0])
       for(const match of m.content.matchAll(/locked:([1-9][0-9]*)@/g))offers.add(match[1])
     }
-    setPhotoBlobs({})
+    const retained=new Set(photoRecoveryReference?[photoRecoveryReference]:references)
+    for(const id of offers){const ref=offerMetadata[id]?.image_url;if(!photoRecoveryReference&&ref&&parsePhotoReference(ref))retained.add(ref)}
+    scope.consumer.retain(retained)
     setOfferMetadata({})
-    void Promise.allSettled([...offers].map(async id=>{
-      const response=await tgFetch('/api/photos/offers?offer_id='+id,{signal:controller.signal,cache:'no-store',redirect:'error'})
-      const data=await response.json()
-      if(response.ok && Number.isSafeInteger(data.price_gems)&&data.price_gems>=0&&!controller.signal.aborted){
-        setOfferMetadata(prev=>({...prev,[id]:data}))
-        if(data.image_url&&parsePhotoReference(data.image_url)){
-          const blob=await loadPhoto(data.image_url)
-          if(controller.signal.aborted)return
-          const url=URL.createObjectURL(blob);objects.push(url);setPhotoBlobs(prev=>({...prev,[data.image_url]:url}))
-        }
-      }
-    }))
-    void Promise.allSettled([...references].map(async ref=>{
-      const blob=await loadPhoto(ref)
-      if(controller.signal.aborted)return
-      const url=URL.createObjectURL(blob);objects.push(url);setPhotoBlobs(prev=>({...prev,[ref]:url}))
-    }))
-    return ()=>{controller.abort();for(const url of objects)URL.revokeObjectURL(url)}
-  },[photoRequestSignature,photoReload,user?.telegram_id,characterId])
+    const current=()=>!controller.signal.aborted&&photoCache.current===scope
+    void (async()=>{
+      const metadata:typeof offerMetadata={}
+      await Promise.allSettled([...offers].map(async id=>{
+        const response=await tgFetch('/api/photos/offers?offer_id='+id,{signal:controller.signal,cache:'no-store',redirect:'error'})
+        const data=await response.json()
+        if(current()&&response.ok&&Number.isSafeInteger(data?.price_gems)&&data.price_gems>=0){metadata[id]=data;if(typeof data.image_url==='string'&&parsePhotoReference(data.image_url))references.add(data.image_url)}
+      }))
+      if(!current())return
+      setOfferMetadata(metadata)
+      await scope.consumer.reconcile(photoRecoveryReference?(references.has(photoRecoveryReference)?[photoRecoveryReference]:[]):references)
+    })()
+    return()=>controller.abort()
+  },[photoRequestSignature,photoContextKey])
   useEffect(()=>{
     if(!commercialEnabled||!commercialRoot.current)return
     return observeCommercialPhotos(commercialRoot.current.parentElement??commercialRoot.current,tgFetch,commercialSeen.current)
@@ -1338,7 +1366,7 @@ export default function ChatPage() {
           if(metadata?.state==='unlocked' && metadata.image_url){
             const recovered=parsePhotoReference(metadata.image_url)?photoBlobs[metadata.image_url]
               : trustedImageReference(metadata.image_url)
-            if(!recovered)return '<button type="button" data-photo-retry="1">Recuperar foto</button>'
+            if(!recovered)return parsePhotoReference(metadata.image_url)?photoRecoveryButton(metadata.image_url):'<button type="button" data-photo-retry="1">Recuperar foto</button>'
             images.push(`<div data-image-url="${recovered}" role="img" aria-label="${safeAlt}" style="width:100%;aspect-ratio:832/1216;background-image:url('${recovered}');background-size:cover;border-radius:16px"></div>`)
             return `@@IMG${idx}@@`
           }
@@ -1348,7 +1376,7 @@ export default function ChatPage() {
           const price=metadata?.price_gems
           
           images.push(
-            `<div 
+            `${!blurUrl&&parsePhotoReference(rawBlurUrl)?photoRecoveryButton(rawBlurUrl):''}<div
               data-locked-id="${offerId}"
               data-unlock-price="${price ?? ''}"
               role="button" tabindex="0" aria-label="${lang==='es'?'Desbloquear fotografia':'Unlock photo'}"
@@ -1399,7 +1427,7 @@ export default function ChatPage() {
         } else {
           const privateReference=parsePhotoReference(url)
           if (!privateReference && !trustedImageReference(url)) return '@@INVALID@@'
-          if(privateReference&&!photoBlobs[url])return '<button type="button" data-photo-retry="1">Recuperar foto</button>'
+          if(privateReference&&!photoBlobs[url])return photoRecoveryButton(url)
           const safeUrl = privateReference?photoBlobs[url]:trustedImageReference(url)!
 
           const isRecentlyUnlocked = url === recentlyUnlocked
@@ -1802,6 +1830,11 @@ export default function ChatPage() {
         </div>
       </header>
 
+      {photoLimitKey===photoContextKey&&<p role="status">{lang==='es'?'Limite de memoria. Puedes cargar una foto individual con su boton.':'Memory limit. Use a photo button to load it individually.'}</p>}
+      {photoRecoveryReference&&<div role="status">
+        {lang==='es'?'Vista de una sola foto; las otras se han liberado.':'Single photo view; other photos have been released.'}
+        <button type="button" onClick={()=>requestPhotoRecovery()}>{lang==='es'?'Volver al historial':'Return to history'}</button>
+      </div>}
       <div 
         className="chat-messages" ref={commercialRoot}
         onClick={(e) => {
@@ -1811,7 +1844,13 @@ export default function ChatPage() {
           }
           const target = e.target as HTMLElement
           
-          if(target.closest('[data-photo-retry]')){setPhotoReload(n=>n+1);return}
+          const photoRetry=target.closest('[data-photo-retry]')
+          if(photoRetry){
+            const encoded=photoRetry.getAttribute('data-photo-retry-ref')
+            if(encoded){try{requestPhotoRecovery(decodeURIComponent(encoded))}catch{/* Invalid UI reference: no request. */}}
+            else requestPhotoRecovery()
+            return
+          }
           const interested=target.closest('[data-commercial-interest]')
           if(interested){void sendCommercialObservation(tgFetch,{kind:'interest_expressed',offer_id:Number(interested.getAttribute('data-commercial-interest'))});return}
           const rejected=target.closest('[data-commercial-reject]')

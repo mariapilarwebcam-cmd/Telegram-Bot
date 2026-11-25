@@ -7,7 +7,7 @@ function deferred(){let resolve;const promise=new Promise(r=>resolve=r);return {
 function barrier(count){const entered=deferred(),released=deferred();let arrivals=0;return {entered:entered.promise,release:released.resolve,async arrive(){arrivals++;assert(arrivals<=count);if(arrivals===count)entered.resolve();await released.promise}}}
 function transport(){
  const objects=new Map(),controls={},counters={};
- function reset(){for(const k of Object.keys(counters))delete counters[k];Object.assign(counters,{PUT:0,GET:0,HEAD:0,LIST:0,DELETE:0,acceptedPUT:0,acceptedGET:0,confirmedPUT:0,putBytesAttempted:0,putBytesAccepted:0,getBytes:0,clientBytes:0,providerCalls:0,providerDownloadBytes:0,sdkRetries:0})}reset()
+ function reset(){for(const k of Object.keys(counters))delete counters[k];Object.assign(counters,{PUT:0,GET:0,HEAD:0,LIST:0,DELETE:0,acceptedPUT:0,acceptedGET:0,confirmedPUT:0,putBytesAttempted:0,putBytesAccepted:0,getBytes:0,authorizationQueries:0,sqlQueries:0,descriptorPOST:0,clientBytes:0,providerCalls:0,providerDownloadBytes:0,sdkRetries:0})}reset()
  async function send(op,input,signal){
   assert(['PUT','GET','HEAD'].includes(op),'Unexpected remote operation');counters[op]++;signal?.throwIfAborted()
   if(op==='PUT'){
@@ -51,7 +51,8 @@ function loader(overrides={},environment={}){
 function photoRoom(t){
  const h=room(t),r2=transport(),control={};let tail=Promise.resolve()
  // Serialize real SQLite writes; barriers are outside DB transactions.
- const db={execute:i=>h.db.execute(i),async transaction(mode){const prior=tail;let release;tail=new Promise(r=>release=r);await prior;let tx;try{tx=await h.db.transaction(mode)}catch(e){release();throw e}let done=false,registration=false;const finish=()=>{if(!done){done=true;release()}};return {async execute(i){if(typeof i==='object'&&i.sql.includes('INSERT INTO photo_assets'))registration=true;return tx.execute(i)},async commit(){await tx.commit();finish();if(registration&&control.loseCatalogAck){control.loseCatalogAck=false;throw Error('synthetic_catalog_commit_ack_lost')}},async rollback(){try{await tx.rollback()}finally{finish()}}}}}
+ const countQuery=i=>{r2.counters.sqlQueries++;const sql=typeof i==='string'?i:i.sql;if(/SELECT a\.original_key,a\.preview_key FROM photo_assets a/.test(sql))r2.counters.authorizationQueries++};
+ const db={execute:i=>{countQuery(i);return h.db.execute(i)},async transaction(mode){const prior=tail;let release;tail=new Promise(r=>release=r);await prior;let tx;try{tx=await h.db.transaction(mode)}catch(e){release();throw e}let done=false,registration=false;const finish=()=>{if(!done){done=true;release()}};return {async execute(i){countQuery(i);if(typeof i==='object'&&i.sql.includes('INSERT INTO photo_assets'))registration=true;return tx.execute(i)},async commit(){await tx.commit();finish();if(registration&&control.loseCatalogAck){control.loseCatalogAck=false;throw Error('synthetic_catalog_commit_ack_lost')}},async rollback(){try{await tx.rollback()}finally{finish()}}}}}
  h.native.exec('CREATE TABLE bl23_b1_manifests(id INTEGER PRIMARY KEY AUTOINCREMENT,body TEXT NOT NULL)')
  const env={PHOTO_PRIVATE_DELIVERY_ENABLED:'true',PHOTO_R2_PRIVATE_CONFIRMED:'true',PHOTO_R2_SHARED_BUCKET_POLICY:'private-bucket-v1',PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED:'true',PHOTO_R2_ACCOUNT_ID:'a'.repeat(32),PHOTO_R2_ACCESS_KEY_ID:'synthetic',PHOTO_R2_SECRET_ACCESS_KEY:'synthetic',PHOTO_R2_BUCKET_NAME:'synthetic-private'}
  let raw
@@ -68,17 +69,29 @@ function photoRoom(t){
   h.native.prepare("INSERT INTO photo_access_grants(user_id,photo_id,source,source_ref)VALUES(?,?,'synthetic_fixture',?)").run(user,id,'seed:'+index)
   return {id,key,preview,ref:contracts.photoReference(id),bytes:data.length}
  }
- async function send(owner,url,init={}){assert(url.startsWith('/api/photos/'));const endpoint=url.startsWith('/api/photos/delivery')?'app/api/photos/delivery/route.ts':'app/api/photos/content/route.ts',method=init.method||'GET';return load(endpoint)[method](new Request('https://local.invalid'+url,{...init,headers:{...init.headers,...(owner?{Authorization:owner}:{})}}))}
+ async function send(owner,url,init={}){assert(url.startsWith('/api/photos/'));if(url.startsWith('/api/photos/delivery')){r2.counters.descriptorPOST++};const endpoint=url.startsWith('/api/photos/delivery')?'app/api/photos/delivery/route.ts':'app/api/photos/content/route.ts',method=init.method||'GET';return load(endpoint)[method](new Request('https://local.invalid'+url,{...init,headers:{...init.headers,...(owner?{Authorization:owner}:{})}}))}
  async function loadPhoto(ref,owner='u',signal=new AbortController().signal){const blob=await playback.loadAuthorizedPhoto(ref,(u,i)=>send(owner,u,i),signal,()=>{assert.fail('Unexpected signed/public delivery in private fixture')});r2.counters.clientBytes+=blob.size;return blob}
  return {...h,r2,control,db,load,catalog,storage,contracts,context,generate,manifest,seed,send,loadPhoto,economy,catalogCount:()=>Number(h.native.prepare('SELECT COUNT(*) n FROM photo_assets').get().n),catalogMissingObjects:()=>{const linked=new Set(h.native.prepare('SELECT original_key,preview_key FROM photo_assets').all().flatMap(r=>[r.original_key,r.preview_key]));return [...r2.objects.keys()].filter(k=>!linked.has(k)).length}}
 }
 function clientRoom(h){
- const filename='app/chat/[id]/page.tsx',source=fs.readFileSync(path.join(root,filename),'utf8'),ast=ts.createSourceFile(filename,source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),effects=[];let signature
- function visit(n){if(ts.isVariableDeclaration(n)&&n.name.getText(ast)==='photoRequestSignature')signature=n.initializer.getText(ast);if(ts.isCallExpression(n)&&n.expression.getText(ast)==='useEffect'&&n.arguments[0]?.getText(ast).includes('pending=new Map<string,Promise<Blob>>()'))effects.push(n.arguments[0].getText(ast));ts.forEachChild(n,visit)}visit(ast);assert.equal(effects.length,1);assert(signature)
+ const baseline=require('./bl23-b1-photo-effect-baseline.cjs')
+ assert.equal(baseline.commit,'ea4870da447f8251cb12f156185ab55bd16ee4a3')
+ assert.equal(baseline.fileSHA256,'5199ae6b4c33c0314954584dcbf5d5a37b9af28393e15f75e471189e2087487c')
+ assert.equal(hash(Buffer.from(baseline.signature+'\n'+baseline.effect)),'69ec722a6e099b50f4ef9a1b1e9ca337ea3f5e117a72533e8913e13aed9a638e')
+ const filename=baseline.file+':historical-B1',signature=baseline.signature,effects=[baseline.effect]
  const jobs=new Set(),resources=new Set(),state={photos:{},metadata:{}},requests=[];let scope={user:'u',character:1},cleanup,last,closed=false
  const context={exports:{},messages:[],photoReload:0,user:{telegram_id:'u'},characterId:1,AbortController,Map,Set,Promise,URL:{createObjectURL(blob){const url=URL.createObjectURL(blob);resources.add(url);return url},revokeObjectURL(url){URL.revokeObjectURL(url);resources.delete(url)}},parsePhotoReference:h.contracts.parsePhotoReference,setPhotoBlobs(value){state.photos=typeof value==='function'?value(state.photos):value},setOfferMetadata(value){state.metadata=typeof value==='function'?value(state.metadata):value},tgFetch:(url,init)=>{const owner=scope.user;requests.push({owner,url});return h.send(owner,url,init)},loadAuthorizedPhoto(ref,send,signal){const p=h.load('lib/photo-playback.ts').loadAuthorizedPhoto(ref,send,signal,()=>assert.fail('Unexpected signed URL')).then(blob=>{h.r2.counters.clientBytes+=blob.size;return blob});jobs.add(p);p.then(()=>jobs.delete(p),()=>jobs.delete(p));return p}}
  vm.runInNewContext(ts.transpileModule('exports.signature=()=>('+signature+');exports.effect='+effects[0],{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,context,{filename:filename+':actual-photo-effect'})
  return {state,requests,resources,render(refs,nextScope=scope){assert(!closed);scope=nextScope;context.messages=refs.map(ref=>({content:'![synthetic]('+ref+')'}));context.user={telegram_id:scope.user};context.characterId=scope.character;const deps=JSON.stringify([context.exports.signature(),context.photoReload,scope.user,scope.character]);if(deps!==last){cleanup?.();last=deps;cleanup=context.exports.effect()}},async settle(){while(jobs.size)await Promise.allSettled([...jobs]);await Promise.resolve();await Promise.resolve()},close(){cleanup?.();closed=true},extractedSourceHash:hash(Buffer.from(signature+'\n'+effects[0]))}
 }
+function memoryRoom(t){
+ const h=photoRoom(t)
+ return {...h,newCache(owner='u',options={}){
+  const resources=new Set(),changes=[];const actualSend=(url,init)=>h.send(owner,url,init)
+  const manager=h.load('lib/photo-memory-cache.ts').createPhotoMemoryCache({...options,send:options.send??actualSend,createURL:blob=>{h.r2.counters.clientBytes+=blob.size;const url=URL.createObjectURL(blob);resources.add(url);return url},revokeURL:url=>{URL.revokeObjectURL(url);resources.delete(url)}})
+  t.after(()=>manager.dispose())
+  return {manager,resources,changes,consume(){const state={photos:{}};const consumer=manager.consumer(photos=>{state.photos=photos;changes.push(Object.keys(photos))});return {state,...consumer}}}
+ }}
+}
 function record(t,id,data){t.diagnostic('BL23_B1 '+JSON.stringify({id,...data}))}
-module.exports={transport,loader,photoRoom,clientRoom,barrier,record,hash}
+module.exports={transport,loader,photoRoom,clientRoom,barrier,record,hash,memoryRoom}
