@@ -13,7 +13,7 @@ export function decodeAudio(data: string): Buffer {
   }
   return buffer
 }
-export async function storeAudio(operationId: number, data: string, signal: AbortSignal, options?: {onPrepared?:(manifest:AudioArtifactManifest)=>Promise<void>}) {
+export async function storeAudio(operationId: number, data: string, signal: AbortSignal, options?: {onPrepared?:(manifest:AudioArtifactManifest)=>Promise<void>;includeBase64?:boolean}) {
   const buffer = decodeAudio(data)
   if (!Number.isSafeInteger(operationId) || operationId<=0) throw new Error('invalid_operation_id')
   const key = 'private-audio/v1/operations/' + operationId + '.wav'
@@ -24,7 +24,8 @@ export async function storeAudio(operationId: number, data: string, signal: Abor
     await options.onPrepared(manifest);signal.throwIfAborted()
   }
   await putPrivateAudio(key, buffer, signal)
-  return { key, base64: buffer.toString('base64'),...(manifest?{manifest}:{}) }
+  // Protected delivery needs only its durable reference; legacy callers retain base64 by default.
+  return { key, ...(options?.includeBase64===false?{}:{base64:buffer.toString('base64')}),...(manifest?{manifest}:{}) }
 }
 
 export type AudioArtifactManifest=Readonly<{key:string;sha256:string;bytes:number;namespace:string;mime:'audio/wav'}>

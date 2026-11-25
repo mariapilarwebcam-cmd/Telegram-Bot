@@ -35,7 +35,7 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    return generateShortAudioLine(s.messages,s.prompt,s.lang,s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt})
   },
   tts:async(phrase,plan,attempt,phase)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt}),
-  store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared})},
+  store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared,includeBase64:false})},
   recover:async(manifest,plan,phase)=>{namespace(plan);const stored=await recoverStoredAudio(manifest as AudioArtifactManifest,signal(phase));if(!stored)throw Error('audio_artifact_unavailable');return stored},
   publish:async(tx,{operation,plan,selection,detail},beforePublish)=>{
    const reference='/api/audio-operations/content?operation_id='+operation.id
