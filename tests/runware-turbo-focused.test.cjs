@@ -12,28 +12,30 @@ const IMAGE = 'https://im.runware.ai/synthetic.webp'
 const REFERENCE = 'https://images.invalid/reference.jpg'
 const enabled = { CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: KEY }
 
-function harness(overrides = {}, respond, registry) {
+function harness(overrides = {}, respond, registry, policy = {}) {
   const env = { IMAGE_PROVIDER: 'runware', RUNWARE_API_KEY: 'synthetic-key',
     RUNWARE_MODEL: 'civitai:101055@128078', RUNWARE_IP_ADAPTER_MODEL: 'runware:55@3',
     NEXT_PUBLIC_ASSETS_BASE_URL: 'https://images.invalid', ...enabled, ...overrides }
   const cache = new Map()
+  let originalDelivery
   const calls = []
   const imports = []
   function load(name) {
-    if (registry && name === '@/lib/character-image-profiles') return { CHARACTER_IMAGE_PROFILES: registry }
+    if (name === './levels') name = '@/lib/levels'
     if (name === 'node:crypto') return require(name)
     assert.ok(name.startsWith('@/lib/'), `Unexpected import ${name}`)
     imports.push(name)
-    if (name === '@/lib/wiro-image-provider') return { wiroImageProvider: {
-      async generate() { assert.fail('Wiro must not be called') },
-    } }
+    if (name === '@/lib/wiro-image-provider') {
+      const provider = {async generate() { assert.fail('Wiro must not be called') }}
+      return {wiroImageProvider:provider, createWiroImageProvider:()=>provider}
+    }
     if (cache.has(name)) return cache.get(name)
     const exports = {}
     cache.set(name, exports)
     vm.runInNewContext(ts.transpileModule(readFileSync(path.join(root, name.slice(2) + '.ts'), 'utf8'), {
       compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
     }).outputText, {
-      exports, require: load, process: { env }, Error, URL, Buffer, Date, AbortController, setTimeout, clearTimeout,
+      exports, require: load, process: { env }, Error, URL, Buffer, Date, AbortController, AbortSignal, setTimeout, clearTimeout,
       console: { log() { assert.fail('No logging') }, error() { assert.fail('No logging') } },
       async fetch(url, options) {
         assert.equal(url, 'https://api.runware.ai/v1')
@@ -44,9 +46,17 @@ function harness(overrides = {}, respond, registry) {
         }] })
       },
     })
+    if (name === '@/lib/character-image-profiles') {
+      originalDelivery=exports.CHARACTER_IMAGE_DELIVERY
+      if (registry !== undefined) exports.CHARACTER_IMAGE_PROFILES = registry
+      // Unit-only permissions. The real exported production registry remains all false.
+      exports.CHARACTER_IMAGE_DELIVERY = policy.delivery ?? Object.fromEntries(
+        (env.CHARACTER_IMAGE_PROFILE_ALLOWLIST || '').split(',').filter(Boolean).map(key=>[key,{deliveryEnabled:true}]))
+      if (policy.availability !== undefined) exports.CHARACTER_IMAGE_AVAILABILITY = policy.availability
+    }
     return exports
   }
-  return { load, calls, imports, env }
+  return { load, calls, imports, env, get originalDelivery(){return originalDelivery} }
 }
 
 function requestFor(h, selected, level = 3) {
@@ -83,34 +93,32 @@ test('Turbo payload matches the confirmed pilot and transmits the recorded promp
   assert.ok(!h.imports.includes('@/lib/runware-image-provider'))
 })
 
-test('flag and environment allowlist independently default to disabled', async () => {
-  for (const overrides of [
-    { CHARACTER_IMAGE_PROFILES_ENABLED: undefined }, { CHARACTER_IMAGE_PROFILES_ENABLED: 'false' },
-    { CHARACTER_IMAGE_PROFILE_ALLOWLIST: undefined }, { CHARACTER_IMAGE_PROFILE_ALLOWLIST: '' },
-  ]) {
-    const h = harness(overrides)
-    const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, pilot)
-    assert.equal(selected.capabilities.architecture, 'sdxl')
-    assert.equal(selected.identityProfile, undefined)
-    assert.equal(h.calls.length, 0)
+test('flag OFF preserves legacy configuration; active profiles require environment authorization', async () => {
+  for (const flag of [undefined, 'false']) {
+    const h=harness({CHARACTER_IMAGE_PROFILES_ENABLED:flag})
+    const selected=await h.load('@/lib/image-provider-factory').createImageProvider(undefined,pilot)
+    assert.equal(selected.capabilities.architecture,'sdxl');assert.equal(selected.identityProfile,undefined);assert.equal(h.calls.length,0)
+  }
+  for (const allowed of [undefined,'']) {
+    const h=harness({CHARACTER_IMAGE_PROFILE_ALLOWLIST:allowed})
+    await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(undefined,pilot),/profile_not_authorized/)
+    assert.equal(h.calls.length,0);assert(!h.imports.includes('@/lib/runware-image-provider'));assert(!h.imports.includes('@/lib/wiro-image-provider'))
   }
 })
 
-test('nonpilot and calls without character retain SDXL; Wiro bypasses invalid Turbo configuration', async () => {
-  for (const character of [undefined, { gender: 'male', archetype: 'actor' }]) {
-    const h = harness()
-    assert.equal((await h.load('@/lib/image-provider-factory').createImageProvider(undefined, character)).modelId, 'civitai:101055@128078')
-  }
-  const h = harness({ IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', CHARACTER_IMAGE_PROFILES_ENABLED: 'invalid', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'invalid' })
-  assert.equal((await h.load('@/lib/image-provider-factory').createImageProvider(undefined, pilot)).providerId, 'wiro')
-  assert.equal(h.calls.length, 0)
-  assert.ok(!h.imports.includes('@/lib/runware-turbo-image-provider'))
+test('calls without character retain SDXL/Wiro; active unrelated identities cannot bypass authorization', async () => {
+  const h=harness();assert.equal((await h.load('@/lib/image-provider-factory').createImageProvider()).modelId,'civitai:101055@128078')
+  await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(undefined,{gender:'male',archetype:'actor'}),/profile_not_authorized/)
+  const legacy=harness({IMAGE_PROVIDER:'wiro',WIRO_API_KEY:'synthetic',CHARACTER_IMAGE_PROFILES_ENABLED:'invalid',CHARACTER_IMAGE_PROFILE_ALLOWLIST:'invalid'})
+  assert.equal((await legacy.load('@/lib/image-provider-factory').createImageProvider()).providerId,'wiro')
+  await assert.rejects(legacy.load('@/lib/image-provider-factory').createImageProvider(undefined,pilot),/profiles_flag_invalid/)
+  assert.equal(legacy.calls.length,0);assert(!legacy.imports.includes('@/lib/runware-turbo-image-provider'))
 })
 
 test('invalid allowlist, profile and identity fail before submission without alternate provider', async () => {
   const bad = harness({ CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_unknown' })
   await assert.rejects(bad.load('@/lib/image-provider-factory').createImageProvider(undefined,
-    { gender: 'female', archetype: 'unknown' }), /profile_missing/)
+    { gender: 'female', archetype: 'unknown' }), /identity_invalid/)
   const h = harness()
   const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, pilot)
   const request = requestFor(h, selected)
@@ -136,13 +144,13 @@ test('composition strips repeated activation words without dropping variable sce
   assert.match(prompt, /fully dressed, face NOT visible/)
 })
 
-test('Wiro general selection routes only the enabled pilot to Turbo, without HTTP on construction', async () => {
+test('Wiro global selection cannot bypass unrelated profile authorization; unscoped factory stays Wiro', async () => {
   const h = harness({ IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic' })
   const factory = h.load('@/lib/image-provider-factory')
   const selected = await factory.createImageProvider(undefined, pilot)
   assert.equal(selected.capabilities.architecture, 'z_image_turbo')
   assert.equal(selected.identityProfile.characterKey, KEY)
-  assert.equal((await factory.createImageProvider(undefined, { gender: 'male', archetype: 'actor' })).providerId, 'wiro')
+  await assert.rejects(factory.createImageProvider(undefined, { gender: 'male', archetype: 'actor' }), /profile_not_authorized/)
   assert.equal((await factory.createImageProvider()).providerId, 'wiro')
   assert.equal(h.env.IMAGE_PROVIDER, 'wiro')
   assert.equal(h.calls.length, 0)
@@ -161,11 +169,11 @@ test('new authorized registry entry needs no factory or adapter character-specif
   assert.equal(h.calls.length, 0)
 })
 
-test('invalid selected profile or missing Turbo credential never falls back; unrelated characters keep Wiro', async () => {
+test('invalid selected profile or missing Turbo credential never falls back; missing profile is not absence', async () => {
   const h = harness({ IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic' }, undefined, { [KEY]: { model: 'invalid' } })
   const factory = h.load('@/lib/image-provider-factory')
   await assert.rejects(factory.createImageProvider(undefined, pilot), /profile_invalid/)
-  assert.equal((await factory.createImageProvider(undefined, { gender: 'male', archetype: 'actor' })).providerId, 'wiro')
+  await assert.rejects(factory.createImageProvider(undefined, { gender: 'male', archetype: 'actor' }), /profile_missing/)
   const missing = harness({ IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: '' })
   await assert.rejects(missing.load('@/lib/image-provider-factory').createImageProvider(undefined, pilot), /api_key_missing_or_invalid/)
   assert.equal(h.calls.length + missing.calls.length, 0)
@@ -216,4 +224,71 @@ test('in-flight deadline and parent cancellation abort the same HTTP request wit
     assert.equal(h.calls.length, 1)
     assert.equal(h.calls[0].options.signal.aborted, true)
   }
+})
+test('all 72 profiles construct exact identity-only payloads with explicit unit permissions and zero real HTTP', async () => {
+  const base=harness(),registry=base.load('@/lib/character-image-profiles').CHARACTER_IMAGE_PROFILES,keys=Object.keys(registry)
+  const h=harness({CHARACTER_IMAGE_PROFILE_ALLOWLIST:keys.join(',')}),factory=h.load('@/lib/image-provider-factory')
+  for(const key of keys){
+    const split=key.indexOf('_'),character={gender:key.slice(0,split),archetype:key.slice(split+1)},selected=await factory.createImageProvider(undefined,character)
+    assert.equal(selected.providerId,'runware');assert.equal(selected.identityProfile.characterKey,key)
+    const request=requestFor(h,selected);await selected.provider.generate(request)
+    const payload=h.calls[h.calls.length-1].payload
+    assert.deepEqual(payload.lora,[{model:registry[key].identity.model,weight:1}]);assert.equal(payload.model,'runware:z-image@turbo')
+    assert.equal(payload.width,768);assert.equal(payload.height,1024);assert.equal(payload.steps,8);assert.equal(payload.CFGScale,1)
+    assert.equal(payload.positivePrompt.split(registry[key].identity.trigger).length-1,1)
+    assert.equal(payload.positivePrompt,request.prompt);assert(!JSON.stringify(payload).includes('taboorealm:10011@1'));assert(!JSON.stringify(payload).includes('Elusarca'))
+  }
+  assert.equal(keys.length,72);assert.equal(h.calls.length,72);assert(!h.imports.includes('@/lib/wiro-image-provider'));assert(!h.imports.includes('@/lib/runware-image-provider'))
+})
+test('real production delivery map blocks preparation before any provider construction', async () => {
+  const original=harness();original.load('@/lib/character-image-profiles')
+  const keys=Object.keys(original.originalDelivery);assert.equal(keys.length,72);assert(Object.values(original.originalDelivery).every(p=>p.deliveryEnabled===false))
+  const h=harness({CHARACTER_IMAGE_PROFILE_ALLOWLIST:keys.join(',')},undefined,undefined,{delivery:original.originalDelivery})
+  const admission=h.load('@/lib/image-provider-admission')
+  for(const key of keys){
+    const split=key.indexOf('_')
+    await assert.rejects(admission.prepareNewImageGenerationAdmission({character:{gender:key.slice(0,split),archetype:key.slice(split+1)}}),/image_provider_admission_configuration_invalid/)
+  }
+  assert.equal(h.calls.length,0)
+  for(const name of ['@/lib/runware-turbo-image-provider','@/lib/runware-image-provider','@/lib/wiro-image-provider','@/lib/turso'])assert(!h.imports.includes(name))
+})
+test('confirmed per-character absence selects Wiro without changing global or unscoped factories', async () => {
+  const h=harness({WIRO_API_KEY:'synthetic'},undefined,{}, {availability:{male_actor:{state:'confirmed_absent'}}}),factory=h.load('@/lib/image-provider-factory')
+  const selected=await factory.createImageProvider(undefined,{gender:'male',archetype:'actor'})
+  assert.equal(selected.providerId,'wiro');assert.equal(selected.identityProfile,undefined);assert.equal(h.env.IMAGE_PROVIDER,'runware')
+  assert.equal((await factory.createImageProvider()).providerId,'runware');assert.equal(h.calls.length,0)
+})
+test('unknown, missing or contradictory availability cannot silently become Wiro', async () => {
+  for(const [registry,availability,error]of [
+    [{},{male_actor:{state:'unknown'}},/availability_unverified/],
+    [{},{},/availability_unverified/],
+    [{},{male_actor:{state:'available'}},/profile_missing/],
+    [undefined,{male_actor:{state:'confirmed_absent'}},/availability_conflict/],
+  ]){
+    const h=harness({IMAGE_PROVIDER:'wiro',WIRO_API_KEY:'synthetic'},undefined,registry,{availability})
+    await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(undefined,{gender:'male',archetype:'actor'}),error)
+    assert.equal(h.calls.length,0);assert(!h.imports.includes('@/lib/wiro-image-provider'));assert(!h.imports.includes('@/lib/runware-image-provider'))
+  }
+})
+test('A1 restrictive policy still rejects confirmed-absence Wiro before external work', async () => {
+  const h=harness({WIRO_API_KEY:'synthetic',IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:'true'},undefined,{}, {availability:{male_actor:{state:'confirmed_absent'}}})
+  await assert.rejects(h.load('@/lib/image-provider-admission').prepareNewImageGenerationAdmission({character:{gender:'male',archetype:'actor'}}),/image_provider_new_generation_denied/)
+  assert.equal(h.calls.length,0);assert(!h.imports.includes('@/lib/turso'))
+})
+test('authorization changed after preparation prevents revalidation and submission', async () => {
+  const h=harness(),admission=h.load('@/lib/image-provider-admission')
+  const prepared=await admission.prepareNewImageGenerationAdmission({character:pilot})
+  assert.equal(prepared.providerId,'runware');h.env.CHARACTER_IMAGE_PROFILE_ALLOWLIST=''
+  await assert.rejects(admission.revalidateNewImageGenerationAdmission(prepared),/image_provider_admission_configuration_invalid/)
+  assert.equal(h.calls.length,0)
+})
+test('captured profile is immutable and an updated registry cannot reinterpret it', async () => {
+  const base=harness().load('@/lib/character-image-profiles').CHARACTER_IMAGE_PROFILES[KEY]
+  const input=JSON.parse(JSON.stringify(base)),h=harness({},undefined,{[KEY]:input}),factory=h.load('@/lib/image-provider-factory')
+  const old=await factory.createImageProvider(undefined,pilot),snapshot=JSON.stringify(old.identityProfile.profile)
+  input.identity.model='synthetic:999@2';input.identity.trigger='newidentity';input.version=2
+  assert.equal(JSON.stringify(old.identityProfile.profile),snapshot);assert(Object.isFrozen(old.identityProfile.profile));assert(Object.isFrozen(old.identityProfile.profile.identity))
+  const request=requestFor(h,old);await old.provider.generate(request)
+  assert.equal(h.calls[0].payload.lora[0].model,'taboorealm:100@1001')
+  const next=await factory.createImageProvider(undefined,pilot);assert.equal(next.identityProfile.profile.version,2);assert.equal(next.identityProfile.profile.identity.model,'synthetic:999@2')
 })

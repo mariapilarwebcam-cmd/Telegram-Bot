@@ -15,9 +15,12 @@ export async function createImageProvider(
   if (options?.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) {
     throw new Error('invalid_operation_deadline')
   }
-  const selected = env.IMAGE_PROVIDER?.trim() ?? 'runware'
-  if (selected !== 'runware' && selected !== 'wiro') throw new Error('image_provider_invalid')
+  const configuredProvider = env.IMAGE_PROVIDER?.trim() ?? 'runware'
+  if (configuredProvider !== 'runware' && configuredProvider !== 'wiro') throw new Error('image_provider_invalid')
   const profile = character ? resolveImageGenerationProfile(character, { env }) : undefined
+  // A confirmed per-character absence can select Wiro without changing the global provider.
+  // Calls without character (including gifts) retain the configured legacy behavior.
+  const selected = profile?.mode === 'legacy' ? profile.providerId : configuredProvider
   if (profile?.mode === 'identity_lora') {
     const { createRunwareTurboImageProvider } = await import('@/lib/runware-turbo-image-provider')
     const provider = createRunwareTurboImageProvider(profile, options, env)

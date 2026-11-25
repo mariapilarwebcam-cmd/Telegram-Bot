@@ -2,8 +2,8 @@
 // Pass identity from an ownership-verified server record, never an HTTP body.
 // Environment and registry overrides are for trusted backend composition/tests.
 
-import { CHARACTER_IMAGE_PROFILES, CHARACTER_IMAGE_DELIVERY } from '@/lib/character-image-profiles'
-import type { CharacterImageDeliveryRegistry } from '@/lib/character-image-profiles'
+import { CHARACTER_IMAGE_PROFILES, CHARACTER_IMAGE_DELIVERY, CHARACTER_IMAGE_AVAILABILITY, CHARACTER_IMAGE_KEYS } from '@/lib/character-image-profiles'
+import type { CharacterImageDeliveryRegistry, CharacterImageAvailabilityRegistry } from '@/lib/character-image-profiles'
 import type { CharacterImageIdentity } from '@/lib/image-provider'
 import type {
   CharacterImageProfile,
@@ -42,7 +42,7 @@ export type ImageGenerationProfileSelection =
   | Readonly<{
       mode: 'legacy'
       providerId: 'runware' | 'wiro'
-      reason: 'disabled' | 'character_not_enabled'
+      reason: 'disabled' | 'confirmed_lora_absent'
     }>
   | Readonly<{
       mode: 'identity_lora'
@@ -55,9 +55,11 @@ export function isCharacterImageDeliveryEnabled(
   selection: ImageGenerationProfileSelection,
   permissions: CharacterImageDeliveryRegistry = CHARACTER_IMAGE_DELIVERY
 ): boolean {
-  return selection.mode === 'identity_lora' &&
-    Object.prototype.hasOwnProperty.call(permissions, selection.characterKey) &&
-    permissions[selection.characterKey]?.deliveryEnabled === true
+  if (selection.mode !== 'identity_lora' || !record(permissions) ||
+      !Object.prototype.hasOwnProperty.call(permissions, selection.characterKey)) return false
+  const permission = permissions[selection.characterKey]
+  return record(permission) && Object.prototype.hasOwnProperty.call(permission, 'deliveryEnabled') &&
+    permission.deliveryEnabled === true
 }
 
 // Derived catalog, not a second hardcoded authorization list.
@@ -174,6 +176,8 @@ export function resolveImageGenerationProfile(
   options: Readonly<{
     env?: Environment
     profiles?: CharacterImageProfileRegistry
+    availability?: CharacterImageAvailabilityRegistry
+    delivery?: CharacterImageDeliveryRegistry
   }> = {}
 ): ImageGenerationProfileSelection {
   const env = options.env ?? process.env
@@ -192,43 +196,41 @@ export function resolveImageGenerationProfile(
     })
   }
 
-  if (
-    !record(character) ||
-    (character.gender !== 'female' && character.gender !== 'male') ||
-    typeof character.archetype !== 'string' ||
-    !/^[a-z][a-z0-9_]{0,79}$/.test(character.archetype)
-  ) {
+  if (enabled !== 'true') return fail('character_image_profiles_flag_invalid')
+  if (!record(character) || (character.gender !== 'female' && character.gender !== 'male') ||
+      typeof character.archetype !== 'string' || !/^[a-z][a-z0-9_]{0,79}$/.test(character.archetype)) {
     return fail('character_image_identity_invalid')
   }
-
-  const characterKey = `${character.gender}_${character.archetype}`
-  const allowed = (env.CHARACTER_IMAGE_PROFILE_ALLOWLIST?.trim() || '')
-    .split(',').map(key => key.trim()).filter(Boolean)
-  if (!allowed.includes(characterKey)) {
-    return Object.freeze({
-      mode: 'legacy',
-      providerId,
-      reason: 'character_not_enabled',
-    })
+  const characterKey = character.gender + '_' + character.archetype
+  if (!CHARACTER_IMAGE_KEYS.includes(characterKey)) return fail('character_image_identity_invalid')
+  const profiles = options.profiles === undefined ? CHARACTER_IMAGE_PROFILES : options.profiles
+  const availability = options.availability === undefined ? CHARACTER_IMAGE_AVAILABILITY : options.availability
+  if (!record(availability) || !Object.prototype.hasOwnProperty.call(availability, characterKey) ||
+      !record(availability[characterKey]) ||
+      !Object.prototype.hasOwnProperty.call(availability[characterKey], 'state')) {
+    return fail('character_image_availability_unverified')
   }
-
-  const profiles = options.profiles ?? CHARACTER_IMAGE_PROFILES
-  if (enabled !== 'true') return fail('character_image_profiles_flag_invalid')
-  if (
-    !record(profiles) ||
-    !Object.prototype.hasOwnProperty.call(profiles, characterKey)
-  ) {
+  const state = availability[characterKey]!.state
+  if (state === 'confirmed_absent') {
+    if (!record(profiles) || Object.prototype.hasOwnProperty.call(profiles, characterKey)) {
+      return fail('character_image_availability_conflict')
+    }
+    return Object.freeze({mode:'legacy', providerId:'wiro', reason:'confirmed_lora_absent'})
+  }
+  if (state !== 'available') return fail('character_image_availability_unverified')
+  if (!record(profiles) || !Object.prototype.hasOwnProperty.call(profiles, characterKey)) {
     return fail('character_image_profile_missing')
   }
-
-  // An enabled invalid profile must throw, never fall back to legacy generation.
+  // Reject incompatibility or missing configuration; never translate uncertainty into Wiro.
   const profile = validateCharacterImageProfile(profiles[characterKey])
-  return Object.freeze({
-    mode: 'identity_lora',
-    providerId: 'runware',
-    characterKey,
-    profile,
-  })
+  const allowed = (env.CHARACTER_IMAGE_PROFILE_ALLOWLIST?.trim() || '')
+    .split(',').map(key => key.trim()).filter(Boolean)
+  const selection = Object.freeze({mode:'identity_lora' as const, providerId:'runware' as const, characterKey, profile})
+  if (!allowed.includes(characterKey) ||
+      !isCharacterImageDeliveryEnabled(selection, (options.delivery === undefined ? CHARACTER_IMAGE_DELIVERY : options.delivery))) {
+    return fail('character_image_profile_not_authorized')
+  }
+  return selection
 }
 
 // Compose once in the route, before prompt_used is assigned. Never in transport.
