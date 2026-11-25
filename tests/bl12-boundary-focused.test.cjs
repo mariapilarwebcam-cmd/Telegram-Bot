@@ -1,7 +1,7 @@
 'use strict'
 // Real HTTP security boundary and Telegram HMAC; no middleware, credentials or services.
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript')
-const {createHmac,webcrypto}=require('node:crypto'),cp=require('node:child_process')
+const {createHash,createHmac,webcrypto}=require('node:crypto'),cp=require('node:child_process')
 const ROOT=path.resolve(__dirname,'..'),TOKEN='synthetic-bl12-telegram-token',USER=123456789
 function signed({id=USER,age=0}={}){const params=new URLSearchParams({auth_date:String(Math.floor(Date.now()/1000)-age),user:JSON.stringify({id,first_name:'Synthetic'})});const text=[...params.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>k+'='+v).join('\n');const secret=createHmac('sha256','WebAppData').update(TOKEN).digest();params.set('hash',createHmac('sha256',secret).update(text).digest('hex'));return 'tma '+params.toString()}
 function harness(options={}){
@@ -34,6 +34,75 @@ for(const headers of [{},{'Content-Length':'1'},{'Content-Length':'0'}])test('ac
 test('body byte limit counts UTF-8 bytes rather than characters',async()=>{const h=harness(),r=await h.handler()(request({body:{padding:String.fromCharCode(233).repeat(9000)}}));assert.equal(r.status,413);assert.equal(h.effects.handler,0)})
 test('bounded valid chat payload preserves content and intent',async()=>{const h=harness(),message='hello '.repeat(100),r=await h.handler('chat')(request({body:{message,request_id:'11111111-1111-4111-8111-111111111111'}}));assert.equal(r.status,200);const value=await r.json();assert.equal(value.body.message,message);assert.equal(value.body.request_id,'11111111-1111-4111-8111-111111111111')})
 test('nested versioned forwarding carries server-only context and does not debit rate budget twice',async()=>{const h=harness(),inner=h.handler('chat'),outer=h.boundary.withPrivateRoute('chat',req=>inner(h.boundary.forwardPrivateRequest(req)));const r=await outer(request({url:'https://local.invalid/api/chat/operations/send'}));assert.equal(r.status,200);assert.equal(h.effects.handler,1);assert.equal(h.effects.limited.length,1)})
+function apiRouteInventory(){
+ const routes=[]
+ for(const relative of ['app','app/api']){
+  const stat=fs.lstatSync(path.join(ROOT,relative))
+  assert(!stat.isSymbolicLink()&&stat.isDirectory(),'Invalid API directory '+relative)
+ }
+ function walk(relative){
+  for(const entry of fs.readdirSync(path.join(ROOT,relative),{withFileTypes:true})){
+   const file=path.posix.join(relative,entry.name)
+   assert(!entry.isSymbolicLink(),'Linked API entry '+file)
+   if(entry.isDirectory())walk(file)
+   else{
+    assert(entry.isFile(),'Non-regular API entry '+file)
+    if(entry.name==='route.ts')routes.push(file)
+   }
+  }
+ }
+ walk('app/api')
+ routes.sort()
+ assert(routes.length>0,'Empty API route inventory')
+ let expected,reference
+ if(fs.existsSync(path.join(ROOT,'.git'))){
+  expected=cp.execFileSync('git',['ls-files','-z','--','app/api/**/route.ts'],{
+   cwd:ROOT,encoding:'utf8',
+  }).split('\0').filter(Boolean).sort()
+ }else{
+  const evidence=path.resolve(ROOT,'../Evidence')
+  const evidenceStat=fs.lstatSync(evidence)
+  assert(!evidenceStat.isSymbolicLink()&&evidenceStat.isDirectory(),'Invalid evidence directory')
+  const manifestPath=path.join(evidence,'release-manifest.json')
+  const manifestStat=fs.lstatSync(manifestPath)
+  assert(!manifestStat.isSymbolicLink()&&manifestStat.isFile(),'Invalid release manifest')
+  const bytes=fs.readFileSync(manifestPath)
+  assert.equal(
+   createHash('sha256').update(bytes).digest('hex'),
+   '952a265b83ad39d1a55e7eadf8890ae8b8cd4e738a84fe02e96aafb4f669a962',
+   'Unapproved release inventory'
+  )
+  const manifest=JSON.parse(bytes.toString('utf8'))
+  assert.equal(manifest.schemaVersion,1)
+  assert.equal(manifest.projectFileCount,630)
+  assert(Array.isArray(manifest.files),'Missing release file inventory')
+  assert.equal(manifest.files.length,manifest.projectFileCount)
+  for(const entry of manifest.files)assert.equal(typeof entry.path,'string')
+  assert.equal(new Set(manifest.files.map(entry=>entry.path)).size,manifest.files.length)
+  reference=manifest.files.filter(entry=>/^app\/api\/(?:.*\/)?route\.ts$/.test(entry.path))
+  expected=reference.map(entry=>entry.path).sort()
+ }
+ assert(expected.length>0,'Empty reference API route inventory')
+ assert.equal(new Set(expected).size,expected.length,'Duplicate reference API routes')
+ assert.deepEqual(routes,expected,'Missing or unexpected API routes')
+ if(reference){
+  for(const entry of reference){
+   let expectedHash=entry.sha256
+   if(entry.path==='app/api/character/[id]/route.ts'){
+    assert.equal(expectedHash,'ec218145fb03d34a2d3e8d215ce1cca913f06a94a551d0104e6cdfad26a22a6d')
+    expectedHash='c913ef61c57095e10f028bfaa800c76b43fd88b872fb059c77ba2c12dce59f72'
+   }
+   const bytes=fs.readFileSync(path.join(ROOT,entry.path))
+   assert.equal(
+    createHash('sha256').update(bytes).digest('hex'),
+    expectedHash,
+    'Unexpected API content '+entry.path
+   )
+  }
+ }
+ return routes
+}
+
 test('every private HTTP export and alias retains its own guarded entry',()=>{
  const methods=new Set(['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS']),skip=['/bot/','/cron/','/health/','/debug/','/tonconnect-manifest/','/runware/upload-lora/']
  function exportsOf(file,seen=new Set()){
@@ -45,7 +114,7 @@ test('every private HTTP export and alias retains its own guarded entry',()=>{
    if(ts.isExportDeclaration(stmt)&&stmt.moduleSpecifier&&stmt.exportClause&&ts.isNamedExports(stmt.exportClause))for(const e of stmt.exportClause.elements)if(methods.has(e.name.text)){const target=path.posix.normalize(path.posix.join(path.posix.dirname(file),stmt.moduleSpecifier.text+'.ts')),underlying=exportsOf(target,new Set(seen)).find(x=>x.method===(e.propertyName?.text??e.name.text));found.push({method:e.name.text,guarded:underlying?.guarded===true})}
   }return found
  }
- for(const file of cp.execFileSync('git',['ls-files','app/api/**/route.ts'],{cwd:ROOT,encoding:'utf8'}).trim().split('\n'))if(!skip.some(x=>file.includes(x))){const entries=exportsOf(file);assert(entries.length,'No HTTP entry identified '+file);for(const e of entries)assert(e.guarded,'Unguarded private '+e.method+' '+file)}
+ for(const file of apiRouteInventory())if(!skip.some(x=>file.includes(x))){const entries=exportsOf(file);assert(entries.length,'No HTTP entry identified '+file);for(const e of entries)assert(e.guarded,'Unguarded private '+e.method+' '+file)}
 })
 
 function limiterFixture(options={}){

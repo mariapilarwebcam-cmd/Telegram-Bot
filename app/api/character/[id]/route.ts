@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
 
 async function bl12_GET(
   request: Request,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
     const tid = request.headers.get('x-telegram-id-validated')
@@ -25,7 +25,8 @@ async function bl12_GET(
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
 
-    const characterId = parseInt(params.id, 10)
+    const { id } = await params
+    const characterId = parseInt(id, 10)
     if (isNaN(characterId)) {
       return NextResponse.json({ error: 'ID inválido' }, { status: 400 })
     }

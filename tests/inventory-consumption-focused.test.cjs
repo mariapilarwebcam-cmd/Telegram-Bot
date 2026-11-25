@@ -19,27 +19,38 @@ const request = body => new Request('https://local.invalid/api', {
 })
 
 function loadRoute(file, dependencies) {
-  const exports = {}
   const errors = []
-  const source = readFileSync(path.join(root, file), 'utf8')
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
-  }).outputText
-  vm.runInNewContext(compiled, {
-    exports, Buffer, Set, Map, Date, Math, Error, AbortController, setTimeout, clearTimeout,
-    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
-      if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
-      if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
-      if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
-      if(name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
+  const modules = new Map()
+  function load(moduleFile) {
+    if (modules.has(moduleFile)) return modules.get(moduleFile)
+    const exports = {}
+    modules.set(moduleFile, exports)
+    const source = readFileSync(path.join(root, moduleFile), 'utf8')
+    const compiled = ts.transpileModule(source, {
+      compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
+    }).outputText
+    vm.runInNewContext(compiled, {
+      exports, Buffer, Set, Map, WeakMap, Date, Math, Error,
+      AbortController, AbortSignal, setTimeout, clearTimeout,
+      require(name) {
+        if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs')
+        if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})}
+        if(name==='@/lib/image-provider-admission')return load('lib/image-provider-admission.ts')
+        if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
+        if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
+        if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
+        if(name === '@/lib/photo-rights')return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
 
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
-      return dependencies[name]
-    },
-    process: { env: { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid' } },
-    console: { log() {}, warn() {}, error(...args) { errors.push(args) } },
-    fetch() { assert.fail('Network forbidden') },
-  }, { filename: file })
+        assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
+        return dependencies[name]
+      },
+      process: { env: { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid' } },
+      console: { log() {}, warn() {}, error(...args) { errors.push(args) } },
+      fetch() { assert.fail('Network forbidden') },
+    }, { filename: moduleFile })
+    return exports
+  }
+  const exports = load(file)
   assert.equal(typeof exports.POST, 'function')
   return { post: exports.POST, errors }
 }
@@ -48,7 +59,11 @@ function loadRoute(file, dependencies) {
 function imageHarness(options = {}) {
   const calls = []
   const inventory = new Map((options.tokens || [])
-    .map(token => [token.id, { item_type: 'photo_token', item_key: token.item_key }]))
+    .map(token => [token.id, {
+      user_id: token.user_id ?? TID,
+      item_type: 'photo_token',
+      item_key: token.item_key,
+    }]))
   const removed = []
   const refunds = []
   let nextRefundId = 100
@@ -107,14 +122,25 @@ function imageHarness(options = {}) {
     },
     '@/lib/r2-upload': { r2Available: false, buildTagKey: () => 'synthetic-tag' },
     '@/lib/turso': {
-      queryOne: spy('queryOne', async sql => {
+      queryOne: spy('queryOne', async (sql, args = []) => {
+        if (sql === "SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'photo_token' ORDER BY id LIMIT 1") {
+          assert.deepEqual(Array.from(args), [TID])
+          const entry = [...inventory.entries()]
+            .filter(([, row]) =>
+              row.user_id === args[0] && row.item_type === 'photo_token')
+            .sort(([a], [b]) => a - b)[0]
+          return entry ? { id: entry[0] } : null
+        }
         if (sql.includes('DELETE FROM user_inventory') && sql.includes("item_type = 'photo_token'")) {
+          assert.ok(sql.includes("WHERE id = ? AND user_id = ? AND item_type = 'photo_token'"))
+          assert.equal(args.length, 2)
+          assert.equal(args[1], TID)
           if (options.delayDelete) await tick()
-          const entry = [...inventory.entries()].find(([, row]) => row.item_type === 'photo_token')
-          if (!entry) return null
-          inventory.delete(entry[0])
-          removed.push(entry[0])
-          return { id: entry[0], item_key: entry[1].item_key }
+          const row = inventory.get(args[0])
+          if (!row || row.user_id !== args[1] || row.item_type !== 'photo_token') return null
+          inventory.delete(args[0])
+          removed.push(args[0])
+          return { id: args[0], item_key: row.item_key }
         }
         if (sql.includes("item_type = 'fantasy_pass'")) return null
         if (sql.includes('COUNT(*) AS c')) return { c: 2 }
@@ -126,7 +152,11 @@ function imageHarness(options = {}) {
       execute: spy('execute', (sql, args) => {
         if (sql.includes('INSERT INTO user_inventory')) {
           refunds.push({ sql, args })
-          inventory.set(nextRefundId++, { item_type: 'photo_token', item_key: args[1] })
+          inventory.set(nextRefundId++, {
+            user_id: args[0],
+            item_type: 'photo_token',
+            item_key: args[1],
+          })
         }
         return { rowsAffected: 1, lastInsertRowid: 55, rows: [] }
       }),
