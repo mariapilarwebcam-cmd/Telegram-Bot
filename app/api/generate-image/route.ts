@@ -14,7 +14,7 @@ import {
 import {
   getCharacterImageUrl, VIP_LIMITS, MAX_GENERATIONS_PER_CONTEXT_PER_USER,
 } from '@/lib/constants'
-import { createImageProvider } from '@/lib/image-provider-factory'
+import { prepareNewImageGenerationAdmission, revalidateNewImageGenerationAdmission } from '@/lib/image-provider-admission'
 import { buildImagePrompt, calculateDynamicHeatScore, extractMoodFromMessages, getLevelBucket } from '@/lib/image-prompt'
 import { resolveCharacterImageIdentity, resolveImageGenerationProfile, isCharacterImageDeliveryEnabled } from '@/lib/image-generation-profile'
 import { composeTurboPrompt } from '@/lib/runware-turbo-compositor'
@@ -258,6 +258,9 @@ async function bl12_POST(request: Request) {
     if(privatePhotos&&!rightsActive)return NextResponse.json({error:'photo_schema_unavailable'},{status:503})
     const commerce=await import('@/lib/commercial-events')
     const commercial=await commerce.commercialEpoch(db)
+    // Ephemeral readiness proof. Durable replay above never needs it.
+    let admission: ReturnType<typeof prepareNewImageGenerationAdmission> | undefined
+    const admitGeneration = () => admission ??= prepareNewImageGenerationAdmission({ character })
     // Selected offers use a dedicated client endpoint. Revalidate and replay before ANY inventory consumption.
     if(body?.commercial_opportunity_id){
       const opportunities=await import('@/lib/commercial-opportunities'),id=body.commercial_opportunity_id
@@ -286,6 +289,7 @@ async function bl12_POST(request: Request) {
           throw error
         }
       }
+      await admitGeneration()
       const claimed=await opportunities.claimGenerationOpportunity(db,tid,character,level.level,id,requestId)
       const context=JSON.parse(String(claimed.context_json));userHint=context.scene??'';recent_messages=context.scene?[context.scene.replace(/_/g,' ')]:[]
     }
@@ -351,6 +355,7 @@ async function bl12_POST(request: Request) {
         characterId: character_id,
         requestId,
         fingerprint: intentFingerprint,
+        beforeConsume: async () => { await admitGeneration() },
       })
       if (prepared.kind === 'respond') {
         return NextResponse.json(prepared.body, { status: prepared.status })
@@ -373,21 +378,23 @@ async function bl12_POST(request: Request) {
     // Con inventario activo, el flujo legacy nunca vuelve a consumir tokens.
     if (!isFantasyPass && !isGiftPhoto && !isResting && !operationActive) {
       try {
-        // Selección y borrado en UNA sola sentencia atómica (Turso/libSQL).
-        // id es PK y el subselect LIMIT 1 devuelve como máximo una fila: la fila
-        // devuelta por RETURNING prueba que ESTA petición consumió exactamente un token.
-        // Sin fila no se marca el flag: no hay generación gratuita ni reembolso.
-        const photoToken = await queryOne<{ id: number; item_key: string | null }>(
-          `DELETE FROM user_inventory
-           WHERE id = (
-             SELECT id FROM user_inventory
-             WHERE user_id = ? AND item_type = 'photo_token'
-             ORDER BY id LIMIT 1
-           )
-           AND user_id = ? AND item_type = 'photo_token'
-           RETURNING id, item_key`,
-          [tid, tid]
+        // Delete only the admitted copy. The primary key limits this to one row;
+        // RETURNING proves this request consumed it. No row means no consumption.
+        // Freeze the candidate before admission; never consume a different copy.
+        const candidate = await queryOne<{ id: number }>(
+          "SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'photo_token' ORDER BY id LIMIT 1", [tid]
         )
+        if (candidate) await admitGeneration()
+        const photoToken = candidate ? await queryOne<{ id: number; item_key: string | null }>(
+          `DELETE FROM user_inventory
+           WHERE id = ? AND user_id = ? AND item_type = 'photo_token'
+           RETURNING id, item_key`,
+          [candidate.id, tid]
+        ) : null
+        if (candidate && !photoToken) {
+          // Another request won this copy. Never change the economic source.
+          return NextResponse.json({ error: 'inventory_selection_changed', retry_safe: false }, { status: 409 })
+        }
         if (photoToken) {
           usedPhotoToken = true
           consumedPhotoTokenKey = photoToken.item_key
@@ -399,7 +406,7 @@ async function bl12_POST(request: Request) {
           console.log(`[generate-image] 🎟️ Photo token consumed for user ${tid}, forced level ${level.level}`)
         }
       } catch (e) {
-        if (usedPhotoToken) throw e
+        if (usedPhotoToken || (e instanceof Error && e.message.startsWith('image_provider_'))) throw e
         console.warn('[generate-image] photo_token check failed:')
       }
     }
@@ -461,6 +468,7 @@ async function bl12_POST(request: Request) {
         return NextResponse.json({ error: 'No tienes Pases de Fantasía' }, { status: 403 })
       }
       
+      await admitGeneration()
       const deleted = await execute(`DELETE FROM user_inventory WHERE id = ?`, [pass.id])
       if (deleted.rowsAffected === 0) {
         return NextResponse.json({ error: 'Error al consumir el pase' }, { status: 500 })
@@ -546,6 +554,21 @@ async function bl12_POST(request: Request) {
         }
       }
     }
+    // Select existing content before VIP/gem consumption. Bookkeeping stays below.
+    let legacyPoolCandidate: Awaited<ReturnType<typeof getAvailablePoolImage>> | null = null
+    const usePool = !useR2Static && !body?.commercial_opportunity_id && !rightsActive && !userHint && !!mood && (privatePhotos || r2Available) && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
+    if (usePool && !turboPreparationError) {
+      try {
+        legacyPoolCandidate = turboSelection
+          ? await getAvailableTurboPoolImage(turboPoolKey!, tid, characterKey, level.level)
+          : await getAvailablePoolImage(normalizedTagKey, tid)
+        if (turboSelection) checkTurboRequest()
+      } catch (poolErr) {
+        if (turboSelection) turboPreparationError = poolErr
+      }
+    }
+    if (!useR2Static && !legacyPoolCandidate) await admitGeneration()
+
     if (isFantasyPass || isGiftPhoto) {
       isFree = true
       useVipQuota = false
@@ -612,13 +635,9 @@ async function bl12_POST(request: Request) {
       try { await markImageSeen(tid, character_id, r2Index!, false) } catch (markErr) {}
     } else {
       let poolHit = false
-      const usePool = !body?.commercial_opportunity_id && !rightsActive && !userHint && !!mood && (privatePhotos || r2Available) && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
-
       if (usePool && !turboPreparationError) {
         try {
-          const available = turboSelection
-            ? await getAvailableTurboPoolImage(turboPoolKey!, tid, characterKey, level.level)
-            : await getAvailablePoolImage(normalizedTagKey, tid)
+          const available = legacyPoolCandidate
           if (turboSelection) checkTurboRequest()
           if (available) {
             imageUrl = available.r2_key
@@ -698,10 +717,10 @@ async function bl12_POST(request: Request) {
           if (turboPreparationError) throw turboPreparationError
           // Select only on the generation branch, inside the existing refund boundary.
           // Reserve up to 20s for storage/persistence; no retries or provider fallback.
-          const selected = await createImageProvider({
+          const selected = await revalidateNewImageGenerationAdmission(await admitGeneration(), {
             deadlineAt: deadlineAt - 20_000,
             signal: budget.signal,
-          }, character)
+          })
           budget.check()
           if (turboSelection || selected.identityProfile || selected.capabilities?.architecture === 'z_image_turbo') {
             checkTurboRequest()
@@ -763,7 +782,7 @@ async function bl12_POST(request: Request) {
               outfit:character.equipped_outfit ?? null,scene:turboComposition?.sceneKey ?? mood,
               profileVersion:turboSelection?.profile.version ?? null,
               poolKey:turboPoolKey ?? normalizedTagKey},
-          })
+          }, {providerId:selected.providerId})
           budget.check()
           if (operationId !== null) {
             await recordStoredImage(operationId, {
@@ -1011,6 +1030,9 @@ async function bl12_POST(request: Request) {
       await recoverPhotoTokenFailure?.()
     } catch (resolutionError) {
       console.error('[generate-image] operation resolution failed:')
+    }
+    if (error instanceof Error && ['image_provider_new_generation_denied', 'image_provider_admission_configuration_invalid', 'image_provider_admission_changed'].includes(error.message)) {
+      return NextResponse.json({ error: error.message }, { status: 503 })
     }
     console.error('[generate-image] fatal error:')
     return NextResponse.json({ error: 'Error al generar la imagen' }, { status: 500 })

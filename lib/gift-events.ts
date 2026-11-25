@@ -180,7 +180,7 @@ type State = { identity: Identity; token: string; context: Context;
  * Artifacts are produced by the trusted generator, never accepted by finalize.
  */
 export function createGiftEventService(db: DB, options: {
-  env?: { GIFT_EVENTS_ENABLED?: string }; assertAssignmentReady?: (tx:SQL)=>Promise<void>; generate: (context: Context) => Promise<Artifact>
+  env?: { GIFT_EVENTS_ENABLED?: string }; assertAssignmentReady?: (tx:SQL)=>Promise<void|((tx:SQL)=>Promise<void>)>; generate: (context: Context) => Promise<Artifact>
 }) {
   const claims = new WeakMap<Claim, State>()
   async function transaction<T>(mode: 'read' | 'write', work: (tx: Transaction) => Promise<T>) {
@@ -225,7 +225,8 @@ export function createGiftEventService(db: DB, options: {
         if (!text(input.outfitKey) || !text(input.idempotencyKey)) stop('invalid_request')
         const s = { userId: input.userId, characterId: input.characterId,
           outfitKey: input.outfitKey, idempotencyKey: input.idempotencyKey }
-        return transaction('write', async tx => {
+        let readiness:void|((tx:SQL)=>Promise<void>),admitted=false
+        const resolve=async(tx:SQL,final:boolean)=>{
           const c = await owner(tx, s)
           const keyed = (await tx.execute({ sql: 'SELECT * FROM gift_events WHERE user_id=? AND idempotency_key=?',
             args: [s.userId, s.idempotencyKey] })).rows[0]
@@ -241,7 +242,7 @@ export function createGiftEventService(db: DB, options: {
             args: [s.userId, s.characterId, s.outfitKey] })).rows[0]
           const owned = wardrobe(c)
           if (owned.includes(s.outfitKey)) {
-            await tx.execute({ sql: 'UPDATE user_characters SET equipped_outfit=? WHERE id=? AND telegram_id=?',
+            if(final)await tx.execute({ sql: 'UPDATE user_characters SET equipped_outfit=? WHERE id=? AND telegram_id=?',
               args: [s.outfitKey, s.characterId, s.userId] })
             return { kind: 'alternated' as const, event: previous ? view(previous) : null }
           }
@@ -250,7 +251,14 @@ export function createGiftEventService(db: DB, options: {
           const outfit = (await tx.execute({ sql: 'SELECT name,prompt_tag FROM gacha_outfits WHERE id=?', args: [s.outfitKey] })).rows[0]
           if (!outfit || !text(outfit.name) || !text(outfit.prompt_tag, 10000)) stop('outfit_unavailable')
           if(!options.assertAssignmentReady)stop('gift_photo_admission_required')
-          await options.assertAssignmentReady!(tx)
+          if(!final){
+            if((options.env??process.env).GIFT_EVENTS_ENABLED!=='true')stop('gift_events_disabled')
+            const copy=await tx.execute({sql:"SELECT id FROM user_inventory WHERE user_id=? AND item_type='outfit' AND item_key=? LIMIT 1",args:[s.userId,s.outfitKey]})
+            if(!copy.rows.length)stop('inventory_unavailable')
+            return {kind:'new' as const,event:null}
+          }
+          if(!admitted)stop('gift_photo_admission_required')
+          if(readiness)await readiness(tx)
           const consumed = await tx.execute({ sql: `DELETE FROM user_inventory WHERE id=(SELECT id FROM user_inventory
             WHERE user_id=? AND item_type='outfit' AND item_key=? ORDER BY id LIMIT 1)
             AND user_id=? AND item_type='outfit' AND item_key=? RETURNING id`, args: [s.userId, s.outfitKey, s.userId, s.outfitKey] })
@@ -265,7 +273,17 @@ export function createGiftEventService(db: DB, options: {
             (user_id,character_id,outfit_key,idempotency_key,consumed_inventory_id,thank_you_message_id)
             VALUES (?,?,?,?,?,?) RETURNING *`, args: [s.userId, s.characterId, s.outfitKey, s.idempotencyKey, consumed.rows[0].id, thanksId] })
           return { kind: 'created' as const, event: view(inserted.rows[0]) }
-        })
+        }
+        // Resolve replay/alternation before readiness; provider construction must not hold a write lock.
+        const first=await transaction('read',tx=>resolve(tx,false))
+        if(first.kind==='existing')return first
+        if(first.kind==='new'){
+          try{readiness=await options.assertAssignmentReady!(db);admitted=true}
+          catch(error){const raced=await transaction('read',tx=>resolve(tx,false));if(raced.kind==='existing')return raced;if(raced.kind!=='alternated')throw error}
+        }
+        const result=await transaction('write',tx=>resolve(tx,true))
+        if(result.kind==='new')return stop('gift_photo_admission_required')
+        return result
       },
       async get(input: Identity) {
         exact(input, identityKeys); identity(input)

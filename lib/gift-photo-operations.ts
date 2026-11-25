@@ -6,14 +6,14 @@ type DB=Pick<Client,'execute'|'transaction'>
 type SQL=Pick<Client,'execute'>
 export type GiftPhotoPlan={context:Context;consumedInventoryId:number;thankYouMessageId:number;providerId:string;modelId:string;prompt:string;referenceImageUrl:string;namespace:string;previewId:string}
 type Lease={eventId:number;token:string;fence:number}
-export type GiftPhotoDependencies={db:DB;enabled:()=>boolean;prepare:(tx:SQL,event:any)=>Promise<GiftPhotoPlan>;
- generate:(plan:GiftPhotoPlan,attempt:{attemptId:string;onReference:(ref:string)=>Promise<void>})=>Promise<string>;
+export type GiftPhotoAdmission={assertContext:(event:any)=>void;prepareInvocation:(plan:GiftPhotoPlan)=>Promise<(attempt:{attemptId:string;onReference:(ref:string)=>Promise<void>})=>Promise<string>>}
+export type GiftPhotoDependencies={db:DB;enabled:()=>boolean;admit:(event:any,plan?:GiftPhotoPlan)=>Promise<GiftPhotoAdmission>;prepare:(tx:SQL,event:any)=>Promise<GiftPhotoPlan>;
  store:(url:string,plan:GiftPhotoPlan,attemptId:string,onPrepared:(manifest:GeneratedImageManifest)=>Promise<void>)=>Promise<Artifact>;
  recover:(manifest:GeneratedImageManifest,plan:GiftPhotoPlan)=>Promise<Artifact|null>}
 const query=(tx:SQL,sql:string,args:any[]=[])=>tx.execute({sql,args})
 const one=async(tx:SQL,sql:string,args:any[]=[]) => (await query(tx,sql,args)).rows[0] as any
 const stop=(code:string):never=>{throw new GiftError(code)}
-async function transaction<T>(db:DB,mode:'read'|'write',work:(tx:Transaction)=>Promise<T>){const tx=await db.transaction(mode);try{const result=await work(tx);await tx.commit();return result}catch(e){await tx.rollback().catch(()=>{});throw e}finally{tx.close()}}
+async function transaction<T>(db:DB,mode:'read'|'write',work:(tx:Transaction)=>Promise<T>){const tx=await db.transaction(mode);let committing=false;try{const result=await work(tx);committing=true;await tx.commit();return result}catch(e){let rollbackFailed=false;try{await tx.rollback()}catch{rollbackFailed=true}if(committing)stop('gift_photo_commit_uncertain');if(rollbackFailed)stop('gift_photo_rollback_uncertain');throw e}finally{tx.close()}}
 async function owned(tx:SQL,i:Identity){const row=await one(tx,'SELECT e.* FROM gift_events e JOIN user_characters c ON c.id=e.character_id AND c.telegram_id=e.user_id WHERE e.id=? AND e.user_id=? AND e.character_id=?',[i.eventId,i.userId,i.characterId]);return row??stop('event_not_found')}
 async function schema(tx:SQL){const s=await checkGiftSchema(tx);if(!s.compatible||!s.extended)stop('gift_photo_schema_unavailable')}
 const detail=(tx:SQL,id:number)=>one(tx,'SELECT *,lease_until>unixepoch() AS lease_active FROM gift_photo_operation_details WHERE event_id=?',[id])
@@ -40,13 +40,30 @@ async function publish(deps:GiftPhotoDependencies,l:Lease,artifact:Artifact){ret
  })
 })}
 export async function processGiftPhoto(deps:GiftPhotoDependencies,i:Identity){
+ const inspect=()=>transaction(deps.db,'read',async tx=>{
+  const checked=await checkGiftSchema(tx);if(!checked.compatible)stop('gift_schema_incompatible')
+  const e=await owned(tx,i),d=checked.extended?await detail(tx,i.eventId):undefined
+  if(e.photo_status==='ready')return {kind:'ready' as const,event:giftPhotoView(e,d),e,d}
+  if(!checked.extended)stop('gift_photo_schema_unavailable')
+  if(!d&&e.attempt_count>0)return {kind:'uncertain' as const,event:giftPhotoView(e),e,d}
+  if(d?.lease_active===1)return {kind:'busy' as const,event:giftPhotoView(e,d),e,d}
+  if(d&&(d.artifact_manifest_json||d.provider_started_at||d.review_reason))return {kind:'recover' as const,event:giftPhotoView(e,d),e,d}
+  if(!deps.enabled())stop('gift_photo_operations_disabled')
+  return {kind:'generate' as const,event:giftPhotoView(e,d),e,d}
+ })
+ let before=await inspect(),admission:GiftPhotoAdmission|undefined
+ if(['ready','uncertain','busy'].includes(before.kind))return {kind:before.kind,event:before.event}
+ if(before.kind==='generate'){
+  try{admission=await deps.admit(before.e,before.d?JSON.parse(before.d.snapshot_json):undefined)}
+  catch(error){before=await inspect();if(before.kind==='generate')throw error;if(['ready','uncertain','busy'].includes(before.kind))return {kind:before.kind,event:before.event}}
+ }
  const admitted=await transaction(deps.db,'write',async tx=>{const checked=await checkGiftSchema(tx);if(!checked.compatible)stop('gift_schema_incompatible');const e=await owned(tx,i);let d=checked.extended?await detail(tx,i.eventId):undefined
   if(e.photo_status==='ready')return {kind:'ready' as const,event:giftPhotoView(e,d)}
   if(!checked.extended)stop('gift_photo_schema_unavailable')
   if(!d&&e.attempt_count>0)return {kind:'uncertain' as const,event:giftPhotoView(e)}
-  if(!d){if(!deps.enabled())stop('gift_photo_operations_disabled');const plan=await deps.prepare(tx,e);await query(tx,'INSERT INTO gift_photo_operation_details(event_id,attempt_id,snapshot_json) VALUES(?,?,?)',[i.eventId,randomUUID(),JSON.stringify(plan)]);d=await detail(tx,i.eventId)}
+  if(!d){if(!deps.enabled())stop('gift_photo_operations_disabled');if(!admission)return stop('gift_photo_admission_required');admission.assertContext(e);const plan=await deps.prepare(tx,e);await query(tx,'INSERT INTO gift_photo_operation_details(event_id,attempt_id,snapshot_json) VALUES(?,?,?)',[i.eventId,randomUUID(),JSON.stringify(plan)]);d=await detail(tx,i.eventId)}
   if(d.lease_active===1)return {kind:'busy' as const,event:giftPhotoView(e,d)}
-  if(!d.provider_started_at&&!deps.enabled())stop('gift_photo_operations_disabled')
+  if(!d.provider_started_at&&!d.artifact_manifest_json&&!d.review_reason){if(!deps.enabled())stop('gift_photo_operations_disabled');if(!admission)return stop('gift_photo_admission_required');admission.assertContext(e)}
   const token=randomUUID(),rows=await query(tx,'UPDATE gift_photo_operation_details SET lease_token=?,lease_until=unixepoch()+240,fence=fence+1 WHERE event_id=? AND (lease_until IS NULL OR lease_until<=unixepoch()) RETURNING fence',[token,i.eventId]);if(rows.rows.length!==1)stop('claim_lost')
   await permit(tx,i.eventId)
   await query(tx,"UPDATE gift_events SET photo_status='generating',claim_token=?,lease_until=(SELECT lease_until FROM gift_photo_operation_details WHERE event_id=?),attempt_count=attempt_count+1,last_error=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=?",[token,i.eventId,i.eventId])
@@ -59,8 +76,10 @@ export async function processGiftPhoto(deps:GiftPhotoDependencies,i:Identity){
    await underLease(deps,l,async(tx,row)=>{if(row.artifact_stored_at===null)await query(tx,'UPDATE gift_photo_operation_details SET artifact_stored_at=unixepoch() WHERE event_id=?',[i.eventId])});await publish(deps,l,artifact)
   }else if(d.provider_started_at||d.review_reason){await review(deps,l);return {kind:'uncertain' as const,event:(await readGiftPhoto(deps.db,i))[0]}}
   else{
+   if(!admission)return stop('gift_photo_admission_required')
+   const invoke=await admission.prepareInvocation(plan)
    await underLease(deps,l,async(tx)=>{await query(tx,'UPDATE gift_photo_operation_details SET provider_started_at=unixepoch() WHERE event_id=?',[i.eventId])})
-   const url=await deps.generate(plan,{attemptId:d.attempt_id,onReference:async ref=>{if(!/^[A-Za-z0-9_-]{1,128}$/.test(ref))stop('invalid_provider_reference');await underLease(deps,l,async(tx)=>{await query(tx,'UPDATE gift_photo_operation_details SET provider_reference=? WHERE event_id=?',[ref,i.eventId])})}})
+   const url=await invoke({attemptId:d.attempt_id,onReference:async ref=>{if(!/^[A-Za-z0-9_-]{1,128}$/.test(ref))stop('invalid_provider_reference');await underLease(deps,l,async(tx)=>{await query(tx,'UPDATE gift_photo_operation_details SET provider_reference=? WHERE event_id=?',[ref,i.eventId])})}})
    await underLease(deps,l,async tx=>{await query(tx,'UPDATE gift_photo_operation_details SET provider_finished_at=unixepoch() WHERE event_id=?',[i.eventId])})
    const artifact=await deps.store(url,plan,d.attempt_id,async manifest=>{await underLease(deps,l,async tx=>{await query(tx,'UPDATE gift_photo_operation_details SET artifact_manifest_json=? WHERE event_id=?',[JSON.stringify(manifest),i.eventId])})})
    await underLease(deps,l,async tx=>{await query(tx,'UPDATE gift_photo_operation_details SET artifact_stored_at=unixepoch() WHERE event_id=?',[i.eventId])})
@@ -70,6 +89,7 @@ export async function processGiftPhoto(deps:GiftPhotoDependencies,i:Identity){
  }catch(error){
   // A lost commit response is not a failed publication. Read first, never regenerate.
   try{const saved=(await readGiftPhoto(deps.db,i))[0];if(saved?.status==='ready')return {kind:'ready' as const,event:saved}}catch{}
+  if(error instanceof GiftError&&['gift_photo_commit_uncertain','gift_photo_rollback_uncertain'].includes(error.code))throw error
   await underLease(deps,l,async(tx,row)=>{
    if(row.provider_started_at===null){await permit(tx,i.eventId);await query(tx,"UPDATE gift_events SET photo_status='failed',claim_token=NULL,lease_until=NULL,last_error='photo_not_started',updated_at=CURRENT_TIMESTAMP WHERE id=?",[i.eventId])}
    else if(!row.review_reason)await query(tx,"UPDATE gift_photo_operation_details SET review_reason='provider_or_artifact_uncertain' WHERE event_id=?",[i.eventId])

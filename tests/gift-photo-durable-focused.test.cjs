@@ -25,3 +25,164 @@ test('installed libSQL applies and rolls back 024 in a disposable subprocess',as
 test('SQL rejects forged recipient manifests and terminal artifact replacement',async t=>{const h=fixture(t),e=await h.create(),i=h.identity(e.event.id),original=h.deps.store;h.deps.store=(url,plan,id,prepared)=>original(url,plan,id,m=>prepared({...m,catalog:{...m.catalog,metadata:{...m.catalog.metadata,recipientUserId:'other'}}}));await assert.rejects(h.api.processGiftPhoto(h.deps,i),/invalid private manifest/);assert.equal(count(h,'photo_access_grants'),0);assert.equal(h.objects.size,0);assert.equal(count(h,'user_inventory'),0)})
 test('forged assignment evidence cannot create a processing detail or start provider',async t=>{const h=fixture(t),e=await h.create(),i=h.identity(e.event.id),prepare=h.deps.prepare;h.deps.prepare=async(...args)=>({...await prepare(...args),consumedInventoryId:999999});await assert.rejects(h.api.processGiftPhoto(h.deps,i),/demonstrated unstarted gift/);assert.equal(h.calls.generate,0);assert.equal(count(h,'gift_photo_operation_details'),0);assert.equal(count(h,'gift_events'),1);assert.equal(count(h,'user_inventory'),0)})
 test('terminal results and manifests cannot be replaced or deleted',async t=>{const h=fixture(t),e=await h.create();await h.api.processGiftPhoto(h.deps,h.identity(e.event.id));for(const sql of ["UPDATE gift_photo_operation_details SET artifact_manifest_json='{}'","UPDATE gift_photo_operation_details SET result_json='{}'",'DELETE FROM gift_photo_operation_details','INSERT OR REPLACE INTO gift_photo_operation_details SELECT * FROM gift_photo_operation_details'])assert.throws(()=>h.native.exec(sql));assert.equal(count(h,'photo_access_grants'),1);assert.equal(count(h,'generated_images'),1)})
+
+
+// A2.3 integration: real A1 and gift adapter, simulated providers, disposable SQL.
+test('A2.3 restricted Wiro rejects a new assignment before consuming its copy',async t=>{
+ const h=fixture(t);h.env.IMAGE_PROVIDER='wiro';h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true'
+ await assert.rejects(h.actualCreate(),/image_provider_new_generation_denied/)
+ assert.equal(count(h,'user_inventory'),1);assert.equal(count(h,'gift_events'),0);assert.equal(count(h,'conversation_history'),0);assert.equal(h.calls.generate,0)
+})
+for(const provider of ['runware','wiro'])test('A2.3 '+provider+' uses the exact revalidated instance without character LoRA or another factory',async t=>{
+ const h=fixture(t);h.env.IMAGE_PROVIDER=provider
+ const e=await h.actualCreate(),i=h.identity(e.event.id)
+ assert.equal((await h.worker.process(i)).kind,'ready');assert.equal(h.calls.generate,1);assert.equal(h.calls.factory,3);assert.equal(h.calls.usedInstance,3)
+ const plan=JSON.parse(h.native.prepare('SELECT snapshot_json FROM gift_photo_operation_details').get().snapshot_json)
+ assert.equal(plan.providerId,provider);assert.equal(plan.modelId,'fixture');assert.equal(Object.hasOwn(plan,'proof'),false)
+ assert.equal(count(h,'user_inventory'),0);assert.equal(count(h,'photo_access_grants'),1)
+ const factories=h.calls.factory;h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true';h.env.IMAGE_PROVIDER='invalid'
+ assert.equal((await h.worker.process(i)).kind,'ready');assert.equal((await h.actualCreate()).event.id,e.event.id)
+ assert.equal((await h.actualCreate({idempotencyKey:'alternate'})).kind,'alternated');assert.equal(h.calls.factory,factories)
+ assert.equal(count(h,'gift_events'),1);assert.equal(count(h,'generated_images'),1)
+})
+
+test('A2.3 admission waits hold no SQLite transaction in assignment or photo processing',async t=>{
+ const h=fixture(t),{DatabaseSync}=require('node:sqlite')
+ h.faults.factoryHook=async()=>{assert.equal(h.activeTransactions(),0);const c=new DatabaseSync(h.file);try{c.exec('BEGIN IMMEDIATE;ROLLBACK')}finally{c.close()}}
+ const e=await h.actualCreate();assert.equal((await h.worker.process(h.identity(e.event.id))).kind,'ready')
+})
+
+test('A2.3 same assignment UUID raced during admission returns original event with one copy and thanks',async t=>{
+ const h=fixture(t);let entered,release;const waiting=new Promise(r=>entered=r),resume=new Promise(r=>release=r)
+ h.faults.factoryHook=async n=>{if(n===1){entered();await resume}}
+ const first=h.actualCreate();await waiting
+ const second=await h.actualCreate();release();const original=await first
+ assert.equal(original.event.id,second.event.id);assert.equal(count(h,'gift_events'),1);assert.equal(count(h,'conversation_history'),1);assert.equal(count(h,'user_inventory'),0)
+})
+
+test('A2.3 concurrent new assignments cannot consume the same copy for different characters',async t=>{
+ const h=fixture(t);h.native.exec("INSERT INTO user_characters(id,telegram_id,character_name,gender,archetype) VALUES(4,'u','Second','female','model')")
+ const r=await Promise.allSettled([h.actualCreate(),h.actualCreate({characterId:4,idempotencyKey:'second'})])
+ assert.equal(r.filter(x=>x.status==='fulfilled').length,1);assert.equal(count(h,'gift_events'),1);assert.equal(count(h,'user_inventory'),0)
+})
+for(const change of ['provider','gate','schema','owner','copy'])test('A2.3 assignment rechecks '+change+' in the final transaction',async t=>{
+ const h=fixture(t),transaction=h.db.transaction.bind(h.db);let changed=false
+ h.db.transaction=async mode=>{if(mode==='write'&&!changed){changed=true;if(change==='provider')h.env.IMAGE_PROVIDER='wiro';if(change==='gate')h.env.GIFT_EVENTS_ENABLED='false';if(change==='schema')h.native.exec('DROP TRIGGER gift_photo_parent_guard');if(change==='owner')h.native.exec("UPDATE user_characters SET telegram_id='other' WHERE id=1");if(change==='copy')h.native.exec('DELETE FROM user_inventory')}return transaction(mode)}
+ await assert.rejects(h.actualCreate(),/snapshot_changed|disabled|schema|character_not_found|inventory_unavailable/)
+ assert.equal(count(h,'gift_events'),0);assert.equal(count(h,'conversation_history'),0);assert.equal(h.calls.generate,0)
+ assert.equal(count(h,'user_inventory'),change==='copy'?0:1)
+})
+
+test('A2.3 assignment lost commit response replays without another admission or copy',async t=>{
+ const h=fixture(t);h.faults.commitAfter=true;await assert.rejects(h.actualCreate(),/commit response lost/)
+ const before=h.calls.factory,e=await h.actualCreate();assert.equal(e.kind,'existing');assert.equal(h.calls.factory,before)
+ assert.equal(count(h,'gift_events'),1);assert.equal(count(h,'conversation_history'),1);assert.equal(count(h,'user_inventory'),0)
+})
+
+for(const change of ['provider','model','restriction','gate'])test('A2.3 '+change+' changes before photo start never restore the outfit or invoke',async t=>{
+ const h=fixture(t);if(change==='restriction')h.env.IMAGE_PROVIDER='wiro';const e=await h.actualCreate()
+ h.faults.factoryHook=async n=>{if(n===3){if(change==='provider')h.env.IMAGE_PROVIDER='wiro';if(change==='model')h.faults.model='changed';if(change==='restriction')h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true';if(change==='gate')h.env.GIFT_PHOTO_OPERATIONS_ENABLED='false'}}
+ await assert.rejects(h.worker.process(h.identity(e.event.id)))
+ assert.equal(h.calls.generate,0);assert.equal(count(h,'user_inventory'),0);assert.equal(count(h,'gift_events'),1)
+ assert.equal(h.native.prepare('SELECT provider_started_at FROM gift_photo_operation_details').get().provider_started_at,null)
+})
+
+test('A2.3 existing unstarted Wiro snapshot is retained when restrictive policy becomes active',async t=>{
+ const h=fixture(t);h.env.IMAGE_PROVIDER='wiro';const e=await h.actualCreate(),i=h.identity(e.event.id)
+ h.faults.sql=/SET provider_started_at/;await assert.rejects(h.worker.process(i),/SQL fixture/);h.clock.seconds=301
+ const before=plain(h.native.prepare('SELECT * FROM gift_photo_operation_details').get()),event=plain(h.native.prepare('SELECT * FROM gift_events').get())
+ h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true';await assert.rejects(h.worker.process(i),/image_provider_new_generation_denied/)
+ assert.deepEqual(plain(h.native.prepare('SELECT * FROM gift_photo_operation_details').get()),before);assert.deepEqual(plain(h.native.prepare('SELECT * FROM gift_events').get()),event)
+ assert.equal(JSON.parse(before.snapshot_json).providerId,'wiro');assert.equal(h.calls.generate,0);assert.equal(count(h,'user_inventory'),0)
+})
+
+for(const outcome of ['confirmed','applied_ack_lost','not_applied'])test('A2.3 external call waits for committed start: '+outcome,async t=>{
+ const h=fixture(t),e=await h.actualCreate(),i=h.identity(e.event.id);let entered,release;const waiting=new Promise(r=>entered=r),resume=new Promise(r=>release=r)
+ h.faults.startCommit=async()=>{entered();await resume;if(outcome==='applied_ack_lost')h.faults.commitAfter=true;if(outcome==='not_applied')h.faults.commitBefore=true}
+ const pending=h.worker.process(i);await waiting
+ assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT provider_started_at FROM gift_photo_operation_details').get().provider_started_at,null)
+ release()
+ if(outcome==='confirmed'){assert.equal((await pending).kind,'ready');assert.equal(h.calls.generate,1)}
+ else {await assert.rejects(pending,/gift_photo_commit_uncertain/);assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT provider_started_at FROM gift_photo_operation_details').get().provider_started_at!==null,outcome==='applied_ack_lost');assert.equal(h.native.prepare('SELECT photo_status FROM gift_events').get().photo_status,'generating')}
+ assert.equal(count(h,'user_inventory'),0);assert.equal(count(h,'gift_events'),1)
+})
+
+test('A2.3 claim commit uncertainty stops before revalidation and provider invocation',async t=>{
+ const h=fixture(t),e=await h.actualCreate();h.faults.factoryHook=async n=>{if(n===2)h.faults.commitAfter=true}
+ await assert.rejects(h.worker.process(h.identity(e.event.id)),/gift_photo_commit_uncertain/)
+ assert.equal(h.calls.factory,2);assert.equal(h.calls.generate,0);assert.equal(count(h,'user_inventory'),0)
+ const factories=h.calls.factory;assert.equal((await h.worker.process(h.identity(e.event.id))).kind,'busy');assert.equal(h.calls.factory,factories)
+})
+
+test('A2.3 historical Wiro manifest recovers with gates OFF and restrictive policy without new admission',async t=>{
+ const h=fixture(t);h.env.IMAGE_PROVIDER='wiro';const e=await h.actualCreate(),i=h.identity(e.event.id);h.faults.putSql=true
+ await assert.rejects(h.worker.process(i),/PUT confirmed SQL reply lost/)
+ const before=h.native.prepare('SELECT snapshot_json,artifact_manifest_json FROM gift_photo_operation_details').get(),factories=h.calls.factory
+ h.clock.seconds=301;h.env.GIFT_EVENTS_ENABLED='false';h.env.GIFT_PHOTO_OPERATIONS_ENABLED='false';h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true'
+ assert.equal((await h.worker.process(i)).kind,'ready');assert.equal(h.calls.factory,factories);assert.equal(h.calls.generate,1);assert.equal(h.calls.store,1);assert.equal(h.calls.recover,1)
+ assert.deepEqual(h.native.prepare('SELECT snapshot_json,artifact_manifest_json FROM gift_photo_operation_details').get(),before)
+ assert.equal(count(h,'photo_access_grants'),1);assert.equal(count(h,'user_inventory'),0)
+})
+
+test('A2.3 uncertain provider result never re-admits or regenerates after restart',async t=>{
+ const h=fixture(t),e=await h.actualCreate(),i=h.identity(e.event.id);h.faults.provider=true
+ await assert.rejects(h.worker.process(i),/provider timeout/);h.clock.seconds=301;const factories=h.calls.factory
+ h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true';assert.equal((await h.worker.process(i)).kind,'uncertain')
+ assert.equal(h.calls.factory,factories);assert.equal(h.calls.generate,1);assert.equal(count(h,'user_inventory'),0)
+})
+
+test('A2.3 competing photo requests publish once and return busy without another provider',async t=>{
+ const h=fixture(t),e=await h.actualCreate(),i=h.identity(e.event.id);let entered,release;const waiting=new Promise(r=>entered=r),resume=new Promise(r=>release=r)
+ h.faults.wait=resume;h.faults.factoryHook=async n=>{if(n===3)entered()}
+ const first=h.worker.process(i);await waiting;const second=await h.worker.process(i);assert.equal(second.kind,'busy');release();assert.equal((await first).kind,'ready')
+ assert.equal(h.calls.generate,1);assert.equal(count(h,'generated_images'),1);assert.equal(count(h,'photo_access_grants'),1)
+})
+
+test('A2.3 lease expiry during revalidation fences the old worker before external start',async t=>{
+ const h=fixture(t),e=await h.actualCreate();h.faults.factoryHook=async n=>{if(n===3)h.clock.seconds=301}
+ await assert.rejects(h.worker.process(h.identity(e.event.id)),/claim_lost/)
+ assert.equal(h.calls.generate,0);assert.equal(count(h,'user_inventory'),0);assert.equal(h.native.prepare('SELECT provider_started_at FROM gift_photo_operation_details').get().provider_started_at,null)
+})
+
+
+test('A2.3 configuration changing during assignment admission is rejected before consuming',async t=>{
+ const h=fixture(t);h.faults.factoryHook=async n=>{if(n===1)h.env.IMAGE_PROVIDER='wiro'}
+ await assert.rejects(h.actualCreate(),/gift_provider_snapshot_changed/)
+ assert.equal(count(h,'user_inventory'),1);assert.equal(count(h,'gift_events'),0);assert.equal(h.calls.generate,0)
+})
+
+
+test('A2.3 local checker detects configuration changes during transactional schema validation',async t=>{
+ const h=fixture(t);let checks=0;h.faults.rightsHook=async()=>{if(++checks===2)h.env.IMAGE_PROVIDER='wiro'}
+ await assert.rejects(h.actualCreate(),/gift_provider_snapshot_changed/)
+ assert.equal(count(h,'user_inventory'),1);assert.equal(count(h,'gift_events'),0);assert.equal(h.calls.generate,0)
+})
+
+
+test('A2.3 uncertain rollback during provider-start does not invoke or close the gift as failed',async t=>{
+ const h=fixture(t),e=await h.actualCreate();h.faults.sql=/SET provider_started_at/;h.faults.rollback=true
+ await assert.rejects(h.worker.process(h.identity(e.event.id)),/gift_photo_rollback_uncertain/)
+ assert.equal(h.calls.generate,0);assert.equal(count(h,'user_inventory'),0)
+ assert.equal(h.native.prepare('SELECT photo_status FROM gift_events').get().photo_status,'generating')
+ assert.equal(h.native.prepare('SELECT provider_started_at FROM gift_photo_operation_details').get().provider_started_at,null)
+})
+
+test('A2.3 another owner cannot enter admission for an assigned gift',async t=>{
+ const h=fixture(t),e=await h.actualCreate(),factories=h.calls.factory
+ await assert.rejects(h.worker.process({...h.identity(e.event.id),userId:'other'}),/event_not_found/)
+ assert.equal(h.calls.factory,factories);assert.equal(h.calls.generate,0);assert.equal(count(h,'user_inventory'),0)
+})
+
+
+for(const provider of ['runware','wiro'])test('A3 gift passes snapshot provenance; published replay skips storage: '+provider,async t=>{
+ const h=fixture(t);h.env.IMAGE_PROVIDER=provider;const e=await h.actualCreate(),i=h.identity(e.event.id)
+ assert.equal((await h.worker.process(i)).kind,'ready');assert.deepEqual(h.calls.storageProviders,[provider]);const snapshot=h.native.prepare('SELECT snapshot_json FROM gift_photo_operation_details').get().snapshot_json
+ h.env.IMAGE_PROVIDER='invalid';assert.equal((await h.worker.process(i)).kind,'ready');assert.equal(h.calls.generate,1);assert.equal(h.calls.store,1);assert.deepEqual(h.calls.storageProviders,[provider])
+ assert.equal(h.native.prepare('SELECT snapshot_json FROM gift_photo_operation_details').get().snapshot_json,snapshot);assert.equal(count(h,'user_inventory'),0)
+})
+for(const code of ['runware_download_dns_target_denied','runware_download_tls','runware_download_too_large','runware_download_timeout'])test('A3 gift '+code+' cannot regenerate or return outfit',async t=>{
+ const h=fixture(t),e=await h.actualCreate(),i=h.identity(e.event.id);h.faults.downloadError=code
+ await assert.rejects(h.worker.process(i),e=>e.message===code);h.clock.seconds=301;assert.equal((await h.worker.process(i)).kind,'uncertain')
+ assert.equal(h.calls.generate,1);assert.deepEqual(h.calls.storageProviders,['runware']);assert.equal(count(h,'gift_events'),1);assert.equal(count(h,'user_inventory'),0);assert.equal(count(h,'generated_images'),0)
+ const d=h.native.prepare('SELECT provider_started_at,review_reason,artifact_manifest_json FROM gift_photo_operation_details').get();assert.notEqual(d.provider_started_at,null);assert.ok(d.review_reason);assert.equal(d.artifact_manifest_json,null)
+})

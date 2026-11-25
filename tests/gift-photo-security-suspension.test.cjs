@@ -26,6 +26,12 @@ function load(source, dependencies) {
   vm.runInNewContext(compiled, {
     exports, Buffer, Set, Date, Math,
     require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
+      if(name==='@/lib/image-provider-admission'){
+        const policy={}
+        const code=ts.transpileModule(readFileSync(path.resolve(__dirname,'../lib/image-provider-admission.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
+        vm.runInNewContext(code,{exports:policy,process:{env:{}},AbortSignal,Error,require(id){assert.ok(Object.hasOwn(dependencies,id),'Unexpected admission dependency '+id);return dependencies[id]}})
+        return policy
+      }
       if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
       if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
@@ -80,7 +86,7 @@ function imageHarness(options = {}) {
     '@/lib/image-provider-factory': {
       createImageProvider: spy('factory', () => ({
         providerId: 'wiro', modelId: 'synthetic-wiro',
-        capabilities: { architecture: 'legacy' },
+        capabilities: { referenceImages:true,characterLora:false,architecture:'seedream' },
         // Un token de foto ya no puede servirse desde R2 estatico ni del pool:
         // Stage 3.2 exige generacion real, por eso aqui se simula el proveedor.
         provider: {
@@ -120,8 +126,13 @@ function imageHarness(options = {}) {
       downloadImage: spy('download', () => assert.fail('Unexpected download')),
     },
     '@/lib/turso': {
-      queryOne: spy('queryOne', sql => {
+      queryOne: spy('queryOne', (sql,args) => {
+        if(sql === "SELECT id FROM user_inventory WHERE user_id = ? AND item_type = 'photo_token' ORDER BY id LIMIT 1"){
+          assert.deepEqual([...args],[TID])
+          return options.token&&!tokenConsumed?{id:11}:null
+        }
         if (sql.includes('DELETE FROM user_inventory') && sql.includes("item_type = 'photo_token'")) {
+          assert.deepEqual([...args],[11,TID])
           // Atomic consumption: a second attempt returns no row.
           if (!options.token || tokenConsumed) return null
           tokenConsumed = true

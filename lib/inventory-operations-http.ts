@@ -378,62 +378,171 @@ export type TokenImagePreparation =
   | { kind: 'consumed'; operationId: number; itemKey: string | null }
 
 /**
- * Crea la operación y consume el token en UNA transacción de escritura.
- * - Desactivado: no escribe nada.
- * - Sin token: revierte también la operación (no quedan filas huérfanas).
- * - Replay/conflicto: responde sin consumir ni generar.
+ * S32 admission: read-only preflight, closed transaction, local provider readiness,
+ * then one write transaction for operation + reservation + token consumption.
+ * Existing trusted callers without a readiness callback retain their atomic path.
  */
 export async function prepareTokenImageOperation(input: Readonly<{
   telegramId: string
   characterId: number
   requestId?: string
+  // Runs only after the read transaction has rolled back and closed. No consumption.
+  beforeConsume?: () => Promise<void>
   fingerprint: string
 }>): Promise<TokenImagePreparation> {
-  const tx = await db.transaction('write')
-  try {
-    if (!(await isInventoryOperationsEnabled(tx))) {
-      await tx.rollback()
-      return { kind: 'disabled' }
+  const respond = (error: string, status = 409): TokenImagePreparation =>
+    ({ kind: 'respond', status, body: { error, retry_safe: false } })
+  const unavailable = (error: unknown): TokenImagePreparation => respond(
+    error instanceof InventoryOperationError && error.code === 'image_admission_context_changed'
+      ? 'image_admission_context_changed' : 'image_admission_database_unavailable', 503)
+  const existing = async (tx: InventoryOperationTx): Promise<TokenImagePreparation | null> => {
+    if (typeof input.requestId !== 'string') return null
+    const table = await tx.execute({ sql: "SELECT 1 FROM sqlite_master WHERE type='table' AND name='inventory_operation_results'", args: [] })
+    if (!table.rows.length) return null
+    const columns = (await tx.execute({ sql: 'PRAGMA table_info(inventory_operation_results)', args: [] })).rows.map(r => String(r.name))
+    if (['id','user_id','operation_kind','operation_key','character_id','request_fingerprint','status'].some(c => !columns.includes(c))) {
+      throw new InventoryOperationError('image_admission_context_changed')
     }
-    const started = await startOperation(tx, {
-      userId: input.telegramId,
-      kind: 'image',
-      requestId: input.requestId ?? null,
-      fingerprint: input.fingerprint,
-      characterId: input.characterId,
-    })
-    if (started.kind === 'conflict') {
-      await tx.rollback()
+    const row = await findOperation(tx, input.telegramId, 'image', input.requestId.trim())
+    if (!row) return null
+    if (row.character_id !== input.characterId || row.request_fingerprint !== input.fingerprint) {
       return { kind: 'respond', ...repetitionConflictResponse() }
     }
+    const resultColumns = row.status === 'succeeded' ? ['locked','image_url','blur_r2_key','offer_id','message_id'] : row.status === 'failed' ? ['refunded'] : []
+    if (resultColumns.some(c => !columns.includes(c))) throw new InventoryOperationError('image_admission_context_changed')
+    const replay = replayForOperation(row)
+    return { kind: 'respond', status: replay?.status ?? 409, body: replay?.body ?? { error: 'operation_in_progress' } }
+  }
+  const readClosed = async <T>(work: (tx: InventoryOperationTx) => Promise<T>): Promise<T> => {
+    const tx = await db.transaction('read')
+    try { return await work(tx) }
+    finally {
+      try { await tx.rollback() }
+      catch { throw new Error('image_admission_rollback_uncertain') }
+      finally { tx.close?.() }
+    }
+  }
+  const stock = async (tx: InventoryOperationTx) => (await tx.execute({
+    sql: "SELECT id,item_key FROM user_inventory WHERE user_id=? AND item_type='photo_token' AND length(trim(item_key))>0 ORDER BY id LIMIT 1",
+    args: [input.telegramId],
+  })).rows[0]
+  const owner = async (tx: InventoryOperationTx) => (await tx.execute({
+    sql: 'SELECT id FROM user_characters WHERE id=? AND telegram_id=?', args: [input.characterId, input.telegramId],
+  })).rows.length > 0
+  const configuration = async (tx: InventoryOperationTx) => {
+    const rows = await tx.execute({
+      sql: "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE tbl_name IN ('inventory_operation_results','inventory_consumption_reservations','user_inventory','inventory_limits_activation','user_characters') ORDER BY type,name",
+      args: [],
+    })
+    const required = ['inventory_operation_results','inventory_consumption_reservations','user_inventory','inventory_limits_activation','user_characters']
+    if (required.some(name => !rows.rows.some(r => r.type === 'table' && r.name === name))) {
+      throw new InventoryOperationError('image_admission_context_changed')
+    }
+    const columns = await tx.execute({ sql: 'PRAGMA table_info(inventory_limits_activation)', args: [] })
+    if (['id','activation_key'].some(name => !columns.rows.some(r => r.name === name))) throw new InventoryOperationError('image_admission_context_changed')
+    const activation = await tx.execute({ sql: 'SELECT activation_key FROM inventory_limits_activation WHERE id=1', args: [] })
+    return JSON.stringify([rows.rows.map(r => [r.type, r.name, r.tbl_name, r.sql]), activation.rows[0]?.activation_key ?? null])
+  }
+  type Admission = { kind: 'ready'; configuration: string; tokenId: unknown; tokenKey: unknown }
+  let admitted: Admission | undefined
+  if (input.beforeConsume) {
+    const phase = await readClosed<Admission | TokenImagePreparation>(async tx => {
+      const replay = await existing(tx)
+      if (replay) return replay
+      if (!(await isInventoryOperationsEnabled(tx))) return { kind: 'disabled' }
+      if (typeof input.telegramId !== 'string' || !input.telegramId.trim() || input.telegramId.length > 200 ||
+          typeof input.fingerprint !== 'string' || !input.fingerprint.trim() || input.fingerprint.length > 200) throw new InventoryOperationError('invalid_operation_input')
+      if (!Number.isSafeInteger(input.characterId) || input.characterId <= 0) throw new InventoryOperationError('invalid_character_id')
+      if (input.requestId != null && (typeof input.requestId !== 'string' ||
+          !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId.trim()))) throw new InventoryOperationError('invalid_request_id')
+      if (!await owner(tx)) return respond('character_not_found', 404)
+      // Required persisted evidence must be readable before constructing a provider.
+      await tx.execute({ sql: 'SELECT id,operation_key,request_fingerprint,character_id FROM inventory_operation_results LIMIT 0', args: [] })
+      await tx.execute({ sql: 'SELECT id,consumed_inventory_id,status FROM inventory_consumption_reservations LIMIT 0', args: [] })
+      const candidate = await stock(tx)
+      if (!candidate) {
+        const invalid = await tx.execute({ sql: "SELECT id FROM user_inventory WHERE user_id=? AND item_type='photo_token' LIMIT 1", args: [input.telegramId] })
+        return invalid.rows.length ? { kind: 'respond', status: 409, body: { error: 'invalid_inventory_item_key' } } : { kind: 'unavailable' }
+      }
+      return { kind: 'ready', configuration: await configuration(tx), tokenId: candidate.id, tokenKey: candidate.item_key }
+    })
+    if (phase.kind !== 'ready') return phase
+    // No transaction/lease is held while provider modules/configuration are constructed.
+    try { await input.beforeConsume() }
+    catch (error) {
+      // A competing request may have committed while readiness was pending/denied.
+      try {
+        const replay = await readClosed(existing)
+        if (replay) return replay
+      } catch (lookupError) { return unavailable(lookupError) }
+      throw error
+    }
+    admitted = phase
+  }
+
+  let tx: Awaited<ReturnType<typeof db.transaction>>
+  try { tx = await db.transaction('write') }
+  catch (error) { if (admitted) return unavailable(error); throw error }
+  let settled = false, committing = false
+  const rollback = async () => {
+    if (settled) return
+    settled = true
+    try { await tx.rollback() }
+    catch { throw new Error('image_admission_rollback_uncertain') }
+  }
+  try {
+    if (admitted) {
+      const replay = await existing(tx)
+      if (replay) { await rollback(); return replay }
+      // Inspect schema before queries that require tables/columns possibly removed.
+      if (await configuration(tx) !== admitted.configuration) {
+        await rollback(); return respond('image_admission_context_changed', 503)
+      }
+    }
+    if (!(await isInventoryOperationsEnabled(tx))) {
+      await rollback()
+      return admitted ? respond('image_admission_context_changed', 503) : { kind: 'disabled' }
+    }
+    if (admitted) {
+      if (!await owner(tx)) { await rollback(); return respond('character_not_found', 404) }
+      const candidate = await stock(tx)
+      if (!candidate || candidate.id !== admitted.tokenId || candidate.item_key !== admitted.tokenKey) {
+        await rollback(); return respond('inventory_selection_changed')
+      }
+    }
+    const started = await startOperation(tx, {
+      userId: input.telegramId, kind: 'image', requestId: input.requestId ?? null,
+      fingerprint: input.fingerprint, characterId: input.characterId,
+    })
+    if (started.kind === 'conflict') {
+      await rollback(); return { kind: 'respond', ...repetitionConflictResponse() }
+    }
     if (started.kind === 'replay') {
-      await tx.rollback()
-      if (started.operation.character_id !== input.characterId) {
-        return { kind: 'respond', ...repetitionConflictResponse() }
-      }
+      await rollback()
+      if (started.operation.character_id !== input.characterId) return { kind: 'respond', ...repetitionConflictResponse() }
       const replay = replayForOperation(started.operation)
-      return {
-        kind: 'respond',
-        status: replay?.status ?? 409,
-        body: replay?.body ?? { error: 'operation_in_progress' },
-      }
+      return { kind: 'respond', status: replay?.status ?? 409, body: replay?.body ?? { error: 'operation_in_progress' } }
     }
     const consumed = await consumeForOperation(tx, {
       operationId: started.operation.id, userId: input.telegramId, itemType: 'photo_token',
     })
     if (consumed.kind !== 'consumed') {
-      await tx.rollback()
-      if (consumed.kind === 'invalid_legacy') {
-        return { kind: 'respond', status: 409, body: { error: 'invalid_inventory_item_key' } }
-      }
+      await rollback()
+      if (admitted) return respond('inventory_selection_changed')
+      if (consumed.kind === 'invalid_legacy') return { kind: 'respond', status: 409, body: { error: 'invalid_inventory_item_key' } }
       return { kind: 'unavailable' }
     }
+    committing = true
     await tx.commit()
+    settled = true
     return { kind: 'consumed', operationId: started.operation.id, itemKey: consumed.itemKey }
   } catch (error) {
-    try { await tx.rollback() } catch {}
+    try { await rollback() }
+    catch (rollbackError) { if (!committing) throw rollbackError }
+    if (committing) return respond('image_operation_commit_uncertain', 503)
+    if (admitted) return unavailable(error)
     throw error
-  }
+  } finally { tx.close?.() }
 }
 
 /** Confirma el intento ANTES de llamar al proveedor. `false` = no invocar. */

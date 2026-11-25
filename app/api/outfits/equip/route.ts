@@ -91,7 +91,7 @@ async function bl12_POST(request: Request) {
     }
 
     const service = createGiftEventService(db, {
-      assertAssignmentReady:async tx=>{await (await import('@/lib/gift-photo-adapter')).assertGiftAssignmentReady(tx)},
+      assertAssignmentReady:async tx=>(await import('@/lib/gift-photo-adapter')).assertGiftAssignmentReady(tx),
       generate: async () => {
         throw new GiftError('gift_photo_generation_not_connected')
       },

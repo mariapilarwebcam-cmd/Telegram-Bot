@@ -26,7 +26,7 @@ function loader(dependencies, env = {}, globals = {}) {
       target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS, esModuleInterop: true,
     } }).outputText, {
       exports, require: dep => {if(dep==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(dep==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};return load(dep.startsWith('.') ? path.posix.normalize(path.posix.dirname(name) + '/' + dep) : dep)}, process: { env }, Buffer, URL, Error, AggregateError,
-      Set, Map, WeakMap, Date, Math, AbortController, setTimeout, clearTimeout,
+      Set, Map, WeakMap, Date, Math, AbortController, AbortSignal, setTimeout, clearTimeout,
       console: { log() {}, warn() {}, error() {} },
       fetch() { assert.fail('Network forbidden') }, ...globals,
     }, { filename: name })
@@ -55,7 +55,7 @@ function normal(options = {}) {
     ensureUser: () => ({ language: 'es', gems: 100, purchased_gems: 100 }),
     getCharacter: () => options.missing ? null : (options.character || { gender: 'male', archetype: 'actor', character_name: 'Sol', equipped_outfit: null }),
     countUserMessages: () => 20,
-    getActiveSubscription: () => options.vip ? { status: 'active' } : null,
+    getActiveSubscription: () => {options.afterReservation?.(env);return options.vip ? { status: 'active' } : null},
     getSeenR2Indices: () => new Set(options.static ? [] : [1, 2, 3, 4]),
     getSpendState: () => null, getUserTopTags: () => [],
     getTurboUserTopTags: () => {
@@ -68,7 +68,7 @@ function normal(options = {}) {
       return options.turboPool ? { id: 3, r2_key: 'orig/turbo.webp', blur_r2_key: 'blur/turbo.webp', prompt_used: 'original' } : null
     },
     getAvailablePoolImage: () => options.pool ? { id: 3, r2_key: 'orig/pool.webp', blur_r2_key: 'blur/pool.webp' } : null,
-    insertGemTransaction() {}, updateSpendState() {}, markImageSeen() {},
+    insertGemTransaction() {options.onDebit?.(env)}, updateSpendState() {}, markImageSeen() {},
     markPoolImageViewed() { if (options.markAbort) options.markAbort.abort() }, incrementPoolImageUse() {},
     insertImageGeneration() {}, insertMessage: () => ({ id: 91 }), saveContentTags() {},
   }
@@ -82,9 +82,10 @@ function normal(options = {}) {
     '@/lib/levels': { getLevelFromMessages: () => ({ level: options.level || 3 }), getImageCost: () => 10,
       getFaceVisibility: () => options.visibility || 'full', getClothingLevel: () => 'clothed' },
     '@/lib/r2-upload': { r2Available: true, buildTagKey: () => 'tag' },
-    '@/lib/image-provider-factory': { createImageProvider: spy('factory', settings => {
+    '@/lib/image-provider-factory': { createImageProvider: spy('factory', async settings => {
+      if(settings===undefined) await options.beforeFactory?.(inventory)
       if (options.configFailure) throw new Error('synthetic config failure')
-      return { providerId: options.provider || 'runware', modelId: 'synthetic-model', provider: {
+      return { providerId: options.provider || 'runware', modelId: 'synthetic-model', capabilities:{referenceImages:true,characterLora:false,architecture:'sdxl'}, provider: {
         generate: spy('provider', request => {
           if (options.providerFailure) throw new Error('synthetic provider failure')
           assert.equal(request.referenceImageUrl, 'https://images.invalid/male.webp')
@@ -93,18 +94,23 @@ function normal(options = {}) {
         }),
       } }
     }) },
-    '@/lib/image-storage': { storeGeneratedImage: spy('storage', (url, signal) => {
+    '@/lib/image-storage': { storeGeneratedImage: spy('storage', (url, signal, context, storageOptions) => {
+      assert.equal(storageOptions?.providerId,options.turbo?'runware':options.provider||'runware')
       assert.equal(signal.aborted, false)
+      if (options.downloadError) throw new Error(options.downloadError)
       if (options.storageFailure) throw new Error('synthetic storage failure')
       return options.privatePhotos ? {r2Key:'private-photos/v1/original/11111111-1111-4111-8111-111111111111.webp',
         blurR2Key:'private-photos/v1/preview/separate.webp',
         imageUrl:'/api/photos/content?photo_id=11111111-1111-4111-8111-111111111111&variant=original'} : stored
     }) },
     '@/lib/turso': {
-      queryOne: spy('queryOne', sql => {
+      queryOne: spy('queryOne', (sql,args) => {
+        if (sql.startsWith("SELECT id FROM user_inventory") && sql.includes("'photo_token'")) {const entry=[...inventory].filter(([,type])=>type==='photo_token').sort((a,b)=>a[0]-b[0])[0];return entry?{id:entry[0]}:null}
         if (sql.includes('SELECT prompt_tag')) return options.outfitPrompt ? { prompt_tag: options.outfitPrompt } : null
         if (sql.includes('DELETE FROM user_inventory') && sql.includes("item_type = 'photo_token'")) {
-          const entry = [...inventory].find(([, type]) => type === 'photo_token')
+          assert.doesNotMatch(sql,/SELECT/i)
+          assert.equal(args[1],'u')
+          const entry = [...inventory].find(([id, type]) => id===args[0] && type === 'photo_token')
           if (!entry) return null
           inventory.delete(entry[0])
           return { id: entry[0], item_key: inventoryKeys.get(entry[0]) ?? null }
@@ -143,7 +149,7 @@ function normal(options = {}) {
   if (options.mismatch) {
     const registry = deps['@/lib/character-image-profiles']
     deps['@/lib/image-provider-factory'] = { createImageProvider: spy('factory', () => ({
-      providerId: 'runware', modelId: 'runware:z-image@turbo',
+      providerId: 'runware', modelId: 'runware:z-image@turbo', capabilities:{referenceImages:true,characterLora:true,architecture:'z_image_turbo'},
       identityProfile: { mode: 'identity_lora', providerId: 'runware', characterKey: 'female_best_friends_gf',
         profile: { ...registry.CHARACTER_IMAGE_PROFILES.female_best_friends_gf, version: 99 } },
       provider: { generate() { assert.fail('Mismatched selection must not generate') } },
@@ -158,10 +164,11 @@ function normal(options = {}) {
     deps['@/lib/turso'].db={transaction:async()=>({execute:async q=>{assert(q.sql.includes('INSERT INTO conversation_history'));calls.push({name:'insertMessage',args:[{content:q.args[2]}]});return {rows:[{id:91}],rowsAffected:1}},commit:async()=>{},rollback:async()=>{}})}
 
   }
-  const load = loader(deps, { ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
+  const env = { IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:options.restrictive, ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
     ...(options.turbo ? { IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: 'synthetic',
       CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_best_friends_gf' } : {}),
-  }, options.turbo ? { async fetch(url, settings) {
+  }
+  const load = loader(deps, env, options.turbo ? { async fetch(url, settings) {
     assert.equal(url, 'https://api.runware.ai/v1')
     const payload = JSON.parse(settings.body)[0]
     calls.push({ name: 'http', args: [payload] })
@@ -170,7 +177,7 @@ function normal(options = {}) {
       imageURL: 'https://im.runware.ai/synthetic.webp' }] })
   } } : {})
   const post = load('@/app/api/generate-image/route').POST
-  return { calls, inventory, post: (body = {}, auth = true, signal) => post(new Request('https://local.invalid/api', {
+  return { calls, inventory, env, post: (body = {}, auth = true, signal) => post(new Request('https://local.invalid/api', {
     method: 'POST', signal, headers: { 'content-type': 'application/json', ...(auth ? { 'x-telegram-id-validated': 'u' } : {}) },
     body: JSON.stringify({ character_id: 1, recent_messages: ['sonrisa'], ...body }),
   })) }
@@ -206,10 +213,11 @@ for (const provider of ['runware', 'wiro']) {
       characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: 'https://images.invalid/male.webp',
     })
     assert.ok(Object.isFrozen(identity))
-    for (const name of ['factory','factory','factory','provider','storage']) assert.equal(h.calls.filter(c => c.name === name).length, 1)
+    assert.equal(h.calls.filter(c => c.name === 'factory').length,2)
+    for (const name of ['provider','storage']) assert.equal(h.calls.filter(c => c.name === name).length, 1)
     const label = h.calls.find(c => c.name === 'execute' && c.args[0].startsWith('UPDATE image_generations SET model'))
     assert.equal(label.args[1][0], `${provider}:synthetic-model`)
-    const settings = h.calls.find(c => c.name === 'factory').args[0]
+    const settings = h.calls.filter(c => c.name === 'factory').at(-1).args[0]
     assert.ok(settings.deadlineAt <= Date.now() + 30000)
   })
 }
@@ -222,7 +230,7 @@ for (const branch of ['static', 'pool']) {
     assert.equal(h.calls.some(c => ['factory', 'provider', 'storage'].includes(c.name)), false)
   })
 }
-for (const failure of ['configFailure', 'providerFailure', 'storageFailure']) {
+for (const failure of ['providerFailure', 'storageFailure']) {
   test(`existing direct refund boundary preserved on ${failure}, without retry`, async () => {
     const h = normal({ [failure]: true })
     assert.equal((await h.post({ is_direct_request: true })).status, 500)
@@ -349,13 +357,14 @@ test('authentication, suspended gift flag, ownership and context limit guard pro
     [{ missing: true }, {}, true, 404], [{ limit: true }, { is_direct_request: true }, true, 429]]) {
     const h = normal(options)
     assert.equal((await h.post(body, auth)).status, status)
-    assert.equal(h.calls.some(c => ['factory', 'provider', 'storage'].includes(c.name)), false)
+    assert.equal(h.calls.some(c => ['provider', 'storage'].includes(c.name)), false)
+    assert.equal(h.calls.filter(c=>c.name==='factory').length,options.limit?1:0)
   }
 })
 test('aborted normal request cannot start a generation and retains refund handling', async () => {
   const h = normal()
   assert.equal((await h.post({ is_direct_request: true }, true, AbortSignal.abort())).status, 500)
-  assert.equal(h.calls.some(c => c.name === 'factory'), false)
+  assert.equal(h.calls.filter(c => c.name === 'factory').length,1)
   assert.equal(h.calls.filter(c => c.name === 'insertGemTransaction' && c.args[0].transaction_type === 'refund').length, 1)
 })
 
@@ -505,7 +514,7 @@ function giftHarness(db, options = {}) {
     '@/lib/constants': { getCharacterImageUrl: () => 'https://images.invalid/reference.webp' },
     '@/lib/image-provider-factory': { async createImageProvider(settings) {
       calls.push({ name: 'factory', settings })
-      return { providerId: options.provider || 'runware', modelId: 'synthetic-model', provider: {
+      return { providerId: options.provider || 'runware', modelId: 'synthetic-model', capabilities:{referenceImages:true,characterLora:false,architecture:options.provider==='wiro'?'seedream':'sdxl'}, provider: {
         async generate(request) {
           calls.push({ name: 'provider', request })
           if (options.onGenerate) await options.onGenerate()
@@ -517,6 +526,7 @@ function giftHarness(db, options = {}) {
     '@/lib/photo-r2': {privatePhotoStorageReady:()=>true,privatePhotoNamespace:()=> 'fixture/private'},
     '@/lib/photo-rights': {photoRightsSchemaPresent:async()=>true,registerPublishedPhoto:async()=>{}},
     '@/lib/image-storage': { async storeGeneratedImage(url, signal, context, storageOptions) {
+      assert.equal(storageOptions?.providerId,options.provider||'runware')
       calls.push({ name: 'storage', signal })
       assert.equal(signal.aborted, false)
       if (options.storageFailure) throw new Error('synthetic storage failure')
@@ -550,7 +560,7 @@ for (const provider of ['runware', 'wiro']) {
     const h = await giftFixture(t, { provider })
     assert.equal((await h.worker.process(h.identity)).kind, 'ready')
     assert.equal((await h.worker.process(h.identity)).kind, 'ready')
-    assert.deepEqual(h.calls.map(c => c.name), ['factory','factory','factory','provider','storage'])
+    assert.deepEqual(h.calls.map(c => c.name), ['factory','factory','provider','storage'])
     assert.equal(h.calls.find(c=>c.name==='provider').request.level,1)
     assert.match(h.calls.find(c=>c.name==='provider').request.prompt,/fully clothed/)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM user_inventory')).rows[0].n, 0)
@@ -692,4 +702,92 @@ test('commercial stage 1 gift private publication and ready replay preserve B1 s
  const before=h.calls.filter(c=>c.name==='storage').length
  assert.equal((await h.worker.process(h.identity)).kind,'ready')
  assert.equal(h.calls.filter(c=>c.name==='storage').length,before)
+})
+
+test('A2.1 invalid configuration is rejected before any economic movement',async()=>{
+ const h=normal({configFailure:true})
+ assert.equal((await h.post({is_direct_request:true})).status,503)
+ assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction').length,0)
+ assert.equal(consumptions(h),0)
+ assert.equal(h.calls.some(c=>['provider','storage'].includes(c.name)),false)
+})
+for(const resource of ['gems','vip','token','pass'])test('A2.1 restricted Wiro denies before consumption: '+resource,async()=>{
+ const h=normal({provider:'wiro',restrictive:'true',...(resource==='gems'?{}:{[resource]:true})})
+ const body=resource==='gems'?{is_direct_request:true}:resource==='pass'?{is_fantasy_pass:true}:{}
+ const response=await h.post(body)
+ assert.equal(response.status,503);assert.equal((await response.json()).error,'image_provider_new_generation_denied')
+ assert.equal(consumptions(h),0)
+ assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction').length,0)
+ assert.equal(h.calls.some(c=>c.name==='execute'&&/UPDATE users|INSERT INTO image_generations/.test(c.args[0])),false)
+ assert.equal(h.calls.some(c=>['provider','storage','insertMessage'].includes(c.name)),false)
+ if(resource==='token'||resource==='pass')assert.deepEqual([...h.inventory.values()],[resource==='token'?'photo_token':'fantasy_pass'])
+})
+for(const branch of ['static','pool'])test('A2.1 restricted Wiro leaves existing '+branch+' available without admission',async()=>{
+ const h=normal({provider:'wiro',restrictive:'true',[branch]:true})
+ const response=await h.post();assert.equal(response.status,200)
+ assert.equal((await response.json()).source,branch==='static'?'r2_static':'pool')
+ assert.equal(h.calls.some(c=>['factory','provider','storage'].includes(c.name)),false)
+})
+test('A2.1 restriction enabled after gem debit revalidates before external start and compensates once',async()=>{
+ const h=normal({provider:'wiro',restrictive:'false',onDebit:env=>{env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true'}})
+ assert.equal((await h.post({is_direct_request:true})).status,500)
+ assert.equal(h.calls.filter(c=>c.name==='factory').length,2)
+ assert.equal(h.calls.filter(c=>c.name==='provider').length,0)
+ assert.deepEqual(h.calls.filter(c=>c.name==='insertGemTransaction').map(c=>c.args[0].amount),[-10,10])
+})
+test('A2.1 provider change after token consumption never falls back or regenerates',async()=>{
+ const options={provider:'runware',token:true};options.afterReservation=()=>{options.provider='wiro'}
+ const h=normal(options)
+ assert.equal((await h.post()).status,500)
+ assert.equal(h.calls.filter(c=>c.name==='factory').length,2)
+ assert.equal(h.calls.filter(c=>c.name==='provider').length,0)
+ assert.equal(consumptions(h),1);assert.deepEqual([...h.inventory.values()],['photo_token'])
+ assert.equal(h.calls.filter(c=>c.name==='execute'&&c.args[0].includes('INSERT INTO user_inventory')).length,1)
+})
+test('A2.1 restricted Runware uses the revalidated instance without a third selection',async()=>{
+ const h=normal({provider:'runware',restrictive:'true'})
+ assert.equal((await h.post({is_direct_request:true})).status,200)
+ const construction=h.calls.filter(c=>c.name==='factory');assert.equal(construction.length,2)
+ const invocation=h.calls.findIndex(c=>c.name==='provider');assert(h.calls.indexOf(construction[1])<invocation)
+ assert.equal(h.calls.slice(invocation).filter(c=>c.name==='factory').length,0)
+ assert.deepEqual(h.calls.filter(c=>c.name==='insertGemTransaction').map(c=>c.args[0].amount),[-10])
+})
+
+
+test('A2.1 lost legacy token candidate never consumes a replacement or changes funding',async()=>{
+ const h=normal({token:true,beforeFactory:inventory=>{inventory.delete(11);inventory.set(22,'photo_token')}})
+ const response=await h.post();assert.equal(response.status,409)
+ assert.equal((await response.json()).error,'inventory_selection_changed')
+ assert.deepEqual([...h.inventory.entries()],[[22,'photo_token']])
+ assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction').length,0)
+ assert.equal(h.calls.filter(c=>c.name==='provider').length,0)
+})
+test('A2.1 concurrent legacy requests for the last token admit one delivery without funding fallback',async()=>{
+ let arrived=0,release;const gate=new Promise(resolve=>{release=resolve})
+ const h=normal({token:true,beforeFactory:async()=>{if(++arrived===2)release();await gate}})
+ const replies=await Promise.all([h.post(),h.post()])
+ assert.deepEqual(replies.map(r=>r.status).sort(),[200,409])
+ assert.equal(h.inventory.size,0);assert.equal(h.calls.filter(c=>c.name==='provider').length,1)
+ assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction').length,0)
+})
+
+
+test('A2.1 legacy DELETE consumes exactly the admitted candidate without selecting again',async()=>{
+ const h=normal({token:true,beforeFactory:inventory=>{inventory.set(5,'photo_token')}})
+ const response=await h.post();assert.equal(response.status,200)
+ const deletion=h.calls.find(c=>c.name==='queryOne'&&c.args[0].includes('DELETE FROM user_inventory'))
+ assert.doesNotMatch(deletion.args[0],/SELECT/i)
+ assert.match(deletion.args[0],/WHERE id = \? AND user_id = \? AND item_type = 'photo_token'/)
+ assert.deepEqual([...deletion.args[1]],[11,'u'])
+ assert.deepEqual([...h.inventory.entries()],[[5,'photo_token']])
+ assert.equal(h.calls.filter(c=>c.name==='provider').length,1)
+ assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction').length,0)
+})
+
+
+for(const code of ['runware_download_dns_target_denied','runware_download_tls','runware_download_too_large','runware_download_timeout'])test('A3 legacy '+code+' preserves existing refund boundary without retry',async()=>{
+ const h=normal({provider:'runware',downloadError:code}),response=await h.post({is_direct_request:true,providerId:'wiro',provider:'wiro'})
+ assert.equal(response.status,500);assert.equal(h.calls.filter(c=>c.name==='provider').length,1);assert.equal(h.calls.filter(c=>c.name==='storage').length,1)
+ assert.equal(h.calls.find(c=>c.name==='storage').args[3].providerId,'runware')
+ assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction'&&c.args[0].transaction_type==='refund').length,1)
 })

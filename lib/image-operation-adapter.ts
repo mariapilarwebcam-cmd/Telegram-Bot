@@ -5,7 +5,8 @@ import {handleImageOperation,reconcileImageOperation,type ImageOperationDependen
 import {readMultimediaIntent} from '@/lib/multimedia-operations'
 import {hasExtendedImageOperation,publishImageOperation,replayForOperation} from '@/lib/inventory-operations-http'
 import {storeGeneratedImage,recoverStoredGeneratedImage} from '@/lib/image-storage'
-import {createImageProvider} from '@/lib/image-provider-factory'
+import {prepareNewImageGenerationAdmission,revalidateNewImageGenerationAdmission} from '@/lib/image-provider-admission'
+import {privatePhotoStorageReady} from '@/lib/photo-r2'
 import {getCharacterImageUrl} from '@/lib/constants'
 import {resolveCharacterImageIdentity,resolveImageGenerationProfile,isCharacterImageDeliveryEnabled} from '@/lib/image-generation-profile'
 import {buildImagePrompt,extractMoodFromMessages,getLevelBucket,calculateDynamicHeatScore} from '@/lib/image-prompt'
@@ -36,7 +37,15 @@ async function publicReply(i:{owner:string;characterId:number;requestId:string},
  const balance=await one(db,'SELECT gems,purchased_gems FROM users WHERE telegram_id=?',[i.owner])
  return {...reply,body:{...reply.body,level:selection.level,cost:selection.funding.kind==='gems'?selection.funding.units:0,free:selection.source==='free'||selection.source==='inventory',vip_quota:selection.source==='vip',photo_token_used:selection.funding.kind==='inventory'&&selection.funding.itemType==='photo_token',remaining_gems:Number(balance.gems),remaining_purchased_gems:Number(balance.purchased_gems)}}
 }
-function dependencies(i:Input,ready:boolean,poolTicket?:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>):ImageOperationDependencies{
+function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
+ let poolTicket:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>|undefined
+ let preparePool=false
+ let prepared:{proof:Awaited<ReturnType<typeof prepareNewImageGenerationAdmission>>;character:{gender:string;archetype:string};routing:ReturnType<typeof resolveImageGenerationProfile>;reference:string}|undefined
+ const assertContext=(character:any)=>{
+  if(!prepared||!commercialPhotosEnabled()||!privatePhotoStorageReady()||process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true')throw Error('image_admission_context_changed')
+  if(character.gender!==prepared.character.gender||character.archetype!==prepared.character.archetype||
+   JSON.stringify(resolveImageGenerationProfile(character))!==JSON.stringify(prepared.routing)||getCharacterImageUrl(character.archetype,character.gender)!==prepared.reference)throw Error('image_provider_snapshot_changed')
+ }
  const combined=(signal:AbortSignal)=>AbortSignal.any([i.signal,signal,AbortSignal.timeout(Math.max(1,i.deadlineAt-Date.now()))])
  const buildPlan=async(tx:InventoryOperationTx,s:ImageEconomicSelection,origin?:'generated'|'existing_verified'):Promise<ImagePlan>=>{
   let hint=i.userHint
@@ -53,7 +62,9 @@ function dependencies(i:Input,ready:boolean,poolTicket?:Awaited<ReturnType<typeo
    else await claimGenerationOpportunityTx(tx,i.owner,s.character,s.level,String(opportunity.id),i.requestId!)
    hint=JSON.parse(String(opportunity.context_json)).scene??''
   }
-  const c=s.character,routing=resolveImageGenerationProfile(c),turbo=routing.mode==='identity_lora'?routing:undefined
+  const c=s.character
+  if(origin!=='existing_verified')assertContext(c)
+  const routing=origin==='existing_verified'?resolveImageGenerationProfile(c):prepared!.routing,turbo=routing.mode==='identity_lora'?routing:undefined
   if(turbo&&!isCharacterImageDeliveryEnabled(turbo))throw Error('turbo_delivery_disabled')
   const outfit=c.equipped_outfit?await one(tx,'SELECT prompt_tag FROM gacha_outfits WHERE id=?',[c.equipped_outfit]):null
   const events=await import('@/lib/commercial-events'),epoch=await events.commercialEpoch(tx)
@@ -63,24 +74,43 @@ function dependencies(i:Input,ready:boolean,poolTicket?:Awaited<ReturnType<typeo
   const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:s.level}):undefined
   const tagKey=poolKey??buildTagKey(c.archetype,c.gender,mood||'default',levelBucket)
   if(origin==='existing_verified')return {prompt:'existing_verified',tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,userHint:hint,opportunityId:opportunity?.id??null}
-  if(!await commercialPhotoGenerationReady(c))throw Error('image_generation_services_unavailable')
-  const selected=await createImageProvider({deadlineAt:i.deadlineAt-15000,signal:i.signal},c)
+  const selected=prepared!.proof
   const reference=getCharacterImageUrl(c.archetype,c.gender),base=resolveCharacterImageIdentity(c,reference)
-  const identity=selected.identityProfile?{...base,mode:'identity_lora',version:selected.identityProfile.profile.version,profile:selected.identityProfile.profile}:base
+  const identity=turbo?{...base,mode:'identity_lora',version:turbo.profile.version,profile:turbo.profile}:base
   const tags=turbo||epoch?[]:(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 ORDER BY score DESC LIMIT 3',args:[i.owner]})).rows.map(r=>String(r.tag))
-  const prompt=buildImagePrompt({character:c,level:s.level,faceVisibility:getFaceVisibility(s.level),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,turboComposition:composition,identityLora:!!selected.identityProfile})
-  return {prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolTicket,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
+  const prompt=buildImagePrompt({character:c,level:s.level,faceVisibility:getFaceVisibility(s.level),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,turboComposition:composition,identityLora:!!turbo})
+  return {prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
    providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:s.level,identity},opportunityId:opportunity?.id??null}
  }
  const deps:ImageOperationDependencies={db:imageCommercialDB(db,{owner:i.owner,characterId:i.characterId,requestId:i.requestId??''}),ready:()=>ready,prepare:buildPlan,
-  generate:async(plan,attempt,signal)=>{
-   const selected=await createImageProvider({deadlineAt:i.deadlineAt-15000,signal:combined(signal)},plan.character)
-   if(selected.providerId!==plan.providerId||selected.modelId!==plan.modelId||JSON.stringify(selected.identityProfile?.profile??null)!==JSON.stringify(plan.providerRequest.identity?.profile??null))throw Error('image_provider_snapshot_changed')
-   return selected.provider.generate({...plan.providerRequest,attempt})
+  admitGenerated:async character=>{
+   i.signal.throwIfAborted();if(Date.now()>=i.deadlineAt-15000)throw Error('operation_deadline_exceeded')
+   const routing=resolveImageGenerationProfile(character),reference=getCharacterImageUrl(character.archetype,character.gender)
+   const proof=await prepareNewImageGenerationAdmission({character})
+   if(!await commercialPhotoGenerationReady(character))throw Error('image_generation_services_unavailable')
+   prepared={proof,character:{gender:character.gender,archetype:character.archetype},routing:JSON.parse(JSON.stringify(routing)),reference}
+   assertContext(character)
+   preparePool=commercialPhotoPoolEnabled()
+   return {assertContext,prepareInvocation:async(plan,signal)=>{
+    if(!prepared)throw Error('image_admission_required')
+    assertContext(plan.character)
+    const combinedSignal=combined(signal);combinedSignal.throwIfAborted()
+    const selected=await revalidateNewImageGenerationAdmission(prepared.proof,{deadlineAt:i.deadlineAt-15000,signal:combinedSignal})
+    const reference=getCharacterImageUrl(plan.character.archetype,plan.character.gender),base=resolveCharacterImageIdentity(plan.character,reference)
+    const identity=selected.identityProfile?{...base,mode:'identity_lora',version:selected.identityProfile.profile.version,profile:selected.identityProfile.profile}:base
+    if(selected.providerId!==plan.providerId||selected.modelId!==plan.modelId||
+     JSON.stringify(identity)!==JSON.stringify(plan.providerRequest?.identity)||reference!==plan.providerRequest?.referenceImageUrl||plan.level!==plan.providerRequest?.level)throw Error('image_provider_snapshot_changed')
+    // Reservation and A1 revalidation are confirmed; no epoch writes on economic rejection.
+    // The ticket becomes durable in the artifact manifest before PUT, never by rewriting the snapshot.
+    if(preparePool)poolTicket=await beginPhotoPoolGeneration(db)
+    combinedSignal.throwIfAborted()
+    let invoked=false
+    return async attempt=>{if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
+   }}
   },
   store:async(url,plan,onPrepared,signal)=>{
    const category=plan.inventory?'exclusive':plan.userHint?'private':plan.turbo?'reusable':'unclassified'
-   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket:plan.poolTicket}, {onPrepared})
+   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
   },
   recover:async(manifest,signal)=>{
    const stored=await recoverStoredGeneratedImage(manifest,combined(signal))
@@ -155,7 +185,6 @@ export async function dispatchProtectedImage(i:Input){
    }
   }
   let ready=false
-  let poolTicket:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>|undefined
   if(!previous){
    const opportunity=i.body.commercial_opportunity_id?await readOpportunity(db,i.owner,i.characterId,i.body.commercial_opportunity_id):null
    if(opportunity?.status==='published')return {status:200,body:JSON.parse(String(opportunity.result_json))}
@@ -165,10 +194,9 @@ export async function dispatchProtectedImage(i:Input){
    if(!c)return {status:404,body:{error:'character_not_found'}}
    if(opportunity?.mode==='pool'&&!commercialPhotoPoolEnabled())return {status:503,body:{error:'commercial_photo_pool_disabled'}}
    if(!i.requestId)return {status:400,body:{error:'request_id_required'}}
-   if(opportunity?.mode!=='pool'&&commercialPhotoPoolEnabled())poolTicket=await beginPhotoPoolGeneration(db)
    ready=true
   }
-  const result=await handleImageOperation(inputOperation(i),dependencies(i,ready,poolTicket))
+  const result=await handleImageOperation(inputOperation(i),dependencies(i,ready))
   if(!result||!i.requestId)return result
   const scope={owner:i.owner,characterId:i.characterId,requestId:i.requestId}
   const eventsReady=await repairImageCommercialEvents(db,scope)

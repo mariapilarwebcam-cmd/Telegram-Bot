@@ -1,13 +1,14 @@
 // Backend storage pipeline. Legacy public mode; private mode registers an internal catalog reference.
 import sharp from 'sharp'
 import crypto from 'node:crypto'
+import type { ImageProviderId } from '@/lib/image-provider'
 import { downloadImage, uploadToR2 } from '@/lib/r2-upload'
 
 export type GeneratedImageManifest = Readonly<{
   key:string;previewKey:string;sha256:string;bytes:number;previewSha256:string;previewBytes:number
   catalog:Parameters<typeof import('@/lib/photo-catalog').registerPrivatePhoto>[0]
 }>
-export type GeneratedImageStorageOptions = {identifiers?:{originalId:string;previewId:string};onPrepared?:(manifest:GeneratedImageManifest)=>Promise<void>}
+export type GeneratedImageStorageOptions = {providerId?:ImageProviderId;identifiers?:{originalId:string;previewId:string};onPrepared?:(manifest:GeneratedImageManifest)=>Promise<void>}
 type StoredGeneratedImage={r2Key:string;blurR2Key:string;imageUrl:string;manifest?:GeneratedImageManifest}
 function immutableManifest(value:GeneratedImageManifest):GeneratedImageManifest {
   const copy=JSON.parse(JSON.stringify(value))
@@ -16,11 +17,15 @@ function immutableManifest(value:GeneratedImageManifest):GeneratedImageManifest 
 }
 
 export async function storeGeneratedImage(rawUrl: string, signal?: AbortSignal, context?: {characterKey:string;category:'private'|'exclusive'|'reusable'|'unclassified';metadata:Record<string,unknown>;poolTicket?:import('@/lib/commercial-events').PhotoPoolTicket}, options?:GeneratedImageStorageOptions): Promise<StoredGeneratedImage> {
+  if(options?.providerId!==undefined&&options.providerId!=='runware'&&options.providerId!=='wiro')throw Error('invalid_photo_storage_provider')
   if(options?.identifiers&&(!options.onPrepared||!['originalId','previewId'].every(k=>/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(options.identifiers![k as 'originalId'|'previewId']))||context?.poolTicket))throw Error('invalid_photo_storage_identifiers')
   if(options?.onPrepared&&process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true')throw Error('photo_private_configuration_required')
   if (process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true' && !context) throw new Error('photo_context_required')
   signal?.throwIfAborted()
-  const { buffer } = signal ? await downloadImage(rawUrl, signal) : await downloadImage(rawUrl)
+  // Backend-only provenance. A Runware failure must never retry through the legacy transport.
+  const { buffer } = options?.providerId==='runware'
+    ? await (await import('@/lib/image-download')).downloadRunwareImage(rawUrl,signal)
+    : signal ? await downloadImage(rawUrl, signal) : await downloadImage(rawUrl)
   signal?.throwIfAborted()
   // Encode actual WebP bytes; a .webp key/MIME alone does not convert JPEG/PNG.
   const originalBuffer = await sharp(buffer)

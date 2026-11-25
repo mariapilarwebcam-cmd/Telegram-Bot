@@ -158,3 +158,123 @@ test('pool agreed lower offer price remains eligible below current level price, 
  assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,7)
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,0)
 })
+
+
+// A2.2: admission is process-local and must never run under the reserve lock.
+test('A2.2 denied admission precedes spend reset, VIP refill and every debit',async t=>{
+ const h=fixture(t);priorPhoto(h)
+ h.native.exec("INSERT INTO spend_state(user_id,gems_spent_24h,level,last_updated) VALUES('u',400,'amber',unixepoch()-90000);INSERT INTO subscriptions(id,telegram_id,status,expires_at) VALUES(1,'u','active',datetime('now','+2 days'));UPDATE users SET photo_tokens=0,photo_tokens_at=CAST(unixepoch()-90000 AS TEXT) WHERE telegram_id='u'")
+ const before=JSON.stringify(h.native.prepare("SELECT * FROM users WHERE telegram_id='u'").get())
+ h.deps.admitGenerated=async()=>{assert.equal(h.activeWrites,0);throw Error('image_provider_new_generation_denied')}
+ await assert.rejects(h.coordinator.handleImageOperation({...input(),body:{}},h.deps),/image_provider_new_generation_denied/)
+ assert.equal(JSON.stringify(h.native.prepare("SELECT * FROM users WHERE telegram_id='u'").get()),before)
+ assert.equal(h.native.prepare('SELECT gems_spent_24h FROM spend_state').get().gems_spent_24h,400)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM inventory_operation_results').get().n,0);assert.equal(h.calls.generate,0)
+})
+
+test('A2.2 waiting admission releases SQLite and a concurrent UUID replay wins without another debit',async t=>{
+ const h=fixture(t),i=input();priorPhoto(h);success(h)
+ const admit=h.deps.admitGenerated;let entered,release,n=0
+ const waiting=new Promise(r=>entered=r),resume=new Promise(r=>release=r)
+ h.deps.admitGenerated=async c=>{if(++n===1){entered();await resume}return admit(c)}
+ const first=h.coordinator.handleImageOperation(i,h.deps);await waiting
+ assert.equal(h.activeWrites,0)
+ const {DatabaseSync}=require('node:sqlite'),other=new DatabaseSync(h.file)
+ try{other.exec('BEGIN IMMEDIATE;ROLLBACK')}finally{other.close()}
+ const second=await h.coordinator.handleImageOperation(i,h.deps);assert.equal(second.status,200)
+ release();assert.equal((await first).body.message_id,second.body.message_id)
+ assert.equal(h.calls.generate,1);assert.equal(h.calls.revalidate,1)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,1)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM inventory_operation_results').get().n,1)
+})
+
+for(const change of ['gate','owner','profile'])test('A2.2 reserve rechecks '+change+' before economic selection',async t=>{
+ const h=fixture(t),admit=h.deps.admitGenerated
+ h.deps.admitGenerated=async c=>{const a=await admit(c);if(change==='gate')h.env.IMAGE_LEGACY_OPERATIONS_ENABLED='false';else if(change==='owner')h.native.exec("UPDATE user_characters SET telegram_id='other' WHERE id=1");else h.native.exec("UPDATE user_characters SET archetype='nurse' WHERE id=1");return a}
+ await assert.rejects(h.coordinator.handleImageOperation(input(),h.deps),/image_admission_context_changed|character_not_found|image_provider_snapshot_changed/)
+ assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT COUNT(*) n FROM inventory_operation_results').get().n,0)
+ assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,100)
+})
+
+for(const source of ['free','gems','inventory','vip'])test('A2.2 failed revalidation closes only its own '+source+' debit once',async t=>{
+ const h=fixture(t),i=input();if(source!=='free')priorPhoto(h)
+ if(source==='inventory')h.native.exec("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES('u','photo_token','exact-key')")
+ if(source==='vip'){i.body={};h.native.exec("INSERT INTO subscriptions(id,telegram_id,status,expires_at) VALUES(1,'u','active',datetime('now','+2 days'));UPDATE users SET photo_tokens=1,photo_tokens_at=CAST(unixepoch() AS TEXT) WHERE telegram_id='u'")}
+ const before=h.native.prepare("SELECT photo_tokens_at FROM users WHERE telegram_id='u'").get().photo_tokens_at,admit=h.deps.admitGenerated
+ h.deps.admitGenerated=async c=>{const a=await admit(c);a.prepareInvocation=async()=>{assert.equal(h.activeWrites,0);throw Error('image_provider_snapshot_changed')};return a}
+ await h.coordinator.handleImageOperation(i,h.deps);await h.coordinator.handleImageOperation(i,h.deps)
+ const op=h.native.prepare('SELECT * FROM inventory_operation_results').get(),d=h.native.prepare('SELECT * FROM multimedia_operation_details').get()
+ assert.equal(op.status,'failed');assert.equal(op.provider_started_at,null);assert.equal(h.calls.generate,0)
+ assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,100)
+ if(source==='gems')assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,2)
+ else assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,0)
+ if(source==='inventory')assert.equal(h.native.prepare('SELECT item_key FROM user_inventory').get().item_key,'exact-key')
+ if(source==='vip'){assert.equal(h.native.prepare("SELECT photo_tokens FROM users WHERE telegram_id='u'").get().photo_tokens,1);assert.equal(h.native.prepare("SELECT photo_tokens_at FROM users WHERE telegram_id='u'").get().photo_tokens_at,before)}
+ assert.equal(d.compensated_at!==null,source!=='free')
+})
+
+test('A2.2 changed VIP cycle remains in review with no cross-cycle compensation',async t=>{
+ const h=fixture(t),i={...input(),body:{}};priorPhoto(h)
+ h.native.exec("INSERT INTO subscriptions(id,telegram_id,status,expires_at) VALUES(1,'u','active',datetime('now','+2 days'));UPDATE users SET photo_tokens=1,photo_tokens_at=CAST(unixepoch() AS TEXT) WHERE telegram_id='u'")
+ const admit=h.deps.admitGenerated
+ h.deps.admitGenerated=async c=>{const a=await admit(c);a.prepareInvocation=async()=>{h.native.exec("UPDATE users SET photo_tokens_at=CAST(unixepoch()+86400 AS TEXT) WHERE telegram_id='u'");throw Error('configuration_changed')};return a}
+ const r=await h.coordinator.handleImageOperation(i,h.deps);assert.equal(r.body.error,'operation_under_review')
+ assert.equal(h.native.prepare("SELECT photo_tokens FROM users WHERE telegram_id='u'").get().photo_tokens,0)
+ assert.equal(h.native.prepare('SELECT compensated_at FROM multimedia_operation_details').get().compensated_at,null);assert.equal(h.calls.generate,0)
+})
+
+for(const scenario of [{at:1,before:false},{at:2,before:false},{at:2,before:true}])test('A2.2 uncertain commit never invokes or immediately compensates: '+JSON.stringify(scenario),async t=>{
+ const h=fixture(t),i=input();priorPhoto(h);h.faults.commitAt=scenario.at;h.faults.commitBefore=scenario.before
+ const r=await h.coordinator.handleImageOperation(i,h.deps)
+ assert.equal(r.status,503);assert.equal(r.body.error,'image_operation_uncertain');assert.equal(h.calls.generate,0)
+ assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,85)
+ assert.equal(h.native.prepare('SELECT compensated_at FROM multimedia_operation_details').get().compensated_at,null)
+ const op=h.native.prepare('SELECT * FROM inventory_operation_results').get();assert.equal(op.provider_started_at!==null,scenario.at===2&&!scenario.before)
+ await h.coordinator.handleImageOperation(i,h.deps);assert.equal(h.calls.generate,0)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,1)
+})
+
+test('A2.2 failed provider-start transaction refunds once without invoking',async t=>{
+ const h=fixture(t),i=input();priorPhoto(h);h.faults.failStart=true
+ await h.coordinator.handleImageOperation(i,h.deps);await h.coordinator.handleImageOperation(i,h.deps)
+ assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT provider_started_at FROM inventory_operation_results').get().provider_started_at,null)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,2)
+})
+
+test('A2.2 lease expires during revalidation: stale worker cannot start or compensate',async t=>{
+ const h=fixture(t),i=input();priorPhoto(h);const admit=h.deps.admitGenerated
+ h.deps.admitGenerated=async c=>{const a=await admit(c),prepare=a.prepareInvocation;a.prepareInvocation=async(...args)=>{const invoke=await prepare(...args);h.clock.seconds=301;return invoke};return a}
+ await assert.rejects(h.coordinator.handleImageOperation(i,h.deps),/lease/)
+ assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT compensated_at FROM multimedia_operation_details').get().compensated_at,null)
+ h.deps.admitGenerated=async()=>{throw Error('recovery must not admit')}
+ await h.coordinator.reconcileImageOperation(i,h.deps)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,2)
+ await h.coordinator.reconcileImageOperation(i,h.deps);assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,2)
+})
+
+test('A2.2 invocation reads immutable committed plan, never its mutated local draft',async t=>{
+ const h=fixture(t);success(h);let draft;const prepare=h.deps.prepare,admit=h.deps.admitGenerated
+ h.deps.prepare=async(...args)=>(draft=await prepare(...args))
+ h.deps.onReserved=async()=>{draft.prompt='mutated after serialization'}
+ h.deps.admitGenerated=async c=>{const a=await admit(c),invoke=a.prepareInvocation;a.prepareInvocation=async(plan,signal)=>{assert.equal(plan.prompt,'same prompt');assert.equal(h.activeWrites,0);return invoke(plan,signal)};return a}
+ assert.equal((await h.coordinator.handleImageOperation(input(),h.deps)).status,200)
+ assert.equal(JSON.parse(h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json).terms.plan.prompt,'same prompt')
+})
+
+
+test('A2.2 distinct UUIDs compete for last inventory copy without a second consumption',async t=>{
+ const h=fixture(t);priorPhoto(h);h.native.exec("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES('u','photo_token','last-copy');UPDATE users SET purchased_gems=0,gems=0 WHERE telegram_id='u'")
+ const r=await Promise.allSettled([h.coordinator.handleImageOperation(input(),h.deps),h.coordinator.handleImageOperation(input(),h.deps)])
+ assert.equal(r.filter(x=>x.status==='fulfilled').length,1);assert.equal(r.filter(x=>x.status==='rejected'&&x.reason.message==='insufficient_gems').length,1)
+ assert.equal(h.calls.generate,1);assert.equal(h.native.prepare('SELECT COUNT(*) n FROM inventory_consumption_reservations').get().n,1)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM user_inventory').get().n,0);assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,0)
+})
+
+test('A2.2 uncertain rollback does not authorize generation or compensation',async t=>{
+ const h=fixture(t),i=input();priorPhoto(h);h.faults.failStart=true;h.faults.rollback=true
+ const r=await h.coordinator.handleImageOperation(i,h.deps)
+ assert.equal(r.body.error,'image_operation_uncertain');assert.equal(h.calls.generate,0)
+ assert.equal(h.native.prepare('SELECT provider_started_at FROM inventory_operation_results').get().provider_started_at,null)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,1)
+ assert.equal(h.native.prepare('SELECT compensated_at FROM multimedia_operation_details').get().compensated_at,null)
+})

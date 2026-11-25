@@ -15,6 +15,11 @@ export type ImagePlan=Record<string,any>&{tagKey:string;prompt:string}
 export type StoredImage={imageUrl:string;r2Key:string;blurR2Key:string;manifest?:GeneratedImageManifest}
 export type ImageOperationInput={owner:string;characterId:number;requestId:string;fingerprint:string;body:{isDirectRequest?:boolean;isFantasyPass?:boolean}}
 export type ImageOperationReply={status:number;body:Record<string,unknown>}
+export type ImageGenerationAdmission={
+ // Synchronous/local only. No provider construction or external IO in the reserve TX.
+ assertContext(character:any):void
+ prepareInvocation(plan:ImagePlan,signal:AbortSignal):Promise<(attempt:ImageGenerationAttempt)=>Promise<{imageUrl:string}>>
+}
 export type ImageOperationDependencies={
  db:MultimediaDB
  // Backend-only callback: no debit, transaction, external IO or mutable selection.
@@ -23,7 +28,7 @@ export type ImageOperationDependencies={
  publish(tx:InventoryOperationTx,context:{imageId:number;original:string;preview:string;owned:boolean},snapshot:{plan:ImagePlan;selection:ImageEconomicSelection}):Promise<{messageId:number;offerId:number|null;locked:boolean;price:number;offerCreated:boolean}>}
  onReserved?:(tx:InventoryOperationTx,id:number,selection:ImageEconomicSelection)=>Promise<void>
  ready():boolean
- generate(plan:ImagePlan,attempt:ImageGenerationAttempt,signal:AbortSignal):Promise<{imageUrl:string}>
+ admitGenerated(character:any):Promise<ImageGenerationAdmission>
  store(url:string,plan:ImagePlan,onPrepared:(manifest:GeneratedImageManifest)=>Promise<void>,signal:AbortSignal):Promise<StoredImage>
  recover(manifest:GeneratedImageManifest,signal:AbortSignal):Promise<StoredImage>
  // Reuse the existing publisher inside the supplied transaction. Call beforePublish
@@ -187,11 +192,35 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   if(!found)throw Error('image_operation_missing')
   return recoverExisting(input,deps,found,reserve.replay?undefined:initialLease)
  }
- const reserved=await reserveMultimedia(deps.db,{owner:input.owner,kind:'image',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,snapshot:{},funding:{kind:'free'},
+ // Provider readiness never runs under the economic write lock.
+ let admission:ImageGenerationAdmission
+ try{
+  const character=await one(deps.db,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
+  if(!character)throw Error('character_not_found')
+  if(!isOfficialCharacter(character.gender,character.archetype))throw Error('character_archived')
+  admission=await deps.admitGenerated(character)
+ }catch(error){
+  const raced=await lookup(input,deps)
+  if(raced)return recoverExisting(input,deps,raced)
+  throw error
+ }
+ const raced=await lookup(input,deps)
+ if(raced)return recoverExisting(input,deps,raced)
+ const uncertain=async():Promise<ImageOperationReply>=>{
+  // Only read confirmed terminal evidence. Never reconcile/compensate an uncertain commit here.
+  try{const saved=await lookup(input,deps);if(saved&&saved.operation.status!=='pending')return await result(input,deps)}catch{}
+  return {status:503,body:{error:'image_operation_uncertain',request_id:input.requestId,retry_safe:false}}
+ }
+ let reserved:Awaited<ReturnType<typeof reserveMultimedia>>
+ try{reserved=await reserveMultimedia(deps.db,{owner:input.owner,kind:'image',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,snapshot:{},funding:{kind:'free'},
   prepare:async tx=>{
    await requireMultimediaCompatibility(tx)
    // Detect missing 013 BEFORE any debit and verify the persisted context table.
    await query(tx,'SELECT inventory_operation_id FROM image_generations LIMIT 0')
+   if(!imageLegacyOperationsEnabled()||!deps.ready())throw Error('image_admission_context_changed')
+   const character=await one(tx,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
+   if(!character)throw Error('character_not_found')
+   admission.assertContext(character)
    selection=await selectImageEconomy(tx,input)
    plan=await deps.prepare(tx,selection)
    if(typeof plan.tagKey!=='string'||!plan.tagKey||typeof plan.prompt!=='string'||!plan.prompt)throw Error('image_plan_invalid')
@@ -200,29 +229,41 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
    return {funding:selection.funding,snapshot:{economicSelection:selection,plan,artifactOrigin:'generated'}}
   },onReserved:async(tx,id)=>{
    await query(tx,'INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level,inventory_operation_id) VALUES(?,?,?,?,?,?)',[input.owner,input.characterId,plan.tagKey,'pending:operation:'+id,selection.level,id]);await claim(tx,id)
-  }})
+  }})}catch(error){
+  if(error instanceof Error&&['multimedia_commit_uncertain','multimedia_rollback_uncertain'].includes(error.message))return uncertain()
+  throw error
+ }
  if(reserved.replay){const found=await lookup(input,deps);if(!found)throw Error('image_operation_missing');return recoverExisting(input,deps,found)}
  const lease=initialLease
  if(!lease)return result(input,deps)
  try{
+  const durable=await lookup(input,deps)
+  if(!durable||durable.operation.id!==lease.operationId)throw Error('image_operation_missing')
+  if(durable.operation.status!=='pending'||durable.operation.provider_started_at!==null)return result(input,deps)
+  const snapshot=JSON.parse(String(durable.detail.snapshot_json))
+  if(snapshot.owner!==input.owner||snapshot.kind!=='image'||snapshot.requestId!==input.requestId||snapshot.characterId!==input.characterId||snapshot.fingerprint!==input.fingerprint||snapshot.terms?.artifactOrigin!=='generated')throw Error('image_snapshot_mismatch')
+  const persistedPlan=snapshot.terms.plan as ImagePlan
+  const signal=AbortSignal.timeout(45000)
+  const invoke=await admission.prepareInvocation(persistedPlan,signal)
+  signal.throwIfAborted()
   const started=await withMultimediaLease(deps.db,lease,async(tx,permit)=>permit('operation',()=>markProviderStarted(tx,lease.operationId)))
   if(started.kind!=='started')return result(input,deps)
-  const signal=AbortSignal.timeout(45000)
-  const generated=await deps.generate(plan,{attemptId:started.attemptId,onReference:async reference=>{
+  const generated=await invoke({attemptId:started.attemptId,onReference:async reference=>{
    await withMultimediaLease(deps.db,lease,async(tx,permit)=>{await permit('operation',()=>query(tx,'UPDATE inventory_operation_results SET provider_reference=? WHERE id=? AND status=\'pending\' AND (provider_reference IS NULL OR provider_reference=?)',[reference,lease.operationId,reference]))})
-  }},signal)
+  }})
   await renewMultimediaLease(deps.db,lease,300)
   await withMultimediaLease(deps.db,lease,async(tx,permit)=>{
    await permit('operation',()=>markProviderFinished(tx,{operationId:lease.operationId}))
    await permit('operation',()=>markGenerated(tx,lease.operationId))
   })
-  const stored=await deps.store(generated.imageUrl,plan,async manifest=>{
+  const stored=await deps.store(generated.imageUrl,persistedPlan,async manifest=>{
    await withMultimediaLease(deps.db,lease,async tx=>{await query(tx,'UPDATE multimedia_operation_details SET artifact_manifest_json=? WHERE operation_id=?',[JSON.stringify(manifest),lease.operationId])})
   },signal)
   await renewMultimediaLease(deps.db,lease,300)
   await recordStored(deps,lease,stored)
   return await publication(input,deps,lease,stored)
- }catch{
+ }catch(error){
+  if(error instanceof Error&&['multimedia_commit_uncertain','multimedia_rollback_uncertain'].includes(error.message))return uncertain()
   const found=await lookup(input,deps)
   if(!found)throw Error('image_operation_missing')
   // Do not reacquire our own live lease. An uncertain provider keeps its debit.
