@@ -11,7 +11,7 @@ import { photoReference } from './photo-contracts'
 import { isOfficialCharacter } from './character-catalog'
 const query = (tx: InventoryOperationTx, sql: string, args: any[] = []) => tx.execute({sql,args})
 const one = async (tx: InventoryOperationTx, sql: string, args: any[] = []) => (await query(tx,sql,args)).rows[0]
-export type PoolContext = {characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
+export type PoolContext = {faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
 type Verified = Readonly<{owner:string;characterId:number;imageId:number;photoId:string;epochToken:string;namespace:string;
   key:string;previewKey:string;sha256:string;previewSha256:string;bytes:number;previewBytes:number;verifiedAt:number;context:Readonly<PoolContext>}>
 const verified = new WeakMap<object,number>()

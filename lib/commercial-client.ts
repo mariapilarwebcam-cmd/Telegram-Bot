@@ -1,6 +1,6 @@
 type Send=(url:string,init:RequestInit)=>Promise<Response>
 /** Observation transport has NO economic endpoint or fallback, including old-server 404. */
-export async function sendCommercialObservation(send:Send,input:{kind:string;offer_id?:number;message_id?:number}){
+export async function sendCommercialObservation(send:Send,input:{kind:string;offer_id?:number;message_id?:number;opportunity_id?:string}){
  try{const r=await send('/api/photos/events',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});if(!r.ok)return false;const body=await r.json();return body?.ok===true}catch{return false}
 }
 export function observeCommercialPhotos(root:HTMLElement,send:Send,seen:Set<string>){
@@ -31,4 +31,9 @@ export function observeCommercialPhotos(root:HTMLElement,send:Send,seen:Set<stri
  }},{threshold:[0.6]})
  for(const node of root.querySelectorAll('[data-locked-id],[data-image-url],[data-commercial-opportunity-message-id],[data-commercial-reminder-offer-id]'))observer.observe(node)
  return ()=>{stopped=true;observer.disconnect()}
+}
+/** A decline click must never bubble into the enclosing acceptance banner. */
+export async function declineCommercialOpportunity(event:{stopPropagation:()=>void},send:Send,id:string,onConfirmed:()=>void){
+ event.stopPropagation()
+ if(await sendCommercialObservation(send,{kind:'explicit_rejection',opportunity_id:id}))onConfirmed()
 }

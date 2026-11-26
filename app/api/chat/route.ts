@@ -1,3 +1,6 @@
+import {randomUUID} from 'node:crypto'
+import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
+import {fInstruction,type CommercialSignal} from '@/lib/commercial-signals'
 import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
 import {readMemory,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
 import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
@@ -42,7 +45,7 @@ import {
   isPhotoMilestone,
   getNextLevelThreshold,
 } from '@/lib/levels'
-import { generateChatResponse, generateNarrativeChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
+import { generateChatResponse, generateCommercialChatResponse, generateNarrativeChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
 import { composeCharacterPersonality } from '@/lib/character-personalities'
 import { preference,resolveContentPolicy } from '@/lib/content-policy'
 
@@ -343,6 +346,9 @@ async function bl12_POST(request: Request) {
       try{batch=await prepareBatch(db,memory,currentUserMsgCount)}catch{/* no extraction on memory failure */}
       if(batch&&needsModel(batch.sources))systemPrompt+=extractionInstruction(batch.nonce,batch.sources,sortedHistory.map((m:any)=>m.id))
     }
+    let commercialSignal:CommercialSignal|undefined
+    const fCandidate=COMMERCIAL_INTELLIGENCE_ENABLED&&(detectPhotoRequest(message,lang)||isPeakDesire||(newLevel.level>=3&&nextUserMsgCount%6===0&&!usedPass)||isPhotoMilestone(nextUserMsgCount,(user.purchased_gems||0)>=getImageCost(newLevel.level)))
+    const fNonce=fCandidate?randomUUID():undefined
     let responseText:string
     let started=false
     try{
@@ -372,7 +378,10 @@ async function bl12_POST(request: Request) {
         return NextResponse.json(saved?chatOperationBody(saved):{status:'pending'},{status:202})
       }
 
-      if(NARRATIVE_MEMORY_ENABLED){
+      if(COMMERCIAL_INTELLIGENCE_ENABLED){
+       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):''),intensity,batch?.nonce,fNonce)
+       responseText=generated.reply;delta=generated.delta;commercialSignal=generated.commercial
+      }else if(NARRATIVE_MEMORY_ENABLED){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,batch?.nonce)
        responseText=generated.reply;delta=generated.delta
       }else responseText=await generateChatResponse(messages,systemPrompt,intensity)
@@ -398,6 +407,10 @@ async function bl12_POST(request: Request) {
     await afterPublishedMemory(async()=>{
       const pace=preference(message)
       if(sourceEpoch&&pace)await persistPace(db,tid,character_id,sourceEpoch,published.user_message_id!,pace==='reset'?'usual':pace)
+    })
+    let fReady=!COMMERCIAL_INTELLIGENCE_ENABLED
+    if(COMMERCIAL_INTELLIGENCE_ENABLED)await afterPublishedMemory(async()=>{
+      const tx=await db.transaction('write');try{await updateCommercialContext(tx,tid,character_id,published.user_message_id!,message);await tx.commit();fReady=true}catch(error){await tx.rollback().catch(()=>{});throw error}finally{tx.close?.()}
     })
     const baseResult=JSON.parse(published.result_json||'{}')
     const userMessageId=published.user_message_id||undefined
@@ -435,11 +448,11 @@ async function bl12_POST(request: Request) {
     let commercialReminder:{offer_id:number;message_id:number;text:string}|undefined
     const wasEligible=shouldShowPhotoBanner
     shouldShowPhotoBanner=false
-    if(assistantMessageId){try{
+    if(assistantMessageId&&fReady&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')){try{
       const opportunities=await import('@/lib/commercial-opportunities')
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
-      const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,messageId:assistantMessageId,
-        sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,sortedHistory),eligible:wasEligible,lang,privateReady:ready})
+      const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
+        sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,COMMERCIAL_INTELLIGENCE_ENABLED?messages:sortedHistory),eligible:wasEligible,lang,privateReady:ready})
       if(prepared.enabled){
         if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity
           commercialOffer={id:String(o.id),mode:String(o.mode),invitation:String(o.invitation),message_id:Number(o.message_id)}

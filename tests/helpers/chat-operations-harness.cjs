@@ -15,6 +15,7 @@ function route(db,options={}){
    getRecentMessages:async(...args)=>{if(options.historyError)throw Error('synthetic history failure');return real.getRecentMessages(...args)}}
  const post=loader({
   'node:crypto':require('node:crypto'),
+  '@/lib/commercial-context':{...require('./narrative-memory-harness.cjs').loader()('lib/commercial-context.ts'),...options.fContext},
   '@/lib/chat-operations':options.beforeReserve?{...chat,reserveChat:async(...args)=>{await options.beforeReserve();return chat.reserveChat(...args)}}:chat,
   '@/lib/narrative-memory-policy':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-policy.ts'),...options.narrativePolicy},
   '@/lib/narrative-memory':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory.ts'),...options.narrativeMemory},
@@ -25,7 +26,7 @@ function route(db,options={}){
   '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},
   '@/lib/constants':{...catalog.constants,getLevelPersonality:(archetype,level,lang)=>{counts.personalityLevels.push(level);return catalog.constants.getLevelPersonality(archetype,level,lang)}},
   '@/lib/gender':{buildGenderRules:()=>''},
-  '@/lib/ai':{generateNarrativeChatResponse:async(messages,prompt,intensity,nonce)=>{counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider():'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity)=>{
+  '@/lib/ai':{generateCommercialChatResponse:async(messages,prompt,intensity,dNonce,fNonce)=>{counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary(raw,messages,dNonce,fNonce)},generateNarrativeChatResponse:async(messages,prompt,intensity,nonce)=>{counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider():'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity)=>{
     counts.prompt=prompt;counts.intensity=intensity
     counts.provider++
     if(options.provider)return options.provider()
@@ -33,7 +34,7 @@ function route(db,options={}){
     return 'Synthetic response'
   }},
   '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false},
-  '@/lib/commercial-opportunities':{prepareCommercialOpportunity:async()=>({enabled:false})},
+  '@/lib/commercial-opportunities':options.opportunities??{prepareCommercialOpportunity:async()=>({enabled:false})},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
  }).call(null,'app/api/chat/route.ts').POST
  return {chat,counts,queries,post:async body=>{if(options.vip)await db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')");return post(new Request('https://local.invalid/api/chat',{method:'POST',

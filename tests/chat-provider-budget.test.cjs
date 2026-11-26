@@ -4,7 +4,7 @@ function ai(fetcher){
  const code=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../lib/ai.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText
  vm.runInNewContext(code,{exports,process:{env:{}},console:{log(){},warn(){},error(){}},fetch:fetcher,
    AbortSignal:{timeout:ms=>{seen.push(ms);return AbortSignal.timeout(15)}},
-   require:id=>{if(id==='./narrative-memory-protocol')return require('./helpers/narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts');if(id==='./content-policy')return require('./helpers/content-policy.cjs');if(id==='./levels')return {};throw Error('Unexpected import '+id)}})
+   require:id=>{if(id==='./chat-auxiliary-protocol')return require('./helpers/narrative-memory-harness.cjs').loader()('lib/chat-auxiliary-protocol.ts');if(id==='./narrative-memory-protocol')return require('./helpers/narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts');if(id==='./content-policy')return require('./helpers/content-policy.cjs');if(id==='./levels')return {};throw Error('Unexpected import '+id)}})
  return {...exports,seen}
 }
 test('durable chat uses one bounded provider attempt and classifies uncertain outcomes',async()=>{

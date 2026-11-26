@@ -2,7 +2,7 @@ import { photoOfferCurrent,photoReminderCurrent } from '@/lib/photo-offer-validi
 import { commercialPhotosEnabled } from '@/lib/commercial-events'
 import type { Client } from '@libsql/client'
 import { appendCommercialEvent,commercialEpoch,newPhotoTags,commercialNonce,recoverCommercialPreferences } from '@/lib/commercial-events'
-export async function observeCommercialEvent(db:Pick<Client,'transaction'>,userId:string,input:{kind:string;offerId?:number;messageId?:number;characterId?:number}){
+export async function observeCommercialEvent(db:Pick<Client,'transaction'>,userId:string,input:{kind:string;offerId?:number;messageId?:number;characterId?:number;opportunityId?:string}){
  if(!commercialPhotosEnabled())return {enabled:false}
  const tx=await db.transaction('write');try{
   const epoch=await commercialEpoch(tx);if(!epoch){await tx.rollback();return {enabled:false}}
@@ -20,6 +20,13 @@ export async function observeCommercialEvent(db:Pick<Client,'transaction'>,userI
    // 014-only historical ACKs remain scoped to their own durable opportunity fact.
 
    await appendCommercialEvent(tx,{key:'opportunity-shown:'+userId+':'+input.messageId,userId,characterId:Number(e.character_id),messageId:input.messageId,kind:input.kind,payload:{source:'authenticated_client_ack'}})
+   await tx.commit();return {enabled:true}
+  }
+  if(input.opportunityId){
+   if(input.kind!=='explicit_rejection')throw Error('invalid_commercial_observation')
+   const o=(await tx.execute({sql:"SELECT o.* FROM commercial_opportunities o JOIN user_characters c ON c.id=o.character_id AND c.telegram_id=o.user_id WHERE o.id=? AND o.user_id=? AND o.status='ready' AND o.expires_at>unixepoch()",args:[input.opportunityId,userId]})).rows[0]
+   if(!o)throw Error('commercial_context_not_found')
+   await appendCommercialEvent(tx,{key:'declined-opportunity:'+input.opportunityId,userId,characterId:Number(o.character_id),kind:'explicit_rejection',operationRef:'opportunity:'+input.opportunityId,payload:{source:'explicit_opportunity_rejection'}})
    await tx.commit();return {enabled:true}
   }
   let context:any

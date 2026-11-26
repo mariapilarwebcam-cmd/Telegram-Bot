@@ -86,7 +86,7 @@ export async function ensureStaticPhoto(db:Pick<Client,'transaction'>,input:{gen
   }catch(e){await tx.rollback().catch(()=>{});throw e}
 }
 /** Only evidenced reusable catalog entries. Unknown legacy content is not silently made shareable. */
-export async function listReusablePhotos(db:PhotoSQL,input:{tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean;excludeExpiredOffers?:boolean}){
+export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;faceLevel?:number;excludePending?:boolean;excludeOpportunityId?:string;tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean;excludeExpiredOffers?:boolean}){
  if(!commercialPhotoPoolEnabled())return []
   const namespace=input.privateMode?process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME:'legacy-public:'+process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/,'')
   const epoch=await commercialEpoch(db)
@@ -103,8 +103,12 @@ export async function listReusablePhotos(db:PhotoSQL,input:{tagKey?:string;userI
       AND NOT EXISTS(SELECT 1 FROM photo_access_grants g WHERE g.user_id=? AND g.photo_id=p.id)
       AND NOT EXISTS(SELECT 1 FROM photo_offers o JOIN photo_asset_aliases b ON b.image_id=o.image_id WHERE o.user_id=? AND b.photo_id=p.id AND o.state IN ('locked','unlocked'))))
     ${input.excludeExpiredOffers?`AND NOT EXISTS(SELECT 1 FROM photo_offers o JOIN photo_asset_aliases b ON b.image_id=o.image_id WHERE o.user_id=? AND b.photo_id=p.id AND (o.state IS NULL OR o.state NOT IN('locked','unlocked') OR (o.state='locked' AND (typeof(o.created_at)!='integer' OR o.created_at IS NULL OR o.created_at<=0 OR o.created_at>unixepoch() OR o.created_at<unixepoch()-86400))))`:''}
+    ${input.scene?"AND json_extract(p.metadata_json,'$.scene')=?":''}
+    ${input.faceLevel!==undefined?"AND json_extract(p.metadata_json,'$.faceLevel')=?":''}
+    ${input.excludePending?`AND NOT EXISTS(SELECT 1 FROM photo_offers old JOIN photo_asset_aliases oa ON oa.image_id=old.image_id WHERE old.user_id=? AND oa.photo_id=p.id)
+    AND NOT EXISTS(SELECT 1 FROM commercial_opportunities co JOIN photo_asset_aliases ca ON ca.image_id=co.image_id WHERE co.user_id=? AND ca.photo_id=p.id AND co.id IS NOT ? AND ((co.status IN('ready','started') AND (co.status='started' OR co.expires_at>unixepoch())) OR EXISTS(SELECT 1 FROM commercial_events rejected WHERE rejected.user_id=co.user_id AND rejected.character_id=co.character_id AND rejected.kind='explicit_rejection' AND rejected.operation_ref='opportunity:'||co.id)))`:''}
     ORDER BY gi.times_used ASC,gi.created_at ASC,gi.id ASC LIMIT 100`,
-    args:[input.tagKey??null,input.tagKey??null,...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[])]})
+    args:[input.tagKey??null,input.tagKey??null,...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[]),...(input.scene?[input.scene]:[]),...(input.faceLevel!==undefined?[input.faceLevel]:[]),...(input.excludePending?[input.userId,input.userId,input.excludeOpportunityId??null]:[])]})
   return result.rows
 }
 export async function findReusablePhoto(db:Parameters<typeof listReusablePhotos>[0],input:Parameters<typeof listReusablePhotos>[1]){return (await listReusablePhotos(db,input))[0]??null}

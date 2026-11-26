@@ -1,6 +1,7 @@
 // app/chat/[id]/page.tsx
 "use client"
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
+import {COMMERCIAL_INTELLIGENCE_ENABLED} from '@/lib/commercial-context'
 import NarrativeMemoryPanel from '@/components/NarrativeMemoryPanel'
 import {createViewScope} from '@/lib/frontend-operation-scope'
 import {multimediaPointerStore} from '@/lib/multimedia-pointer-store'
@@ -20,7 +21,7 @@ import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
 import { createPhotoMemoryCache, PhotoMemoryCache } from '@/lib/photo-memory-cache'
 import { parsePhotoReference } from '@/lib/photo-contracts'
-import { observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
+import {declineCommercialOpportunity, observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
 import {
   GEM_COSTS,
   getDisplayName,
@@ -2165,6 +2166,7 @@ export default function ChatPage() {
                   fontWeight: 600,
                   textShadow: '0 1px 4px rgba(0,0,0,0.6)',
                 }}>
+                  {COMMERCIAL_INTELLIGENCE_ENABLED&&commercialOffer&&commercialOffer.status!=='started'&&<button type="button" onClick={event=>{if(commercialOffer)void declineCommercialOpportunity(event,tgFetch,commercialOffer.id,()=>{setCommercialOffer(null);setPhotoOfferActive(false)})}}>{lang==='es'?'Ahora no':'Not now'}</button>}
                   {commercialOffer?.mode==='pool'?(lang==='es'?'Fotografia disponible':'Available photo'):(lang==='es'?'Propuesta de foto nueva':'New photo proposal')}
                 </p>
               </div>

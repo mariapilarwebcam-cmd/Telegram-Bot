@@ -13,7 +13,7 @@ function loader(overrides={},env={}) {
     const code=ts.transpileModule(fs.readFileSync(path.join(ROOT,file),'utf8'),{
       compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,jsx:ts.JsxEmit.ReactJSX}
     }).outputText
-    vm.runInNewContext(code,{exports,Buffer,AbortController,AbortSignal,setTimeout,clearTimeout,process:{env},
+    vm.runInNewContext(code,{exports,TextEncoder,structuredClone,Buffer,AbortController,AbortSignal,setTimeout,clearTimeout,process:{env},
       crypto:require('node:crypto').webcrypto,console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),
       require(id){if(id==='@/lib/private-route')return require('./private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
         if(id in overrides)return overrides[id]

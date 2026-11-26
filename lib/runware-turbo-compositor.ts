@@ -18,7 +18,7 @@ export function turboTagPrefix(characterKey: string): string {
 
 export function composeTurboPrompt(input: Readonly<{
   characterKey: string; profile: CharacterImageProfile; gender: string; level: number;
-  outfitKey?: string | null; outfitPrompt?: string | null;
+  faceLevel?: number; outfitKey?: string | null; outfitPrompt?: string | null;
   preferences?: readonly string[]; hint?: string;
 }>) {
   const { level, gender, profile, characterKey } = input
@@ -40,13 +40,16 @@ export function composeTurboPrompt(input: Readonly<{
   const words = (input.hint ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z]+/)
   const explicit = words.map(word => Object.prototype.hasOwnProperty.call(aliases, word) ? aliases[word] : undefined).find(Boolean)
   if (explicit) sceneKey = explicit
-  const face = policy.effectiveLevel <= 2
+  const faceLevel=input.faceLevel??level
+  resolveContentPolicy(faceLevel)
+  const face = faceLevel <= 2
     ? 'face completely hidden by framing or turned away, no visible facial features'
-    : policy.effectiveLevel === 3 ? 'face only partially visible, obscured by hair or framing, no clear full frontal face'
-      : 'face may be fully visible, seductive playful expression'
+    : faceLevel === 3 ? 'face only partially visible, obscured by hair or framing, no clear full frontal face'
+      : 'face may be fully visible'
+  const expression=policy.sfw?'natural relaxed friendly expression':'seductive playful expression'
   const blocks = [
     `one unmistakably adult ${gender === 'female' ? 'woman' : 'man'}, mature adult proportions, solo`,
-    `wearing ${outfit.description}, retain this outfit`, imagePolicyDirection(policy.effectiveLevel), face,
+    `wearing ${outfit.description}, retain this outfit`, imagePolicyDirection(policy.effectiveLevel), face, expression,
     (policy.sfw ? { garden: 'peaceful garden, warm daylight', bedroom: 'cozy bedroom reading corner, gentle daylight', bathroom: 'tidy bathroom mirror, fully dressed everyday portrait' }[sceneKey] : scenes[sceneKey]), 'anime illustration, coherent anatomy, detailed fabric, cinematic composition',
     'genitals and nipples concealed by opaque material, no directly visible genitals, no visible nipples, no explicit sexual acts',
   ]
@@ -57,7 +60,7 @@ export function composeTurboPrompt(input: Readonly<{
   const prompt = `${trigger}, ${body}`
   if (prompt.length > 3000) throw new Error('turbo_prompt_too_long')
   return Object.freeze({ prompt, sceneKey, outfitSignature: `${outfit.key}:2:tone-${policy.effectiveLevel}:${outfit.description}`,
-    compositorVersion: TURBO_COMPOSITOR_VERSION,
+    compositorVersion: TURBO_COMPOSITOR_VERSION, faceLevel,
     selectedTags: Object.freeze([`${prefix}${sceneKey}`]),
   })
 }

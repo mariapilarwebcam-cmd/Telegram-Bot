@@ -270,6 +270,7 @@ async function bl12_POST(request: Request) {
     const commerce=await import('@/lib/commercial-events')
     const commercial=await commerce.commercialEpoch(db)
     // Ephemeral readiness proof. Durable replay above never needs it.
+    if(selectedBeforeActivation&&JSON.parse(String(selectedBeforeActivation.context_json)).f_version===1)return NextResponse.json({error:'commercial_protected_operation_required'},{status:503})
     let admission: ReturnType<typeof prepareNewImageGenerationAdmission> | undefined
     const admitGeneration = () => admission ??= (async () => {
       const outfit = character.equipped_outfit ? await queryOne<{ prompt_tag: string }>(

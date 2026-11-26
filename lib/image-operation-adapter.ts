@@ -59,10 +59,13 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     const claimed=await tx.execute({sql:"UPDATE commercial_opportunities SET status='started',request_id=? WHERE id=? AND status='ready'",args:[i.requestId!,opportunity.id]})
     if(claimed.rowsAffected!==1)throw Error('commercial_opportunity_pending')
    }
-   else await claimGenerationOpportunityTx(tx,i.owner,s.character,s.level,String(opportunity.id),i.requestId!)
+   else await claimGenerationOpportunityTx(tx,i.owner,s.character,s.level,String(opportunity.id),i.requestId!,()=>assertContext(s.character))
    hint=JSON.parse(String(opportunity.context_json)).scene??''
   }
   const c=s.character
+  const fTerms=opportunity?JSON.parse(String(opportunity.context_json)):null
+  const renderLevel=fTerms?.f_version===1?Math.min(s.level,fTerms.presentationLevel):s.level,faceLevel=fTerms?.f_version===1?fTerms.faceLevel:s.level
+  if(fTerms?.f_version===1&&faceLevel>s.level)throw Error('commercial_opportunity_context_changed')
   if(origin!=='existing_verified')assertContext(c)
   const routing=origin==='existing_verified'?resolveImageGenerationProfile(c):prepared!.routing,turbo=routing.mode==='identity_lora'?routing:undefined
   if(turbo&&!isCharacterImageDeliveryEnabled(turbo))throw Error('turbo_delivery_disabled')
@@ -70,17 +73,17 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   const events=await import('@/lib/commercial-events'),epoch=await events.commercialEpoch(tx)
   const heat=await calculateDynamicHeatScore(i.recent,!epoch,async(sql,args)=>(await tx.execute({sql,args})).rows as any)
   const mood=extractMoodFromMessages(i.recent,heat),levelBucket=getLevelBucket(s.level)
-  const composition=turbo?composeTurboPrompt({characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:s.level,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences:[],hint}):undefined
-  const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:s.level}):undefined
+  const composition=turbo?composeTurboPrompt({faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences:[],hint}):undefined
+  const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:renderLevel}):undefined
   const tagKey=poolKey??buildTagKey(c.archetype,c.gender,mood||'default',levelBucket)
   if(origin==='existing_verified')return {prompt:'existing_verified',tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,userHint:hint,opportunityId:opportunity?.id??null}
   const selected=prepared!.proof
   const reference=getCharacterImageUrl(c.archetype,c.gender),base=resolveCharacterImageIdentity(c,reference)
   const identity=turbo?{...base,mode:'identity_lora',version:turbo.profile.version,profile:turbo.profile}:base
   const tags=turbo||epoch?[]:(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 ORDER BY score DESC LIMIT 3',args:[i.owner]})).rows.map(r=>String(r.tag))
-  const prompt=buildImagePrompt({character:c,level:s.level,faceVisibility:getFaceVisibility(s.level),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,turboComposition:composition,identityLora:!!turbo})
-  return {prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
-   providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:s.level,identity},opportunityId:opportunity?.id??null}
+  const prompt=buildImagePrompt({character:c,level:renderLevel,faceVisibility:getFaceVisibility(faceLevel),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,turboComposition:composition,identityLora:!!turbo})
+  return {renderLevel,faceLevel,prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
+   providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:renderLevel,identity},opportunityId:opportunity?.id??null}
  }
  const deps:ImageOperationDependencies={db:imageCommercialDB(db,{owner:i.owner,characterId:i.characterId,requestId:i.requestId??''}),ready:()=>ready,prepare:buildPlan,
   admitGenerated:async character=>{
@@ -99,7 +102,7 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     const reference=getCharacterImageUrl(plan.character.archetype,plan.character.gender),base=resolveCharacterImageIdentity(plan.character,reference)
     const identity=selected.identityProfile?{...base,mode:'identity_lora',version:selected.identityProfile.profile.version,profile:selected.identityProfile.profile}:base
     if(selected.providerId!==plan.providerId||selected.modelId!==plan.modelId||
-     JSON.stringify(identity)!==JSON.stringify(plan.providerRequest?.identity)||reference!==plan.providerRequest?.referenceImageUrl||plan.level!==plan.providerRequest?.level)throw Error('image_provider_snapshot_changed')
+     JSON.stringify(identity)!==JSON.stringify(plan.providerRequest?.identity)||reference!==plan.providerRequest?.referenceImageUrl||(plan.renderLevel??plan.level)!==plan.providerRequest?.level)throw Error('image_provider_snapshot_changed')
     // Reservation and A1 revalidation are confirmed; no epoch writes on economic rejection.
     // The ticket becomes durable in the artifact manifest before PUT, never by rewriting the snapshot.
     if(preparePool)poolTicket=await beginPhotoPoolGeneration(db)
@@ -110,7 +113,7 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   },
   store:async(url,plan,onPrepared,signal)=>{
    const category=plan.inventory?'exclusive':plan.userHint?'private':plan.turbo?'reusable':'unclassified'
-   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
+   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.renderLevel??plan.level,faceLevel:plan.faceLevel??plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
   },
   recover:async(manifest,signal)=>{
    const stored=await recoverStoredGeneratedImage(manifest,combined(signal))
@@ -147,7 +150,7 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     if(i.body.commercial_opportunity_id){
      const op=await readOpportunity(db,i.owner,i.characterId,i.body.commercial_opportunity_id)
      if(op.mode!=='pool')return null
-     const saved=JSON.parse(String(op.context_json));context={...context,tagKey:saved.poolKey};image={id:op.image_id}
+     const saved=JSON.parse(String(op.context_json));context={...context,level:saved.presentationLevel??level,tagKey:saved.poolKey,...(saved.f_version===1?{faceLevel:saved.faceLevel,scene:saved.scene,excludePending:true,excludeOpportunityId:String(op.id)}:{})};image={id:op.image_id}
     }else{
      if(i.userHint)return null
      // Reuse the existing scene/profile context filters; never select historical/static images.
