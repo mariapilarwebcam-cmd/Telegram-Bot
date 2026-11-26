@@ -11,6 +11,7 @@ const root = path.resolve(__dirname, '..')
 function loader(dependencies, env = {}, globals = {}) {
   const cache = new Map()
   return function load(name) {
+    if(name==='@/lib/constants')return {...require('./helpers/character-catalog.cjs').constants,...dependencies[name]};
     if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
     if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
@@ -134,6 +135,11 @@ function normal(options = {}) {
       }),
       query: spy('query', () => []),
     },
+  }
+  if(options.guardPool){
+    deps['@/lib/commercial-events']={...require('./helpers/commercial-disabled.cjs'),
+      commercialPhotoPoolEnabled:()=>true,
+      beginPhotoPoolGeneration:spy('beginPhotoPoolGeneration',()=>({synthetic:true}))}
   }
   if (options.turbo) {
     delete deps['@/lib/image-provider-factory']
@@ -790,4 +796,18 @@ for(const code of ['runware_download_dns_target_denied','runware_download_tls','
  assert.equal(response.status,500);assert.equal(h.calls.filter(c=>c.name==='provider').length,1);assert.equal(h.calls.filter(c=>c.name==='storage').length,1)
  assert.equal(h.calls.find(c=>c.name==='storage').args[3].providerId,'runware')
  assert.equal(h.calls.filter(c=>c.name==='insertGemTransaction'&&c.args[0].transaction_type==='refund').length,1)
+})
+
+// Authorization rejection is distinct from configuration failure; neither may consume.
+test('denied private pilot creates no pool ticket or economic/provider effect',async()=>{
+ const h=normal({turbo:true,privatePhotos:true,guardPool:true,token:true,pass:true,character:pilotCharacter})
+ const r=await h.post({photo_protocol:1})
+ assert.equal(r.status,403);assert.equal((await r.json()).error,'turbo_delivery_disabled')
+ assert.equal(h.calls.some(c=>['beginPhotoPoolGeneration','execute','queryOne','insertGemTransaction','http','storage','provider'].includes(c.name)),false)
+ assert.equal(h.inventory.size,2)
+})
+test('invalid profile configuration remains HTTP 500 rather than authorization 403',async()=>{
+ const h=normal({turbo:true,character:pilotCharacter});h.env.CHARACTER_IMAGE_PROFILES_ENABLED='invalid'
+ assert.equal((await h.post({is_direct_request:true})).status,500)
+ assert.equal(h.calls.some(c=>['execute','insertGemTransaction','http','storage','provider'].includes(c.name)),false)
 })

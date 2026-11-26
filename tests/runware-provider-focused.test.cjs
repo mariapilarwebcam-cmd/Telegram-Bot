@@ -21,6 +21,8 @@ function harness(overrides = {}, respond) {
   const cache = new Map()
   const wiro = { generate: async () => { throw new Error('synthetic_wiro_failure') } }
   function load(name) {
+  if(name==='@/lib/constants')return require('./helpers/character-catalog.cjs').constants;
+
     assert.ok(name.startsWith('@/lib/'), `Unexpected dependency: ${name}`)
     imports.push(name)
     if (name === '@/lib/wiro-image-provider') return {

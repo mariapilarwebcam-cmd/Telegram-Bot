@@ -93,7 +93,7 @@ check('B08 stale live worker is fenced after lease expiry and a new recovery cla
 })
 check('B10 actual previous image client retains pending then recovers against current backend only',async s=>{
  await credit(s.h);const previous='3465921029c6b23426bdbd5ae0ba7200c5c36288',id=uuid(),urls=[],scope=s.h.owner+':1',key='s32:pending-image:'+scope
- for(const file of ['package.json','package-lock.json'])assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.resolve(__dirname,'..',file))).digest('hex'),require('node:crypto').createHash('sha256').update(require('node:child_process').execFileSync('git',['show',previous+':'+file],{cwd:path.resolve(__dirname,'..'),env:{...process.env,GIT_OPTIONAL_LOCKS:'0'}})).digest('hex'))
+ require('./helpers/bl22-revision-dependencies.cjs').assertVersionIsolation()
  s.setServer(async(url,body)=>{
   urls.push(url);assert.equal(body.request_id,id);assert.equal(body.character_id,1)
   if(url==='/api/generate-image'){

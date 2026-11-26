@@ -21,6 +21,8 @@ function harness(overrides={},options={}){
  const wiro={async generate(){external.push('wiro');assert.fail('External Wiro call forbidden')}}
  let registry
  function load(name){
+  if(name==='@/lib/constants')return require('./helpers/character-catalog.cjs').constants;
+
   imports.push(name)
   if(name==='node:crypto')return require('node:crypto')
   if(name==='@/lib/wiro-image-provider')return {wiroImageProvider:wiro,createWiroImageProvider:()=>wiro}

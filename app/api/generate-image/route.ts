@@ -226,13 +226,23 @@ async function bl12_POST(request: Request) {
       try {const {privatePhotoStorageReady}=await import('@/lib/photo-r2')
         if(!privatePhotoStorageReady())return NextResponse.json({error:'photo_storage_unavailable'},{status:503})
         const {requirePhotoSchema}=await import('@/lib/photo-catalog');await requirePhotoSchema()
-        if(activation.commercialPhotoPoolEnabled()&&selectedBeforeActivation?.mode!=='pool')poolTicket=await activation.beginPhotoPoolGeneration(db)
       } catch {return NextResponse.json({error:'photo_schema_unavailable'},{status:503})}
     }
-    const routing = resolveImageGenerationProfile(character)
+    let routing: ReturnType<typeof resolveImageGenerationProfile>
+    try { routing = resolveImageGenerationProfile(character) } catch (error) {
+      if (error instanceof Error && error.message === 'character_image_profile_not_authorized') {
+        return NextResponse.json({ error: 'turbo_delivery_disabled' }, { status: 403 })
+      }
+      throw error
+    }
     const turboSelection = routing.mode === 'identity_lora' ? routing : undefined
     if (turboSelection && !isCharacterImageDeliveryEnabled(turboSelection)) {
       return NextResponse.json({ error: 'turbo_delivery_disabled' }, { status: 403 })
+    }
+    // A denied profile must not create a pool generation ticket.
+    if(privatePhotos&&activation.commercialPhotoPoolEnabled()&&selectedBeforeActivation?.mode!=='pool'){
+      try {poolTicket=await activation.beginPhotoPoolGeneration(db)}
+      catch {return NextResponse.json({error:'photo_schema_unavailable'},{status:503})}
     }
     const checkTurboRequest = () => {
       request.signal.throwIfAborted()

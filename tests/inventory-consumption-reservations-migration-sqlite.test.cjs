@@ -45,7 +45,9 @@ const resolve = (db, status, refund = null) => db.execute({
 })
 
 // SOLO tests: SQLite real, no verifica el ciclo de conexiones de produccion libSQL.
-// APIs publicas comprobadas en Node v26.13.0; exigir capacidades, no presumir
+// Node 22 has no Statement.close: connection.close owns final release.
+// Verify invalidation and file removal at teardown, without relying on GC.
+// Exigir capacidades reales, no presumir
 // compatibilidad por version. Una conexion propia por prueba, sin GC ni monkeypatch.
 function createTestClient(filename) {
   const native = new Database(filename)
@@ -56,7 +58,7 @@ function createTestClient(filename) {
     assert.equal(typeof native.isTransaction, 'boolean')
     const probe = native.prepare('SELECT 1')
     try {
-      for (const method of ['columns', 'all', 'run', 'close']) {
+      for (const method of ['columns', 'all', 'run']) {
         assert.equal(typeof probe[method], 'function', `Node ${process.version}: Statement.${method} required`)
       }
     } finally { if (typeof probe.close === 'function') probe.close() }
@@ -70,7 +72,7 @@ function createTestClient(filename) {
       if (statement.columns().length) return { rows: statement.all(...args).map(r => ({ ...r })) }
       const result = statement.run(...args)
       return { rows: [], rowsAffected: result.changes, lastInsertRowid: result.lastInsertRowid }
-    } finally { statement.close() }
+    } finally { if(typeof statement.close==='function')statement.close() }
   }
   return {
     execute,
@@ -101,10 +103,12 @@ function createTestClient(filename) {
       }
     },
     close() {
+      const teardownProbe=native.prepare('SELECT 1')
       const leaked = native.isTransaction
       try { if (leaked) native.exec('ROLLBACK') }
       finally { native.close() }
       assert.equal(native.isOpen, false)
+      assert.throws(()=>teardownProbe.get(),{code:'ERR_INVALID_STATE'})
       assert.throws(() => native.prepare('SELECT 1'), { code: 'ERR_INVALID_STATE' })
       assert.equal(leaked, false, 'Transaction leaked at teardown')
     },

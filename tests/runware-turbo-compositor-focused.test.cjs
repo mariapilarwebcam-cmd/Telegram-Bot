@@ -8,6 +8,8 @@ const ts = require('typescript')
 const root = path.resolve(__dirname, '..')
 const cache = new Map()
 function load(name) {
+  if(name==='@/lib/constants')return require('./helpers/character-catalog.cjs').constants;
+
   if (name === 'node:crypto') return require(name)
   assert.ok(name.startsWith('@/lib/'))
   if (cache.has(name)) return cache.get(name)

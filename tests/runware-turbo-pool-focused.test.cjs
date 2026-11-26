@@ -12,6 +12,8 @@ function moduleFrom(file, dependencies = {}) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, { exports, Error, process:{env:{}}, require(name) {
     if (name === 'node:crypto') return require(name)
+    if(name==='@/lib/constants')return require('./helpers/character-catalog.cjs').constants;
+
     if (Object.hasOwn(dependencies, name)) return dependencies[name]
     // db-queries has module-level imports unrelated to the exercised functions.
     if (file === 'lib/db-queries.ts') return {}

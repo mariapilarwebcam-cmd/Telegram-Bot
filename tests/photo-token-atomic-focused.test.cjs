@@ -23,12 +23,20 @@ const request = body => new Request('https://local.invalid/api', {
 function load(dependencies) {
   const exports = {}
   const errors = []
-  const compiled = ts.transpileModule(source, {
+  const modules = new Map()
+  function moduleFrom(file) {
+  if(modules.has(file))return modules.get(file)
+  const exports={}
+  modules.set(file,exports)
+  const compiled = ts.transpileModule(readFileSync(path.resolve(__dirname,'..',file),'utf8'), {
     compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
   }).outputText
   vm.runInNewContext(compiled, {
-    exports, Buffer, Set, Map, Date, Math, Error, AbortController, setTimeout, clearTimeout,
-    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
+    exports, Buffer, Set, Map, WeakMap, Date, Math, Error, AbortController, AbortSignal, setTimeout, clearTimeout,
+    require(name) {
+      if(name==='@/lib/constants')return {...require('./helpers/character-catalog.cjs').constants,...dependencies[name]}
+      if(['@/lib/image-provider-admission','@/lib/image-generation-profile','@/lib/character-image-profiles'].includes(name))return moduleFrom(name.slice(2)+'.ts')
+      if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
       if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
@@ -40,6 +48,9 @@ function load(dependencies) {
     console: { log() {}, warn() {}, error(...args) { errors.push(args) } },
     fetch() { assert.fail('Network forbidden') },
   })
+  return exports
+  }
+  Object.assign(exports,moduleFrom('app/api/generate-image/route.ts'))
   assert.equal(typeof exports.POST, 'function', 'Real route must export POST')
   return { post: exports.POST, errors }
 }
@@ -48,7 +59,7 @@ function load(dependencies) {
 function harness(options = {}) {
   const calls = []
   const inventory = new Map((options.tokens || [])
-    .map(token => [token.id, { item_type: 'photo_token', item_key: token.item_key }]))
+    .map(token => [token.id, { user_id:TID, item_type: 'photo_token', item_key: token.item_key }]))
   const refunds = []
   const removed = []
   const spy = (name, fn) => async (...args) => { calls.push({ name, args }); return fn(...args) }
@@ -117,15 +128,21 @@ function harness(options = {}) {
     },
     '@/lib/r2-upload': { r2Available: false, buildTagKey: () => 'synthetic-tag' },
     '@/lib/turso': {
-      queryOne: spy('queryOne', async sql => {
+      queryOne: spy('queryOne', async (sql,args=[]) => {
+        if(sql.startsWith('SELECT id FROM user_inventory')&&sql.includes("item_type = 'photo_token'")){
+          assert.deepEqual([...args],[TID]);
+          const entry=[...inventory.entries()].filter(([,r])=>r.user_id===args[0]&&r.item_type==='photo_token').sort((a,b)=>a[0]-b[0])[0];
+          return entry?{id:entry[0]}:null
+        }
         if (sql.includes('DELETE FROM user_inventory') && sql.includes("item_type = 'photo_token'")) {
           // Forces both requests to meet at the delete, as concurrent HTTP calls would.
           if (options.delayDelete) await new Promise(resolve => setImmediate(resolve))
-          const entry = [...inventory.entries()].find(([, item]) => item.item_type === 'photo_token')
-          if (!entry) return null
-          inventory.delete(entry[0])
-          removed.push(entry[0])
-          return { id: entry[0], item_key: entry[1].item_key }
+          assert.ok(sql.includes("WHERE id = ? AND user_id = ? AND item_type = 'photo_token'"))
+          assert.equal(args[1],TID)
+          const entry=inventory.get(args[0])
+          if(!entry||entry.user_id!==args[1]||entry.item_type!=='photo_token')return null
+          inventory.delete(args[0]);removed.push(args[0])
+          return {id:args[0],item_key:entry.item_key}
         }
         if (sql.includes("item_type = 'fantasy_pass'")) return options.pass ? { id: 12 } : null
         if (sql.includes('COUNT(*) AS c')) return { c: 2 }
@@ -141,7 +158,7 @@ function harness(options = {}) {
         if (sql.includes('INSERT INTO user_inventory')) {
           refunds.push({ sql, args })
           if (options.refundFailure) throw new Error('synthetic refund failure')
-          inventory.set(100 + inventory.size, { item_type: 'photo_token', item_key: args[1] })
+          inventory.set(100 + inventory.size, { user_id:args[0], item_type: 'photo_token', item_key: args[1] })
         }
         return {
           rowsAffected: options.limit && sql.includes('INSERT INTO image_generations') ? 0 : 1,
@@ -223,7 +240,10 @@ test('two concurrent requests compete for a single token: only one free image', 
   ])
   const bodies = await Promise.all([first.json(), second.json()])
   assert.equal(first.status, 200)
-  assert.equal(second.status, 200)
+  assert.equal(second.status, 409)
+  assert.equal(bodies[1].error,'inventory_selection_changed')
+  assert.equal(bodies[1].retry_safe,false)
+  assert.equal(h.calls.filter(c=>c.name==='provider').length,1)
   assert.equal(bodies.filter(body => body.photo_token_used === true).length, 1)
   assert.equal(bodies.filter(body => body.free === true).length, 1)
   assert.deepEqual(h.removed, [11])

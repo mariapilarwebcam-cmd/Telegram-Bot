@@ -9,11 +9,13 @@ from unittest.mock import AsyncMock,patch
 from tests.test_bl17_delivery import DB,BASE,M006,M027,ENV,message
 from api.support import delivery_operations as ops
 
-def worker(path,barrier,pipe):
+def worker(path,pipe):
     db=DB(path)
     try:
         with patch.dict(os.environ,ENV,clear=True),patch.object(ops,'throttle',AsyncMock()):
-            barrier.wait(timeout=20)
+            # Parent releases neither worker until both independent DB connections are ready.
+            pipe.send(('ready',os.getpid()))
+            if pipe.recv()!='go':raise RuntimeError('invalid_worker_release')
             async def action():
                 root=await ops.register_message(db,message(),1)
                 row=await ops.first(db,"SELECT id FROM telegram_delivery_operations WHERE support_operation_id=? AND step='notice'",[root])
@@ -28,10 +30,16 @@ class PhysicalConcurrencyTests(unittest.TestCase):
     def test_two_instances_register_and_claim_once(self):
         with tempfile.TemporaryDirectory(prefix='bl17-race-') as tmp:
             path=str(Path(tmp)/'disposable.db');db=DB(path);db.c.executescript(BASE+M006+M027);db.c.close()
-            ctx=multiprocessing.get_context('spawn');barrier=ctx.Barrier(2);readers=[];children=[]
+            ctx=multiprocessing.get_context('spawn');readers=[];children=[]
             for _ in range(2):
-                read,write=ctx.Pipe(False);child=ctx.Process(target=worker,args=(path,barrier,write));child.start();write.close();readers.append(read);children.append(child)
+                read,write=ctx.Pipe(True);child=ctx.Process(target=worker,args=(path,write));child.start();write.close();readers.append(read);children.append(child)
             try:
+                ready=[]
+                for read in readers:
+                    self.assertTrue(read.poll(20));ready.append(read.recv())
+                self.assertTrue(all(r[0]=='ready' for r in ready))
+                self.assertEqual(len({r[1] for r in ready}),2)
+                for read in readers:read.send('go')
                 result=[]
                 for read in readers:
                     self.assertTrue(read.poll(40));result.append(read.recv())

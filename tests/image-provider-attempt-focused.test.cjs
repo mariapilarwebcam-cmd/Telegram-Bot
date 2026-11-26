@@ -17,6 +17,8 @@ function fixture({ run = { result: true, taskid: 'synthetic-task-1', socketacces
     async waitForTask(...args) { events.push(['wait', ...args]); if (waitError) throw waitError; return { tasklist: [{ pexit: '0', outputs: [{ url: IMAGE }] }] } }
   } }
   function load(name) {
+  if(name==='@/lib/constants')return require('./helpers/character-catalog.cjs').constants;
+
     if (name === 'node:crypto') return require(name)
     if (name === '@wiro-ai/wiro-mcp/client') return sdk
     assert.ok(name.startsWith('@/lib/'), name)

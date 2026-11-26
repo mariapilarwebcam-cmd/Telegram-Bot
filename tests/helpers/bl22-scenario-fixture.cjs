@@ -22,6 +22,8 @@ function schema(native){
  return applied
 }
 async function fixture(t,options={}){
+ const dependencies=require('./bl22-revision-dependencies.cjs').forRevision(options.sourceRevision),compiler=dependencies.require('typescript')
+ t.after(()=>dependencies.verify())
  const timed=(name,work)=>{if(!options.timing)return work();const start=process.hrtime.bigint();let busy=false;try{return work()}catch(e){busy=[5,6].includes(Number(e.errcode)&255)||/BUSY|LOCKED/.test(String(e.code));throw e}finally{options.timing(name,Number(process.hrtime.bigint()-start)/1e6,busy)}}
  const temp=path.resolve(os.tmpdir());assert.ok(temp.startsWith(root+path.sep),'Use existing isolated test runner TEMP')
  const dir=options.attachFile?path.dirname(path.resolve(options.attachFile)):fs.mkdtempSync(path.join(temp,'bl22-a-')),file=options.attachFile?path.resolve(options.attachFile):path.join(dir,'scenario.sqlite')
@@ -52,9 +54,9 @@ async function fixture(t,options={}){
  if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports)
  const release=options.sourceRevision??'working',source=timed('source_read',()=>options.sourceRevision?require('node:child_process').execFileSync('git',['show',options.sourceRevision+':'+file],{cwd:root,env:{...process.env,GIT_OPTIONAL_LOCKS:'0'},encoding:'utf8',maxBuffer:8*1024*1024}):fs.readFileSync(path.join(root,file),'utf8'))
  const key=release+':'+file+':'+sha(source);sourceTrace.push({file,release,sha256:sha(source)})
- if(!compiled.has(key))compiled.set(key,timed('transpile',()=>ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}})).outputText)
+ if(!compiled.has(key))compiled.set(key,timed('transpile',()=>compiler.transpileModule(source,{compilerOptions:{module:compiler.ModuleKind.CommonJS,target:compiler.ScriptTarget.ES2022,esModuleInterop:true}})).outputText)
  vm.runInNewContext(compiled.get(key),{exports,Buffer,Uint8Array,TextEncoder,TextDecoder,URL,Request,Response,Headers,Error,Date:options.nowOffsetMilliseconds===undefined?Date:class extends Date{static now(){return Date.now()+options.nowOffsetMilliseconds}},JSON,Math:math,AbortSignal,AbortController,setTimeout,clearTimeout,crypto:crypto.webcrypto,process:{env},console:{log(){},warn(){},error(...args){logs.push(args.map(x=>typeof x==='string'?x:'[redacted]'))}},fetch:(...args)=>tonFetch(...args),require(id){
- if(id==='crypto'||id==='node:crypto')return crypto;if(id==='@ton/core')return require(id);if(id==='sharp')return require('sharp');if(id==='next/server')return {NextResponse:{json:(b,i)=>Response.json(b,i)}}
+ if(id==='crypto'||id==='node:crypto')return crypto;if(id==='@ton/core')return dependencies.require(id);if(id==='sharp')return dependencies.require('sharp');if(id==='next/server')return {NextResponse:{json:(b,i)=>Response.json(b,i)}}
  const target=id.startsWith('@/')?id.slice(2)+'.ts':id.startsWith('.')?path.posix.normalize(path.posix.join(path.posix.dirname(file),id+'.ts')):null
  if(target&&overrides.has(target))return overrides.get(target);if(target)return load(target);throw Error('Forbidden dependency '+id)
  }},{filename:file});return exports
@@ -123,7 +125,7 @@ async function fixture(t,options={}){
  const giftService=()=>load('lib/gift-events.ts').createGiftEventService(db,{env,assertAssignmentReady:sql=>giftAdapter().assertGiftAssignmentReady(sql),generate:network})
  const assign=(key=uuid(),owner=OWNER)=>giftService().public.create({userId:owner,characterId:1,outfitKey:'outfit_maid_sexy',idempotencyKey:key})
  const gift=eventId=>giftAdapter().createDurableGiftPhotoWorker(db).process({userId:OWNER,characterId:1,eventId})
- function integrity(){assert.equal(one('PRAGMA integrity_check').integrity_check,'ok');assert.deepEqual(native.prepare('PRAGMA foreign_key_check').all(),[]);assert.equal(calls.network,0)}
+ function integrity(){dependencies.verify();assert.equal(one('PRAGMA integrity_check').integrity_check,'ok');assert.deepEqual(native.prepare('PRAGMA foreign_key_check').all(),[]);assert.equal(calls.network,0)}
  return {sourceTrace,advanceClock:seconds=>{assert.ok(Number.isSafeInteger(seconds)&&seconds>=0);assert.notEqual(options.clockOffsetSeconds,undefined);clockOffset+=seconds},db,native,file,dir,applied,env,load,one,count,balance,stars,cryptoPayment,vip,chat,imageInput,image,audioInput,audio,spin,assign,gift,calls,objects,faults,rng,request,post,integrity,owner:OWNER,other:OTHER}
 }
 module.exports={fixture,OWNER,OTHER,uuid,sha}
