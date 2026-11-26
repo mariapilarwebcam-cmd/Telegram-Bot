@@ -1,3 +1,27 @@
+> **Estado vigente — 26/11/2026.** Base oficial: e3a1aa8525868416f19740a5a442183c5acf0457; rama release/character-personalities-c. Repositorio: C:/Users/user/TabooRealm-Backups/C-Commit-367d42fd-88ca-4c26-ac19-907ccb1d9d0f/Repository. Documentación aprobada e incorporada al árbol de trabajo, sin staging ni commit; los archivos funcionales permanecen intactos.
+
+## Plan operativo vigente — infraestructura principal controlada
+
+La decisión del propietario sustituye la duplicación de bot, Vercel, Turso, R2 y Redis por utilización controlada de la infraestructura principal existente, al no haber usuarios reales según su declaración. No se han verificado por Codex cuentas ni configuraciones externas. La matriz histórica de proyectos separados queda archivada, no es requisito de duplicación actual.
+
+1. Preservar candidato e3a1aa85, original y evidencias; no fusionar ni sobrescribir cambios locales del original.
+2. Obtener respaldo consistente/verificable de Turso/R2 y demostrar recuperación. Controlar credenciales sin documentar valores.
+3. Cerrar nuevas admisiones y drenar backend/bot/webhooks/workers/crons de forma independiente; perfilesLoRA=false NO equivale a cierre de admisiones. Conservar lectura/replay/reconcile y derechos existentes.
+4. Completar D y F: diseño definitivo, aprobación e implementación local de cada bloque, reutilizando lo revisado. No instalar aún las migraciones en Turso. Coordinar después el plan SQL final con las estructuras D/F que se aprueben por separado; no añadirlas automáticamente al consolidado E.
+5. Una vez completados D y F, el propietario podrá ejecutar manualmente PREFLIGHT/APPLY/VERIFY de las migraciones con autorización, respaldo y cliente transaccional fiable. El consolidado E017–028 permanece en C:/Users/user/TabooRealm-Backups/E-Consolidated-644ee194-60fb-4399-8279-c5f2d3f496cb, con una sola transacción global. Ante error: parar, no COMMIT, ROLLBACK en la misma conexión. No consta instalación remota.
+6. Resolver permisos/configuración/Node 22 y compatibilidad de escritores. GitHub/Vercel pueden desplegar al hacer push: publicación/merge/activación requieren permisos separados. No backend rollback antiguo; contingencia con admisiones cerradas o cliente revertido y backend compatible.
+7. Activar gradualmente y ejecutar pruebas reales autorizadas de Telegram, pagos de prueba, multimedia/privacidad R2, recuperación y costesB5, con límites/paradas definidos antes de gastar. LoRA 72 y Elusarca permanecen OFF hasta autorización. Piloto previsto de 8 imágenes: los mismos 4 personajes en niveles 3 y 4, posteriormente los 68 restantes. El ejecutor previo no se adapta ni ejecuta aquí; ejecución y gasto no autorizados. No sustituye E2E económico.
+
+Presupuesto externo actual USD 0. Sin consultas remotas ni cambios de configuración para este documento. [Continuidad](CONTINUITY_HANDOFF.md) y [plan vigente](TABOO_REALM_PLAN_VIGENTE.md) prevalecen.
+
+## Registro histórico del corte BL21/BL22
+
+Se conserva íntegro a continuación el expediente anterior, incluidos sus32archivos/hashes y matriz original. Es evidencia histórica del corte 34659210 y NO el inventario del candidato actual de 658 archivos ni una orden vigente de duplicación o despliegue.
+
+---
+
+## Registro histórico íntegro
+
 # BL21 -> BL22 - Expediente candidato y plan de staging
 
 Estado: propuesta documental; no autoriza operaciones. Fecha del corte: 2026-11-23.

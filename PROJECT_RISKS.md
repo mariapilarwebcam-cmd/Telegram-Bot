@@ -1,3 +1,24 @@
+> **Estado vigente — 26/11/2026.** Base oficial: e3a1aa8525868416f19740a5a442183c5acf0457; rama release/character-personalities-c. Repositorio: C:/Users/user/TabooRealm-Backups/C-Commit-367d42fd-88ca-4c26-ac19-907ccb1d9d0f/Repository. Documentación aprobada e incorporada al árbol de trabajo, sin staging ni commit; los archivos funcionales permanecen intactos.
+
+## Riesgos vigentes y alcance de las validaciones
+
+- E: faltantes confirmados en las capturas y consolidado local aprobado técnicamente; instalación remota no demostrada. Deben acreditarse respaldo, drenaje, marcadores reales y cliente con parada ante error y rollback misma conexión. Nunca ejecutar todo en un Dashboard que continúe hasta COMMIT tras un fallo.
+- No añadir el índice compuesto de conversation_history: el guard estricto de regalos lo rechaza hasta revisión/autorización separada. Trigger alternativo existente de regalos admitido. Índices redundantes de referidos se conservan; índice star_purchases_status tiene cobertura parcial, sin bloqueo de unicidad.
+- Validación local Linux/SQLite no certifica Turso3.47, Telegram, R2 privado/consistencia, Redis, Vercel o costes reales. BL23-B5 diferido a staging. Rollback al backend antiguo no aprobado.
+- ESLint sigue FAIL: 358 errores / 115 advertencias; excepción temporal de build, nunca lint PASS. Advertencias Sentry y crash históricoWindows 0xC0000005 no reabiertos ni declarados resueltos.
+-72 LoRA: configuración común autorizada, validación individual externa pendiente; entregas deshabilitadas, Elusarca separado. Flag de perfiles OFF no es cierre de admisiones. Piloto vigente previsto de 8 imágenes (los mismos 4 personajes en niveles 3 y 4), posteriormente los 68 restantes. Ejecutor preparado sobre f1e61 según el plan anterior de 4 imágenes, cero inferencias registradas; adaptación y ejecución pendientes de autorización, sin gasto autorizado.
+-D/F no implementados. Memoria aislada por usuario/personaje no puede dirigir economía, permisos o presión comercial. Learned_triggers global y user_tag_scores por usuario no sustituyen memoria narrativa aislada.
+
+No convertir automáticamente una fila histórica de riesgo en un defecto nuevo del candidato ni repetir pruebas resueltas: usar las evidencias enlazadas y distinguir versión/alcance local/remoto. Si aparece evidencia nueva concreta, elevarla sin correcciones automáticas.
+
+El texto anterior al presente corte se conserva íntegramente más abajo como **registro histórico**, no como instrucciones operativas actuales. Fechas, main, versiones, “pendiente de auditoría” y “siguiente paso” de aquel registro describen su momento. Prevalecen este encabezado y [la continuidad vigente](docs/CONTINUITY_HANDOFF.md). No repetir auditorías, pruebas ni builds cerrados.
+
+**Secuencia operativa vigente:** completar D y F antes de instalar las migraciones en Turso. Después, el propietario ejecutará y verificará manualmente los bloques autorizados, con respaldo, drenaje y transacción fiable. E permanece preparado, no instalado. Piloto LoRA previsto: 8 imágenes de los mismos 4 personajes en niveles 3 y 4; posteriormente los 68 restantes. Sin autorización de ejecución ni gasto.
+
+---
+
+## Registro histórico íntegro
+
 # Taboo Realm — Registro de riesgos y hallazgos
 
 Actualización documental: 2026-11-13.

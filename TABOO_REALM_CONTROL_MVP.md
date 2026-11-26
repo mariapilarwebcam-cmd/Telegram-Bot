@@ -1,3 +1,29 @@
+> **Estado vigente — 26/11/2026.** Base oficial: e3a1aa8525868416f19740a5a442183c5acf0457; rama release/character-personalities-c. Repositorio: C:/Users/user/TabooRealm-Backups/C-Commit-367d42fd-88ca-4c26-ac19-907ccb1d9d0f/Repository. Documentación aprobada e incorporada al árbol de trabajo, sin staging ni commit; los archivos funcionales permanecen intactos.
+
+## Control vigente de hitos
+
+| Bloque | Estado |
+|---|---|
+| BL20, BL21, BL22-A/B | Cierres locales previos conservados; servicios reales no certificados |
+| BL23-A, B1–B4 | Cierres técnicos locales conservados; B5 económico real diferido |
+| Catálogo Runware72 | Versionado 73a0d146; entregas/estilo OFF, pruebas reales pendientes |
+| Correctiva de 15 archivos | f1e61fc7, aprobada/validada Linux |
+| A+B | Versionado 7d695e2b; cerrado |
+| C | Versionado e3a1aa85; cerrado,778/778 y TypeScript aprobados |
+| E | Comparado y consolidado validado localmente; instalación manual/VERIFY pendientes |
+| D y F | Análisis preliminar; diseño definitivo e implementación pendientes |
+| Main/publicación/E2E | No autorizados ni certificados por los cierres locales |
+
+Próximo paso: diseño técnico definitivo D sin reconstruir análisis anteriores. Mantener la economía, derechos, snapshots, aislamiento y recuperación. Ningún estado cerrado autoriza gasto/activación/remoto. USD 0 actual. Para secuencia completa leer docs/TABOO_REALM_PLAN_VIGENTE.md.
+
+El texto anterior al presente corte se conserva íntegramente más abajo como **registro histórico**, no como instrucciones operativas actuales. Fechas, main, versiones, “pendiente de auditoría” y “siguiente paso” de aquel registro describen su momento. Prevalecen este encabezado y [la continuidad vigente](docs/CONTINUITY_HANDOFF.md). No repetir auditorías, pruebas ni builds cerrados.
+
+**Secuencia operativa vigente:** completar D y F antes de instalar las migraciones en Turso. Después, el propietario ejecutará y verificará manualmente los bloques autorizados, con respaldo, drenaje y transacción fiable. E permanece preparado, no instalado. Piloto LoRA previsto: 8 imágenes de los mismos 4 personajes en niveles 3 y 4; posteriormente los 68 restantes. Sin autorización de ejecución ni gasto.
+
+---
+
+## Registro histórico íntegro
+
 # TABOO REALM — CONTROL DEL MVP
 
 Actualización: 2026-11-13. Proyecto original: C:/Users/user/Telegram-Bot, rama main.

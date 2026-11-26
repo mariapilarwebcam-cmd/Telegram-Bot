@@ -1,3 +1,25 @@
+> **Estado vigente — 26/11/2026.** Base oficial: e3a1aa8525868416f19740a5a442183c5acf0457; rama release/character-personalities-c. Repositorio: C:/Users/user/TabooRealm-Backups/C-Commit-367d42fd-88ca-4c26-ac19-907ccb1d9d0f/Repository. Documentación aprobada e incorporada al árbol de trabajo, sin staging ni commit; los archivos funcionales permanecen intactos.
+
+## Arquitectura vigente: actualización documental, sin nueva auditoría
+
+El candidato integra Node 22.23.5, Next15.5.29, React/ReactDOM19.3.1, Sharp0.35.5 y SDK Telegram8.0.2; builds y pruebas de compatibilidad aprobados en sus expedientes. Las versiones instaladas y los contratos no se cambian por este documento.
+
+A+B mantienen política común pura de niveles y economía Hook. C añade catálogo de 72 identidades y 5 etapas ES/EN: se compone base+solo etapa activa, con nombre configurado y techo A+B. Chat y los dos consumidores de audio usan ese compositor; recuperación conserva snapshots. Memoria narrativa D y la integración comercial adicional F siguen pendientes de diseño definitivo.
+
+Selección de proveedor exclusiva del servidor; admisión de nueva generación separada de snapshots/replay.72 perfiles de identidad Runware registrados con peso 1.0, entrega real OFF; disponibilidad desconocida no permite fallback Wiro, ni fallos del proveedor. Elusarca separado/OFF; Ruby histórico. Descarga Runware segura y caché privada/autorizada, diagnósticos de retención y audio optimizado de BL23-B1–B4 conservan sus límites aprobados. No hay eliminación automática de R2.
+
+Turso: el candidato requiere los contratos hasta028; E comparó30 archivos (009/013 duplicados por nombre completo). El SQL pendiente vive fuera del repositorio y no se ha instalado remotamente. Las tablas de eventos/proyecciones comerciales existentes se reutilizan para F; no se confunden con recuerdos narrativos.
+
+Recursos principales existentes para pruebas controladas, no servicios duplicados. Configuración externa, seguridad operativa y activaciones quedan sujetas al plan vigente y permisos del propietario.
+
+El texto anterior al presente corte se conserva íntegramente más abajo como **registro histórico**, no como instrucciones operativas actuales. Fechas, main, versiones, “pendiente de auditoría” y “siguiente paso” de aquel registro describen su momento. Prevalecen este encabezado y [la continuidad vigente](docs/CONTINUITY_HANDOFF.md). No repetir auditorías, pruebas ni builds cerrados.
+
+**Secuencia operativa vigente:** completar D y F antes de instalar las migraciones en Turso. Después, el propietario ejecutará y verificará manualmente los bloques autorizados, con respaldo, drenaje y transacción fiable. E permanece preparado, no instalado. Piloto LoRA previsto: 8 imágenes de los mismos 4 personajes en niveles 3 y 4; posteriormente los 68 restantes. Sin autorización de ejecución ni gasto.
+
+---
+
+## Registro histórico íntegro
+
 # Taboo Realm — Arquitectura identificada
 
 Fecha de referencia: 2026-11-13.

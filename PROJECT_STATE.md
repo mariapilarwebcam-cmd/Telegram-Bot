@@ -1,3 +1,25 @@
+> **Estado vigente — 26/11/2026.** Base oficial: e3a1aa8525868416f19740a5a442183c5acf0457; rama release/character-personalities-c. Repositorio: C:/Users/user/TabooRealm-Backups/C-Commit-367d42fd-88ca-4c26-ac19-907ccb1d9d0f/Repository. Documentación aprobada e incorporada al árbol de trabajo, sin staging ni commit; los archivos funcionales permanecen intactos.
+
+## Estado operativo actual
+
+A/B cerrados y versionados en 7d695e2b0b317cc53ec30ac48548d4e225d81d0c; C cerrado y versionado en e3a1aa8525868416f19740a5a442183c5acf0457. E preparado y validado localmente, sin instalación Turso acreditada. D/F tienen análisis preliminar aprobado; diseño técnico definitivo e implementación pendientes. No iniciar implementación por este documento.
+
+BL20/BL21/BL22 y BL23-A/B1–B4 conservan sus cierres locales. La fase correctiva f1e61fc7bb65e0873c9070c434d3ad7ebd361bc2 y su validación Linux están cerradas. Los 72 perfiles LoRA están registrados, con peso 1.0, permisos de entrega deshabilitados y Elusarca fuera del payload. Piloto previsto de 8 imágenes: los mismos 4 personajes en niveles 3 y 4, posteriormente los 68 restantes. La preparación del ejecutor sigue anclada a f1e61 y al plan anterior de 4 imágenes; no se adapta ni ejecuta en este bloque. Sin autorización de ejecución ni gasto.
+
+E consolidado: C:/Users/user/TabooRealm-Backups/E-Consolidated-644ee194-60fb-4399-8279-c5f2d3f496cb. Última captura: 24 tablas + 2 columnas reports + 16 índices + 133 triggers ausentes. Consolidado017–028 íntegro en una transacción; SQLite local3.54.1/Node 22.23.5, 5/5 comprobaciones PASS, salida0. El propietario ejecuta únicamente tras respaldo/drenaje/capacidad transaccional y proporciona VERIFY; no hay permiso remoto para Codex. ErrorSQL no revierte solo: detener y ROLLBACK misma conexión.
+
+La infraestructura principal existente será el entorno controlado; no duplicar servicios. Main original, GitHub, Vercel, activaciones y pruebas reales siguen pendientes. Presupuesto externo vigente USD 0; sin pagos, imágenes, migraciones, commits o despliegues autorizados por esta documentación. Próximo paso tras esta incorporación documental: diseño definitivo D, reutilizando el análisis ya aprobado.
+
+Guía: docs/CONTINUITY_HANDOFF.md; plan: docs/TABOO_REALM_PLAN_VIGENTE.md. Índice de evidencias/tiempos está en la carpeta documental de revisión.
+
+El texto anterior al presente corte se conserva íntegramente más abajo como **registro histórico**, no como instrucciones operativas actuales. Fechas, main, versiones, “pendiente de auditoría” y “siguiente paso” de aquel registro describen su momento. Prevalecen este encabezado y [la continuidad vigente](docs/CONTINUITY_HANDOFF.md). No repetir auditorías, pruebas ni builds cerrados.
+
+**Secuencia operativa vigente:** completar D y F antes de instalar las migraciones en Turso. Después, el propietario ejecutará y verificará manualmente los bloques autorizados, con respaldo, drenaje y transacción fiable. E permanece preparado, no instalado. Piloto LoRA previsto: 8 imágenes de los mismos 4 personajes en niveles 3 y 4; posteriormente los 68 restantes. Sin autorización de ejecución ni gasto.
+
+---
+
+## Registro histórico íntegro
+
 # Taboo Realm — Estado y continuidad
 
 Actualización: 2026-11-14. Responsable de esta consolidación: Codex.
