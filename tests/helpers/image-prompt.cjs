@@ -9,6 +9,7 @@ function loadImagePrompt(dependencies) {
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
     target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
   } }).outputText, { exports, require(name) {
+    if (name === '@/lib/content-policy') return require('./content-policy.cjs')
     if (!['@/lib/constants', '@/lib/levels'].includes(name) || !Object.hasOwn(dependencies, name)) {
       throw new Error('Unexpected image prompt dependency ' + name)
     }

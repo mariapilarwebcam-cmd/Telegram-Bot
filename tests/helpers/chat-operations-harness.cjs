@@ -6,7 +6,7 @@ const root=path.resolve(__dirname,'../..')
 const catalog=require('./character-catalog.cjs')
 function core(){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants})('lib/chat-operations.ts')}
 function route(db,options={}){
- const real=economicFixture().loadDbQueries(db).lib,counts={provider:0}
+ const real=economicFixture().loadDbQueries(db).lib,counts={provider:0,personalityLevels:[]}
  const sql=async(text,args=[])=>db.execute({sql:text,args})
  const chat=core()
  const queries={...real,updateLastActive:async()=>{},getReferralByReferred:async()=>null,
@@ -16,12 +16,14 @@ function route(db,options={}){
  const post=loader({
   'node:crypto':require('node:crypto'),
   '@/lib/chat-operations':chat,
+  '@/lib/content-policy':require('./content-policy.cjs'),
   '@/lib/character-catalog':catalog,
   '@/lib/db-queries':queries,
   '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},
-  '@/lib/constants':catalog.constants,
+  '@/lib/constants':{...catalog.constants,getLevelPersonality:(archetype,level,lang)=>{counts.personalityLevels.push(level);return catalog.constants.getLevelPersonality(archetype,level,lang)}},
   '@/lib/gender':{buildGenderRules:()=>''},
-  '@/lib/ai':{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt',generateChatResponse:async()=>{
+  '@/lib/ai':{...(options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity)=>{
+    counts.prompt=prompt;counts.intensity=intensity
     counts.provider++
     if(options.provider)return options.provider()
     if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'})

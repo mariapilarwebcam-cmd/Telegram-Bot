@@ -15,7 +15,7 @@ import {
   getCharacterImageUrl, VIP_LIMITS, MAX_GENERATIONS_PER_CONTEXT_PER_USER,
 } from '@/lib/constants'
 import { prepareNewImageGenerationAdmission, revalidateNewImageGenerationAdmission } from '@/lib/image-provider-admission'
-import { buildImagePrompt, calculateDynamicHeatScore, extractMoodFromMessages, getLevelBucket } from '@/lib/image-prompt'
+import { buildImagePrompt, calculateDynamicHeatScore, extractMoodFromMessages, getLevelBucket, validateImageOutfit } from '@/lib/image-prompt'
 import { resolveCharacterImageIdentity, resolveImageGenerationProfile, isCharacterImageDeliveryEnabled } from '@/lib/image-generation-profile'
 import { composeTurboPrompt } from '@/lib/runware-turbo-compositor'
 import { buildTurboPoolKey } from '@/lib/runware-turbo-pool'
@@ -133,6 +133,7 @@ async function bl12_POST(request: Request) {
   // Leave platform headroom (60s); include pre-generation work in this deadline.
   const deadlineAt = Date.now() + 50_000
   let recoverPhotoTokenFailure: (() => Promise<void>) | null = null
+  let imageSideEffectsConfirmed = false
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
@@ -270,7 +271,12 @@ async function bl12_POST(request: Request) {
     const commercial=await commerce.commercialEpoch(db)
     // Ephemeral readiness proof. Durable replay above never needs it.
     let admission: ReturnType<typeof prepareNewImageGenerationAdmission> | undefined
-    const admitGeneration = () => admission ??= prepareNewImageGenerationAdmission({ character })
+    const admitGeneration = () => admission ??= (async () => {
+      const outfit = character.equipped_outfit ? await queryOne<{ prompt_tag: string }>(
+        'SELECT prompt_tag FROM gacha_outfits WHERE id = ?', [character.equipped_outfit]) : null
+      validateImageOutfit(level.level, outfit?.prompt_tag ?? '', userHint)
+      return prepareNewImageGenerationAdmission({ character })
+    })()
     // Selected offers use a dedicated client endpoint. Revalidate and replay before ANY inventory consumption.
     if(body?.commercial_opportunity_id){
       const opportunities=await import('@/lib/commercial-opportunities'),id=body.commercial_opportunity_id
@@ -301,6 +307,7 @@ async function bl12_POST(request: Request) {
       }
       await admitGeneration()
       const claimed=await opportunities.claimGenerationOpportunity(db,tid,character,level.level,id,requestId)
+      imageSideEffectsConfirmed = true
       const context=JSON.parse(String(claimed.context_json));userHint=context.scene??'';recent_messages=context.scene?[context.scene.replace(/_/g,' ')]:[]
     }
     const commercialIntent=commercial?'legacy:'+commerce.commercialNonce():undefined
@@ -376,6 +383,7 @@ async function bl12_POST(request: Request) {
       if (prepared.kind === 'consumed') {
         operationId = prepared.operationId
         usedPhotoToken = true
+          imageSideEffectsConfirmed = true
         consumedPhotoTokenKey = prepared.itemKey
         // Mismo refuerzo de nivel que aplicaba el consumo legacy del token.
         if (level.level < 3) {
@@ -407,6 +415,7 @@ async function bl12_POST(request: Request) {
         }
         if (photoToken) {
           usedPhotoToken = true
+          imageSideEffectsConfirmed = true
           consumedPhotoTokenKey = photoToken.item_key
           // Forzar nivel 3 o 4 si el nivel actual es menor
           if (level.level < 3) {
@@ -484,6 +493,7 @@ async function bl12_POST(request: Request) {
         return NextResponse.json({ error: 'Error al consumir el pase' }, { status: 500 })
       }
       fantasyPassId = pass.id
+      imageSideEffectsConfirmed = true
     }
 
     const imgCountRow = await queryOne<{ c: number }>(
@@ -588,6 +598,7 @@ async function bl12_POST(request: Request) {
         const hasToken = await consumeVipPhotoToken(tid,undefined,character_id,commercialIntent)
         if (hasToken) {
           useVipQuota = true
+          imageSideEffectsConfirmed = true
         }
       }
 
@@ -602,6 +613,7 @@ async function bl12_POST(request: Request) {
         }
         
         gemsCharged = true
+        imageSideEffectsConfirmed = true
         if(!commercial)await insertGemTransaction({ telegram_id: tid, amount: -imageCost, transaction_type: 'image', description: `Generación directa nivel ${level.level}` })
         await updateSpendState(tid, imageCost)
         isFree = false 
@@ -720,6 +732,7 @@ async function bl12_POST(request: Request) {
         }
 
         const generationId = Number(reservation.lastInsertRowid)
+        imageSideEffectsConfirmed = true
         const budget = createOperationBudget(deadlineAt, request.signal)
 
         try {
@@ -1036,10 +1049,17 @@ async function bl12_POST(request: Request) {
     return NextResponse.json(finalResult)
   } catch (error: any) {
     if(error instanceof Error&&/^commercial_(opportunity|context|opportunities)/.test(error.message))return NextResponse.json({error:error.message},{status:error.message==='commercial_opportunities_unavailable'?503:409})
+    let recoveryFailed = false
     try {
       await recoverPhotoTokenFailure?.()
     } catch (resolutionError) {
+      recoveryFailed = true
       console.error('[generate-image] operation resolution failed:')
+    }
+    // Only a proven pre-consumption rejection is a final outfit conflict.
+    // Late faults retain the existing recovery/uncertainty response contract.
+    if (!imageSideEffectsConfirmed && !recoveryFailed && error instanceof Error && /^image_outfit_(level|coverage)_incompatible$/.test(error.message)) {
+      return NextResponse.json({ error: error.message }, { status: 409 })
     }
     if (error instanceof Error && ['image_provider_new_generation_denied', 'image_provider_admission_configuration_invalid', 'image_provider_admission_changed'].includes(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 503 })

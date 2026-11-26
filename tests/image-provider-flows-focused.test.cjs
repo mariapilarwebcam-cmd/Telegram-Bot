@@ -811,3 +811,26 @@ test('invalid profile configuration remains HTTP 500 rather than authorization 4
  assert.equal((await h.post({is_direct_request:true})).status,500)
  assert.equal(h.calls.some(c=>['execute','insertGemTransaction','http','storage','provider'].includes(c.name)),false)
 })
+
+for(const turbo of [false,true]){
+ test('L3 intimate outfit rejects before consumption or provider; turbo='+turbo,async()=>{
+  const h=normal({turbo,enabled:true,level:3,character:{gender:'female',archetype:'best_friends_gf',equipped_outfit:'outfit_red_lace'},outfitPrompt:'red lace lingerie with opaque intimate panels'})
+  const res=await h.post({is_direct_request:true}),body=await res.json()
+  assert.equal(res.status,409,JSON.stringify(body))
+  assert.equal(body.error,'image_outfit_level_incompatible')
+  assert.equal(h.calls.some(c=>['http','provider','storage','insertGemTransaction','consumeVipPhotoToken','consumePhotoToken','insertImageGeneration'].includes(c.name)),false)
+  assert.equal(h.calls.some(c=>c.name==='queryOne'&&/UPDATE users SET purchased_gems/.test(c.args[0])),false)
+  assert.equal(h.calls.some(c=>c.name==='execute'&&/DELETE FROM user_inventory/.test(c.args[0])),false)
+ })
+}
+
+test('Corrective legacy token late outfit error restores its original key once',async()=>{
+ const h=normal({token:true,afterReservation(){throw new Error('image_outfit_level_incompatible')}})
+ const response=await h.post({is_direct_request:true})
+ assert.equal(response.status,500)
+ const refunds=h.calls.filter(c=>c.name==='execute'&&/INSERT INTO user_inventory/.test(c.args[0]))
+ assert.equal(refunds.length,1);assert.equal(refunds[0].args[1][1],'level_34')
+ assert.equal(h.calls.filter(c=>c.name==='queryOne'&&/DELETE FROM user_inventory/.test(c.args[0])).length,1)
+ assert.equal(h.inventory.size,1)
+ assert.equal(h.calls.some(c=>['http','provider','storage'].includes(c.name)),false)
+})

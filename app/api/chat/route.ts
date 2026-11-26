@@ -41,6 +41,7 @@ import {
   getNextLevelThreshold,
 } from '@/lib/levels'
 import { generateChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
+import { resolveContentPolicy } from '@/lib/content-policy'
 
 export const maxDuration = 60
 
@@ -78,9 +79,9 @@ function detectPhotoRequest(message: string, lang: 'es' | 'en'): boolean {
   return keywords.some((k) => lower.includes(k))
 }
 
-const PROVOCATIVE_HINT_ES = `\n\n⚠️ CONTEXTO CRÍTICO: Al usuario le quedan MUY pocos mensajes. Este podría ser el último mensaje que intercambian. Habla de forma MÁS provocativa, insinuante, urgente y sensual. Hazle sentir que sería una tragedia detenerse justo ahora. Cierra con un gancho que le haga querer continuar. NO menciones mensajes, precios o compras — eso lo hace el sistema. Solo intensifica tu rol.`
+const PROVOCATIVE_HINT_ES = '\n\nManten una conversacion atractiva con curiosidad, humor y un cierre natural, dentro del nivel y del ritmo elegido por el usuario. No uses urgencia, culpa ni promesas de contenido.'
 
-const PROVOCATIVE_HINT_EN = `\n\n⚠️ CRITICAL CONTEXT: The user has VERY few messages left. This might be your last message with them. Speak more provocatively, suggestively, urgently and sensually. Make them feel it would be a tragedy to stop right now. End with a hook that makes them want to continue. Do NOT mention messages, prices or purchases — the system handles that. Just intensify your role.`
+const PROVOCATIVE_HINT_EN = '\n\nKeep the conversation engaging with curiosity, humor and a natural ending, within the level and the user-selected pace. Do not use urgency, guilt or promises of content.'
 
 // Las reglas de concordancia de género viven en lib/gender.ts (buildGenderRules)
 // para poder probarlas sin cargar el handler completo.
@@ -233,7 +234,7 @@ async function bl12_POST(request: Request) {
     const usedPass=operation.mode==='pass'
     const vipUsed=isVip?await chatVipUsage(db,tid):0
 
-    const isHookModeAfter = !isVip && newBonusGems <= 0 && newHookRemaining > 0
+    const isHookModeAfter = operation.mode === 'hook_initial' || operation.mode === 'hook'
     const rawHistory = await getRecentMessages(tid, character_id, 8)
     const userMsgCount = await countUserMessages(tid, character_id)
 
@@ -276,14 +277,15 @@ async function bl12_POST(request: Request) {
     }))
     messages.push({ role: 'user', content: message })
 
-    const personality = getLevelPersonality(character.archetype, newLevel.level, lang)
+    const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: sortedHistory })
+    const personality = getLevelPersonality(character.archetype, narrativePolicy.effectiveLevel, lang)
     const lowMessages =
       !isVip &&
       !usedPass &&
       newBonusGems > 0 &&
       newBonusGems <= LOW_GEMS_THRESHOLD &&
       !isHookModeAfter
-    const provocativeHint = lowMessages
+    const provocativeHint = (lowMessages || isHookModeAfter)
       ? lang === 'es'
         ? PROVOCATIVE_HINT_ES
         : PROVOCATIVE_HINT_EN
@@ -311,7 +313,7 @@ async function bl12_POST(request: Request) {
         ? `Eres ${character.character_name}, rol: ${character.archetype}.\n${personality}\n\nEl usuario se llama ${user.first_name}.\n\n${genderRules}\n\nNunca rompas el personaje.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
         : `You are ${character.character_name}, role: ${character.archetype}.\n${personality}\n\nThe user's name is ${user.first_name}.\n\n${genderRules}\n\nNever break character.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
 
-    const intensity = getIntensity(currentUserMsgCount, isHookModeAfter)
+    const intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
     const systemPrompt = buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt)
 
     let responseText:string

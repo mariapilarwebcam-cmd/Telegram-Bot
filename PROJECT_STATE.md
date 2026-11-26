@@ -759,3 +759,25 @@ Configuración para una activación FUTURA autorizada: revisar esquemas existent
 Riesgos residuales: funcionamiento HTTP real de Telegram/Turso, programación/frecuencia y cuotas del hosting no verificados; presupuestos limitan admisión y espera, no garantizan preempción de consultas SDK. Medir latencia/coste de las consultas sobre volumen real antes de activar. No se garantiza notificación de bienvenida durable/exactamente una vez. Casos históricos VIP inciertos, reembolsos, pagos ambiguos, elegibilidad perdida, conflictos de identidad y reasignaciones continúan manuales. No hay barrido de TON sin recibo ni de VIP TON ampliado. No declarar producción lista.
 
 Diff completo BL05: .local-test-tmp/bl05-review.patch; incluye27 archivos de implementación,019, pruebas y solo este apéndice. Excluye los cambios SQL documentales previos y todos los archivos ajenos/recuperación. git diff --check al cierre. Siguiente paso: revisión/aprobación del parche local; no commit ni siguiente bloque sin autorización.
+
+
+## A+B - Politica de niveles y Hook (copia independiente, 2026-11-26)
+
+Base oficial: f1e61fc7bb65e0873c9070c434d3ad7ebd361bc2. Implementacion local pendiente de auditoria; no es una autorizacion de integracion o despliegue.
+
+Politica comun pura V2: umbrales y precios conservados; niveles 1-3 SFW (nivel 3 romantico/sugerente con ropa convencional); niveles 4-5 sensuales no explicitos. El nivel es techo; se admite menor intensidad en el contexto actual. Contador siguiente, personalidad e intensidad quedan alineados. Hook usa el modo durable real, incluida la ultima unidad, con narrativa atractiva sin presion emocional. Reservas, concesiones, consumos y compensaciones permanecen en el nucleo economico original, sin modificaciones.
+
+Turbo compositor V2 separa nuevas composiciones mediante la huella existente. Legacy registra version en el prompt sin cambiar la clave economica de cuota. Outfits incompatibles se rechazan, sin eliminar ni desasignar prendas adquiridas. Derechos, snapshots historicos, recuperacion, perfiles AIR/triggers/pesos, autorizaciones de entrega y pool existente se conservan.
+
+Validacion Linux Node 22.23.5, ejecutor sin red, dependencias ya instaladas: 374/374 casos distintos en 13 suites focalizadas; TypeScript sin emision ni incremental, exit 0. Las repeticiones y fallos iniciales estan separados en Evidence/test-matrix.json y logs completos. No hubo builds ni servicios externos.
+
+Limites: validacion de composicion y contratos simulados, no de pixels o respuestas reales. Preferencias de menor intensidad no se guardan como memoria nueva: chat utiliza el contexto reciente y el compositor de imagenes la solicitud actual. El contenido historico no se reescribe ni se reclasifica. C, D, E y F no implementados en este bloque. Siguiente tarea: revision del parche A+B por el auditor; no commit, integracion, piloto ni despliegue sin autorizacion.
+
+
+## A+B - Correccion focalizada previa a aprobacion (2026-11-26)
+
+Se corrigen exclusivamente tres observaciones del auditor: Turbo usa el nivel efectivo tambien en encuadre/expresion y escenario predeterminado, con descripciones SFW para escenarios conservados; legacy separa identidad fisica de prendas y fondos, conserva el outfit seleccionado y evita competir con el escenario explicito; HTTP409 de outfit queda limitado a rechazo previo a efectos confirmados, despues del paso de recuperacion existente. Efectos/claims confirmados y fallos tardios conservan respuesta de error y resolucion existente, sin reembolso especulativo ante proveedor iniciado ni confirmacion falsa cuando falla la recuperacion.
+
+Validacion: 72 casos distintos seleccionados en cinco archivos, todos PASS; TypeScript sin emision/incremental exit 0 con Node 22.23.5. No se repitieron las 374 pruebas ni builds. Diez casos nuevos; los fallos de reproduccion y dos carencias del fixture sintetico se conservan en el nuevo expediente Corrective-880ee303-e774-40f9-a371-b6916353f175. Las tablas/columnas auxiliares del caso nuevo derivan del esquema fixture existente; sin migraciones reales.
+
+El expediente A+B previo se conserva sin cambios, y Before contiene sus 655 fuentes verificadas. No cambian umbrales, precios, nucleos economicos, AIR/triggers/pesos, parametros, permisos LoRA/Elusarca, snapshots, derechos, recuperacion ni pool. En errores de infraestructura puede quedar evidencia pendiente para reconciliacion: se conserva sin generar, cobrar ni devolver por suposicion. Pendiente revision del auditor; no commit, generaciones, servicios externos ni otros bloques. Presupuesto USD 0.

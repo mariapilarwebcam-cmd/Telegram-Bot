@@ -220,6 +220,9 @@ function routeHarness(db, options = {}) {
       getSpendState: async () => null,
       async getActiveSubscription() {
         calls.subscription++
+        if(options.typedOutfitAfterStart){await http.beginProviderAttempt(db.prepare('SELECT id FROM inventory_operation_results').get().id);throw new Error('image_outfit_level_incompatible')}
+        if(options.typedOutfitFailure)throw new Error('image_outfit_level_incompatible')
+        if(options.catalogOutfitChange)db.prepare('UPDATE gacha_outfits SET prompt_tag=? WHERE id=?').run('lace lingerie with opaque intimate panels','corrective-outfit')
         if(options.restrictAfterConsumption)policyEnv.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true'
         if (options.subscriptionFailure !== false) {
           if (!options.noToken) {
@@ -1289,4 +1292,64 @@ test('A2.1 network failure reporting a lost commit stays commit-uncertain',async
  const result=await http.prepareTokenImageOperation(admissionInput(randomUUID(),{beforeConsume:async()=>{h.faults.commitLost=true;h.faults.commitLostCode='ETIMEDOUT'}}))
  assert.equal(result.kind,'respond');assert.equal(result.status,503);assert.equal(result.body.error,'image_operation_commit_uncertain')
  assert.equal(tokens(h.db),0);assert.equal(operationRows(h.db),1);assert.equal(reservationStatus(h.db).length,1);assert.equal(h.stats.writeCommits,1)
+})
+
+function correctiveOutfit(db,description){
+ const ddl=read('tests/fixtures/outfit-legacy-schema.sql').match(/CREATE TABLE gacha_outfits \([\s\S]*?\);/)[0]
+ db.exec(ddl)
+ if(!db.prepare('PRAGMA table_info(user_characters)').all().some(c=>c.name==='equipped_outfit'))db.exec('ALTER TABLE user_characters ADD COLUMN equipped_outfit TEXT')
+ db.prepare('INSERT INTO gacha_outfits(id,name,prompt_tag,rarity) VALUES(?,?,?,?)').run('corrective-outfit','Synthetic',description,'common')
+ db.prepare('UPDATE user_characters SET equipped_outfit=? WHERE id=?').run('corrective-outfit',CHARACTER)
+ return {gender:'female',archetype:'model',character_name:'Test',equipped_outfit:'corrective-outfit'}
+}
+test('Corrective outfit rejection precedes durable consumption',async t=>{
+ const {db}=room(t);activate(db);addToken(db,' exact-key ')
+ const character=correctiveOutfit(db,'lace lingerie with opaque intimate panels'),h=routeHarness(db,{character,subscriptionFailure:false})
+ const response=await h.post(randomUUID())
+ assert.equal(response.status,409);assert.equal((await response.json()).error,'image_outfit_level_incompatible')
+ assert.equal(tokens(db),1);assert.equal(operationRows(db),0);assert.deepEqual(reservationStatus(db),[])
+ assert.equal(h.calls.provider,0);assert.equal(h.calls.storage,0);assert.equal(h.calls.economic,0)
+})
+test('Corrective outfit classification cannot bypass recovery after confirmed consumption',async t=>{
+ const {db}=room(t);activate(db);addToken(db,' exact-key ')
+ const h=routeHarness(db,{subscriptionFailure:false,typedOutfitFailure:true}),id=randomUUID(),response=await h.post(id)
+ const row=db.prepare('SELECT * FROM inventory_operation_results').get()
+ assert.equal(response.status,500,JSON.stringify({status:response.status,tokens:tokens(db),operation:row?.status,resolutions:h.calls.resolution}))
+ assert.equal(tokens(db),1);assert.equal(db.prepare('SELECT item_key FROM user_inventory').get().item_key,' exact-key ')
+ assert.equal(row.status,'failed');assert.equal(row.refunded,1);assert.equal(reservationStatus(db)[0].status,'refunded')
+ assert.equal(h.calls.resolution,1);assert.equal(h.calls.provider,0);assert.equal(h.calls.storage,0)
+ const replay=await h.post(id);assert.equal(replay.status,409);assert.equal((await replay.json()).refunded,true)
+ assert.equal(tokens(db),1);assert.equal(h.calls.resolution,1)
+})
+test('Corrective catalog outfit change after preflight resolves once before provider start',async t=>{
+ const {db}=room(t);activate(db);addToken(db,' exact-key ')
+ const character=correctiveOutfit(db,'opaque turquoise dress'),h=routeHarness(db,{character,subscriptionFailure:false,catalogOutfitChange:true}),id=randomUUID()
+ const response=await h.post(id);assert.equal(response.status,500)
+ const row=db.prepare('SELECT * FROM inventory_operation_results').get()
+ assert.equal(row.status,'failed');assert.equal(row.refunded,1);assert.equal(row.provider_started_at,null)
+ assert.equal(tokens(db),1);assert.equal(db.prepare('SELECT item_key FROM user_inventory').get().item_key,' exact-key ')
+ assert.equal(reservationStatus(db)[0].status,'refunded')
+ assert.equal(count(db,'SELECT COUNT(*) c FROM image_generations'),0)
+ assert.equal(h.calls.provider,0);assert.equal(h.calls.storage,0);assert.equal(h.calls.resolution,1)
+ const replay=await h.post(id);assert.equal(replay.status,409);assert.equal((await replay.json()).refunded,true);assert.equal(tokens(db),1)
+})
+test('Corrective recovery failure is not reported as a final outfit rejection',async t=>{
+ const {db}=room(t);activate(db);addToken(db,' exact-key ')
+ const h=routeHarness(db,{subscriptionFailure:false,typedOutfitFailure:true,resolutionFailure:'begin'}),response=await h.post(randomUUID())
+ assert.equal(response.status,500);assert.equal(tokens(db),0);assert.equal(h.calls.resolution,1)
+ const row=db.prepare('SELECT * FROM inventory_operation_results').get()
+ assert.equal(row.status,'pending');assert.equal(reservationStatus(db)[0].status,'pending')
+ assert.equal(h.calls.provider,0);assert.equal(h.calls.storage,0)
+ await http.resolveOperationFailure(row.id)
+ assert.equal(tokens(db),1);assert.equal(db.prepare('SELECT item_key FROM user_inventory').get().item_key,' exact-key ')
+})
+
+test('Corrective started provider evidence prevents speculative outfit compensation',async t=>{
+ const {db}=room(t);activate(db);addToken(db,' exact-key ')
+ const h=routeHarness(db,{subscriptionFailure:false,typedOutfitAfterStart:true}),response=await h.post(randomUUID())
+ assert.equal(response.status,500);assert.equal(tokens(db),0);assert.equal(h.calls.resolution,1)
+ const row=db.prepare('SELECT * FROM inventory_operation_results').get()
+ assert.equal(row.status,'review');assert.notEqual(row.provider_started_at,null)
+ assert.equal(row.refunded,0);assert.equal(reservationStatus(db)[0].status,'pending')
+ assert.equal(h.calls.provider,0);assert.equal(h.calls.storage,0)
 })
