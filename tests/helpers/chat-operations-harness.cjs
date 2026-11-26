@@ -17,6 +17,7 @@ function route(db,options={}){
   'node:crypto':require('node:crypto'),
   '@/lib/chat-operations':chat,
   '@/lib/content-policy':require('./content-policy.cjs'),
+  '@/lib/character-personalities':{...require('./character-personalities.cjs'),composeCharacterPersonality:input=>{counts.personalityLevels.push(input.level);return require('./character-personalities.cjs').composeCharacterPersonality(input)}},
   '@/lib/character-catalog':catalog,
   '@/lib/db-queries':queries,
   '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},

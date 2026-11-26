@@ -30,7 +30,6 @@ import {
   GEM_COSTS,
   HOOK_MODE_MESSAGES,
   LOW_GEMS_THRESHOLD,
-  getLevelPersonality,
   VIP_DAILY_MESSAGE_LIMIT,
   isVipArchetype,
 } from '@/lib/constants'
@@ -41,6 +40,7 @@ import {
   getNextLevelThreshold,
 } from '@/lib/levels'
 import { generateChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
+import { composeCharacterPersonality } from '@/lib/character-personalities'
 import { resolveContentPolicy } from '@/lib/content-policy'
 
 export const maxDuration = 60
@@ -278,7 +278,7 @@ async function bl12_POST(request: Request) {
     messages.push({ role: 'user', content: message })
 
     const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: sortedHistory })
-    const personality = getLevelPersonality(character.archetype, narrativePolicy.effectiveLevel, lang)
+    const personality = composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:narrativePolicy.effectiveLevel,language:lang,name:character.character_name})
     const lowMessages =
       !isVip &&
       !usedPass &&

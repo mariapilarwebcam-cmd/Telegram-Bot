@@ -15,7 +15,7 @@ import {
 import { queryOne, execute } from '@/lib/turso'
 import { generateShortAudioLine, generateAudio } from '@/lib/ai'
 import { getLevelFromMessages, getAudioCost } from '@/lib/levels'
-import { getLevelPersonality } from '@/lib/constants'
+import { composeCharacterPersonality } from '@/lib/character-personalities'
 
 export const maxDuration = 60
 
@@ -63,7 +63,7 @@ async function bl12_POST(request: Request) {
     const lang = (user.language === 'en' ? 'en' : 'es') as 'es' | 'en'
 
     const contextMessages = audioContext(body)
-    const levelPersonality = getLevelPersonality(character.archetype, level.level, lang)
+    const levelPersonality = composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:level.level,language:lang,name:character.character_name})
     const characterPrompt =
       lang === 'es'
         ? `Eres ${character.character_name}. Rol: ${character.archetype}.\n${levelPersonality}\n\nEl usuario se llama ${user.first_name || 'él'}.\nNivel de relación: ${level.level}/5.`

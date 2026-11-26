@@ -6,7 +6,7 @@ import {generateShortAudioLine,generateAudio,getDurableAudioProviderSnapshot,ass
 import {storeAudio,recoverStoredAudio,type AudioArtifactManifest} from '@/lib/audio-storage'
 import {privateAudioStorageReady,privateAudioNamespace} from '@/lib/audio-r2'
 import {publishAudioOperation} from '@/lib/inventory-operations-http'
-import {getLevelPersonality} from '@/lib/constants'
+import { composeCharacterPersonality } from '@/lib/character-personalities'
 import type {InventoryOperationTx} from '@/lib/inventory-operations'
 type Scope={owner:string;characterId:number;requestId:string}
 type Input=Scope&{body:any;signal?:AbortSignal;deadlineAt?:number}
@@ -26,7 +26,7 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    assertDurableAudioProvidersReady()
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
    const lang=s.user.language==='en'?'en':'es',character=s.character
-   const personality=getLevelPersonality(character.archetype,s.level,lang)
+   const personality=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:s.level,language:lang,name:character.character_name})
    const prompt=lang==='es'?'Eres '+character.character_name+'. Rol: '+character.archetype+'.\n'+personality+'\n\nEl usuario se llama '+(s.user.first_name||'\u00e9l')+'.\nNivel de relaci\u00f3n: '+s.level+'/5.':'You are '+character.character_name+'. Role: '+character.archetype+'.\n'+personality+"\n\nThe user's name is "+(s.user.first_name||'him')+'.\nRelationship level: '+s.level+'/5.'
    return {audioSnapshot:{messages:audioContext(i.body),prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig:getDurableAudioProviderSnapshot(),storageNamespace:privateAudioNamespace()}
   },
