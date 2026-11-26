@@ -53,12 +53,13 @@ export async function chatVipUsage(db:ChatSQL,owner:string):Promise<number>{
  return used
 }
 export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:string;characterId:number;message:string;penalty:number;
- isVip:boolean;vipLimit:number;hookGrant:number}){
+ isVip:boolean;vipLimit:number;hookGrant:number;validateNew?:(tx:ChatSQL)=>Promise<void>}){
  await chatSchemaReady(db)
  return write(db,async tx=>{
   const intent=chatIntent(input.characterId,input.message,input.penalty)
   const old=await getChatOperation(tx,input.owner,input.requestId)
   if(old){if(old.intent_hash!==intent)throw Error('chat_intent_conflict');return {operation:old,replay:true}}
+  if(input.validateNew)await input.validateNew(tx)
   const user=await one(tx,'SELECT bonus_gems,hook_messages_remaining,hook_used,age_verified,gender,interested_in,onboarding_complete FROM users WHERE telegram_id=?',[input.owner])
   if(!user)throw Error('chat_user_missing')
   const history=await one(tx,'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',[input.owner,input.characterId])

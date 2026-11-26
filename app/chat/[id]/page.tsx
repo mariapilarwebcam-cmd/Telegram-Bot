@@ -1,5 +1,7 @@
 // app/chat/[id]/page.tsx
 "use client"
+import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
+import NarrativeMemoryPanel from '@/components/NarrativeMemoryPanel'
 import {createViewScope} from '@/lib/frontend-operation-scope'
 import {multimediaPointerStore} from '@/lib/multimedia-pointer-store'
 import {trustedImageReference} from '@/lib/trusted-image-reference'
@@ -120,6 +122,14 @@ export default function ChatPage() {
 
   const { sessionVersion, user, loading: userLoading, status: userStatus, lang, setGems, setHookRemaining, refresh } = useUser()
 
+
+  const [narrative,setNarrative]=useState<{scope:string;generation:string|null}>({scope:'',generation:null})
+  const narrativeScope=JSON.stringify([user?.telegram_id,characterId,sessionVersion])
+  const narrativeGeneration=narrative.scope===narrativeScope?narrative.generation:null
+  useEffect(()=>{if(!NARRATIVE_MEMORY_ENABLED)return;let live=true;setNarrative({scope:narrativeScope,generation:null})
+    if(user?.telegram_id&&Number.isSafeInteger(characterId))void tgFetch('/api/narrative-memory?character_id='+characterId,{cache:'no-store'}).then(async r=>r.ok?r.json():null).then(b=>{if(live)setNarrative({scope:narrativeScope,generation:b?.available&&/^[a-f0-9]{32}$/.test(b.generation)?b.generation:null})}).catch(()=>{})
+    return()=>{live=false}
+  },[narrativeScope])
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [commercialEnabled,setCommercialEnabled]=useState(false)
@@ -305,6 +315,7 @@ export default function ChatPage() {
   const endRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const [chatRecovery,setChatRecovery]=useState(false)
+  const [chatRejected,setChatRejected]=useState(false)
   const sendingRef = useRef(false)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const longPressTimer = useRef<NodeJS.Timeout | null>(null)
@@ -560,8 +571,9 @@ export default function ChatPage() {
 
     let requestIdForView=''
     try{
-      requestIdForView=prepareChatIntent(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]),
-        {character_id:characterId,message:text,accept_penalty:acceptPenalty}).requestId
+      if(reconcileOnly){const retained=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]));if(!retained||retained.stage==='rejected')throw Error('chat_rejected_intent_requires_new_preparation');requestIdForView=retained.requestId}
+      else requestIdForView=prepareChatIntent(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]),
+        {character_id:characterId,message:text,accept_penalty:acceptPenalty},narrativeGeneration).requestId
     }catch(error:any){sendingRef.current=false;setChatRecovery(true);alert(error?.message||'No se pudo conservar el mensaje');return}
 
     const wasFirstMessage = totalUserMessages === 0
@@ -576,10 +588,14 @@ export default function ChatPage() {
 
     try {
       const scope=JSON.stringify([String(user.telegram_id),characterId])
-      const res=await requestChat({scope,body:{character_id:characterId,message:text,accept_penalty:acceptPenalty},
+      const res=await requestChat({scope,generation:narrativeGeneration,body:{character_id:characterId,message:text,accept_penalty:acceptPenalty},
         send:tgFetch,storage:window.localStorage,reconcileOnly})
       const data = await res.json()
       if(!isCurrent())return
+      if(res.status===409&&data.error==='memory_generation_stale'&&pendingChat(window.localStorage,scope)?.stage==='rejected'){
+        setChatRejected(true);setChatRecovery(true);setInput(text)
+        setMessages(current=>current.filter(m=>!!m.id||m.request_id!==requestIdForView));return
+      }
       if(res.status===409&&data.error==='onboarding_required'){
         setOpeningNotice('onboarding_required');setInput(text);setChatRecovery(true)
         setMessages(current=>current.filter(m=>!!m.id||m.request_id!==requestIdForView))
@@ -593,7 +609,7 @@ export default function ChatPage() {
         return
       }
       if(res.ok && !data.requires_penalty && !data.blocked && (typeof data.response!=='string'||data.request_id!==requestIdForView||!Number.isSafeInteger(data.user_message_id)||!Number.isSafeInteger(data.assistant_message_id)))throw Error('chat_response_unconfirmed')
-      if(res.ok && data.response)setChatRecovery(false)
+      if(res.ok && data.response){setChatRecovery(false);setChatRejected(false)}
       if (res.ok) {
         if (data.requires_penalty) {
           setLoading(false)
@@ -718,7 +734,7 @@ export default function ChatPage() {
       if (!acceptPenalty) setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
     } finally {
       if(!isCurrent())return
-      try{setChatRecovery(!!pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId])))}catch{setChatRecovery(true)}
+      try{const retained=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]));setChatRecovery(!!retained);setChatRejected(retained?.stage==='rejected')}catch{setChatRecovery(true)}
       sendingRef.current = false
       setLoading(false)
     }
@@ -728,7 +744,7 @@ export default function ChatPage() {
     if(!historyLoaded||!user?.telegram_id||!character)return
     try{
       const pending=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]))
-      setChatRecovery(!!pending)
+      setChatRecovery(!!pending);setChatRejected(pending?.stage==='rejected')
       if(pending?.stage==='sent')void send(pending.body.accept_penalty,pending.body.message,true)
     }catch{setChatRecovery(true)}
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1589,6 +1605,7 @@ export default function ChatPage() {
 
   return (
     <div className="chat-page">
+      {NARRATIVE_MEMORY_ENABLED&&<NarrativeMemoryPanel key={narrativeScope} characterId={characterId} onGeneration={generation=>setNarrative({scope:narrativeScope,generation})} />}
       <header className="chat-header">
         <button
           onClick={() => router.push('/chats')}
@@ -2211,10 +2228,10 @@ export default function ChatPage() {
               try{const pending=pendingChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]))
                 if(pending){
                   if(pending.stage==='prepared'&&!onboardingState(user).complete){setOpeningNotice('onboarding_required');return}
-                  void send(pending.body.accept_penalty,pending.body.message,pending.stage!=='prepared')
+                  void send(pending.body.accept_penalty,pending.body.message,pending.stage!=='prepared'&&pending.stage!=='rejected')
                 }
               }catch{alert('No se pudo consultar el mensaje pendiente')}
-            }}>{lang==='es'?'Revisar o reintentar':'Check or retry'}</button>
+            }}>{chatRejected?(lang==='es'?'Preparar nuevo envio':'Prepare new send'):(lang==='es'?'Revisar o reintentar':'Check or retry')}</button>
             <button disabled={loading} onClick={()=>{
               if(!confirm(lang==='es'?'Iniciar otro mensaje no cancela ni devuelve el anterior. Continuar?':'A new message does not cancel or refund the pending one. Continue?'))return
               abandonChat(window.localStorage,JSON.stringify([String(user.telegram_id),characterId]));setChatRecovery(false)

@@ -1,12 +1,14 @@
+export function newChatRequestId(generation?:string|null){const id=crypto.randomUUID();return generation&&/^[a-f0-9]{32}$/.test(generation)?'m1_'+generation+'_'+id:id}
 type Store=Pick<Storage,'getItem'|'setItem'|'removeItem'>
-export interface PendingChat {requestId:string;body:{character_id:number;message:string;accept_penalty:boolean};stage:'prepared'|'sent'|'consent'}
+export interface PendingChat {requestId:string;body:{character_id:number;message:string;accept_penalty:boolean};stage:'prepared'|'sent'|'consent'|'rejected';replacementGeneration?:string|null}
 const key=(scope:string)=>'chat:v1:pending:'+scope
 export function pendingChat(storage:Store,scope:string):PendingChat|null{
  const raw=storage.getItem(key(scope));if(!raw)return null
  const p=JSON.parse(raw)
  if(typeof p.requestId!=='string'||!/^[a-zA-Z0-9_-]{16,100}$/.test(p.requestId)||
   !p.body||typeof p.body.message!=='string'||!Number.isSafeInteger(p.body.character_id)||
-  !['prepared','sent','consent'].includes(p.stage))throw Error('chat_pending_invalid')
+  !['prepared','sent','consent','rejected'].includes(p.stage))throw Error('chat_pending_invalid')
+ if(p.stage==='rejected'&&!(p.replacementGeneration===null||typeof p.replacementGeneration==='string'&&/^[a-f0-9]{32}$/.test(p.replacementGeneration)))throw Error('chat_pending_invalid')
  return p
 }
 export function abandonChat(storage:Store,scope:string){
@@ -14,14 +16,15 @@ export function abandonChat(storage:Store,scope:string){
  if(pending)storage.setItem('chat:v1:archived:'+scope+':'+pending.requestId,JSON.stringify(pending))
  storage.removeItem(key(scope))
 }
-export function prepareChatIntent(storage:Store,scope:string,body:PendingChat['body']):PendingChat{
- const current=pendingChat(storage,scope)
+export function prepareChatIntent(storage:Store,scope:string,body:PendingChat['body'],generation?:string|null):PendingChat{
+ let current=pendingChat(storage,scope)
+ if(current?.stage==='rejected'){generation=current.replacementGeneration??null;abandonChat(storage,scope);current=null}
  if(current){
   if(current.body.character_id===body.character_id&&current.body.message===body.message)return current
   if(current.stage==='sent')throw Error('chat_other_intent_pending')
   abandonChat(storage,scope)
  }
- const value:PendingChat={requestId:crypto.randomUUID(),body,stage:'prepared'}
+ const value:PendingChat={requestId:newChatRequestId(generation),body,stage:'prepared'}
  storage.setItem(key(scope),JSON.stringify(value))
  return value
 }
@@ -31,8 +34,9 @@ function settleChat(storage:Store,scope:string,requestId:string,data:any){
  if(typeof data.response==='string'&&typeof data.operation_id==='string'&&data.request_id===requestId&&Number.isSafeInteger(data.user_message_id)&&data.user_message_id>0&&Number.isSafeInteger(data.assistant_message_id)&&data.assistant_message_id>0){storage.removeItem(key(scope))}
  else if(data.status==='refunded'&&data.request_id===requestId&&typeof data.operation_id==='string'){abandonChat(storage,scope)}
 }
-export async function requestChat(input:{scope:string;body:PendingChat['body'];send:(url:string,init?:RequestInit)=>Promise<Response>;storage:Store;reconcileOnly?:boolean}){
+export async function requestChat(input:{scope:string;body:PendingChat['body'];send:(url:string,init?:RequestInit)=>Promise<Response>;storage:Store;reconcileOnly?:boolean;generation?:string|null}){
  let p=pendingChat(input.storage,input.scope)
+ if(p?.stage==='rejected')throw Error('chat_rejected_intent_requires_new_preparation')
  let create=!p||p.stage==='prepared'
  if(p){
   const same=p.body.character_id===input.body.character_id&&p.body.message===input.body.message
@@ -45,7 +49,7 @@ export async function requestChat(input:{scope:string;body:PendingChat['body'];s
  }
  if(!p){
   if(input.reconcileOnly)throw Error('chat_no_pending_request')
-  p={requestId:crypto.randomUUID(),body:input.body,stage:'prepared'}
+  p={requestId:newChatRequestId(input.generation),body:input.body,stage:'prepared'}
  }
  input.storage.setItem(key(input.scope),JSON.stringify(p))
  if(!create||input.reconcileOnly){
@@ -69,6 +73,7 @@ export async function requestChat(input:{scope:string;body:PendingChat['body'];s
   if(pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.setItem(key(input.scope),JSON.stringify({...p,stage:'prepared'}))
   return response
  }
+ if(response.status===409&&data.error==='memory_generation_stale'&&data.protocol==='chat_generation_v1'&&data.pre_reservation_rejected===true&&data.retry_safe===true&&data.request_id===p.requestId&&(data.generation===null||typeof data.generation==='string'&&/^[a-f0-9]{32}$/.test(data.generation))){if(pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.setItem(key(input.scope),JSON.stringify({...p,stage:'rejected',replacementGeneration:data.generation}));return response}
  if(data.requires_penalty){p.stage='consent';if(pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.setItem(key(input.scope),JSON.stringify(p))}
  else if(data.blocked&&pendingChat(input.storage,input.scope)?.requestId===p.requestId)input.storage.removeItem(key(input.scope)) // Proven rejection before reservation.
  else if(data.response||data.status==='refunded')settleChat(input.storage,input.scope,p.requestId,data)

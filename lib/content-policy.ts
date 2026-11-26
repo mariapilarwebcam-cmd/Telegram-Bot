@@ -4,20 +4,21 @@ export const CONTENT_INTENSITIES = ['NORMAL', 'HIGH', 'VERY_HIGH', 'MAXIMUM', 'U
 export type ContentIntensity = typeof CONTENT_INTENSITIES[number]
 type Turn = Readonly<{ role: string; content: string }>
 const normalize = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-function preference(text: string): 'gentle' | 'sfw' | 'reset' | null {
+export function preference(text: string): 'gentle' | 'sfw' | 'reset' | null {
   const value = normalize(text)
   if (/\b(solo amistad|solo amigos|just friends|keep it friendly|sin coqueteo|no flirting)\b/.test(value)) return 'sfw'
   if (/\b(menos (?:intensidad|intens[oa]|sensual)|mas (?:suave|tranquil[oa])|baja(?:r)? (?:el tono|la intensidad)|sin (?:sensualidad|intimidad)|less intense|less sensual|tone it down|slow down|take it slow|keep it gentle)\b/.test(value)) return 'gentle'
   if (/\b(volvamos al tono habitual|retoma el tono habitual|resume the usual tone|back to the usual tone)\b/.test(value)) return 'reset'
   return null
 }
-export function resolveContentPolicy(level: number, options: Readonly<{ latestText?: string; history?: readonly Turn[]; maximumLevel?: number }> = {}) {
+export function resolveContentPolicy(level: number, options: Readonly<{ latestText?: string; history?: readonly Turn[]; maximumLevel?: number; rememberedPreference?: 'gentle'|'sfw'|'usual' }> = {}) {
   if (!Number.isInteger(level) || level < 1 || level > 5) throw new Error('content_level_invalid')
   if (options.maximumLevel !== undefined && (!Number.isInteger(options.maximumLevel) || options.maximumLevel < 1 || options.maximumLevel > 5)) throw new Error('content_intensity_invalid')
   let selected = preference(options.latestText ?? '')
   if (!selected) for (const turn of [...(options.history ?? [])].reverse()) {
     if (turn.role === 'user' && (selected = preference(turn.content))) break
   }
+  if(!selected&&options.rememberedPreference&&options.rememberedPreference!=='usual')selected=options.rememberedPreference
   const requested = selected === 'sfw' ? 1 : selected === 'gentle' ? Math.max(1, level - 1) : level
   const effectiveLevel = Math.min(level, requested, options.maximumLevel ?? level)
   return Object.freeze({ version: CONTENT_POLICY_VERSION, level, effectiveLevel,

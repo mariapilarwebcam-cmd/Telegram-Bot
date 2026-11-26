@@ -15,7 +15,9 @@ function route(db,options={}){
    getRecentMessages:async(...args)=>{if(options.historyError)throw Error('synthetic history failure');return real.getRecentMessages(...args)}}
  const post=loader({
   'node:crypto':require('node:crypto'),
-  '@/lib/chat-operations':chat,
+  '@/lib/chat-operations':options.beforeReserve?{...chat,reserveChat:async(...args)=>{await options.beforeReserve();return chat.reserveChat(...args)}}:chat,
+  '@/lib/narrative-memory-policy':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-policy.ts'),...options.narrativePolicy},
+  '@/lib/narrative-memory':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory.ts'),...options.narrativeMemory},
   '@/lib/content-policy':require('./content-policy.cjs'),
   '@/lib/character-personalities':{...require('./character-personalities.cjs'),composeCharacterPersonality:input=>{counts.personalityLevels.push(input.level);return require('./character-personalities.cjs').composeCharacterPersonality(input)}},
   '@/lib/character-catalog':catalog,
@@ -23,7 +25,7 @@ function route(db,options={}){
   '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},
   '@/lib/constants':{...catalog.constants,getLevelPersonality:(archetype,level,lang)=>{counts.personalityLevels.push(level);return catalog.constants.getLevelPersonality(archetype,level,lang)}},
   '@/lib/gender':{buildGenderRules:()=>''},
-  '@/lib/ai':{...(options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity)=>{
+  '@/lib/ai':{generateNarrativeChatResponse:async(messages,prompt,intensity,nonce)=>{counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider():'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity)=>{
     counts.prompt=prompt;counts.intensity=intensity
     counts.provider++
     if(options.provider)return options.provider()

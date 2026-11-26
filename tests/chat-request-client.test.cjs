@@ -68,7 +68,7 @@ function ui(status){
  const start=source.indexOf('  const send ='),end=source.indexOf('  useEffect(()=>{',start)
  assert.ok(start>=0&&end>start)
  const scopeGuard=loader()('lib/frontend-operation-scope.ts').createViewScope();scopeGuard.enter('owner:1')
- const setters={},exports={},sandbox={exports,...client,window:{localStorage:storage,confirm:()=>true},user:{telegram_id:'owner'},input:'hola',loading:false,
+ const setters={},exports={},sandbox={exports,narrativeGeneration:null,...client,window:{localStorage:storage,confirm:()=>true},user:{telegram_id:'owner'},input:'hola',loading:false,
   viewScope:{current:scopeGuard},sendingRef:{current:false},characterId:1,totalUserMessages:10,chatRecovery:false,isVip:false,activePass:null,lang:'es',
   messages:[],alert(){},Analytics:{},tgFetch:async(_url,init)=>{
    const p={requestId:JSON.parse(init.body).request_id}
@@ -142,4 +142,13 @@ for(const bad of ['mismatched','missing-proof'])test('BL13 '+bad+' rejection sta
  assert.equal(client.pendingChat(storage,scope).stage,'sent')
  await client.requestChat({scope,body,storage,reconcileOnly:true,send:async url=>{calls.push(url);return Response.json({error:'chat_operation_not_found',protocol:'chat_v1'},{status:404})}})
  assert.deepEqual(calls,['/api/chat/operations/send','/api/chat/operations/reconcile']);assert.equal(client.pendingChat(storage,scope).requestId,original)
+})
+
+test('real UI explicitly replaces only a proved rejected intent, never during reconcileOnly',async()=>{
+ const h=ui('pending');h.sandbox.narrativeGeneration='a'.repeat(32);let calls=0,oldId
+ h.sandbox.tgFetch=async(_url,init)=>{calls++;oldId=JSON.parse(init.body).request_id;return Response.json({error:'memory_generation_stale',protocol:'chat_generation_v1',pre_reservation_rejected:true,retry_safe:true,request_id:oldId,generation:'b'.repeat(32)},{status:409})}
+ await h.send(false,'hola');const scope=JSON.stringify(['owner',1]);assert.equal(client.pendingChat(h.storage,scope).stage,'rejected');assert.equal(calls,1)
+ await h.send(false,'hola',true);assert.equal(calls,1);assert.equal(client.pendingChat(h.storage,scope).requestId,oldId)
+ h.sandbox.tgFetch=async(_url,init)=>{calls++;const id=JSON.parse(init.body).request_id;assert.notEqual(id,oldId);assert(id.startsWith('m1_'+'b'.repeat(32)));return Response.json({status:'pending',request_id:id,operation_id:'op'},{status:202})}
+ await h.send(false,'hola');assert.equal(calls,2);assert.equal(client.pendingChat(h.storage,scope).stage,'sent')
 })

@@ -1,3 +1,4 @@
+import {splitNarrative} from './narrative-memory-protocol'
 // lib/ai.ts
 
 import { getLevelFromMessages, type Intensity } from './levels'
@@ -538,4 +539,12 @@ export async function generateChatResponse(
   if(result.ok&&result.text)return sanitizeAsterisks(result.text)
   const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
   throw new ChatGenerationError('chat_provider_failed',definite)
+}
+
+export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string){
+ const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
+ const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000))
+ if(result.ok&&result.text){const parsed=splitNarrative(result.text,nonce);if(parsed.reply)return {...parsed,reply:sanitizeAsterisks(parsed.reply)}}
+ const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
+ throw new ChatGenerationError('chat_provider_failed',definite)
 }

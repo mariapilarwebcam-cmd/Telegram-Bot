@@ -30,6 +30,7 @@ function exact(value: object, keys: string[]) {
   if (Object.keys(value).some(k => !keys.includes(k))) stop('unexpected_input')
 }
 const identityKeys = ['userId', 'characterId', 'eventId']
+const reviewedNarrativeDDL:Record<string,{table:string;hash:string}>={"narrative_character_deleted":{"table":"user_characters","hash":"52f5cfe37f566125285916868ec1bf98ea078f8b3c8bd0e5523c4c9ca8c2c51d"},"narrative_user_deleted":{"table":"users","hash":"cbd4906bca7461e6c43c3367b871e8ab2422594b7234237052dfd383de4c2fd1"},"narrative_character_identity_changed":{"table":"user_characters","hash":"09aeed8a25d4b4187464472e5e330f3d03845eadbfeecf03ba58c36afe9ac150"}}
 const expected: Record<string, string> = {
   gift_events: '9cb607925cfbd97e74c04c938eed2642de8248508e1828c1409a29b6104a84ab',
   gift_events_photo_recovery: '6857c9758f03876e5f76035fcca602e82678c7265850a3c8e03cfd8dbde3441f',
@@ -129,6 +130,8 @@ export async function checkGiftSchema(db: SQL) {
         typeof row.sql !== 'string' || ddlHash(row.sql) !== hash) issues.push('definition:' + name)
   }
   for (const row of rows) {
+    const narrative=reviewedNarrativeDDL[String(row.name)]
+    if(narrative){if(!(row.type==='trigger' && row.tbl_name===narrative.table && typeof row.sql==='string' && ddlHash(row.sql)===narrative.hash))issues.push('definition:'+String(row.name));continue}
     if (row.type === 'trigger' && row.tbl_name === 'conversation_history' &&
         Object.hasOwn(reviewedReactionDDL, String(row.name)) && typeof row.sql === 'string' &&
         ddlHash(row.sql) === reviewedReactionDDL[String(row.name)]) continue

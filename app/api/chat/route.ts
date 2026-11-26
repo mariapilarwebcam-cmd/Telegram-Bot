@@ -1,3 +1,6 @@
+import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
+import {readMemory,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
+import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
 import { withPrivateRoute } from '@/lib/private-route'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
 import { validChatRequestId,chatIntent,chatSchemaReady,getChatOperation,reserveChat,chatVipUsage,
@@ -39,9 +42,9 @@ import {
   isPhotoMilestone,
   getNextLevelThreshold,
 } from '@/lib/levels'
-import { generateChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
+import { generateChatResponse, generateNarrativeChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
 import { composeCharacterPersonality } from '@/lib/character-personalities'
-import { resolveContentPolicy } from '@/lib/content-policy'
+import { preference,resolveContentPolicy } from '@/lib/content-policy'
 
 export const maxDuration = 60
 
@@ -205,11 +208,27 @@ async function bl12_POST(request: Request) {
       )
     }
 
+
+    let memoryUnavailable=false
+    let memory:State|null=null
+    let sourceEpoch:string|null=null
+    let batch:Batch|null=null
+    let delta:Delta|undefined
     let reservation
     try{
       reservation=await reserveChat(db,{owner:tid,requestId:request_id,characterId:character_id,message,
-        penalty:penaltyGems,isVip,vipLimit:VIP_DAILY_MESSAGE_LIMIT,hookGrant:HOOK_MODE_MESSAGES})
+
+        penalty:penaltyGems,isVip,vipLimit:VIP_DAILY_MESSAGE_LIMIT,hookGrant:HOOK_MODE_MESSAGES,
+        validateNew:NARRATIVE_MEMORY_ENABLED||request_id.startsWith('m1_')?async tx=>{
+          if(NARRATIVE_MEMORY_ENABLED){
+            try{memory=await readMemory(tx,tid,character_id);sourceEpoch=memory?.enabled?memory.epoch:null}
+            catch{memoryUnavailable=true;if(request_id.startsWith('m1_'))throw Error('memory_admission_unavailable')}
+          }
+          if(request_id.startsWith('m1_')&&(!NARRATIVE_MEMORY_ENABLED||!memory?.enabled||generationOf(request_id)!==memory.epoch))
+            throw Object.assign(Error('memory_generation_stale'),{generation:NARRATIVE_MEMORY_ENABLED&&memory?.enabled?memory.epoch:null})
+        }:undefined})
     }catch(error:any){
+      if(error?.message==='memory_generation_stale')return NextResponse.json({error:'memory_generation_stale',protocol:'chat_generation_v1',pre_reservation_rejected:true,retry_safe:true,request_id,generation:error.generation},{status:409})
       if(isVip&&error?.message==='chat_resource_unavailable'){
         const used=await chatVipUsage(db,tid)
         return NextResponse.json({blocked:true,vip_limit_reached:true,no_bonus_gems:true,is_vip:true,
@@ -218,6 +237,8 @@ async function bl12_POST(request: Request) {
       }
       throw error
     }
+    memory=memory as State|null
+    sourceEpoch=sourceEpoch as string|null
     operation=reservation.operation
     if(reservation.replay){
       let saved=operation
@@ -235,7 +256,7 @@ async function bl12_POST(request: Request) {
     const vipUsed=isVip?await chatVipUsage(db,tid):0
 
     const isHookModeAfter = operation.mode === 'hook_initial' || operation.mode === 'hook'
-    const rawHistory = await getRecentMessages(tid, character_id, 8)
+    const rawHistory = memoryUnavailable?[]:await getRecentMessages(tid, character_id, 8)
     const userMsgCount = await countUserMessages(tid, character_id)
 
     const currentUserMsgCount = userMsgCount || 0
@@ -265,7 +286,7 @@ async function bl12_POST(request: Request) {
     const spend7d=verifiedRecommendationSpend??spend7dRow?.total??0
     const shouldUpsellVip = !isVip && spend7d >= 150 && !usedPass
 
-    const sortedHistory = [...rawHistory].sort((a: any, b: any) => {
+    const sortedHistory = [...(memory?filterRecentMemory(memory,rawHistory):rawHistory)].sort((a: any, b: any) => {
       const cmp = String(a.created_at || '').localeCompare(String(b.created_at || ''))
       if (cmp !== 0) return cmp
       return (a.id || 0) - (b.id || 0)
@@ -277,7 +298,7 @@ async function bl12_POST(request: Request) {
     }))
     messages.push({ role: 'user', content: message })
 
-    const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: sortedHistory })
+    const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: memory?.enabled?sortedHistory.filter((m:any)=>m.id>memory!.memory.pace_source):sortedHistory, maximumLevel:memoryUnavailable?1:undefined, rememberedPreference:memory?.enabled?memory.memory.pace:undefined })
     const personality = composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:narrativePolicy.effectiveLevel,language:lang,name:character.character_name})
     const lowMessages =
       !isVip &&
@@ -313,18 +334,48 @@ async function bl12_POST(request: Request) {
         ? `Eres ${character.character_name}, rol: ${character.archetype}.\n${personality}\n\nEl usuario se llama ${user.first_name}.\n\n${genderRules}\n\nNunca rompas el personaje.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
         : `You are ${character.character_name}, role: ${character.archetype}.\n${personality}\n\nThe user's name is ${user.first_name}.\n\n${genderRules}\n\nNever break character.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
 
-    const intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
-    const systemPrompt = buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt)
+    let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
+    let systemPrompt = buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt)
 
+
+    if(memory?.enabled&&sourceEpoch===memory.epoch){
+      systemPrompt+='\n'+injectMemory(memory.memory)
+      try{batch=await prepareBatch(db,memory,currentUserMsgCount)}catch{/* no extraction on memory failure */}
+      if(batch&&needsModel(batch.sources))systemPrompt+=extractionInstruction(batch.nonce,batch.sources,sortedHistory.map((m:any)=>m.id))
+    }
     let responseText:string
     let started=false
     try{
-      started=await beginChatProvider(db,operation)
+
+      if(NARRATIVE_MEMORY_ENABLED){
+        const admitted=await admitMemoryProvider(db,batch?.state??memory,tx=>beginChatProvider(tx,operation!),{user_id:tid,character_id})
+        started=admitted.started
+        if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==(batch?.state.revision??memory.revision)):!!admitted.current)){
+          batch=null;memory=admitted.current
+          if(memory){
+            const fresh=filterRecentMemory(memory,rawHistory).sort((a:any,b:any)=>(a.id||0)-(b.id||0))
+            messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:m.content})),{role:'user',content:message})
+            const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
+            intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
+            const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:policy.effectiveLevel,language:lang,name:character.character_name})
+            systemPrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity))+(memory.enabled?'\n'+injectMemory(memory.memory):'')
+          }else{
+            messages.splice(0,messages.length,{role:'user',content:message})
+            intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
+            const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:1,language:lang,name:character.character_name})
+            systemPrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity))
+          }
+        }
+      }else started=await beginChatProvider(db,operation)
       if(!started){
         const saved=await getChatOperation(db,tid,request_id)
         return NextResponse.json(saved?chatOperationBody(saved):{status:'pending'},{status:202})
       }
-      responseText=await generateChatResponse(messages,systemPrompt,intensity)
+
+      if(NARRATIVE_MEMORY_ENABLED){
+       const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,batch?.nonce)
+       responseText=generated.reply;delta=generated.delta
+      }else responseText=await generateChatResponse(messages,systemPrompt,intensity)
     }catch(error:any){
       if(!started)throw error
       if(error?.definiteNoResult===true){
@@ -338,8 +389,16 @@ async function bl12_POST(request: Request) {
     await storeChatResponse(db,operation,responseText,{is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
-      next_level_at:getNextLevelThreshold(newLevel.level),photo_offer_available:false})
+      next_level_at:getNextLevelThreshold(newLevel.level),photo_offer_available:false,...(NARRATIVE_MEMORY_ENABLED?{narrative_epoch:sourceEpoch}:{})})
     const published=await publishChat(db,operation,HOOK_MODE_MESSAGES)
+
+
+
+    await afterPublishedMemory(async()=>{if(batch)await applyBatch(db,batch,delta,published.id)})
+    await afterPublishedMemory(async()=>{
+      const pace=preference(message)
+      if(sourceEpoch&&pace)await persistPace(db,tid,character_id,sourceEpoch,published.user_message_id!,pace==='reset'?'usual':pace)
+    })
     const baseResult=JSON.parse(published.result_json||'{}')
     const userMessageId=published.user_message_id||undefined
     const assistantMessageId=published.assistant_message_id||undefined
