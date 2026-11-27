@@ -1,4 +1,5 @@
-import { getCharacterFace } from '@/lib/constants'
+import {imagePersonalityContext} from '@/lib/multimedia-personality'
+import { IDENTITY_RULE,identityInstruction,validatedPresentation,mandatoryImageLimits,imageFaceRule } from '@/lib/character-image-composition'
 import { resolveContentPolicy, assertPolicyOutfit, boundedImageHint, defaultPolicyOutfit, imagePolicyDirection } from '@/lib/content-policy'
 
 // Pure composition shared by legacy routing and durable image operations.
@@ -12,8 +13,11 @@ export type ImagePromptInput = Readonly<{
   outfitPrompt: string
   userTopTagsPrompt: string
   mood: string
+  conversationHint?: string
+  maximumLevel?: number
   turboComposition?: Readonly<{ prompt: string }>
   identityLora: boolean
+  identityEvidence?: 'reference'|'lora'|'reference_lora'|'unspecified'
 }>
 
 const CHARACTER_DNA: Record<string, string> = {
@@ -91,6 +95,82 @@ const CHARACTER_DNA: Record<string, string> = {
   male_psycho: "dangerously handsome man, cold piercing dark eyes, terrifying smirk",
 }
 
+// Explicit existing catalog descriptors restored for legacy identity; no runtime morphology extraction.
+const LEGACY_IDENTITY_DETAILS: Readonly<Record<string,string|undefined>> = Object.freeze({
+  "female_stepmom": "long dark hair, green eyes",
+  "female_tsundere": "long dark navy hair, amber eyes",
+  "female_yandere": "long black hair with pink highlights, pink eyes",
+  "female_stepsister": "blonde bob cut, blue eyes, nose ring",
+  "female_boss": "black bob haircut, dark eyes",
+  "female_teacher": "updo hair, glasses, blue eyes",
+  "female_model_student": "long blonde waves, brown eyes",
+  "female_model": "long brown hair",
+  "female_secretary": "ponytail hair, glasses, brown eyes",
+  "female_trainer": "high ponytail, tanned skin",
+  "female_schoolmate": "messy brown hair, hazel eyes",
+  "female_neighbor": "wavy hair, green eyes",
+  "female_doctor": "neat bun, brown eyes",
+  "female_actor": "hollywood waves, red lips",
+  "female_musician": "dark curls",
+  "female_chef": "messy hair tied back",
+  "female_hairdresser": "natural curly hair styled up, warm brown eyes",
+  "female_nurse": "neat braids, kind brown eyes",
+  "female_singer": "glamorous long hair",
+  "female_yoga_instructor": "natural hair in top knot",
+  "female_surfer_f": "sun-kissed skin, wavy beach hair",
+  "female_maid": "short light blue bob hair, soft blue eyes",
+  "female_goth_dom": "long black hair with violet streaks, crimson eyes",
+  "female_vampire_lady": "long silver-white hair, crimson eyes, pale skin",
+  "female_succubus": "long wavy dark purple hair, glowing pink eyes, bat wings",
+  "female_werewolf_f": "wild ash-blonde hair, amber wolf eyes, wolf ears",
+  "female_fallen_angel": "long platinum blonde hair, blue eyes, torn white wings",
+  "female_kitsune": "long silver-white hair with pink tips, golden eyes, fox tails",
+  "female_elf": "long golden blonde hair, emerald green eyes, elf ears",
+  "female_witch": "long midnight-black hair with purple streaks, violet eyes",
+  "female_nun_fantasy": "dark brown hair, blue eyes",
+  "female_cyborg_assassin": "short messy white hair, one glowing red robotic eye, mechanical robotic left arm with glowing cyan lines",
+  "female_best_friends_gf": "long wavy brunette hair, brown eyes",
+  "female_best_friends_sister": "long straight black hair, expressive brown eyes",
+  "female_foot_fetish_girl": "long elegant hair",
+  "female_psycho": "long straight black hair, wide empty dead eyes",
+  "male_stepdad": "salt and pepper hair",
+  "male_ceo": "sharp haircut, steel-blue eyes",
+  "male_stepbrother": "buzz cut, strong jawline",
+  "male_boss": "slicked back hair, intense eyes",
+  "male_bodyguard": "shaved head, scar on eyebrow",
+  "male_childhood_friend": "casual dark hair, brown eyes",
+  "male_teacher": "neat dark hair, glasses",
+  "male_doctor": "short dark hair, blue eyes",
+  "male_trainer": "spiky hair",
+  "male_musician": "messy dark hair",
+  "male_chef": "dark hair tied back, stubble",
+  "male_actor": "styled brown hair, sharp features",
+  "male_artist": "messy hair",
+  "male_writer": "messy hair, reading glasses",
+  "male_schoolmate": "casual messy hair",
+  "male_neighbor": "relaxed hair, brown eyes",
+  "male_rapper": "short faded haircut",
+  "male_firefighter": "short dark hair",
+  "male_basketball_player": "short hair",
+  "male_barber": "sharp fade haircut, well-groomed beard",
+  "male_surfer_m": "sun-bleached hair",
+  "male_tattoo_artist": "dark slicked back hair, short beard, tattoos",
+  "male_mma_fighter": "short buzz cut, sharp jawline, brow cut",
+  "male_vampire_lord": "long black hair pulled back, crimson eyes, fangs",
+  "male_demon_lord": "long dark crimson hair, golden slit eyes, demon horns",
+  "male_werewolf_m": "wild dark brown hair, amber wolf eyes, wolf ears",
+  "male_dark_hunter": "messy black hair with white streak, scarred",
+  "male_dragon_lord": "long dark silver hair with red streaks, golden slit eyes",
+  "male_elf_prince": "long silver-blonde hair, emerald eyes, elf ears",
+  "male_oni_male": "dark red hair, black horns",
+  "male_knight": "wavy shoulder-length chestnut hair, blue-grey eyes",
+  "male_angel_m": "long golden-blonde hair, pale blue eyes, white feathered wings",
+  "male_incubus_lord": "long dark hair, glowing red eyes, large black demon horns, large bat wings, sharp fangs",
+  "male_best_friends_bf": "short dark hair, blue eyes",
+  "male_best_friends_brother": "messy hair, dark eyes",
+  "male_psycho": "cold piercing dark eyes"
+})
+
 // Wardrobe and environment are composed separately from physical identity.
 const FACE_HIDDEN_FRAGMENT =
   "The subject's face is NOT visible in the photo. Use creative framing: selfie cropped at chin level, shot from behind, close-up on body and hands only, over-the-shoulder angle without face, face hidden by phone position, hair, turned away, or by an object. The face must NOT appear or must be completely obscured."
@@ -134,35 +214,33 @@ const MOOD_FRAGMENTS: Record<string, string> = {
   playful_laughing: 'playful laughing mood, genuine smile, relaxed happy energy',
 }
 
-export const IMAGE_COMPOSITOR_VERSION = 2
+export const IMAGE_COMPOSITOR_VERSION = 5
 export function validateImageOutfit(level: number, description: string, hint = '') {
   const policy = resolveContentPolicy(level, { latestText: hint })
   assertPolicyOutfit(policy.effectiveLevel, description)
 }
-export function buildImagePrompt(input: ImagePromptInput): string {
-  const { character, level, faceVisibility, userHint, isFantasyPass, isGiftPhoto,
-    outfitPrompt, userTopTagsPrompt, mood, turboComposition, identityLora } = input
-  if (turboComposition) return turboComposition.prompt
-  const policy = resolveContentPolicy(level, { latestText: userHint })
-  validateImageOutfit(level, outfitPrompt, userHint)
-  const visualLevel = policy.effectiveLevel
-  const autoScenes = character.gender === 'male' ? AUTO_SCENES_MALE : AUTO_SCENES_FEMALE
-  const sceneHint = boundedImageHint(userHint, visualLevel) || autoScenes[visualLevel] || autoScenes[1]
-  const genderTag = character.gender === 'male' ? 'one adult man' : 'one adult woman'
-  const dna = CHARACTER_DNA[character.gender + '_' + character.archetype] || 'adult anime character'
-  const identity = identityLora ? '' : '(exact same character, identical face, consistent facial features, same eye color, same hair color:1.8, recognizable identity:2.0), ' + dna
-  const quality = 'masterpiece, high quality anime illustration, solo, ' + genderTag + ', mature adult proportions, coherent anatomy, detailed fabric, cinematic lighting'
-  const face = faceVisibility === 'hidden' ? FACE_HIDDEN_FRAGMENT : faceVisibility === 'partial' ? FACE_PARTIAL_FRAGMENT : ''
-  const outfit = outfitPrompt || defaultPolicyOutfit(character.gender, visualLevel)
-  const moodFragment = !userHint && mood ? boundedImageHint(MOOD_FRAGMENTS[mood] || '', visualLevel) : ''
-  const context = boundedImageHint(userTopTagsPrompt, visualLevel)
-  const occasion = isFantasyPass ? 'cinematic fantasy portrait' : isGiftPhoto ? 'thankful expression, showing the equipped outfit' : ''
-  const ceiling = policy.sfw
-    ? 'safe for work, fully dressed in conventional opaque clothing, romantic atmosphere within the current level, no nudity, no lingerie, no explicit content'
-    : 'sensual non-explicit composition, opaque material concealing genitals and nipples, no nudity, no explicit sexual acts'
-  return ['composition policy v' + IMAGE_COMPOSITOR_VERSION, quality, identity, outfit, face, imagePolicyDirection(visualLevel),
-    moodFragment, sceneHint, context, occasion, ceiling].filter(Boolean).join(', ')
+export function contextualImageMood(mood:string,level:number,outfitSelected=false) {
+ return validatedPresentation(MOOD_FRAGMENTS[mood]??'',level,outfitSelected)
 }
+export function buildImagePrompt(input: ImagePromptInput): string {
+ const {character,level,faceVisibility,userHint,outfitPrompt,turboComposition}=input
+ if(turboComposition)return turboComposition.prompt
+ const policy=resolveContentPolicy(level,{latestText:userHint,maximumLevel:input.maximumLevel})
+ validateImageOutfit(level,outfitPrompt,userHint)
+ const presentation=validatedPresentation(userHint,policy.effectiveLevel,!!outfitPrompt)
+ const {detail:_detail,...contextual}=Object.keys(presentation).length===0?validatedPresentation(input.conversationHint??'',policy.effectiveLevel,!!outfitPrompt):{}
+ const preferred=Object.keys(presentation).length===0&&Object.keys(contextual).length===0?validatedPresentation(input.userTopTagsPrompt,policy.effectiveLevel,!!outfitPrompt):{}
+ const mood=Object.keys(presentation).length===0&&input.mood?contextualImageMood(input.mood,policy.effectiveLevel,!!outfitPrompt):{}
+ const occasion=input.isGiftPhoto?'Gift context: expressing gratitude and showing the explicitly selected gifted outfit':input.isFantasyPass?'Fantasy-pass context: fantasy portrait within the current limits':''
+ const faceLevel=faceVisibility==='hidden'?1:faceVisibility==='partial'?3:4
+ return ['composition policy v'+IMAGE_COMPOSITOR_VERSION,
+  'one unmistakably adult '+(character.gender==='male'?'man':'woman')+', solo',identityInstruction(input.identityEvidence??(input.identityLora?'lora':'unspecified')),
+  input.identityLora?'':'Legacy identity anchors; hair arrangement may vary with the requested presentation: '+(LEGACY_IDENTITY_DETAILS[character.gender+'_'+character.archetype]??''),
+  imagePersonalityContext(character.gender+'_'+character.archetype),occasion,
+  ...Object.values(contextual),...Object.values(presentation),...Object.values(preferred).map(s=>'Optional learned preference: '+s),...Object.values(mood).map(s=>'Contextual mood, not a required setting: '+s),outfitPrompt?'Explicitly selected clothing: '+outfitPrompt:'',
+  mandatoryImageLimits(policy.effectiveLevel),imageFaceRule(faceLevel)].filter(Boolean).join(', ')
+}
+
 
 export async function calculateDynamicHeatScore(messages: string[], allowLegacyLearning=true, readTriggers?: (sql: string, args: string[]) => Promise<{ weight: number }[]>): Promise<number> {
   if (!messages || messages.length === 0) return 0
@@ -216,4 +294,16 @@ export function extractMoodFromMessages(messages: string[], heat: number): strin
 
 export function getLevelBucket(level: number): 'sfw' | 'nsfw' {
   return level <= 3 ? 'sfw' : 'nsfw'
+}
+
+// Latest authorized user situation takes priority over older turns; no assistant-invented emotion.
+export function extractMoodFromConversation(turns:readonly {role:string;content:string}[],heat=0):string {
+ for(const turn of [...turns].reverse())if(turn.role==='user'){
+  const text=turn.content.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  const emotion=/\b(?:i(?:'m| am| feel)|estoy|me siento)\s+(sad|triste|happy|feliz|angry|enojad[oa])\b/.exec(text)?.[1]
+  if(emotion)return /sad|triste/.test(emotion)?'emotional_vulnerable':/happy|feliz/.test(emotion)?'playful_laughing':'tense_argument'
+  const mood=extractMoodFromMessages([turn.content],heat)
+  if(mood)return mood
+ }
+ return ''
 }

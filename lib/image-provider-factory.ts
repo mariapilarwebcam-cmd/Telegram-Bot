@@ -19,7 +19,7 @@ export async function createImageProvider(
   if (configuredProvider !== 'runware' && configuredProvider !== 'wiro') throw new Error('image_provider_invalid')
   const profile = character ? resolveImageGenerationProfile(character, { env }) : undefined
   // A confirmed per-character absence can select Wiro without changing the global provider.
-  // Calls without character (including gifts) retain the configured legacy behavior.
+  // Reference-only callers require explicit Wiro, without automatic fallback.
   const selected = profile?.mode === 'legacy' ? profile.providerId : configuredProvider
   if (profile?.mode === 'identity_lora') {
     const { createRunwareTurboImageProvider } = await import('@/lib/runware-turbo-image-provider')
@@ -27,11 +27,7 @@ export async function createImageProvider(
     return { provider, providerId: 'runware', modelId: provider.modelId,
       capabilities: provider.capabilities, identityProfile: profile }
   }
-  if (selected === 'runware') {
-    const { createRunwareImageProvider } = await import('@/lib/runware-image-provider')
-    const provider = createRunwareImageProvider(options, env)
-    return { provider, providerId: 'runware', modelId: provider.modelId, capabilities: IMAGE_PROVIDER_CAPABILITIES.runware }
-  }
+  if (selected === 'runware') throw new Error('runware_turbo_profile_required')
   if (selected === 'wiro') {
     // Wiro retains its existing credential lookup at generation time.
     if (!env.WIRO_API_KEY?.trim()) throw new Error('wiro_api_key_missing')

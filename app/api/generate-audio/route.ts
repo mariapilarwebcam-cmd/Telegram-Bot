@@ -1,3 +1,5 @@
+import {loadMultimediaConversation} from '@/lib/multimedia-context'
+import {audioCharacterPrompt} from '@/lib/multimedia-personality'
 import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-audio/route.ts
@@ -12,10 +14,9 @@ import {
   getActiveSubscription,
   ensureAudioTokensRefilled,
 } from '@/lib/db-queries'
-import { queryOne, execute } from '@/lib/turso'
+import { queryOne, execute, db } from '@/lib/turso'
 import { generateShortAudioLine, generateAudio } from '@/lib/ai'
 import { getLevelFromMessages, getAudioCost } from '@/lib/levels'
-import { composeCharacterPersonality } from '@/lib/character-personalities'
 
 export const maxDuration = 60
 
@@ -62,16 +63,14 @@ async function bl12_POST(request: Request) {
     const audioCost = getAudioCost(level.level)
     const lang = (user.language === 'en' ? 'en' : 'es') as 'es' | 'en'
 
-    const contextMessages = audioContext(body)
-    const levelPersonality = composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:level.level,language:lang,name:character.character_name})
-    const characterPrompt =
-      lang === 'es'
-        ? `Eres ${character.character_name}. Rol: ${character.archetype}.\n${levelPersonality}\n\nEl usuario se llama ${user.first_name || 'él'}.\nNivel de relación: ${level.level}/5.`
-        : `You are ${character.character_name}. Role: ${character.archetype}.\n${levelPersonality}\n\nThe user's name is ${user.first_name || 'him'}.\nRelationship level: ${level.level}/5.`
+    const conversation = await loadMultimediaConversation(db,tid,character_id,level.level)
+    const contextMessages = conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]
+    const effectiveLevel = conversation.policy.effectiveLevel
+    const characterPrompt = audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:user.first_name})
 
 
     const tokenPreparation=await prepareAudio({...operationInput,snapshot:{
-      messages:contextMessages,prompt:characterPrompt,level:level.level,lang,
+      messages:contextMessages,prompt:characterPrompt,level:level.level,presentationLevel:effectiveLevel,lang,
       gender:character.gender==='male'?'male':'female',
     }})
     if(tokenPreparation.kind==='respond') return NextResponse.json(tokenPreparation.result.body,
@@ -209,7 +208,7 @@ async function bl12_POST(request: Request) {
         contextMessages.length > 0 ? contextMessages : [{ role: 'user', content: '...' }],
         characterPrompt,
         lang,
-        level.level
+        effectiveLevel
       )
       if (!generatedLine?.text) throw new Error('Frase vacía')
     } catch (lineError: any) {

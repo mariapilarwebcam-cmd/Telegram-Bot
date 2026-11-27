@@ -3,10 +3,6 @@ import { createOperationBudget } from '@/lib/operation-budget'
 import { assertImageGenerationAttempt } from '@/lib/image-provider'
 import type { ImageGenerationAttempt } from '@/lib/image-provider'
 
-// Reviewed SDXL checkpoint and Plus Face adapter, not arbitrary AIR compatibility.
-// https://runware.ai/docs/models/stabilityai-stable-diffusion-xl-v1-0-vae-fix
-// https://runware.ai/docs/models/sdxl
-export const RUNWARE_SDXL_MODEL = 'civitai:101055@128078'
 export type ImageOperationOptions = Readonly<{ deadlineAt?: number; signal?: AbortSignal }>
 type Environment = Readonly<Record<string, string | undefined>>
 
@@ -43,37 +39,9 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-// Construction never contacts a provider. Backend environment only, not HTTP input.
-export function createRunwareClient(options: ImageOperationOptions = {}, env: Environment = process.env) {
-  const apiKey = env.RUNWARE_API_KEY?.trim()
-  if (!apiKey || /\s/.test(apiKey)) fail('runware_api_key_missing_or_invalid')
-  if (env.RUNWARE_MODEL?.trim() !== RUNWARE_SDXL_MODEL) fail('runware_model_not_reviewed')
-  const adapter = env.RUNWARE_IP_ADAPTER_MODEL?.trim() ?? 'runware:55@3'
-  if (!['runware:55@1', 'runware:55@2', 'runware:55@3', 'runware:55@4'].includes(adapter)) {
-    fail('runware_ip_adapter_incompatible')
-  }
-  if (env.RUNWARE_LORA_MODEL?.trim()) fail('runware_lora_not_reviewed')
-  const base = httpsUrl(env.NEXT_PUBLIC_ASSETS_BASE_URL?.trim() ?? '')
-  if (base.search) fail('runware_invalid_reference_base')
-  const prefix = `${base.pathname.replace(/\/$/, '')}/`
-  const inference = createRunwareInference(options, env)
-  return {
-    modelId: RUNWARE_SDXL_MODEL,
-    async generate(prompt: string, referenceImageUrl: string, level: number, attempt?: ImageGenerationAttempt): Promise<string> {
-      if (typeof prompt !== 'string' || prompt.trim().length < 2 || prompt.length > 3000 ||
-          !Number.isInteger(level) || level < 1 || level > 5) fail('runware_invalid_request')
-      if (typeof referenceImageUrl !== 'string') fail('runware_invalid_reference')
-      const reference = httpsUrl(referenceImageUrl)
-      if (reference.origin !== base.origin || !reference.pathname.startsWith(prefix) ||
-          reference.pathname === prefix || /%2f|%5c/i.test(reference.pathname)) fail('runware_invalid_reference')
-      return inference({
-        model: RUNWARE_SDXL_MODEL, positivePrompt: prompt,
-        negativePrompt: 'low quality, deformed anatomy, extra limbs, text, watermark, nudity, explicit content, child, minor, underage',
-        width: 768, height: 1024, steps: 30, CFGScale: 7,
-        ipAdapters: [{ model: adapter, guideImages: [reference.href], weight: 0.7 }],
-      }, attempt)
-    },
-  }
+// Retired compatibility entry point; never constructs an SDXL request.
+export function createRunwareClient(_options?: ImageOperationOptions, _env?: Environment): never {
+  return fail('runware_sdxl_retired')
 }
 
 // Shared single-attempt transport. Only backend adapters construct payloads.
@@ -83,6 +51,7 @@ export function createRunwareInference(options: ImageOperationOptions = {}, env:
   const { deadlineAt, signal } = options
   if (deadlineAt !== undefined && !Number.isFinite(deadlineAt)) fail('invalid_operation_deadline')
   return async (payload: Readonly<Record<string, unknown>>, attempt?: ImageGenerationAttempt): Promise<string> => {
+      if (payload.model !== 'runware:z-image@turbo' || payload.ipAdapters !== undefined) fail('runware_model_not_reviewed')
       assertImageGenerationAttempt(attempt)
       const budget = createOperationBudget(Math.min(deadlineAt ?? Infinity, Date.now() + 90_000), signal)
       try {
@@ -130,5 +99,5 @@ export async function generateRunwareImage(
   level: number,
   options?: ImageOperationOptions
 ): Promise<string> {
-  return createRunwareClient(options).generate(prompt, seedImageUrl, level)
+  return fail('runware_sdxl_retired')
 }

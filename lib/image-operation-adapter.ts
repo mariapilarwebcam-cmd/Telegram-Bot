@@ -1,3 +1,5 @@
+import {loadTurboVisualContext,assertVisualRequest,assertVisualFresh} from '@/lib/turbo-visual-context'
+import {loadMultimediaConversation} from '@/lib/multimedia-context'
 // HTTP integration of the shared durable contract. No fallback or economic ledger here.
 import {db} from '@/lib/turso'
 import {imageCommercialDB,repairImageCommercialEvents} from '@/lib/image-commercial-events'
@@ -9,7 +11,7 @@ import {prepareNewImageGenerationAdmission,revalidateNewImageGenerationAdmission
 import {privatePhotoStorageReady} from '@/lib/photo-r2'
 import {getCharacterImageUrl} from '@/lib/constants'
 import {resolveCharacterImageIdentity,resolveImageGenerationProfile,isCharacterImageDeliveryEnabled} from '@/lib/image-generation-profile'
-import {buildImagePrompt,extractMoodFromMessages,getLevelBucket,calculateDynamicHeatScore} from '@/lib/image-prompt'
+import {buildImagePrompt,extractMoodFromConversation,getLevelBucket,calculateDynamicHeatScore} from '@/lib/image-prompt'
 import {getFaceVisibility,getLevelFromMessages} from '@/lib/levels'
 import {buildTagKey} from '@/lib/r2-upload'
 import {composeTurboPrompt} from '@/lib/runware-turbo-compositor'
@@ -40,6 +42,7 @@ async function publicReply(i:{owner:string;characterId:number;requestId:string},
 function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
  let poolTicket:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>|undefined
  let preparePool=false
+ let visualGuard:(()=>Promise<void>)|undefined
  let prepared:{proof:Awaited<ReturnType<typeof prepareNewImageGenerationAdmission>>;character:{gender:string;archetype:string};routing:ReturnType<typeof resolveImageGenerationProfile>;reference:string}|undefined
  const assertContext=(character:any)=>{
   if(!prepared||!commercialPhotosEnabled()||!privatePhotoStorageReady()||process.env.PHOTO_PRIVATE_DELIVERY_ENABLED!=='true')throw Error('image_admission_context_changed')
@@ -67,13 +70,22 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   const renderLevel=fTerms?.f_version===1?Math.min(s.level,fTerms.presentationLevel):s.level,faceLevel=fTerms?.f_version===1?fTerms.faceLevel:s.level
   if(fTerms?.f_version===1&&faceLevel>s.level)throw Error('commercial_opportunity_context_changed')
   if(origin!=='existing_verified')assertContext(c)
-  const routing=origin==='existing_verified'?resolveImageGenerationProfile(c):prepared!.routing,turbo=routing.mode==='identity_lora'?routing:undefined
+  const routing=origin==='existing_verified'?undefined:prepared!.routing,turbo=routing?.mode==='identity_lora'?routing:undefined
   if(turbo&&!isCharacterImageDeliveryEnabled(turbo))throw Error('turbo_delivery_disabled')
   const outfit=c.equipped_outfit?await one(tx,'SELECT prompt_tag FROM gacha_outfits WHERE id=?',[c.equipped_outfit]):null
   const events=await import('@/lib/commercial-events'),epoch=await events.commercialEpoch(tx)
-  const heat=await calculateDynamicHeatScore(i.recent,!epoch,async(sql,args)=>(await tx.execute({sql,args})).rows as any)
-  const mood=extractMoodFromMessages(i.recent,heat),levelBucket=getLevelBucket(s.level)
-  const composition=turbo?composeTurboPrompt({faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences:[],hint}):undefined
+  const conversation=origin==='existing_verified'?null:await (turbo&&!opportunity?loadTurboVisualContext:loadMultimediaConversation)(tx,i.owner,i.characterId,s.level,hint,c.gender)
+  const visualMemory=conversation&&'memoryPresentation' in conversation?conversation as Awaited<ReturnType<typeof loadTurboVisualContext>>:undefined
+  if(visualMemory)visualGuard=()=>assertVisualFresh(db,i.owner,i.characterId,visualMemory.policy.effectiveLevel,c.gender,visualMemory)
+  const recent=conversation?.messages.map(m=>m.content)??[]
+  const conversationHint=conversation?.messages.filter(m=>m.role==='user').at(-1)?.content??''
+  const maximumLevel=conversation?.policy.effectiveLevel
+  const heat=await calculateDynamicHeatScore(recent,false,async(sql,args)=>(await tx.execute({sql,args})).rows as any)
+  const mood=extractMoodFromConversation(conversation?.messages??[],heat),levelBucket=getLevelBucket(s.level)
+  const prefix=turbo?'turbo:'+turbo.characterKey+':':''
+  const preferences=turbo&&!epoch&&!opportunity&&origin!=='existing_verified'?(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 AND substr(tag,1,?)=? ORDER BY score DESC,tag ASC LIMIT 3',args:[i.owner,prefix.length,prefix]})).rows.map(r=>String(r.tag)):[]
+  if(turbo&&!opportunity)assertVisualRequest(hint,maximumLevel??renderLevel,!!c.equipped_outfit)
+  const composition=turbo?composeTurboPrompt({semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope,faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences,hint,mood:opportunity?undefined:mood,conversationHint:opportunity?undefined:conversationHint,contextTurns:opportunity?undefined:conversation?.messages,memoryPresentation:visualMemory?.memoryPresentation,memoryExclusions:visualMemory?.memoryExclusions,privacyScope:visualMemory?.privacyScope,maximumLevel,isFantasyPass:i.body.is_fantasy_pass===true}):undefined
   const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:renderLevel}):undefined
   const tagKey=poolKey??buildTagKey(c.archetype,c.gender,mood||'default',levelBucket)
   if(origin==='existing_verified')return {prompt:'existing_verified',tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,userHint:hint,opportunityId:opportunity?.id??null}
@@ -81,9 +93,9 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   const reference=getCharacterImageUrl(c.archetype,c.gender),base=resolveCharacterImageIdentity(c,reference)
   const identity=turbo?{...base,mode:'identity_lora',version:turbo.profile.version,profile:turbo.profile}:base
   const tags=turbo||epoch?[]:(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 ORDER BY score DESC LIMIT 3',args:[i.owner]})).rows.map(r=>String(r.tag))
-  const prompt=buildImagePrompt({character:c,level:renderLevel,faceVisibility:getFaceVisibility(faceLevel),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,turboComposition:composition,identityLora:!!turbo})
-  return {renderLevel,faceLevel,prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
-   providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:renderLevel,identity},opportunityId:opportunity?.id??null}
+  const prompt=buildImagePrompt({character:c,level:renderLevel,faceVisibility:getFaceVisibility(faceLevel),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,conversationHint,maximumLevel,turboComposition:composition,identityLora:!!turbo,identityEvidence:turbo?(selected.referenceContract?'reference_lora':'lora'):'reference'})
+  return {privateVisual:composition?.privateVisual??false,renderLevel,faceLevel,prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
+   providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:renderLevel,identity,...(selected.referenceContract?{referenceContract:selected.referenceContract}:{})},opportunityId:opportunity?.id??null}
  }
  const deps:ImageOperationDependencies={db:imageCommercialDB(db,{owner:i.owner,characterId:i.characterId,requestId:i.requestId??''}),ready:()=>ready,prepare:buildPlan,
   admitGenerated:async character=>{
@@ -101,18 +113,18 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     const selected=await revalidateNewImageGenerationAdmission(prepared.proof,{deadlineAt:i.deadlineAt-15000,signal:combinedSignal})
     const reference=getCharacterImageUrl(plan.character.archetype,plan.character.gender),base=resolveCharacterImageIdentity(plan.character,reference)
     const identity=selected.identityProfile?{...base,mode:'identity_lora',version:selected.identityProfile.profile.version,profile:selected.identityProfile.profile}:base
-    if(selected.providerId!==plan.providerId||selected.modelId!==plan.modelId||
+    if(JSON.stringify(selected.provider.referenceContract)!==JSON.stringify(plan.providerRequest?.referenceContract)||selected.providerId!==plan.providerId||selected.modelId!==plan.modelId||
      JSON.stringify(identity)!==JSON.stringify(plan.providerRequest?.identity)||reference!==plan.providerRequest?.referenceImageUrl||(plan.renderLevel??plan.level)!==plan.providerRequest?.level)throw Error('image_provider_snapshot_changed')
     // Reservation and A1 revalidation are confirmed; no epoch writes on economic rejection.
     // The ticket becomes durable in the artifact manifest before PUT, never by rewriting the snapshot.
     if(preparePool)poolTicket=await beginPhotoPoolGeneration(db)
     combinedSignal.throwIfAborted()
     let invoked=false
-    return async attempt=>{if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
+    return async attempt=>{if(visualGuard)await visualGuard();if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
    }}
   },
   store:async(url,plan,onPrepared,signal)=>{
-   const category=plan.inventory?'exclusive':plan.userHint?'private':plan.turbo?'reusable':'unclassified'
+   const category=plan.inventory?'exclusive':plan.privateVisual||plan.userHint?'private':plan.turbo?'reusable':'unclassified'
    return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.renderLevel??plan.level,faceLevel:plan.faceLevel??plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
   },
   recover:async(manifest,signal)=>{
@@ -155,10 +167,12 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
      if(i.userHint)return null
      // Reuse the existing scene/profile context filters; never select historical/static images.
      const commerce=await import('@/lib/commercial-events'),epoch=await commerce.commercialEpoch(db)
-     const heat=await calculateDynamicHeatScore(i.recent,!epoch,async(sql,args)=>(await db.execute({sql,args})).rows as any)
-     const mood=extractMoodFromMessages(i.recent,heat)
+     const conversation=await loadMultimediaConversation(db,i.owner,i.characterId,level)
+     const recent=conversation.messages.map(m=>m.content)
+     const heat=await calculateDynamicHeatScore(recent,false,async(sql,args)=>(await db.execute({sql,args})).rows as any)
+     const mood=extractMoodFromConversation(conversation.messages,heat)
      if(!mood)return null
-     const cp=await (await import('@/lib/commercial-opportunities')).commercialContext(db,c,level,i.recent.join(' '))
+     const cp=await (await import('@/lib/commercial-opportunities')).commercialContext(db,c,level,recent.join(' '))
      context={...context,tagKey:turbo?cp.poolKey:buildTagKey(c.archetype,c.gender,mood,getLevelBucket(level))}
      image=await findReusablePhoto(db,{...context,userId:i.owner,privateMode:true})
     }

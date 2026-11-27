@@ -149,7 +149,6 @@ const femaleBestFriendsGf: CharacterImageProfile = Object.freeze({
     'long voluminous wavy dark brown hair',
     'warm brown eyes',
     'soft feminine facial features',
-    'curvy natural body proportions',
   ].join(', '),
 })
 
@@ -176,5 +175,5 @@ export const CHARACTER_IMAGE_AVAILABILITY: CharacterImageAvailabilityRegistry = 
 
 // Delivery permissions remain separate from catalog presence, architecture and availability.
 export const CHARACTER_IMAGE_DELIVERY: CharacterImageDeliveryRegistry = Object.freeze(
-  Object.fromEntries(CHARACTER_IMAGE_KEYS.map(key => [key, Object.freeze({deliveryEnabled:false})]))
+  Object.fromEntries(CHARACTER_IMAGE_KEYS.map(key => [key, Object.freeze({deliveryEnabled:true})]))
 )

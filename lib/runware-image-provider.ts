@@ -1,19 +1,6 @@
 import type { ImageProvider } from '@/lib/image-provider'
-import { assertImageIdentitySupported } from '@/lib/image-provider'
-import { createRunwareClient } from '@/lib/runware'
 import type { ImageOperationOptions } from '@/lib/runware'
-
-export function createRunwareImageProvider(
-  options?: ImageOperationOptions,
-  env?: Readonly<Record<string, string | undefined>>
-): ImageProvider & { readonly modelId: string } {
-  const client = createRunwareClient(options, env)
-  return {
-    modelId: client.modelId,
-    async generate(request) {
-      assertImageIdentitySupported(request, 'runware')
-      const imageUrl = await client.generate(request.prompt, request.referenceImageUrl, request.level, request.attempt)
-      return { imageUrl }
-    },
-  }
+// Compatibility import only; historical recovery does not need generation.
+export function createRunwareImageProvider(_options?: ImageOperationOptions, _env?: Readonly<Record<string,string|undefined>>): ImageProvider & {readonly modelId:string} {
+ throw new Error('runware_sdxl_retired')
 }

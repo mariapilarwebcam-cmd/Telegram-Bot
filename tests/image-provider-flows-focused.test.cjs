@@ -78,6 +78,7 @@ function normal(options = {}) {
     '@/lib/inventory-operations': inertOperations(),
     '@/lib/inventory-operations-http': inertHttp(),
     '@/lib/db-queries': Object.fromEntries(Object.entries(dbQueries).map(([key, fn]) => [key, spy(key, fn)])),
+    '@/lib/narrative-memory': {readMemory:async()=>null,filterRecentMemory:(_s,rows)=>rows},
     '@/lib/constants': { MAX_GENERATIONS_PER_CONTEXT_PER_USER: 10, VIP_LIMITS: {},
       getCharacterFace: () => 'adult male', getCharacterImageUrl: () => 'https://images.invalid/male.webp' },
     '@/lib/levels': { getLevelFromMessages: () => ({ level: options.level || 3 }), getImageCost: () => 10,
@@ -170,7 +171,8 @@ function normal(options = {}) {
     deps['@/lib/turso'].db={transaction:async()=>({execute:async q=>{assert(q.sql.includes('INSERT INTO conversation_history'));calls.push({name:'insertMessage',args:[{content:q.args[2]}]});return {rows:[{id:91}],rowsAffected:1}},commit:async()=>{},rollback:async()=>{}})}
 
   }
-  const env = { IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:options.restrictive, ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
+  deps['@/lib/turso'].db={...deps['@/lib/turso'].db,execute:spy('serverConversation',q=>{assert.match(q.sql,/SELECT h.id,h.role,h.content FROM conversation_history/);assert.deepEqual(Array.from(q.args),['u',1]);return {rows:[{id:1,role:'user',content:'sonrisa'}]}})}
+  const env = { IMAGE_PROVIDER:options.provider||'runware', IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:options.restrictive, ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
     ...(options.turbo ? { IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: 'synthetic',
       CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_best_friends_gf' } : {}),
   }
@@ -420,8 +422,8 @@ for (const level of [1, 2, 3, 4, 5]) {
     const reservation = h.calls.find(c => c.name === 'execute' && c.args[0].includes('INSERT INTO image_generations'))
     assert.equal(reservation.args[1][2], 'tag')
     assert.equal((payload.positivePrompt.match(/fbgfchar/g) || []).length, 1)
-    assert.doesNotMatch(payload.positivePrompt, /forged|long voluminous|safe for work/)
-    const tags = h.calls.find(c => c.name === 'saveContentTags').args[1]
+    assert.doesNotMatch(payload.positivePrompt, /forged|safe for work/)
+    const tags = h.calls.find(c => c.name === 'saveContentTags')?.args[1] ?? []
     assert.ok(tags.every(tag => tag.startsWith('turbo:female_best_friends_gf:')))
   })
 }

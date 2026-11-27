@@ -2,6 +2,7 @@
 // Pass identity from an ownership-verified server record, never an HTTP body.
 // Environment and registry overrides are for trusted backend composition/tests.
 
+import { identityInstruction,validatedPresentation,imageFaceRule } from '@/lib/character-image-composition'
 import { CHARACTER_IMAGE_PROFILES, CHARACTER_IMAGE_DELIVERY, CHARACTER_IMAGE_AVAILABILITY, CHARACTER_IMAGE_KEYS } from '@/lib/character-image-profiles'
 import type { CharacterImageDeliveryRegistry, CharacterImageAvailabilityRegistry } from '@/lib/character-image-profiles'
 import type { CharacterImageIdentity } from '@/lib/image-provider'
@@ -189,6 +190,7 @@ export function resolveImageGenerationProfile(
 
   const enabled = env.CHARACTER_IMAGE_PROFILES_ENABLED?.trim()
   if (enabled === undefined || enabled === 'false') {
+    if (providerId === 'runware') return fail('runware_turbo_profile_required')
     return Object.freeze({
       mode: 'legacy',
       providerId,
@@ -239,5 +241,5 @@ export function composeCharacterImagePrompt(scene: string, profile: CharacterIma
   const trigger = profile.identity.trigger
   const escaped = trigger.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const withoutTrigger = scene.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), '').trim()
-  return `${trigger}, ${profile.appearance}, ${withoutTrigger}`
+  return [trigger, identityInstruction('unspecified'), ...Object.values(validatedPresentation(withoutTrigger)), /fully dressed/i.test(scene)?'fully dressed in conventional opaque clothing':'', /face (?:NOT visible|hidden)/i.test(scene)?imageFaceRule(1):/face partially visible/i.test(scene)?imageFaceRule(3):''].filter(Boolean).join(', ')
 }

@@ -15,12 +15,12 @@ export type CharacterImageIdentity = Readonly<{
 export type ImageProviderCapabilities = Readonly<{
   referenceImages: boolean
   characterLora: boolean
-  architecture: 'sdxl' | 'seedream' | 'z_image_turbo'
+  architecture: 'seedream' | 'z_image_turbo'
 }>
 
 // Describes implemented adapters, not everything a remote provider might support.
 export const IMAGE_PROVIDER_CAPABILITIES: Readonly<Record<ImageProviderId, ImageProviderCapabilities>> = Object.freeze({
-  runware: Object.freeze({ referenceImages: true, characterLora: false, architecture: 'sdxl' }),
+  runware: Object.freeze({ referenceImages: false, characterLora: true, architecture: 'z_image_turbo' }),
   wiro: Object.freeze({ referenceImages: true, characterLora: false, architecture: 'seedream' }),
 })
 
@@ -44,6 +44,7 @@ export type ImageGenerationRequest = Readonly<{
   prompt: string
   referenceImageUrl: string
   level: number
+  referenceContract?: import("./runware-character-reference").TurboReferenceContract
   identity?: CharacterImageIdentity
   attempt?: ImageGenerationAttempt
 }>
@@ -64,6 +65,7 @@ export function assertImageIdentitySupported(request: ImageGenerationRequest, pr
 }
 
 export interface ImageProvider {
+  readonly referenceContract?: import("./runware-character-reference").TurboReferenceContract
   generate(request: ImageGenerationRequest): Promise<{
     imageUrl: string
   }>

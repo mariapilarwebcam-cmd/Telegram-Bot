@@ -28,12 +28,12 @@ test('stored artifact recovers after publication SQL rollback without regenerati
 })
 
 test('real adapter delivers verified pool image without provider and replays fixed selection with gates OFF',async t=>{
- const h=fixture(t,{seed:true});h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true'
+ const h=fixture(t,{seed:true});h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true';h.native.exec("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('u',1,'user','un beso lento')")
  const i=h.input({recent:['un beso lento']}),r=await h.api.dispatchProtectedImage(i);assertPublished(h,r);assert.equal(r.body.source,'pool');assert.equal(h.calls.generate,0);assert.equal(h.calls.store,0)
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM photo_access_grants').get().n,1);const op=h.native.prepare('SELECT image_id FROM inventory_operation_results').get();assert.equal(op.image_id,10)
  h.env.COMMERCIAL_PHOTOS_ENABLED='false';h.env.COMMERCIAL_PHOTO_POOL_ENABLED='false';h.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED='false'
  const replay=await h.api.reconcileProtectedImage(i);assert.equal(replay.status,200);assert.equal(replay.body.image_url,r.body.image_url);assert.equal(replay.body.message_id,r.body.message_id)
- assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT COUNT(*) n FROM conversation_history').get().n,1)
+ assert.equal(h.calls.generate,0);assert.equal(h.native.prepare('SELECT COUNT(*) n FROM conversation_history').get().n,2)
 })
 
 for(const malformed of ['false','true',1,{value:true}])test('truthy non-boolean direct/fantasy cannot unlock unpaid content: '+JSON.stringify(malformed),async t=>{
@@ -45,7 +45,7 @@ for(const malformed of ['false','true',1,{value:true}])test('truthy non-boolean 
  const detail=JSON.parse(h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json);assert.equal(detail.terms.plan.direct,false);assert.equal(detail.terms.plan.inventory,false)
 })
 test('verified pool delivery does not instantiate an unconfigured generation provider',async t=>{
- const h=fixture(t,{seed:true,providerMissing:true});h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true'
+ const h=fixture(t,{seed:true,providerMissing:true});h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true';h.native.exec("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('u',1,'user','un beso lento')")
  const r=await h.api.dispatchProtectedImage(h.input({recent:['un beso lento']}));assertPublished(h,r);assert.equal(r.body.source,'pool');assert.equal(h.calls.factory,0);assert.equal(h.calls.generate,0);assert.equal(h.calls.store,0)
 })
 
@@ -192,3 +192,16 @@ for(const code of ['runware_download_dns_target_denied','runware_download_tls','
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,1);assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,85)
  assert.equal(h.native.prepare('SELECT artifact_manifest_json FROM multimedia_operation_details').get().artifact_manifest_json,null)
 })
+
+test('img2img descriptor is persisted and published replay ignores changed live reference',async t=>{
+ const h=fixture(t,{identityLora:true});paid(h);
+ const referenceContract={version:1,characterKey:'female_model',sha256:'a'.repeat(64),strength:0.65};
+ h.controls.referenceContract=referenceContract;
+ const i=h.input();assertPublished(h,await h.api.dispatchProtectedImage(i));
+ assert.deepEqual(JSON.parse(JSON.stringify(h.calls.usedInput.referenceContract)),referenceContract);
+ const before=h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json;
+ h.controls.referenceContract={...referenceContract,sha256:'b'.repeat(64)};
+ assertPublished(h,await h.api.dispatchProtectedImage(i));
+ assert.equal(h.calls.generate,1);assert.equal(h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json,before);
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,1);
+});

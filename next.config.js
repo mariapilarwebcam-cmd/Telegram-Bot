@@ -4,6 +4,9 @@ const { withSentryConfig } = require('@sentry/nextjs')
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  outputFileTracingIncludes: {
+    '/api/generate-image': Array.from(require('fs').readFileSync(require('path').join(__dirname,'lib/character-image-reference-manifest.ts'),'utf8').matchAll(/"file": "([^"]+)"/g)).map(m=>'./public/'+m[1]),
+  },
   // Temporary BL23-A5 build-validation exception; standalone ESLint remains FAIL.
   eslint: {
     ignoreDuringBuilds: true,

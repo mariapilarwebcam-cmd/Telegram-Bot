@@ -1,0 +1,244 @@
+{
+  "files": [
+    {
+      "file": "PROJECT_STATE.md",
+      "bytes": 169797,
+      "sha256": "6dd238ec7a374366ea727315c307962ac5f98a8c110603c3ccb8954c356db837",
+      "thisIntervention": true
+    },
+    {
+      "file": "app/api/generate-audio/route.ts",
+      "bytes": 13279,
+      "sha256": "855be1c686fbf13f16ca42d6d19f0c7eeb844159cecf4312db199b4cc33bb131",
+      "thisIntervention": true
+    },
+    {
+      "file": "app/api/generate-image/route.ts",
+      "bytes": 56121,
+      "sha256": "e9c65e187f5330d5fda038f5d833611536ab07db91ba317d0558dd2c79688c8b",
+      "thisIntervention": true
+    },
+    {
+      "file": "docs/CONTINUITY_HANDOFF.md",
+      "bytes": 33230,
+      "sha256": "bf6d04b814498580909353dbde2c156e467e67f6cd4ec926a7d71a8ec2192a10",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/audio-operation-adapter.ts",
+      "bytes": 7943,
+      "sha256": "bfd423d5445b7356c4a7379f0952576923c7dc28efb6c259c3fdf0e5a8ccdfe5",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/audio-operations.ts",
+      "bytes": 13245,
+      "sha256": "7d4a996c9153f83878bf7075e98934288d534e429036dff7baeb66aba23c04f0",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/character-image-composition.ts",
+      "bytes": 5474,
+      "sha256": "54833af1bb750c11fe0f503cc59a963ec091d9405e0b9c7d3323bdf88bc4eacf",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/character-image-profiles.ts",
+      "bytes": 13593,
+      "sha256": "455096d2489bb2b6f5ddabb2b68dae26532d8b92ab0f4635f5d13d4c29499c37",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/character-image-reference-manifest.ts",
+      "bytes": 12080,
+      "sha256": "13689f3f066c0fc326074c555d7e1a90bb40ec38f1bbd72bc9fcc6ad76df4699",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/gift-photo-adapter.ts",
+      "bytes": 8018,
+      "sha256": "1b4f876b46e141f2bf00ef82f1075d00f2181a2ca75c63cf54ff6aaf77bef7b5",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/image-generation-profile.ts",
+      "bytes": 9606,
+      "sha256": "c1d0ff8a62a0a47fb65b88ea153513596951b92884d01764db3489f391c4bf47",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/image-operation-adapter.ts",
+      "bytes": 22859,
+      "sha256": "3923cc82548df99e17e86b9dc29a099527296f2985e6542d62a54fd8761f3e8d",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/image-prompt.ts",
+      "bytes": 21725,
+      "sha256": "3c35781a852f8b2b22d8257b7ebcb7667f59bb7705391019b06018675e32d8a1",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/image-provider-admission.ts",
+      "bytes": 7496,
+      "sha256": "18e43cdd05bc4bc5502b3a6ae7fa937b4ee135243d66ff984d8042fd0ecdd643",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/image-provider-factory.ts",
+      "bytes": 2766,
+      "sha256": "8b69ac1bf5e7dfa9c42e9ad72117a5338275486032c50a1f3aecbc628f0f770b",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/image-provider.ts",
+      "bytes": 2988,
+      "sha256": "7d740f2ca3396d7f9a797ea118f0d3e50fba530b19d4aac6d1088dea80d75bbf",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/multimedia-context.ts",
+      "bytes": 1380,
+      "sha256": "dfa5a5dfa3c1c924bd34f003eca2b3539ecf15eeeb02f50a674bf238cfb00857",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/multimedia-personality.ts",
+      "bytes": 1511,
+      "sha256": "3ae42f90dd8b76359c7f6f3818199ace721944a059cab57f997b4354108bb214",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/runware-character-reference.ts",
+      "bytes": 1695,
+      "sha256": "8b0e475f18e635140986b277ef0c37b8297cc071ba854aa4f6cd36f274b08698",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/runware-image-provider.ts",
+      "bytes": 408,
+      "sha256": "d4da16669b05e37ab0c0a2165ae574912356029983476a3661cbccdaffbda1f6",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/runware-turbo-compositor.ts",
+      "bytes": 3758,
+      "sha256": "2ece800f7c12f541a9e4f608e489c7251c1fa07949dd6fbc0fd5eba3df5bd6e5",
+      "thisIntervention": true
+    },
+    {
+      "file": "lib/runware-turbo-image-provider.ts",
+      "bytes": 4021,
+      "sha256": "a138cdf09d51b3b476f7d5c2281b21e3a62171a4dfaed7593f93719a6c427714",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/runware-turbo-pool.ts",
+      "bytes": 1265,
+      "sha256": "7d1c88dedc44fc57dcf38cd75099d395be1afb2941b097dfcaa867b49be312db",
+      "thisIntervention": false
+    },
+    {
+      "file": "lib/runware.ts",
+      "bytes": 5103,
+      "sha256": "fdb167ee07dc99da7a21e0dd3089300fc00e7cc4e5e8e3d4c588601fd4d41210",
+      "thisIntervention": true
+    },
+    {
+      "file": "next.config.js",
+      "bytes": 1722,
+      "sha256": "585752d0f186b10db286a7a1516306bdc84295a495e1b5c5250e276360bd51c6",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/character-identity-cleanup-focused.test.cjs",
+      "bytes": 5059,
+      "sha256": "2b92f48a4dbf1b0ce808d1a6003233b40c281a78d24e5f79ad6fcbeb5765e692",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/character-image-profiles-focused.test.cjs",
+      "bytes": 27660,
+      "sha256": "67266bee3b3580be412c6268caccbcca8aa1466540e87708c49d4188949979df",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/content-policy-focused.test.cjs",
+      "bytes": 11782,
+      "sha256": "f5f244c6fd95dd8113216c85fc76f98638b97f0bb85ea643f879c9abd704a6f8",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/gift-photo-admission-focused.test.cjs",
+      "bytes": 3173,
+      "sha256": "c176d582d99d0016b285cdd3e1ec7388d5c3ceddf675c7d97d982f0661d6cd71",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/helpers/image-operation-adapter-fixture.cjs",
+      "bytes": 10104,
+      "sha256": "8ee4f85bf07e7f4b9c71545258203404cc6d047ac2abce4e418a7ddadf69ffd7",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/helpers/image-prompt.cjs",
+      "bytes": 1443,
+      "sha256": "ab04732db45ae8bcb34f65ddcc28a3137dca0bedfa3fe8dfc77b4660f940b461",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/helpers/multimedia-personality.cjs",
+      "bytes": 559,
+      "sha256": "2ae8aecff9e25b29e70a3eed15d17c2f7635e175280d19764519e1b5ba711e20",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/identity-context-restoration-focused.test.cjs",
+      "bytes": 5676,
+      "sha256": "878a9660c986187084ce6b9f91e19ae2504f303caf00d4070801830242cead31",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/image-operation-adapter-focused.test.cjs",
+      "bytes": 22372,
+      "sha256": "5f62e0b928874ca4a0186fd1637b2322a18a78115a8f87c1517934df6036d215",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/image-provider-flows-focused.test.cjs",
+      "bytes": 52796,
+      "sha256": "b13efd378e787606a0754a2ef72d33fdd416f916e6c61a64c5d89c1a4dc5fcf8",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/integrated-multimedia-focused.test.cjs",
+      "bytes": 19710,
+      "sha256": "7985dc52787acf4d220e3410322875e2a06aa02b67e25c9b27d889b24c5d5c95",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/runware-img2img-reference-focused.test.cjs",
+      "bytes": 6062,
+      "sha256": "b51f0396704826ff9fffbb27e19196b76a5a2bc6d78bdbad1d420b9ade682291",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/runware-turbo-compositor-focused.test.cjs",
+      "bytes": 4416,
+      "sha256": "be481775902d0336fd6421f96e3858cabbbb8b05ab1ace955a7b26f2cc5fc613",
+      "thisIntervention": false
+    },
+    {
+      "file": "tests/runware-turbo-focused.test.cjs",
+      "bytes": 19917,
+      "sha256": "8b4805bb8cdb0c55f49bc8b10369192381f5d5406937b9fde50a9cfbcd2fc525",
+      "thisIntervention": true
+    },
+    {
+      "file": "tests/turbo-context-integration-focused.test.cjs",
+      "bytes": 6789,
+      "sha256": "25b7349950bcae88c8a74c628943da7378c4bdcdcbd532c68968dd1419b53aef",
+      "thisIntervention": true
+    }
+  ]
+}

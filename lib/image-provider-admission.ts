@@ -10,7 +10,7 @@ import type { ImageOperationOptions } from '@/lib/runware'
 if (typeof window !== 'undefined') throw new Error('image_provider_admission_server_only')
 
 type Selection = Awaited<ReturnType<typeof createImageProvider>>
-export type NewImageGenerationAdmission = Readonly<{ providerId: ImageProviderId; modelId: string }>
+export type NewImageGenerationAdmission = Readonly<{ providerId: ImageProviderId; modelId: string; referenceContract?: import('./runware-character-reference').TurboReferenceContract }>
 type Context = Readonly<{ character?: ServerCharacterImageIdentity }>
 type Evidence = { character?: ServerCharacterImageIdentity; signature: string; revalidating: boolean }
 // Process-local proof, not an economic reservation or a serializable recovery token.
@@ -45,6 +45,7 @@ function signature(selected: Selection, character?: ServerCharacterImageIdentity
   try {
     return JSON.stringify(canonical({ providerId: selected.providerId, modelId: selected.modelId,
       character: character ?? null, capabilities: selected.capabilities,
+      ...(selected.provider.referenceContract?{referenceContract:selected.provider.referenceContract}:{}),
       identity: selected.identityProfile ?? { mode: 'reference' } }))
   } catch { return fail('image_provider_admission_configuration_invalid') }
 }
@@ -90,7 +91,7 @@ export async function prepareNewImageGenerationAdmission(context: Context = {}):
   restricted() // Reject ambiguous configuration before invoking the factory.
   const character = characterCopy(context)
   const selected = await configured(character)
-  const admission = Object.freeze({ providerId: selected.providerId, modelId: selected.modelId })
+  const admission = Object.freeze({ providerId: selected.providerId, modelId: selected.modelId, ...(selected.provider.referenceContract?{referenceContract:selected.provider.referenceContract}:{}) })
   issued.set(admission, { character, signature: signature(selected, character), revalidating: false })
   return admission
 }

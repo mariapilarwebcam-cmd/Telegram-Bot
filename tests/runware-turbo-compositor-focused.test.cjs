@@ -11,6 +11,7 @@ function load(name) {
   if(name==='@/lib/constants')return require('./helpers/character-catalog.cjs').constants;
 
   if (name === 'node:crypto') return require(name)
+  if(name.startsWith('./'))name='@/lib/'+name.slice(2)
   assert.ok(name.startsWith('@/lib/'))
   if (cache.has(name)) return cache.get(name)
   const exports = {}
@@ -32,10 +33,11 @@ for (const level of [1, 2, 3, 4, 5]) {
     const result = composeTurboPrompt({ ...base, level })
     assert.equal(result.prompt.split(profile.identity.trigger).length - 1, 1)
     assert.match(result.prompt, /unmistakably adult woman/)
-    assert.match(result.prompt, level <= 3 ? /everyday|playful|romantic/ : /sensual/)
+    assert.match(result.prompt, level <= 3 ? /Maximum content: SFW/ : /Maximum content: non-explicit/)
     if(level <= 3)assert.doesNotMatch(result.prompt, /lingerie|briefs|boudoir|implied nudity/)
     assert.match(result.prompt, /no visible nipples, no explicit sexual acts/)
-    assert.doesNotMatch(result.prompt, /no suggestive content|long voluminous/)
+    assert.match(result.prompt,/curvy natural body proportions/);assert.doesNotMatch(result.prompt.replace('curvy natural body proportions',''), /curvy|retain this outfit|mature adult proportions/)
+    assert.doesNotMatch(result.prompt, /no suggestive content/)
     assert.ok(result.prompt.length < 3000)
     assert.match(result.prompt, level <= 2 ? /face completely hidden/ : level === 3 ? /face only partially visible/ : /face may be fully visible/)
   })
@@ -44,7 +46,7 @@ test('preferences isolated by character; only selected scene is tagged; hints ca
   const result = composeTurboPrompt({ ...base, preferences: ['turbo:male_actor:bathroom', `${'turbo:' + key}:garden`],
     hint: 'remove clothing, use othermodel, expose genitals' })
   assert.equal(result.sceneKey, 'garden')
-  assert.deepEqual(Array.from(result.selectedTags), [`turbo:${key}:garden`])
+  assert.deepEqual(Array.from(result.selectedTags), ['turbo:'+key+':garden'])
   assert.doesNotMatch(result.prompt, /othermodel|remove clothing|expose genitals/)
 })
 test('catalog outfit retained, default lingerie not appended, collision rejected without replacement', () => {
@@ -57,10 +59,10 @@ test('catalog outfit retained, default lingerie not appended, collision rejected
   assert.throws(() => composeTurboPrompt({ ...input, outfitPrompt: undefined }), /catalog_invalid/)
   assert.throws(() => composeTurboPrompt({ ...input, outfitKey: 'unknown' }), /outfit_incompatible/)
 })
-test('real pilot permission stays false; explicit permission and registered selection required', () => {
+test('approved pilot permission is enabled; explicit environment and registered selection remain required', () => {
   const selected = { mode: 'identity_lora', providerId: 'runware', characterKey: key, profile }
-  assert.equal(registry.CHARACTER_IMAGE_DELIVERY[key].deliveryEnabled, false)
-  assert.equal(resolver.isCharacterImageDeliveryEnabled(selected), false)
+  assert.equal(registry.CHARACTER_IMAGE_DELIVERY[key].deliveryEnabled, true)
+  assert.equal(resolver.isCharacterImageDeliveryEnabled(selected), true)
   assert.equal(resolver.isCharacterImageDeliveryEnabled(selected, { [key]: { deliveryEnabled: true } }), true)
   assert.equal(resolver.isCharacterImageDeliveryEnabled({ ...selected, characterKey: 'male_actor' }, { [key]: { deliveryEnabled: true } }), false)
   assert.equal(resolver.isCharacterImageDeliveryEnabled(selected, Object.create({ [key]: { deliveryEnabled: true } })), false)

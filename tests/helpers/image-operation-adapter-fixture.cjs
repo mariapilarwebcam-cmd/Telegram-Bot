@@ -2,7 +2,9 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto'),{DatabaseSync}=require('node:sqlite')
 const base=require('./multimedia-existing-fixture.cjs')
 function fixture(t,{seed=false,providerMissing=false,provider='runware',identityLora=false,f=false}={}){
- const h=base.fixture(t,{seed});h.native.exec("CREATE TABLE IF NOT EXISTS spend_state(user_id TEXT PRIMARY KEY,gems_spent_24h INTEGER DEFAULT 0,level TEXT,last_updated INTEGER,rest_until INTEGER)")
+ const h=base.fixture(t,{seed});
+ if(!h.native.prepare("SELECT name FROM sqlite_schema WHERE name='narrative_memories'").get()){if(!h.native.prepare("SELECT name FROM sqlite_schema WHERE name='chat_operations'").get())h.native.exec(fs.readFileSync(path.join(base.root,'migrations/018_chat_operations.sql'),'utf8'));h.native.exec(fs.readFileSync(path.join(base.root,'migrations/029_narrative_memory.sql'),'utf8'))}
+h.native.exec("CREATE TABLE IF NOT EXISTS spend_state(user_id TEXT PRIMARY KEY,gems_spent_24h INTEGER DEFAULT 0,level TEXT,last_updated INTEGER,rest_until INTEGER)")
  const env={IMAGE_PROVIDER:provider,COMMERCIAL_PHOTOS_ENABLED:'true',COMMERCIAL_PHOTO_POOL_ENABLED:'false',PHOTO_PRIVATE_DELIVERY_ENABLED:'true',MULTIMEDIA_LEGACY_OPERATIONS_ENABLED:'true',IMAGE_LEGACY_OPERATIONS_ENABLED:'true',PHOTO_R2_ACCOUNT_ID:'account',PHOTO_R2_BUCKET_NAME:'private-photos'},clock={offset:0},cache={},objects=new Map(),calls={generate:0,store:0,recover:0,factory:0}
  if(seed){objects.set(base.KEY,base.original);objects.set(base.BLUR,base.preview);h.native.exec("UPDATE generated_images SET max_level=1,tag_key='synthetic-tag' WHERE id=10")}
  const open=()=>{const c=new DatabaseSync(h.file);c.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=10000');c.function('unixepoch',()=>Math.floor(Date.now()/1000)+clock.offset);return c}
@@ -39,7 +41,7 @@ function fixture(t,{seed=false,providerMissing=false,provider='runware',identity
     const identity=identityLora?{mode:'identity_lora',providerId:'runware',characterKey:'female_model',profile:JSON.parse(JSON.stringify(controls.profile))}:undefined
     const providerId=identity?'runware':env.IMAGE_PROVIDER,instance=calls.factory
     return {providerId,modelId:identity?identity.profile.model:controls.model,capabilities:{referenceImages:true,characterLora:!!identity,architecture:identity?'z_image_turbo':providerId==='wiro'?'seedream':'sdxl'},...(identity?{identityProfile:identity}:{}),
-     provider:{generate:async input=>{if(active())throw Error('provider_inside_transaction');calls.generate++;calls.usedInput=input;calls.usedInstance=instance;await input.attempt?.onReference('synthetic-task-'+calls.generate);return {imageUrl:'https://provider.invalid/synthetic'}}}}
+     provider:{...(controls.referenceContract?{referenceContract:controls.referenceContract}:{}),generate:async input=>{if(active())throw Error('provider_inside_transaction');calls.generate++;calls.usedInput=input;calls.usedInstance=instance;await input.attempt?.onReference('synthetic-task-'+calls.generate);return {imageUrl:'https://provider.invalid/synthetic'}}}}
    }}
    if(id==='@/lib/constants')return {getCharacterFace:()=> '',getCharacterImageUrl:()=> 'https://assets.invalid/avatar.webp',MAX_GENERATIONS_PER_CONTEXT_PER_USER:10}
    if(id==='@/lib/image-generation-profile')return {resolveImageGenerationProfile:()=>identityLora?{mode:'identity_lora',providerId:'runware',characterKey:'female_model',profile:JSON.parse(JSON.stringify(controls.profile))}:{mode:'legacy',providerId:env.IMAGE_PROVIDER},isCharacterImageDeliveryEnabled:()=>true,resolveCharacterImageIdentity:()=>({mode:'reference',version:1,characterKey:'female_model'})}

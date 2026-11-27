@@ -1,3 +1,5 @@
+import {loadTurboVisualContext,assertVisualRequest,assertVisualFresh} from '@/lib/turbo-visual-context'
+import {loadMultimediaConversation} from '@/lib/multimedia-context'
 import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/generate-image/route.ts  
@@ -15,7 +17,7 @@ import {
   getCharacterImageUrl, VIP_LIMITS, MAX_GENERATIONS_PER_CONTEXT_PER_USER,
 } from '@/lib/constants'
 import { prepareNewImageGenerationAdmission, revalidateNewImageGenerationAdmission } from '@/lib/image-provider-admission'
-import { buildImagePrompt, calculateDynamicHeatScore, extractMoodFromMessages, getLevelBucket, validateImageOutfit } from '@/lib/image-prompt'
+import { buildImagePrompt, calculateDynamicHeatScore, extractMoodFromConversation, getLevelBucket, validateImageOutfit } from '@/lib/image-prompt'
 import { resolveCharacterImageIdentity, resolveImageGenerationProfile, isCharacterImageDeliveryEnabled } from '@/lib/image-generation-profile'
 import { composeTurboPrompt } from '@/lib/runware-turbo-compositor'
 import { buildTurboPoolKey } from '@/lib/runware-turbo-pool'
@@ -35,7 +37,7 @@ import {
 } from '@/lib/inventory-operations-http'
 
 export const maxDuration = 60
-// Stage 3.2: inventory operations wiring (token photo flow only).
+// Legacy operation compatibility. Stage 3.2: inventory operations wiring (token photo flow only).
 
 // ═══════════════════════════════════════════════════════════════
 // CHARACTER DNA
@@ -237,6 +239,9 @@ async function bl12_POST(request: Request) {
       throw error
     }
     const turboSelection = routing.mode === 'identity_lora' ? routing : undefined
+    if(turboSelection&&process.env.RUNWARE_TURBO_IMG2IMG_EXPERIMENTAL==='true'){
+      (require('@/lib/runware-character-reference') as typeof import('@/lib/runware-character-reference')).prepareTurboReference(turboSelection.characterKey)
+    }
     if (turboSelection && !isCharacterImageDeliveryEnabled(turboSelection)) {
       return NextResponse.json({ error: 'turbo_delivery_disabled' }, { status: 403 })
     }
@@ -275,6 +280,7 @@ async function bl12_POST(request: Request) {
     const admitGeneration = () => admission ??= (async () => {
       const outfit = character.equipped_outfit ? await queryOne<{ prompt_tag: string }>(
         'SELECT prompt_tag FROM gacha_outfits WHERE id = ?', [character.equipped_outfit]) : null
+      if(turboSelection&&!body?.commercial_opportunity_id)assertVisualRequest(userHint,level.level,!!character.equipped_outfit)
       validateImageOutfit(level.level, outfit?.prompt_tag ?? '', userHint)
       return prepareNewImageGenerationAdmission({ character })
     })()
@@ -503,10 +509,15 @@ async function bl12_POST(request: Request) {
     )
     const totalImagesSent = imgCountRow?.c || 0
 
-    const heatScore = await calculateDynamicHeatScore(recent_messages,!commercial,query)
+    const conversation = await (turboSelection&&!body?.commercial_opportunity_id?loadTurboVisualContext:loadMultimediaConversation)(db,tid,character_id,level.level,userHint,character.gender)
+    const visualMemory='memoryPresentation' in conversation?conversation as Awaited<ReturnType<typeof loadTurboVisualContext>>:undefined
+    recent_messages = conversation.messages.map(m=>m.content)
+    const conversationHint = conversation.messages.filter(m=>m.role==='user').at(-1)?.content??''
+    const maximumLevel = conversation.policy.effectiveLevel
+    const heatScore = await calculateDynamicHeatScore(recent_messages,false,query)
     
     if (!commercial && heatScore > 65 && recent_messages.length > 0) {
-      await learnHeatTriggers(recent_messages)
+      // Historical unscoped trigger learning is not reused by new multimedia prompts.
     }
     
     // ✅ FIX #6: Si es el PRIMER mensaje de foto, siempre es gratis, sin importar el índice de R2.
@@ -519,7 +530,7 @@ async function bl12_POST(request: Request) {
     let useVipQuota = false
     let gemsCharged = false
 
-    const mood = extractMoodFromMessages(recent_messages, heatScore)
+    const mood = extractMoodFromConversation(conversation.messages, heatScore)
     const levelBucket = getLevelBucket(level.level)
     const normalizedTagKey = buildTagKey(character.archetype, genderKey, mood || 'default', levelBucket)
 
@@ -537,10 +548,11 @@ async function bl12_POST(request: Request) {
         ) : null
         const preferences = commercial ? [] : await getTurboUserTopTags(tid, turboSelection.characterKey)
         checkTurboRequest()
-        turboComposition = composeTurboPrompt({ characterKey: turboSelection.characterKey,
+        if(!body?.commercial_opportunity_id)assertVisualRequest(userHint,maximumLevel,!!character.equipped_outfit)
+        turboComposition = composeTurboPrompt({semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope, characterKey: turboSelection.characterKey,
           profile: turboSelection.profile, gender: character.gender, level: level.level,
           outfitKey: character.equipped_outfit, outfitPrompt: outfit?.prompt_tag,
-          preferences, hint: userHint })
+          preferences, hint: userHint, mood:body?.commercial_opportunity_id?undefined:mood, conversationHint:body?.commercial_opportunity_id?undefined:conversationHint, contextTurns:body?.commercial_opportunity_id?undefined:conversation.messages, memoryPresentation:visualMemory?.memoryPresentation, memoryExclusions:visualMemory?.memoryExclusions, privacyScope:visualMemory?.privacyScope, maximumLevel, isFantasyPass, isGiftPhoto })
         turboPoolKey = buildTurboPoolKey({ ...turboComposition, characterKey: turboSelection.characterKey,
           profile: turboSelection.profile, level: level.level })
       } catch (error) {
@@ -756,6 +768,7 @@ async function bl12_POST(request: Request) {
               throw new Error('turbo_selection_mismatch')
             }
           }
+          if(visualMemory)await assertVisualFresh(db,tid,character_id,maximumLevel,character.gender,visualMemory)
           providerUsed = selected.providerId
           modelUsed = selected.modelId
 
@@ -774,7 +787,7 @@ async function bl12_POST(request: Request) {
           }
           const imagePrompt = buildImagePrompt({
             character, level: level.level, faceVisibility, userHint, isFantasyPass, isGiftPhoto,
-            outfitPrompt, userTopTagsPrompt, mood, turboComposition, identityLora: !!selected.identityProfile,
+            outfitPrompt, userTopTagsPrompt, mood, conversationHint, maximumLevel, turboComposition, identityLora: !!selected.identityProfile, identityEvidence: selected.identityProfile ? (selected.provider.referenceContract?'reference_lora':'lora') : 'reference',
           })
           promptUsed = imagePrompt
           const seedUrl = getCharacterImageUrl(character.archetype, character.gender)
@@ -793,6 +806,7 @@ async function bl12_POST(request: Request) {
             [`${providerUsed}:${modelUsed}`, generationId])
           const { imageUrl: rawUrl } = await selected.provider.generate({
             prompt: imagePrompt, referenceImageUrl: seedUrl, level: level.level, identity,
+            ...(selected.provider.referenceContract?{referenceContract:selected.provider.referenceContract}:{}),
           })
           budget.check()
           if (operationId !== null) {
@@ -801,7 +815,7 @@ async function bl12_POST(request: Request) {
           }
           const stored = await storeGeneratedImage(rawUrl, budget.signal, {
             characterKey: `${genderKey}_${character.archetype}`,
-            poolTicket,category: isFantasyPass || usedPhotoToken ? 'exclusive' : userHint ? 'private' : turboComposition ? 'reusable' : 'unclassified',
+            poolTicket,category: isFantasyPass || usedPhotoToken ? 'exclusive' : (userHint || turboComposition?.privateVisual) ? 'private' : turboComposition ? 'reusable' : 'unclassified',
             metadata: {provenance:'generated',model:modelUsed,provider:providerUsed,level:level.level,
               outfit:character.equipped_outfit ?? null,scene:turboComposition?.sceneKey ?? mood,
               profileVersion:turboSelection?.profile.version ?? null,
@@ -997,7 +1011,7 @@ async function bl12_POST(request: Request) {
         try{
           const message=await tx.execute({sql:"INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,'assistant',?) RETURNING id",args:[tid,character_id,imageMessageContent]})
           const id=Number(message.rows[0].id)
-          await rightsApi.registerPublishedPhoto(tx,{imageId:imageId!,userId:tid,characterId:character_id,messageId:id,unlocked:!isLocked,source:'legacy_result',mode:gemsCharged?'gems':useVipQuota?'vip':usedPhotoToken||isFantasyPass?'inventory':'free',operationRef:economicRef,classification:usedPhotoToken||isFantasyPass?'exclusive':userHint?'private':undefined})
+          await rightsApi.registerPublishedPhoto(tx,{imageId:imageId!,userId:tid,characterId:character_id,messageId:id,unlocked:!isLocked,source:'legacy_result',mode:gemsCharged?'gems':useVipQuota?'vip':usedPhotoToken||isFantasyPass?'inventory':'free',operationRef:economicRef,classification:usedPhotoToken||isFantasyPass?'exclusive':(userHint||turboComposition?.privateVisual)?'private':undefined})
           await tx.commit();return {id}
         }catch(error){await tx.rollback().catch(()=>{});throw error}
       })() : await insertMessage({ telegram_id: tid, character_id, role: 'assistant', content: imageMessageContent })

@@ -1,5 +1,5 @@
-// D remains off until separately authorized. No environment switch.
-export const NARRATIVE_MEMORY_ENABLED = false
+// Owner-authorized activation in the isolated final-test copy. Individual consent remains mandatory.
+export const NARRATIVE_MEMORY_ENABLED = true
 export type Fact = {id:string;kind:'preference'|'fact'|'event'|'limit';text:string;key:string;source:number;start:number;end:number;confirmed:boolean}
 export type Memory = {v:1;items:Fact[];suppressed:string[];pace:'usual'|'gentle'|'sfw';pace_source:number;paused:boolean;forgotten?:Array<{source:number;start:number;end:number}>}
 export const emptyMemory=():Memory=>({v:1,items:[],suppressed:[],pace:'usual',pace_source:0,paused:false,forgotten:[]})

@@ -1,5 +1,6 @@
 import {preference,resolveContentPolicy} from './content-policy'
-export const COMMERCIAL_INTELLIGENCE_ENABLED=false
+// Owner-authorized activation in the isolated final-test copy only.
+export const COMMERCIAL_INTELLIGENCE_ENABLED=true
 export type ContextState={v:1;pace:{value:'usual'|'sfw'|'gentle';source:number};preferences:Array<{tag:string;choice:'prefer'|'avoid';source:number}>;control_source:number}
 export const emptyContext=():ContextState=>({v:1,pace:{value:'usual',source:0},preferences:[],control_source:0})
 type SQL={execute:(q:any)=>Promise<any>}

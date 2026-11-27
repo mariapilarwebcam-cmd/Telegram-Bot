@@ -32,10 +32,10 @@ for(const level of [1,2,3,4,5])for(const gender of ['female','male']){
   assert.equal(turbo.prompt.split(profile.identity.trigger).length-1,1)
   for(const prompt of [turbo.prompt,legacy]){
    assert.match(prompt,/adult/);assert.match(prompt,/opaque/)
-   if(level<=3){assert.doesNotMatch(prompt,/wearing.*(?:lingerie|briefs)|high sensuality|implied nudity|boudoir/);assert.match(prompt,/everyday|playful|romantic/)}
-   else{assert.match(prompt,/sensual non-explicit/);assert.match(prompt,/conceal|coverage/)}
+   if(level<=3){assert.doesNotMatch(prompt,/wearing.*(?:lingerie|briefs)|high sensuality|implied nudity|boudoir/);assert.match(prompt,/Maximum content: SFW/)}
+   else{assert.match(prompt,/Maximum content: non-explicit sensuality/);assert.match(prompt,/conceal|coverage/)}
   }
-  if(level===3)assert.match(turbo.prompt,/suggestive graceful pose/)
+  if(level===3)assert.doesNotMatch(turbo.prompt,/suggestive graceful pose/)
   for(const language of ['es','en']){
    const prompt=ai.buildSystemPrompt(language,levels.getIntensityFromLevel(level),level,'PERSONA-UNCHANGED')
    assert.match(prompt,/PERSONA-UNCHANGED/);assert.match(prompt,language==='es'?/TECHO/:/CEILING/)
@@ -61,12 +61,12 @@ test('lower preference, history, explicit reset and assistant isolation',()=>{
 test('softened images do not use higher defaults and get distinct versioned keys',()=>{
  const key='female_best_friends_gf',profile=registry.CHARACTER_IMAGE_PROFILES[key],base={characterKey:key,profile,gender:'female',level:4}
  const normal=composeTurboPrompt({...base,hint:'garden'}),soft=composeTurboPrompt({...base,hint:'garden, menos intensidad'})
- assert.equal(normal.compositorVersion,2);assert.equal(soft.sceneKey,'garden')
+ assert.equal(normal.compositorVersion,6);assert.equal(soft.sceneKey,'garden')
  assert.doesNotMatch(soft.prompt,/lingerie|boudoir/)
  assert.notEqual(buildTurboPoolKey({...normal,...base}),buildTurboPoolKey({...soft,...base}))
  const historical={...normal,...base,compositorVersion:1,outfitSignature:'default:1:historical'}
  assert.notEqual(buildTurboPoolKey(historical),buildTurboPoolKey({...normal,...base}))
- assert.equal(image.IMAGE_COMPOSITOR_VERSION,2)
+ assert.equal(image.IMAGE_COMPOSITOR_VERSION,4)
 })
 test('outfits remain input-immutable and intimate outfits reject at L3 without substitution',()=>{
  const key='female_best_friends_gf',profile=registry.CHARACTER_IMAGE_PROFILES[key]
@@ -106,7 +106,7 @@ test('all 72 legacy identities retain appearance without intimate clothing in SF
   const prompt=image.buildImagePrompt({character:{gender,archetype},level,faceVisibility:levels.getFaceVisibility(level),userHint:'garden',isFantasyPass:false,isGiftPhoto:false,outfitPrompt:'',userTopTagsPrompt:'',mood:'',identityLora:false})
   const positive=prompt.slice(0,prompt.lastIndexOf('safe for work'))
   assert.doesNotMatch(positive,/\b(bikini|lingerie|briefs|underwear|bralette|naked|nude|topless)\b/i,key+' L'+level)
-  assert.match(prompt,/identical face/)
+  assert.match(prompt,/Preserve the same character identity/)
  }
 })
 
@@ -114,8 +114,8 @@ test('Corrective Turbo effective level controls expression and default scene',()
  const key='female_best_friends_gf',profile=registry.CHARACTER_IMAGE_PROFILES[key]
  for(const level of [2,3,4,5]){
   const result=composeTurboPrompt({characterKey:key,profile,gender:'female',level,hint:'solo amistad'})
-  assert.equal(result.sceneKey,'garden')
-  assert.match(result.prompt,/face completely hidden/)
+  assert.equal(result.sceneKey,'unspecified')
+  assert.match(result.prompt,level<=2?/face completely hidden/:level===3?/face only partially visible/:/face may be fully visible/)
   assert.doesNotMatch(result.prompt,/seductive playful expression|intimate bedroom|boudoir/)
  }
 })
@@ -133,14 +133,14 @@ test('Corrective Turbo explicit and preferred scenes use SFW descriptions at the
 test('Corrective legacy selected wardrobe has one source while physical identity survives',()=>{
  const cases=[
   ['female','boss',/black bob haircut.*dark eyes/,/business suit/],
-  ['female','trainer',/high ponytail.*tanned skin.*athletic/,/sports bra/],
-  ['female','yoga_instructor',/athletic slim body.*natural hair in top knot/,/sports bra/],
+  ['female','trainer',/high ponytail.*tanned skin/,/sports bra/],
+  ['female','yoga_instructor',/natural hair in top knot/,/athletic slim body|sports bra/],
   ['male','knight',/chestnut hair.*blue-grey eyes/,/silver armor/],
   ['male','incubus_lord',/large black demon horns.*large bat wings.*sharp fangs/,/aristocratic shirt|hellish background/],
  ]
  for(const [gender,archetype,physical,conflict]of cases){
   const prompt=image.buildImagePrompt({character:{gender,archetype},level:3,faceVisibility:'partial',userHint:'garden',isFantasyPass:false,isGiftPhoto:false,outfitPrompt:'opaque turquoise jumpsuit',userTopTagsPrompt:'',mood:'',identityLora:false})
-  assert.match(prompt,/opaque turquoise jumpsuit/);assert.match(prompt,physical)
+  assert.match(prompt,/opaque turquoise jumpsuit/);assert.match(prompt,/Preserve the same character identity/);assert.match(prompt,physical)
   assert.doesNotMatch(prompt,conflict);assert.doesNotMatch(prompt,/wearing.*elegant opaque dress|fully dressed in an elegant opaque dress/)
  }
 })

@@ -49,7 +49,7 @@ function harness(overrides = {}, respond, registry, policy = {}) {
     if (name === '@/lib/character-image-profiles') {
       originalDelivery=exports.CHARACTER_IMAGE_DELIVERY
       if (registry !== undefined) exports.CHARACTER_IMAGE_PROFILES = registry
-      // Unit-only permissions. The real exported production registry remains all false.
+      // Unit permissions remain explicit; production registry enables the72 owner-approved identities.
       exports.CHARACTER_IMAGE_DELIVERY = policy.delivery ?? Object.fromEntries(
         (env.CHARACTER_IMAGE_PROFILE_ALLOWLIST || '').split(',').filter(Boolean).map(key=>[key,{deliveryEnabled:true}]))
       if (policy.availability !== undefined) exports.CHARACTER_IMAGE_AVAILABILITY = policy.availability
@@ -88,16 +88,16 @@ test('Turbo payload matches the confirmed pilot and transmits the recorded promp
   assert.equal(options.cache, 'no-store')
   assert.equal(options.headers.Authorization, 'Bearer synthetic-key')
   assert.equal((payload.positivePrompt.match(/fbgfchar/g) || []).length, 1)
-  assert.match(payload.positivePrompt, /sunset garden/)
-  assert.match(payload.positivePrompt, /warm brown eyes/)
+  assert.match(payload.positivePrompt, /garden/)
+  assert.doesNotMatch(payload.positivePrompt, /warm brown eyes|curvy/)
   assert.ok(!h.imports.includes('@/lib/runware-image-provider'))
 })
 
-test('flag OFF preserves legacy configuration; active profiles require environment authorization', async () => {
+test('flag OFF rejects retired SDXL; active profiles require environment authorization', async () => {
   for (const flag of [undefined, 'false']) {
     const h=harness({CHARACTER_IMAGE_PROFILES_ENABLED:flag})
-    const selected=await h.load('@/lib/image-provider-factory').createImageProvider(undefined,pilot)
-    assert.equal(selected.capabilities.architecture,'sdxl');assert.equal(selected.identityProfile,undefined);assert.equal(h.calls.length,0)
+    await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(undefined,pilot),/turbo_profile_required/)
+    assert.equal(h.calls.length,0)
   }
   for (const allowed of [undefined,'']) {
     const h=harness({CHARACTER_IMAGE_PROFILE_ALLOWLIST:allowed})
@@ -106,8 +106,8 @@ test('flag OFF preserves legacy configuration; active profiles require environme
   }
 })
 
-test('calls without character retain SDXL/Wiro; active unrelated identities cannot bypass authorization', async () => {
-  const h=harness();assert.equal((await h.load('@/lib/image-provider-factory').createImageProvider()).modelId,'civitai:101055@128078')
+test('unscoped Runware rejects retired SDXL; Wiro and character authorization remain', async () => {
+  const h=harness();await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(),/turbo_profile_required/)
   await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(undefined,{gender:'male',archetype:'actor'}),/profile_not_authorized/)
   const legacy=harness({IMAGE_PROVIDER:'wiro',WIRO_API_KEY:'synthetic',CHARACTER_IMAGE_PROFILES_ENABLED:'invalid',CHARACTER_IMAGE_PROFILE_ALLOWLIST:'invalid'})
   assert.equal((await legacy.load('@/lib/image-provider-factory').createImageProvider()).providerId,'wiro')
@@ -141,7 +141,7 @@ test('composition strips repeated activation words without dropping variable sce
     'fbgfchar garden FBGFCHAR, fully dressed, face NOT visible', selected.identityProfile.profile)
   assert.equal((prompt.match(/fbgfchar/gi) || []).length, 1)
   assert.match(prompt, /garden/)
-  assert.match(prompt, /fully dressed, face NOT visible/)
+  assert.match(prompt, /fully dressed/);assert.match(prompt, /face completely hidden/)
 })
 
 test('Wiro global selection cannot bypass unrelated profile authorization; unscoped factory stays Wiro', async () => {
@@ -240,10 +240,10 @@ test('all 72 profiles construct exact identity-only payloads with explicit unit 
   }
   assert.equal(keys.length,72);assert.equal(h.calls.length,72);assert(!h.imports.includes('@/lib/wiro-image-provider'));assert(!h.imports.includes('@/lib/runware-image-provider'))
 })
-test('real production delivery map blocks preparation before any provider construction', async () => {
+test('approved production delivery is enabled; explicit denied map still blocks before provider construction', async () => {
   const original=harness();original.load('@/lib/character-image-profiles')
-  const keys=Object.keys(original.originalDelivery);assert.equal(keys.length,72);assert(Object.values(original.originalDelivery).every(p=>p.deliveryEnabled===false))
-  const h=harness({CHARACTER_IMAGE_PROFILE_ALLOWLIST:keys.join(',')},undefined,undefined,{delivery:original.originalDelivery})
+  const keys=Object.keys(original.originalDelivery);assert.equal(keys.length,72);assert(Object.values(original.originalDelivery).every(p=>p.deliveryEnabled===true))
+  const h=harness({CHARACTER_IMAGE_PROFILE_ALLOWLIST:keys.join(',')},undefined,undefined,{delivery:Object.fromEntries(keys.map(k=>[k,{deliveryEnabled:false}]))})
   const admission=h.load('@/lib/image-provider-admission')
   for(const key of keys){
     const split=key.indexOf('_')
@@ -256,7 +256,7 @@ test('confirmed per-character absence selects Wiro without changing global or un
   const h=harness({WIRO_API_KEY:'synthetic'},undefined,{}, {availability:{male_actor:{state:'confirmed_absent'}}}),factory=h.load('@/lib/image-provider-factory')
   const selected=await factory.createImageProvider(undefined,{gender:'male',archetype:'actor'})
   assert.equal(selected.providerId,'wiro');assert.equal(selected.identityProfile,undefined);assert.equal(h.env.IMAGE_PROVIDER,'runware')
-  assert.equal((await factory.createImageProvider()).providerId,'runware');assert.equal(h.calls.length,0)
+  await assert.rejects(factory.createImageProvider(),/turbo_profile_required/);assert.equal(h.calls.length,0)
 })
 test('unknown, missing or contradictory availability cannot silently become Wiro', async () => {
   for(const [registry,availability,error]of [

@@ -8,7 +8,7 @@ import { generateShortAudioLine, generateAudio } from '@/lib/ai'
 import { audioStorageReady, storeAudio } from '@/lib/audio-storage'
 
 type Snapshot = { messages: Array<{role: string; content: string}>; prompt: string;
-  level: number; lang: 'es' | 'en'; gender: 'male' | 'female' }
+  presentationLevel?: number; level: number; lang: 'es' | 'en'; gender: 'male' | 'female' }
 type Input = { telegramId: string; characterId: number; requestId?: string; fingerprint: string }
 export function audioContext(body: any): Snapshot['messages'] {
   let context: Snapshot['messages'] = []
@@ -122,7 +122,7 @@ export async function executeAudio(id: number): Promise<HttpResponse> {
     })
     if (snapshot) {
       const signal = AbortSignal.timeout(45000)
-      const phrase = await generateShortAudioLine(snapshot.messages,snapshot.prompt,snapshot.lang,snapshot.level,signal)
+      const phrase = await generateShortAudioLine(snapshot.messages,snapshot.prompt,snapshot.lang,snapshot.presentationLevel??snapshot.level,signal)
       if (!phrase.text?.trim() || !Number.isFinite(phrase.exaggeration) ||
           phrase.exaggeration < 0 || phrase.exaggeration > 1) throw new Error('invalid_phrase')
       await write(async tx => {

@@ -1,3 +1,5 @@
+import {loadMultimediaConversation} from '@/lib/multimedia-context'
+import {audioCharacterPrompt} from '@/lib/multimedia-personality'
 // BL08 HTTP adapter. No provider work from replay/reconciliation and no legacy debit fallback.
 import {db} from '@/lib/turso'
 import {audioContext,audioFingerprint,lookupAudio,reconcileAudio,hasExtendedAudioOperation} from '@/lib/audio-operations'
@@ -6,7 +8,6 @@ import {generateShortAudioLine,generateAudio,getDurableAudioProviderSnapshot,ass
 import {storeAudio,recoverStoredAudio,type AudioArtifactManifest} from '@/lib/audio-storage'
 import {privateAudioStorageReady,privateAudioNamespace} from '@/lib/audio-r2'
 import {publishAudioOperation} from '@/lib/inventory-operations-http'
-import { composeCharacterPersonality } from '@/lib/character-personalities'
 import type {InventoryOperationTx} from '@/lib/inventory-operations'
 type Scope={owner:string;characterId:number;requestId:string}
 type Input=Scope&{body:any;signal?:AbortSignal;deadlineAt?:number}
@@ -22,17 +23,18 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
  const signal=(phase:AbortSignal)=>AbortSignal.any([phase,...(i.signal?[i.signal]:[]),AbortSignal.timeout(Math.max(1,deadlineAt-Date.now()))])
  const namespace=(plan:AudioLegacyPlan)=>{if(privateAudioNamespace()!==plan.storageNamespace)throw Error('audio_storage_context_changed')}
  return {db,ready:()=>ready,
-  prepare:async(_tx,s)=>{
+  prepare:async(tx,s)=>{
    assertDurableAudioProvidersReady()
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
    const lang=s.user.language==='en'?'en':'es',character=s.character
-   const personality=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:s.level,language:lang,name:character.character_name})
-   const prompt=lang==='es'?'Eres '+character.character_name+'. Rol: '+character.archetype+'.\n'+personality+'\n\nEl usuario se llama '+(s.user.first_name||'\u00e9l')+'.\nNivel de relaci\u00f3n: '+s.level+'/5.':'You are '+character.character_name+'. Role: '+character.archetype+'.\n'+personality+"\n\nThe user's name is "+(s.user.first_name||'him')+'.\nRelationship level: '+s.level+'/5.'
-   return {audioSnapshot:{messages:audioContext(i.body),prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig:getDurableAudioProviderSnapshot(),storageNamespace:privateAudioNamespace()}
+   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level)
+   const effectiveLevel=conversation.policy.effectiveLevel
+   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})
+   return {presentationLevel:effectiveLevel,audioSnapshot:{messages:conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig:getDurableAudioProviderSnapshot(),storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase)=>{
    const s=plan.audioSnapshot
-   return generateShortAudioLine(s.messages,s.prompt,s.lang,s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt})
+   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.presentationLevel??s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt})
   },
   tts:async(phrase,plan,attempt,phase)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt}),
   store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared,includeBase64:false})},

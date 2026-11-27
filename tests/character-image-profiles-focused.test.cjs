@@ -26,7 +26,7 @@ function harness(env = {}, delivery = { [KEY]: { deliveryEnabled: true } }) {
   }
   function load(name) {
     if (name === './levels') name = '@/lib/levels'
-    assert.ok([REGISTRY, RESOLVER, '@/lib/constants', '@/lib/levels'].includes(name), `Unexpected dependency: ${name}`)
+    assert.ok([REGISTRY, RESOLVER, '@/lib/constants', '@/lib/levels', '@/lib/character-image-composition','@/lib/content-policy'].includes(name), `Unexpected dependency: ${name}`)
     imports.push(name)
     if (cache.has(name)) return cache.get(name)
     const source = readFileSync(path.join(root, `${name.slice(2)}.ts`), 'utf8')
@@ -86,7 +86,7 @@ test('registry preserves the owner-confirmed pilot parameters', () => {
     version: 1, architecture: 'z_image_turbo', model: 'runware:z-image@turbo',
     identity: { model: 'taboorealm:100@1001', trigger: 'fbgfchar', weight: 1 },
     steps: 8, CFGScale: 1, width: 768, height: 1024,
-    appearance: 'adult anime woman, long voluminous wavy dark brown hair, warm brown eyes, soft feminine facial features, curvy natural body proportions',
+    appearance: 'adult anime woman, long voluminous wavy dark brown hair, warm brown eyes, soft feminine facial features',
   })
 })
 
@@ -99,15 +99,15 @@ test('registry, profile, identity and allowlist are frozen against mutation', ()
   assert.deepEqual(Array.from(h.CHARACTER_IMAGE_PROFILE_ALLOWLIST).sort(), Object.keys(h.registry).sort())
 })
 
-test('default options use an empty synthetic process.env and remain disabled', () => {
-  legacy(resolve(pilot), 'runware', 'disabled')
+test('default empty configuration cannot reactivate retired SDXL', () => {
+  assert.throws(()=>resolve(pilot),/turbo_profile_required/)
 })
 
 for (const flag of [undefined, 'false', ' false ']) {
   test(`disabled flag ${JSON.stringify(flag)} never reads identity or profiles`, () => {
     const options = { env: { CHARACTER_IMAGE_PROFILES_ENABLED: flag } }
     Object.defineProperty(options, 'profiles', { get() { assert.fail('Registry accessed while disabled') } })
-    legacy(resolve(null, options), 'runware', 'disabled')
+    assert.throws(()=>resolve(null, options),/turbo_profile_required/)
   })
 }
 
@@ -251,7 +251,7 @@ test('reviewed local numeric boundaries are accepted', () => {
 })
 
 test('only profile/resolver and immutable constants/levels load, with zero network or logging calls', () => {
-  assert.deepEqual([...new Set(h.imports)].sort(), [REGISTRY, RESOLVER, '@/lib/constants', '@/lib/levels'].sort())
+  assert.deepEqual([...new Set(h.imports)].sort(), [REGISTRY, RESOLVER, '@/lib/constants', '@/lib/levels', '@/lib/character-image-composition','@/lib/content-policy'].sort())
   assert.deepEqual(h.calls, [])
   assert.throws(() => harness().resolveImageGenerationProfile(pilot, { env: enabled, profiles: { [KEY]: undefined } }),
     { message: 'character_image_profile_invalid' })
@@ -651,7 +651,7 @@ test('owner export maps exactly 72 identities, 36 per gender, with literal origi
     assert.equal(h.registry[key].identity.model,r.air);assert.equal(h.registry[key].identity.trigger,r.trigger)
     assert.equal(h.registry[key].identity.weight,1)
     assert.equal(source.CHARACTER_IMAGE_AVAILABILITY[key].state,'available')
-    assert.equal(source.CHARACTER_IMAGE_DELIVERY[key].deliveryEnabled,false)
+    assert.equal(source.CHARACTER_IMAGE_DELIVERY[key].deliveryEnabled,true)
     for(const object of [h.registry[key],h.registry[key].identity,source.CHARACTER_IMAGE_CATALOG[key],source.CHARACTER_IMAGE_AVAILABILITY[key],source.CHARACTER_IMAGE_DELIVERY[key]])assert(Object.isFrozen(object))
   }
 })

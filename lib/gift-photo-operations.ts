@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import type { Client,Transaction } from '@libsql/client'
 import { checkGiftSchema,GiftError,publishGiftArtifact,type Identity,type Context,type Artifact } from './gift-events'
+import type { ImageGenerationRequest } from './image-provider'
 import type { GeneratedImageManifest } from './image-storage'
 type DB=Pick<Client,'execute'|'transaction'>
 type SQL=Pick<Client,'execute'>
-export type GiftPhotoPlan={context:Context;consumedInventoryId:number;thankYouMessageId:number;providerId:string;modelId:string;prompt:string;referenceImageUrl:string;namespace:string;previewId:string}
+export type GiftPhotoPlan={context:Context;consumedInventoryId:number;thankYouMessageId:number;providerId:string;modelId:string;prompt:string;referenceImageUrl:string;namespace:string;previewId:string;generation?:{version:2;request:Omit<ImageGenerationRequest,'attempt'>}}
 type Lease={eventId:number;token:string;fence:number}
 export type GiftPhotoAdmission={assertContext:(event:any)=>void;prepareInvocation:(plan:GiftPhotoPlan)=>Promise<(attempt:{attemptId:string;onReference:(ref:string)=>Promise<void>})=>Promise<string>>}
 export type GiftPhotoDependencies={db:DB;enabled:()=>boolean;admit:(event:any,plan?:GiftPhotoPlan)=>Promise<GiftPhotoAdmission>;prepare:(tx:SQL,event:any)=>Promise<GiftPhotoPlan>;

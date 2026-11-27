@@ -33,12 +33,12 @@ test('A2.3 restricted Wiro rejects a new assignment before consuming its copy',a
  await assert.rejects(h.actualCreate(),/image_provider_new_generation_denied/)
  assert.equal(count(h,'user_inventory'),1);assert.equal(count(h,'gift_events'),0);assert.equal(count(h,'conversation_history'),0);assert.equal(h.calls.generate,0)
 })
-for(const provider of ['runware','wiro'])test('A2.3 '+provider+' uses the exact revalidated instance without character LoRA or another factory',async t=>{
+for(const provider of ['runware','wiro'])test('A2.3 '+provider+' uses the exact revalidated instance and admitted identity without another factory',async t=>{
  const h=fixture(t);h.env.IMAGE_PROVIDER=provider
  const e=await h.actualCreate(),i=h.identity(e.event.id)
  assert.equal((await h.worker.process(i)).kind,'ready');assert.equal(h.calls.generate,1);assert.equal(h.calls.factory,3);assert.equal(h.calls.usedInstance,3)
  const plan=JSON.parse(h.native.prepare('SELECT snapshot_json FROM gift_photo_operation_details').get().snapshot_json)
- assert.equal(plan.providerId,provider);assert.equal(plan.modelId,'fixture');assert.equal(Object.hasOwn(plan,'proof'),false)
+ assert.equal(plan.providerId,provider);assert.equal(plan.modelId,provider==='runware'?'runware:z-image@turbo':'fixture');assert.equal(plan.generation.request.identity.mode,provider==='runware'?'identity_lora':'reference');assert.equal(Object.hasOwn(plan,'proof'),false)
  assert.equal(count(h,'user_inventory'),0);assert.equal(count(h,'photo_access_grants'),1)
  const factories=h.calls.factory;h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true';h.env.IMAGE_PROVIDER='invalid'
  assert.equal((await h.worker.process(i)).kind,'ready');assert.equal((await h.actualCreate()).event.id,e.event.id)
@@ -126,7 +126,7 @@ test('A2.3 historical Wiro manifest recovers with gates OFF and restrictive poli
 
 test('A2.3 uncertain provider result never re-admits or regenerates after restart',async t=>{
  const h=fixture(t),e=await h.actualCreate(),i=h.identity(e.event.id);h.faults.provider=true
- await assert.rejects(h.worker.process(i),/provider timeout/);h.clock.seconds=301;const factories=h.calls.factory
+ await assert.rejects(h.worker.process(i),/runware_transport_error/);h.clock.seconds=301;const factories=h.calls.factory
  h.env.IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED='true';assert.equal((await h.worker.process(i)).kind,'uncertain')
  assert.equal(h.calls.factory,factories);assert.equal(h.calls.generate,1);assert.equal(count(h,'user_inventory'),0)
 })

@@ -49,7 +49,7 @@ export async function commercialContext(tx:PhotoSQL,character:any,level:number,t
  if(turbo){
   if(!isCharacterImageDeliveryEnabled(routing))throw Error('commercial_opportunities_unavailable')
   const outfit=base.outfit?(await tx.execute({sql:'SELECT prompt_tag FROM gacha_outfits WHERE id=?',args:[base.outfit]})).rows[0]:null
-  const composition=composeTurboPrompt({faceLevel:visual?.faceLevel,characterKey:routing.characterKey,profile:routing.profile,gender:character.gender,level:visual?.presentationLevel??level,outfitKey:character.equipped_outfit,outfitPrompt:outfit?.prompt_tag as string|undefined,preferences:[],hint:scene??''})
+  const composition=composeTurboPrompt({faceLevel:visual?.faceLevel,characterKey:routing.characterKey,profile:routing.profile,gender:character.gender,level:visual?.presentationLevel??level,outfitKey:character.equipped_outfit,outfitPrompt:outfit?.prompt_tag as string|undefined,preferences:[],hint:scene??'',contextTurns:[]})
   if(visual&&scene&&scene!==composition.sceneKey)throw Error('commercial_scene_unsupported')
   base.scene=composition.sceneKey;base.poolKey=buildTurboPoolKey({...composition,characterKey:routing.characterKey,profile:routing.profile,level:visual?.presentationLevel??level})
  }

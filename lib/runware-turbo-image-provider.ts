@@ -20,12 +20,17 @@ export function createRunwareTurboImageProvider(
     throw new Error('character_image_identity_invalid')
   }
   const profile = validateCharacterImageProfile(selection.profile)
+  const mode=(env??process.env).RUNWARE_TURBO_IMG2IMG_EXPERIMENTAL
+  if(mode!==undefined&&mode!=='true'&&mode!=='false')throw Error('runware_reference_configuration_invalid')
   const characterKey = selection.characterKey
+  if(mode==='true')throw new Error('runware_turbo_img2img_disabled')
   const inference = createRunwareInference(options, env)
   return {
     modelId: profile.model,
     capabilities,
+    referenceContract: undefined,
     async generate(request) {
+      if(request.referenceContract!==undefined)throw new Error('runware_reference_snapshot_changed')
       const identity = request.identity
       if (!identity || identity.mode !== 'identity_lora' || identity.characterKey !== characterKey ||
           identity.version !== profile.version || identity.referenceImageUrl !== request.referenceImageUrl) {
@@ -42,8 +47,9 @@ export function createRunwareTurboImageProvider(
         model: profile.model, positivePrompt: request.prompt,
         width: profile.width, height: profile.height, steps: profile.steps, CFGScale: profile.CFGScale,
         lora: [{ model: profile.identity.model, weight: profile.identity.weight }],
+        // Text + individual LoRA only; historical combined snapshots cannot start new inference.
         // CFG 1 ignores negativePrompt: level restrictions stay in positivePrompt.
-        // No seed, seedImage, strength, IP-Adapter or SDXL-only parameters.
+        // No SDXL IP-Adapter, style LoRA, fallback or extra inference.
       }, request.attempt) }
     },
   }

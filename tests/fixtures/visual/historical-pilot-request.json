@@ -1,0 +1,24 @@
+[
+  {
+    "taskType": "imageInference",
+    "taskUUID": "ccea43cc-dba2-49d5-aa6e-419dcf038429",
+    "model": "runware:z-image@turbo",
+    "positivePrompt": "fbgfchar, adult anime woman, long voluminous wavy dark brown hair, warm brown eyes, soft feminine facial features, curvy natural body proportions, standing naturally in a beautiful green park during a sunny afternoon, wearing a fitted white casual t-shirt and high-waisted blue denim jeans, medium shot from the waist up, face clearly visible and detailed, relaxed standing pose, looking directly at the viewer, gentle confident smile, natural daylight, trees and flowers softly blurred in the background, detailed high quality anime illustration, consistent character identity, accurate facial anatomy.",
+    "width": 768,
+    "height": 1024,
+    "steps": 8,
+    "CFGScale": 1,
+    "seed": 123456789,
+    "numberResults": 1,
+    "lora": [
+      {
+        "model": "taboorealm:100@1001",
+        "weight": 1
+      }
+    ],
+    "outputType": "URL",
+    "outputFormat": "WEBP",
+    "deliveryMethod": "sync",
+    "includeCost": true
+  }
+]

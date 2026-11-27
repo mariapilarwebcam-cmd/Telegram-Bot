@@ -1,3 +1,5 @@
+import {readVisualState,visualSummary,applyVisualDelta,type VisualSnapshot} from '@/lib/visual-context-state'
+import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
 import {fInstruction,type CommercialSignal} from '@/lib/commercial-signals'
@@ -349,6 +351,8 @@ async function bl12_POST(request: Request) {
     let commercialSignal:CommercialSignal|undefined
     const fCandidate=COMMERCIAL_INTELLIGENCE_ENABLED&&(detectPhotoRequest(message,lang)||isPeakDesire||(newLevel.level>=3&&nextUserMsgCount%6===0&&!usedPass)||isPhotoMilestone(nextUserMsgCount,(user.purchased_gems||0)>=getImageCost(newLevel.level)))
     const fNonce=fCandidate?randomUUID():undefined
+    let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
+    const vNonce=randomUUID()
     let responseText:string
     let started=false
     try{
@@ -378,9 +382,10 @@ async function bl12_POST(request: Request) {
         return NextResponse.json(saved?chatOperationBody(saved):{status:'pending'},{status:202})
       }
 
-      if(COMMERCIAL_INTELLIGENCE_ENABLED){
-       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):''),intensity,batch?.nonce,fNonce)
-       responseText=generated.reply;delta=generated.delta;commercialSignal=generated.commercial
+      try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
+      if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
+       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,batch?.nonce,fNonce,visualSnapshot?vNonce:undefined)
+       responseText=generated.reply;delta=generated.delta;commercialSignal=generated.commercial;visualDelta=generated.visual
       }else if(NARRATIVE_MEMORY_ENABLED){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,batch?.nonce)
        responseText=generated.reply;delta=generated.delta
@@ -403,6 +408,12 @@ async function bl12_POST(request: Request) {
 
 
 
+    await afterPublishedMemory(async()=>{
+      if(!visualSnapshot||!visualDelta||!validateVisualDelta(visualDelta,messages,responseText))return
+      const evidence=messages.map((m,index)=>({...m,id:index===messages.length-1?Number(published.user_message_id):Number(sortedHistory.filter((r:any)=>r.role===m.role&&r.content===m.content).at(-1)?.id)}))
+      evidence.push({id:Number(published.assistant_message_id),role:'assistant',content:responseText})
+      await applyVisualDelta(db,tid,character_id,operation!.id,visualSnapshot,visualDelta,evidence)
+    })
     await afterPublishedMemory(async()=>{if(batch)await applyBatch(db,batch,delta,published.id)})
     await afterPublishedMemory(async()=>{
       const pace=preference(message)
