@@ -12,6 +12,7 @@ function loader(overrides={}){
  return load
 }
 function fixture(t,file=':memory:'){
+ if(file!==':memory:'){const resolved=path.resolve(file);if(!resolved.startsWith(root+path.sep))throw Error('SQLite fixture must be inside repository');fs.mkdirSync(path.dirname(resolved),{recursive:true})}
  const native=new DatabaseSync(file);t.after(()=>native.close())
  native.exec("CREATE TABLE users(telegram_id TEXT PRIMARY KEY);CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT);CREATE TABLE conversation_history(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT);INSERT INTO users VALUES('u'),('other');INSERT INTO user_characters VALUES(1,'u'),(2,'other');")
  native.exec(fs.readFileSync(path.join(root,'migrations/018_chat_operations.sql'),'utf8'))

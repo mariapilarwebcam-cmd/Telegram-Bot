@@ -1,6 +1,7 @@
+import {RESOURCE_LIMITS} from './chat-resource-policy'
 import {narrativeSchema} from './narrative-memory-schema'
 import {randomBytes,randomUUID,createHmac} from 'node:crypto'
-import {emptyMemory,validMemory,explicitFact,normalize,bytes,sensitive,safeSource,conceptKeys,conceptSpans,type Memory,type Fact,generationOf} from './narrative-memory-policy'
+import {emptyMemory,validMemory,explicitFact,normalize,bytes,sensitive,safeSource,admissibleMemoryText,conceptKeys,conceptSpans,type Memory,type Fact,generationOf} from './narrative-memory-policy'
 import {verifyDelta,type Source,type Delta} from './narrative-memory-protocol'
 export interface SQL {execute(input:any):Promise<any>}
 export type State={user_id:string;character_id:number;epoch:string;revision:number;enabled:number;cursor:number;next_check_count:number;salt:string;memory_json:string;work_json:string|null;memory:Memory}
@@ -24,39 +25,46 @@ export async function checkHistory(db:SQL){
 }
 export async function createMemory(db:SQL,owner:string,character:number){
  const cursor=await checkHistory(db)
- await db.execute({sql:'INSERT INTO narrative_memories(user_id,character_id,epoch,salt,cursor,memory_json) VALUES(?,?,?,?,?,?)',args:[owner,character,randomBytes(16).toString('hex'),randomBytes(32).toString('hex'),cursor,JSON.stringify(emptyMemory())]})
+ await db.execute({sql:'INSERT INTO narrative_memories(user_id,character_id,epoch,salt,cursor,memory_json) VALUES(?,?,?,?,?,?)',args:[owner,character,randomBytes(16).toString('hex'),randomBytes(32).toString('hex'),cursor,JSON.stringify({...emptyMemory(),feedbackFloor:0})]})
  return (await readMemory(db,owner,character))!
 }
 export async function saveMemory(db:SQL,s:State,memory:Memory,options:{cursor?:number;next?:number;work?:unknown;epoch?:string;enabled?:number}={}){
  if(!validMemory(memory))throw Error('memory_invalid')
+ // Existing items may be retained/forgotten; new or modified facts must pass current admission.
+ if(memory.items.some(item=>!s.memory.items.some(old=>JSON.stringify(old)===JSON.stringify(item))&&!admissibleMemoryText(item.text)))throw Error('memory_invalid')
  const work=options.work===undefined?s.work_json:options.work===null?null:JSON.stringify(options.work)
  const text=JSON.stringify(memory)
- if(bytes(text)>4096||(work&&bytes(work)>2048)||bytes(text)+bytes(work??'')+bytes(s.user_id)+608>8192)throw Error('memory_capacity')
+ if(bytes(text)>RESOURCE_LIMITS.memoryJSON||(work&&bytes(work)>RESOURCE_LIMITS.workJSON)||bytes(text)+bytes(work??'')+bytes(s.user_id)+608>RESOURCE_LIMITS.relationshipBytes)throw Error('memory_capacity')
  const r=await db.execute({sql:'UPDATE narrative_memories SET memory_json=?,work_json=?,cursor=?,next_check_count=?,epoch=?,enabled=?,revision=revision+1,updated_at=unixepoch() WHERE user_id=? AND character_id=? AND epoch=? AND revision=? RETURNING revision',
  args:[text,work,options.cursor??s.cursor,options.next??s.next_check_count,options.epoch??s.epoch,options.enabled??s.enabled,s.user_id,s.character_id,s.epoch,s.revision]})
  if(r.rows.length!==1)throw Error('memory_conflict')
  return {...s,...options,memory,memory_json:text,work_json:work,revision:s.revision+1,next_check_count:options.next??s.next_check_count,epoch:options.epoch??s.epoch,enabled:options.enabled??s.enabled}
 }
-export async function mutateMemory(db:SQL,s:State,action:any){
+export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:number;jsonBytes:number}){
  const m=structuredClone(s.memory)
- if(action.type==='clear')return saveMemory(db,s,emptyMemory(),{cursor:Math.max(s.cursor,await checkHistory(db)),work:null,epoch:randomBytes(16).toString('hex')})
+ if(action.type==='clear'){const floor=await checkHistory(db);await (await import('./narrative-feedback')).clearIndividualLearning(db,s);return saveMemory(db,s,{...emptyMemory(),feedbackFloor:floor},{cursor:Math.max(s.cursor,floor),work:null,epoch:randomBytes(16).toString('hex')})}
  if(action.type==='enabled'){
   if(typeof action.value!=='boolean')throw Error('memory_invalid')
-  return saveMemory(db,s,m,{enabled:action.value?1:0,work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))})
+  const floor=await checkHistory(db);m.feedbackFloor=Math.max(m.feedbackFloor??0,floor);await (await import('./narrative-feedback')).clearIndividualLearning(db,s)
+  return saveMemory(db,s,m,{enabled:action.value?1:0,work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,floor)})
  }
 
  if(action.type==='add'){
-  if(typeof action.text!=='string'||!action.text.trim()||bytes(action.text)>160||sensitive(action.text)||m.items.length>=16)throw Error('memory_invalid')
-  const key=conceptKeys(action.text)[0]??normalize(action.text)
+  if(!admissibleMemoryText(action.text)||m.items.length>=RESOURCE_LIMITS.maxFacts)throw Error('memory_invalid')
+  const explicit=explicitFact(action.text),key=conceptKeys(action.text)[0]??normalize(action.text)
+  if(!explicit?.important&&budget&&m.items.length>=budget.items)throw Error('memory_capacity')
   m.suppressed=m.suppressed.filter(h=>!conceptDigests(s,action.text,key).includes(h))
-  m.items.push({id:randomUUID(),kind:'fact',text:action.text,key,source:0,start:0,end:action.text.length,confirmed:true})
+  m.items.push({id:randomUUID(),kind:explicit?.kind??'fact',text:action.text,key,source:0,start:0,end:action.text.length,confirmed:true,since:await checkHistory(db)})
+  if(!explicit?.important&&budget&&bytes(JSON.stringify(m))>Math.max(budget.jsonBytes,bytes(s.memory_json)))throw Error('memory_capacity')
   return saveMemory(db,s,m,{work:null})
  }
  const item=m.items.find(f=>f.id===action.id)
  if(!item)throw Error('memory_item_missing')
  if(action.type==='forget'||action.type==='correct'){
+  m.paused=false
+  await (await import('./narrative-feedback')).clearIndividualLearning(db,s,item.key)
   const keys=conceptDigests(s,item.text,item.key)
-  if(!conceptKeys(item.text).length&&item.source>0){
+  if(!conceptKeys(item.text).length&&item.source>0&&item.origin!=='feedback'){
    m.forgotten??=[]
    if(m.forgotten.length<32)m.forgotten.push({source:item.source,start:item.start,end:item.end})
    else{m.paused=true;await saveMemory(db,s,m,{work:null});throw Error('memory_privacy_capacity')}
@@ -65,12 +73,14 @@ export async function mutateMemory(db:SQL,s:State,action:any){
   for(const key of keys)if(!m.suppressed.includes(key))m.suppressed.push(key)
   m.items=m.items.filter(f=>f.id!==item.id&&!conceptDigests(s,f.text,f.key).some(key=>keys.includes(key)))
   if(action.type==='correct'){
-   if(typeof action.text!=='string'||bytes(action.text)>160||!action.text.trim()||sensitive(action.text))throw Error('memory_invalid')
+   if(!admissibleMemoryText(action.text))throw Error('memory_invalid')
    const f={...item,key:conceptKeys(action.text)[0]??normalize(action.text),text:action.text,confirmed:true,source:0,start:0,end:action.text.length}
+   delete f.origin;delete f.support;delete f.until;f.since=await checkHistory(db)
    // Explicit user correction, never take a new key from the client.
    m.items.push(f)
   }
  }else if(action.type==='confirm'){
+  if(!admissibleMemoryText(item.text))throw Error('memory_invalid')
   if(suppressed(s,item.text,item.key,item.source))throw Error('memory_suppressed')
   item.confirmed=true
  }else throw Error('memory_action_invalid')
@@ -116,8 +126,8 @@ export async function applyBatch(db:SQL,b:Batch,delta:Delta|undefined,operationI
  if(!covered.length){await saveMemory(db,live,m,{work:null});return}
  for(const source of covered){
   const auto=source.redacted?.length?null:explicitFact(source.text)
-  if(auto&&!m.items.some(f=>f.key===auto.key)&&m.items.length>=16)throw Error('memory_capacity')
-  if(auto&&!suppressed(live,auto.text,auto.key,source.userId)&&!m.items.some(f=>f.key===auto.key)&&m.items.length<16){
+  if(auto&&!m.items.some(f=>f.key===auto.key)&&m.items.length>=RESOURCE_LIMITS.maxFacts)throw Error('memory_capacity')
+  if(auto&&!suppressed(live,auto.text,auto.key,source.userId)&&!m.items.some(f=>f.key===auto.key)&&m.items.length<RESOURCE_LIMITS.maxFacts){
    m.items.push({id:randomUUID(),kind:'preference',text:auto.text,key:auto.key,source:source.userId,start:0,end:source.text.length,confirmed:true})
   }
  }
@@ -125,7 +135,7 @@ export async function applyBatch(db:SQL,b:Batch,delta:Delta|undefined,operationI
   const source=covered.find(s=>s.id===o.source)!
   const text=source.text.slice(o.start,o.end),key=conceptKeys(text)[0]??normalize(text)
   if(suppressed(live,text,key,source.userId)||m.items.some(f=>f.key===key))continue
-  if(m.items.length>=16)throw Error('memory_capacity')
+  if(m.items.length>=RESOURCE_LIMITS.maxFacts)throw Error('memory_capacity')
   const f:Fact={id:randomUUID(),kind:o.kind,text,key,source:source.userId,start:o.start,end:o.end,confirmed:false}
   m.items.push(f)
  }
@@ -134,7 +144,7 @@ export async function applyBatch(db:SQL,b:Batch,delta:Delta|undefined,operationI
 export async function afterPublishedMemory(work:()=>Promise<unknown>){try{await work()}catch{/* Memory never enters economic recovery. No raw logs. */}}
 
 export function conceptDigests(s:State,text:string,key?:string){
- return [...new Set([...(key?[key]:[]),...conceptKeys(text)].map(k=>digest(s,k)))]
+ return [...new Set([...(key?[key]:[]),'text:'+normalize(text),...conceptKeys(text)].map(k=>digest(s,k)))]
 }
 export function suppressed(s:State,text:string,key?:string,source?:number){
  return conceptDigests(s,text,key).some(h=>s.memory.suppressed.includes(h))

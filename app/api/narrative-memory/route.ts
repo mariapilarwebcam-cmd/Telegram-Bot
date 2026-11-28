@@ -1,3 +1,4 @@
+import {economicProfile,policyFor,RESOURCE_LIMITS} from '@/lib/chat-resource-policy'
 import {withPrivateRoute} from '@/lib/private-route'
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
 import {db} from '@/lib/turso'
@@ -14,11 +15,15 @@ async function write(request:Request){
  try{
   const b=await request.json(),owner=request.headers.get('x-telegram-id-validated')!
   if(!Number.isSafeInteger(b.character_id)||b.character_id<1)return Response.json({error:'invalid_character'},{status:400})
-  let s=await readMemory(db,owner,b.character_id)
-  if(!s){if(b.type!=='enabled'||b.value!==true||b.revision!==null)throw Error('memory_conflict');s=await createMemory(db,owner,b.character_id)}
-  else if(b.epoch!==s.epoch||b.revision!==s.revision)throw Error('memory_conflict')
-  const next=await mutateMemory(db,s,b)
-  return Response.json({ok:true,epoch:next.epoch,revision:next.revision})
+  const tx=await db.transaction('write')
+  try{
+   let s=await readMemory(tx,owner,b.character_id)
+   if(!s){if(b.type!=='enabled'||b.value!==true||b.revision!==null)throw Error('memory_conflict');s=await createMemory(tx,owner,b.character_id)}
+   else if(b.epoch!==s.epoch||b.revision!==s.revision)throw Error('memory_conflict')
+   const profile=b.type==='add'?policyFor((await economicProfile(tx,owner,false)).profile):undefined
+   const next=await mutateMemory(tx,s,b,profile?{items:profile.items,jsonBytes:Math.min(RESOURCE_LIMITS.memoryJSON,profile.memoryBytes-RESOURCE_LIMITS.memoryOperationalReserve)}:undefined);await tx.commit()
+   return Response.json({ok:true,epoch:next.epoch,revision:next.revision})
+  }catch(error){if(error instanceof Error&&error.message==='memory_privacy_capacity')await tx.commit();else await tx.rollback().catch(()=>{});throw error}finally{tx.close?.()}
  }catch{return Response.json({error:'memory_change_unconfirmed'},{status:409})}
 }
 export const GET=withPrivateRoute('read',read)

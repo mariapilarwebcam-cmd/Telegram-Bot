@@ -172,7 +172,8 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   const pass=saved.mode==='pass'?await one(tx,'SELECT messages_used FROM message_passes WHERE id=? AND user_id=?',[saved.pass_id,saved.user_id]):null
   const count=await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])
   const metadata=JSON.parse(saved.metadata_json||'{}')
-  const body={...metadata,response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
+  const {learning:_learning,text_usage:_usage,resource_policy:_resource,...publicMetadata}=metadata
+  const body={...publicMetadata,response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
    remaining_gems:Number(user?.gems||0),remaining_bonus_gems:Number(user?.bonus_gems||0),
    hook_messages_remaining:Number(user?.hook_messages_remaining||0),used_pass:saved.mode==='pass',
    pass_id:saved.pass_id,pass_messages_used:pass?Number(pass.messages_used):undefined,

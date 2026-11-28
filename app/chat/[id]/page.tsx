@@ -12,7 +12,7 @@ import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-
 import { useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
-import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,type PendingReport} from '@/lib/feedback-client'
+import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,changeIndividualFeedbackClient,type PendingReport} from '@/lib/feedback-client'
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
@@ -44,6 +44,7 @@ interface Message {
   content: string
   created_at?: string
   reaction?: string | null
+  individualFeedback?: number
 }
 
 const GRADIENTS = [
@@ -1211,6 +1212,13 @@ export default function ChatPage() {
     } finally { reactionBusy.current.delete(id) }
   }
 
+  const handleIndividualFeedback=async(msg:Message,value:-1|1)=>{
+    setActiveReactionMsg(null);if(!msg.id||reactionBusy.current.has(msg.id))return
+    const id=msg.id,scope=imageScope;reactionBusy.current.add(id)
+    try{const r=await changeIndividualFeedbackClient(id,value,tgFetch);if(imageScopeRef.current===scope&&r.kind==='confirmed')setMessages(p=>p.map(m=>m.id===id?{...m,individualFeedback:r.state.feedback}:m))}
+    finally{reactionBusy.current.delete(id)}
+  }
+
   const startPress = (i: number, e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-reaction-ui]')) return
     cancelPress()
@@ -2039,6 +2047,7 @@ export default function ChatPage() {
                           {emoji}
                         </button>
                       ))}
+                      {([-1,1] as const).map(value=><button key={'individual-'+value} data-reaction-ui aria-label={value<0?(lang==='es'?'No me ha gustado':'Dislike'):(lang==='es'?'Me ha gustado':'Like')} onClick={e=>{e.stopPropagation();handleIndividualFeedback(m,value)}} style={{border:0,borderRadius:12,padding:6,background:m.individualFeedback===value?'rgba(168,85,247,0.4)':'transparent',color:'white',cursor:'pointer'}}>{String.fromCodePoint(value<0?0x1f44e:0x1f44d)}</button>)}
                     </div>
                   </>
                 )}

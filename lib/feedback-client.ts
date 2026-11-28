@@ -61,3 +61,12 @@ export async function clearRejectedReport(storage:Store,p:PendingReport,send:Sen
  if(recovered.kind==='missing'){if(pendingReport(storage,p.owner,p.body.character_id)?.request_id!==p.request_id)return {kind:'pending'};complete(storage,current);return {kind:'cleared'}}
  return {kind:'pending'}
 }
+
+function individualAck(data:any,id:number){return data?.ok===true&&data.version===2&&data.message_id===id&&[-1,0,1].includes(data.feedback)&&Number.isSafeInteger(data.revision)&&data.revision>=0}
+export async function changeIndividualFeedbackClient(id:number,feedback:-1|0|1,send:Send):Promise<any>{
+ const recover=async()=>{try{const r=await send('/api/react/v2?individual=1&message_id='+id,{redirect:'error'}),data=await r.json();return r.ok&&individualAck(data,id)?{kind:'confirmed',state:data}:{kind:'pending'}}catch{return {kind:'pending'}}}
+ const before=await recover();if(before.kind!=='confirmed')return before
+ if(before.state.feedback===feedback)return before
+ try{const r=await send('/api/react/v2',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify({message_id:id,feedback,expected_revision:before.state.revision})}),data=await r.json();if(r.ok&&individualAck(data,id))return {kind:'confirmed',state:data}}catch{}
+ return recover() // Read-only recovery; never repeat an uncertain mutation.
+}

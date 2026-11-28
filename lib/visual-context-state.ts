@@ -100,3 +100,16 @@ export async function loadVisualPresentation(db:SQL,owner:string,character:numbe
  for(const slot of VISUAL_SLOTS){const f=state.document.fields[slot];if(f){const text=renderVisual(slot,f.value,level,gender);if(text)fields[slot]=text}}
  return {fields,semantic:true,privateScope:Object.keys(fields).length?hash('visual|'+owner+'|'+character):undefined}
 }
+
+/** Phase 2 bridge: keep conversation-derived fields across cursor/additive learning.
+ * Never rebind a correction, deletion, new limit, consent change or privacy change.
+ * Source documents are untouched and still revalidated by readVisualState.
+ */
+export async function preserveVisualAfterAdditiveLearning(db:SQL,before:State,after:State){
+ if(before.user_id!==after.user_id||before.character_id!==after.character_id||before.epoch!==after.epoch||before.enabled!==1||after.enabled!==1||before.revision>=after.revision)return false
+ const privacy=(s:State)=>JSON.stringify([s.memory.suppressed,s.memory.forgotten??[],s.memory.pace,s.memory.pace_source,s.memory.paused,s.memory.items.filter(f=>f.kind==='limit')])
+ if(privacy(before)!==privacy(after)||before.memory.items.some(old=>!after.memory.items.some(item=>JSON.stringify(item)===JSON.stringify(old))))return false
+ if(!await visualSchema(db))return false
+ const result=await db.execute({sql:'UPDATE visual_context_states SET memory_stamp=?,revision=revision+1 WHERE user_id=? AND character_id=? AND memory_stamp=? AND EXISTS(SELECT 1 FROM narrative_memories WHERE user_id=? AND character_id=? AND epoch=? AND revision=? AND enabled=1)',args:[stamp(after),before.user_id,before.character_id,stamp(before),after.user_id,after.character_id,after.epoch,after.revision]})
+ return result.rowsAffected===1
+}

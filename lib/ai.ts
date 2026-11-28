@@ -1,3 +1,5 @@
+import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
+import {textUsage} from './chat-text-usage'
 import {splitChatAuxiliary} from './chat-auxiliary-protocol'
 // lib/ai.ts
 
@@ -7,13 +9,7 @@ import { resolveContentPolicy, levelForIntensity, contentPolicyInstruction } fro
 // ═══════════════════════════════════════════════════════════════
 // ✅ LÍMITE DE CARACTERES POR NIVEL (como Polybuzz)
 // ═══════════════════════════════════════════════════════════════
-const CHAR_LIMITS: Record<number, number> = {
-  1: 180,
-  2: 180,
-  3: 220,
-  4: 250,
-  5: 300,
-}
+const CHAR_LIMITS = CHAT_LEVEL_CHAR_LIMITS
 
 function getCharLimit(level: number): number {
   return CHAR_LIMITS[level] ?? 180
@@ -50,7 +46,7 @@ const MODEL_CHAIN = [
   'deepseek/deepseek-v4-flash',      // Respaldo final (Mapea a 0423)
 ]
 
-const MAX_TOKENS = 650
+const MAX_TOKENS = RESOURCE_LIMITS.output
 
 interface ModelResult {
   ok: boolean
@@ -67,7 +63,8 @@ async function tryGenerateWithModel(
   messages: Array<{ role: string; content: string }>,
   systemPrompt: string,
   temperature: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?:ChatResourceOptions
 ): Promise<ModelResult> {
   try {
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
@@ -83,7 +80,7 @@ async function tryGenerateWithModel(
         model,
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
         temperature,
-        max_tokens: MAX_TOKENS,
+        max_tokens: options?.maxTokens??MAX_TOKENS,
         provider: { sort: 'throughput' },
       }),
     })
@@ -96,6 +93,8 @@ async function tryGenerateWithModel(
       data = { raw }
     }
 
+    const reason=['stop','length','tool_calls','content_filter','error'].includes(data?.choices?.[0]?.finish_reason)?data.choices[0].finish_reason:null
+    try{const metrics=textUsage(data,model,messages,systemPrompt,reason,options);options?.onUsage?.(metrics);if(options)console.info('[chat-usage]',metrics)}catch{/* Optional metrics cannot change generation outcome. */}
     if (!response.ok) {
       console.error('[ai]', { model, code:'provider_http_error', status:response.status })
       return { ok: false, error: { message:'ai_provider_http_error' }, status: response.status }
@@ -532,26 +531,26 @@ export class ChatGenerationError extends Error {
   constructor(message:string,readonly definiteNoResult:boolean){super(message)}
 }
 export async function generateChatResponse(
-  messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity='NORMAL'
+  messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity='NORMAL',options?:ChatResourceOptions
 ):Promise<string>{
   const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
-  const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000))
+  const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
   if(result.ok&&result.text)return sanitizeAsterisks(result.text)
   const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
   throw new ChatGenerationError('chat_provider_failed',definite)
 }
 
-export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string){
+export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string,options?:ChatResourceOptions){
  const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
- const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000))
- if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined);if(parsed.reply)return {...parsed,reply:sanitizeAsterisks(parsed.reply)}}
+ const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
+ if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
  const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
  throw new ChatGenerationError('chat_provider_failed',definite)
 }
 
-export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string){
+export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
  const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
- const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000))
- if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce);if(parsed.reply)return {...parsed,reply:sanitizeAsterisks(parsed.reply)}}
+ const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
+ if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
  throw new ChatGenerationError('chat_provider_failed',typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status))
 }

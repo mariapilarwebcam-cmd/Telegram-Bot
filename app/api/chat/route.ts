@@ -1,4 +1,9 @@
-import {readVisualState,visualSummary,applyVisualDelta,type VisualSnapshot} from '@/lib/visual-context-state'
+import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
+import {relevantMemory} from '@/lib/narrative-memory-selection'
+import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
+import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
+import {consolidateFeedback} from '@/lib/narrative-feedback'
+import {readVisualState,visualSummary,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
 import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
@@ -218,6 +223,7 @@ async function bl12_POST(request: Request) {
     let memory:State|null=null
     let sourceEpoch:string|null=null
     let batch:Batch|null=null
+    let learningFrame:LearningFrame|null=null,learningDelta:LearningDelta|undefined,usage:TextUsage|undefined
     let delta:Delta|undefined
     let reservation
     try{
@@ -261,7 +267,8 @@ async function bl12_POST(request: Request) {
     const vipUsed=isVip?await chatVipUsage(db,tid):0
 
     const isHookModeAfter = operation.mode === 'hook_initial' || operation.mode === 'hook'
-    const rawHistory = memoryUnavailable?[]:await getRecentMessages(tid, character_id, 8)
+    const resource=await economicProfile(db,tid,isVip),profile=resource.profile
+    const rawHistory = memoryUnavailable?[]:await getRecentMessages(tid, character_id, Math.max(8,policyFor(profile).historyRows))
     const userMsgCount = await countUserMessages(tid, character_id)
 
     const currentUserMsgCount = userMsgCount || 0
@@ -291,12 +298,13 @@ async function bl12_POST(request: Request) {
     const spend7d=verifiedRecommendationSpend??spend7dRow?.total??0
     const shouldUpsellVip = !isVip && spend7d >= 150 && !usedPass
 
-    const sortedHistory = [...(memory?filterRecentMemory(memory,rawHistory):rawHistory)].sort((a: any, b: any) => {
+    let sortedHistory = [...(memory?filterRecentMemory(memory,rawHistory):rawHistory)].sort((a: any, b: any) => {
       const cmp = String(a.created_at || '').localeCompare(String(b.created_at || ''))
       if (cmp !== 0) return cmp
       return (a.id || 0) - (b.id || 0)
     })
 
+    sortedHistory=selectRecentContext(sortedHistory,profile)
     const messages = sortedHistory.map((m: any) => ({
       role: m.role,
       content: m.content,
@@ -340,14 +348,10 @@ async function bl12_POST(request: Request) {
         : `You are ${character.character_name}, role: ${character.archetype}.\n${personality}\n\nThe user's name is ${user.first_name}.\n\n${genderRules}\n\nNever break character.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
 
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
-    let systemPrompt = buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt)
+    let systemPrompt = withResponseBudget(buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt),profile,newLevel.level)
 
 
-    if(memory?.enabled&&sourceEpoch===memory.epoch){
-      systemPrompt+='\n'+injectMemory(memory.memory)
-      try{batch=await prepareBatch(db,memory,currentUserMsgCount)}catch{/* no extraction on memory failure */}
-      if(batch&&needsModel(batch.sources))systemPrompt+=extractionInstruction(batch.nonce,batch.sources,sortedHistory.map((m:any)=>m.id))
-    }
+    if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+relevantMemory(memory.memory,message,profile)
     let commercialSignal:CommercialSignal|undefined
     const fCandidate=COMMERCIAL_INTELLIGENCE_ENABLED&&(detectPhotoRequest(message,lang)||isPeakDesire||(newLevel.level>=3&&nextUserMsgCount%6===0&&!usedPass)||isPhotoMilestone(nextUserMsgCount,(user.purchased_gems||0)>=getImageCost(newLevel.level)))
     const fNonce=fCandidate?randomUUID():undefined
@@ -358,22 +362,24 @@ async function bl12_POST(request: Request) {
     try{
 
       if(NARRATIVE_MEMORY_ENABLED){
-        const admitted=await admitMemoryProvider(db,batch?.state??memory,tx=>beginChatProvider(tx,operation!),{user_id:tid,character_id})
+        const admitted=await admitMemoryProvider(db,memory,tx=>beginChatProvider(tx,operation!),{user_id:tid,character_id})
         started=admitted.started
-        if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==(batch?.state.revision??memory.revision)):!!admitted.current)){
+        if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==memory.revision):!!admitted.current)){
           batch=null;memory=admitted.current
           if(memory){
-            const fresh=filterRecentMemory(memory,rawHistory).sort((a:any,b:any)=>(a.id||0)-(b.id||0))
+            const fresh=selectRecentContext(filterRecentMemory(memory,rawHistory).sort((a:any,b:any)=>(a.id||0)-(b.id||0)),profile)
+            sortedHistory=fresh
             messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:m.content})),{role:'user',content:message})
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
             const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:policy.effectiveLevel,language:lang,name:character.character_name})
-            systemPrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity))+(memory.enabled?'\n'+injectMemory(memory.memory):'')
+            systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)+(memory.enabled?'\n'+relevantMemory(memory.memory,message,profile):'')
           }else{
+            sortedHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
             const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:1,language:lang,name:character.character_name})
-            systemPrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity))
+            systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)
           }
         }
       }else started=await beginChatProvider(db,operation)
@@ -382,14 +388,16 @@ async function bl12_POST(request: Request) {
         return NextResponse.json(saved?chatOperationBody(saved):{status:'pending'},{status:202})
       }
 
+      try{learningFrame=await prepareLearning(db,memory,message,sortedHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
       try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
+      const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
-       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,batch?.nonce,fNonce,visualSnapshot?vNonce:undefined)
-       responseText=generated.reply;delta=generated.delta;commercialSignal=generated.commercial;visualDelta=generated.visual
+       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
+       responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual
       }else if(NARRATIVE_MEMORY_ENABLED){
-       const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,batch?.nonce)
+       const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
        responseText=generated.reply;delta=generated.delta
-      }else responseText=await generateChatResponse(messages,systemPrompt,intensity)
+      }else responseText=await generateChatResponse(messages,systemPrompt,intensity,resources)
     }catch(error:any){
       if(!started)throw error
       if(error?.definiteNoResult===true){
@@ -402,6 +410,7 @@ async function bl12_POST(request: Request) {
     }
     await storeChatResponse(db,operation,responseText,{is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
+      learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
       next_level_at:getNextLevelThreshold(newLevel.level),photo_offer_available:false,...(NARRATIVE_MEMORY_ENABLED?{narrative_epoch:sourceEpoch}:{})})
     const published=await publishChat(db,operation,HOOK_MODE_MESSAGES)
@@ -414,7 +423,10 @@ async function bl12_POST(request: Request) {
       evidence.push({id:Number(published.assistant_message_id),role:'assistant',content:responseText})
       await applyVisualDelta(db,tid,character_id,operation!.id,visualSnapshot,visualDelta,evidence)
     })
-    await afterPublishedMemory(async()=>{if(batch)await applyBatch(db,batch,delta,published.id)})
+    let learnedState:State|undefined
+    if(NARRATIVE_MEMORY_ENABLED)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message);if(r.changed&&'state' in r)learnedState=r.state})
+    if(NARRATIVE_MEMORY_ENABLED)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
+    if(memory&&learnedState&&visualSnapshot)await afterPublishedMemory(()=>preserveVisualAfterAdditiveLearning(db,memory!,learnedState!))
     await afterPublishedMemory(async()=>{
       const pace=preference(message)
       if(sourceEpoch&&pace)await persistPace(db,tid,character_id,sourceEpoch,published.user_message_id!,pace==='reset'?'usual':pace)

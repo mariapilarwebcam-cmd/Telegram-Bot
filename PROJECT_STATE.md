@@ -1,103 +1,90 @@
 # Taboo Realm — estado maestro vigente
 
-Actualizado: 28/11/2026. Fuente única de seguimiento de las ocho fases.
-Plan maestro aprobado. Fase 1 aprobada técnicamente y cerrada; Fase 2 no autorizada.
+Actualizado: 28/11/2026. Fase 1 cerrada y aprobada; Fase 2 cerrada técnicamente y aprobada por el propietario. Fase 3 no autorizada.
 
-## Candidato y protección
+## Candidatos y protección
 
-- Base de recuperación: `540151c5e9a580918624fb33787fec4085a8520e`.
-- Original preservado: C:/Users/user/TabooRealm-Backups/Deployable-Final-0c4c19d-20261127/Candidate.
-- Copia de trabajo: C:/Users/user/TabooRealm-Backups/Phase1-540151c5-20261128/Candidate.
-- Rama: `work/phase1-operational-recovery`; cierre mediante un único commit local integral de Fase 1, autorizado por el propietario. Evidencia y SHA en el expediente externo `../Local-Commit/`.
-- El historial anterior permanece en el commit base y sus expedientes; no se reproduce aquí.
-- Turso 001–031, R2 y variables de lanzamiento: estado comunicado por el propietario; no se verificaron remotamente.
-- D/F/031 y los 72 personajes Turbo se conservan. LoRA individual 1, ocho pasos, CFG 1, 768×1024. Elusarca e img2img desactivados.
+- Punto de recuperación de Fase 2: `2b96db98faef41abd9c6f05ec7e37041e75c84c2`, Fase 1 aprobada, rama original `work/phase1-operational-recovery`.
+- Original Fase 1 preservado: C:/Users/user/TabooRealm-Backups/Phase1-540151c5-20261128/Candidate.
+- Candidato oficial anterior preservado: `540151c5e9a580918624fb33787fec4085a8520e`, C:/Users/user/TabooRealm-Backups/Deployable-Final-0c4c19d-20261127/Candidate.
+- Copia independiente actual: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128/Candidate.
+- Rama actual: `work/phase2-individual-learning`; cierre autorizado mediante un único commit local de 31 archivos sobre 2b96db98. SHA y evidencia definitiva en ../Local-Commit/COMMIT-RESULT.json.
+- Expediente Fase 2: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128. Incluye REPORT.md, RESULTS.json, comparación, inventario, parche completo y PHASE2-REVIEW-COMPLETE.txt.
+- El cierre histórico de Fase 1 y sus pruebas permanecen en el commit base y el expediente Phase1; no se reabren.
+- Turso 001–031, R2 y variables de lanzamiento: estado comunicado por el propietario, sin comprobación remota en esta fase.
+- D/F/031 y los 72 personajes Turbo se conservan. Consentimiento individual obligatorio. LoRA individual 1, ocho pasos, CFG 1, 768×1024. Elusarca e img2img desactivados.
 
 ## Estado de las fases
 
-| Fase | Estado | Observación |
-|---|---|---|
-| 1. Seguridad, pagos y autonomía | CERRADA TÉCNICAMENTE | Aprobada por el propietario, incluidas las cuatro correcciones; pendientes operativos obligatorios antes del lanzamiento |
-| 2. Aprendizaje y rentabilidad | PENDIENTE | No implementada; esperar aprobación posterior |
-| 3. Personalidad y contexto | PENDIENTE | No implementada |
-| 4. Audio y voces | PENDIENTE | Arquitectura y voces actuales preservadas |
-| 5. Inteligencia comercial | PENDIENTE | No implementada |
-| 6. Pool y vestuario contextual | PENDIENTE | No implementada; derechos de regalos no ampliados |
-| 7. Validación integral | PENDIENTE | No confundir pruebas locales de Fase 1 con aceptación real |
-| 8. Consolidación y lanzamiento | PENDIENTE | El commit local de Fase 1 no autoriza el lanzamiento; sin push ni despliegue de esta fase |
+| Fase | Estado |
+|---|---|
+| 1. Seguridad, pagos y autonomía | Cerrada técnicamente y aprobada; pendientes operativos antes del lanzamiento |
+| 2. Aprendizaje individual y rentabilidad | CERRADA TÉCNICAMENTE Y APROBADA; validación económica real pendiente en Fase 7 |
+| 3. Personalidad y contexto | No autorizada |
+| 4. Audio y voces | Pendiente; sistema actual preservado |
+| 5. Inteligencia comercial | Pendiente; cambios de límites promocionales aplazados |
+| 6. Pool y vestuario contextual | Pendiente; funcionalidades aprobadas preservadas |
+| 7. Validación integral | Pendiente; no confundir fixtures con calidad real |
+| 8. Consolidación y lanzamiento | Pendiente; sin autorización de push o despliegue |
 
-## Decisiones vigentes
+## Fase 2: implementación local
 
-- Recuperación determinista, sin llamadas generativas ni cambios de proveedor.
-- Regalos nunca iniciados conservan una ejecución original separada; mismo evento y snapshot existente.
-- Restitución exacta, una sola vez, excluyente con entrega tardía. Sin cortesías ni equivalencias inventadas.
-- Resoluciones financieras: autenticación Telegram y administradores de `STARS_REVIEW_ADMIN_IDS`; ser agente de soporte no concede permiso económico.
-- Cierre no económico de incidencia autorizado expresamente: actor y hash de evidencia; no cambia entrega, derechos o saldos.
-- 032 atómica autorizada expresamente y validada solo en SQLite sintético local.
-- Diagnóstico legacy de cinco reservas por lote autorizado expresamente: solo registra incidencia cuando falta evidencia.
-- Programador definitivo pendiente entre Vercel Pro y Cloudflare. No contratar ni crear infraestructura; no fijar una frecuencia incompatible.
-- Las rutas autenticadas son independientes del programador. La programación real debe quedar resuelta antes del lanzamiento.
-- Se conserva `last_code === 'ok'` en el criterio estricto de salud.
+- D es la única memoria narrativa. Preferencias abiertas y citas verificables; incertidumbre requiere confirmación. Aislamiento por usuario/personaje, consentimiento, corrección, olvido y supresión.
+- Una política central define cinco perfiles deterministas basados en compras acreditadas y suscripción; un saldo agotado no convierte a un comprador en gratuito. Los errores de consulta usan un perfil ocasional temporal, sin persistir clasificación ni conceder derechos. Solo pagos aplicados o historial acreditado establecen comprador; intentos pendientes/fallidos no lo establecen.
+- Consolidación 6/24/12/8/6 turnos. Preferencias importantes de comunicación, límites y correcciones explícitas se procesan inmediatamente después de publicar; ordinarios no vencidos no consultan consolidación.
+- Una única llamada habitual al modelo de chat; D2 incremental con citas y referencias al contexto existente. Captura acotada de una fuente pendiente por intervalo y revisión de hasta 96 operaciones por lote; cursor sin omisiones silenciosas.
+- Historial y selección de recuerdos según perfil; mensaje actual y último intercambio completo intactos. No se eliminan recuerdos al cambiar de perfil.
+- Salidas iniciales 480/384/560/650/650. D/F/031 comparten el presupuesto; apéndices incompletos o finish_reason=length no se aceptan. Sin llamada de reparación.
+- VIP hasta 24 recuerdos compactos frente a 16 del habitual; JSON máximo de D permanece en 4096 bytes, trabajo 2048 y presupuesto lógico 8192. Prueba local de 24 recuerdos: 3923 bytes.
+- Feedback individual positivo/negativo y espejo de emoji existente, con procedencia, CAS, límites 8/8/16/16/32 filas. Una reacción aislada no produce aprendizaje permanente; adaptación tentativa de longitud con evidencia repetida y caducidad.
+- 033 independiente preparada y validada exclusivamente en SQLite desechable: tabla de evidencia sin texto de conversaciones, índice y dos triggers exactos. No modifica migraciones 001–032 ni se instala remotamente.
+- Telemetría sin contenido: tokens reales informados, razonamiento/caché, modelo/proveedor/perfil y coste reportado, cuando existen; éxito en metadata de la escritura existente y registro saneado. Estimaciones y coste reportado diferenciados.
+- Continuidad 031 conservada mediante CAS de sello solo ante adiciones/cursor sin cambios de privacidad, límites o fuentes; corrección, olvido y consentimiento mantienen la invalidación original.
+- Sin cambios en precios, probabilidades, promociones, voces, emoción dinámica, inventario multimedia, LoRA ni parámetros del proveedor.
 
-## Fase 1 implementada y cerrada técnicamente
+## Validación y límites de evidencia
 
-- Coordinador con claims, fences, cursor, rotación de colas, backoff y plazo global de 45 segundos.
-- Reutilización de recuperación Stars y recibos USDT; descubrimiento USDT y VIP mediante verificadores existentes.
-- Chat: publica respuestas guardadas, restituye reservas seguras y permite certificación administrativa de fallo definitivo.
-- Fotografías y audio: recupera artefactos; reabre revisión solo con prueba de bytes; bloquea entrega tardía tras restitución.
-- Regalos: `recoverOnly` impide iniciar generación; no elimina el outfit asignado.
-- Incidencias y alertas durables deduplicadas; un aviso incierto no se reenvía ciegamente.
-- Soporte: barrido autenticado de entregas previamente admitidas. Referidos conserva su recuperación existente.
-- Proactivas: cursor persistente y ventanas locales intactas; cobertura final pendiente de la cadencia elegida.
-- Inventario: comprueba el marcador sin activarlo y diagnostica reservas legacy sin restituirlas por suposición.
-- Métricas sin SQL, credenciales o mensajes privados; heartbeat y observación independiente desde mantenimiento.
-
-## Validación y evidencias
-
-Expediente: C:/Users/user/TabooRealm-Backups/Phase1-540151c5-20261128/Evidence.
-
-- Histórico previo a la corrección focalizada: 42 casos distintos aprobados: 27 nuevos de recuperación, 8 de pagos afectados, 3 de audio y 4 Python.
-- Último TypeScript: salida 0. Python 3.12.3 en WSL aislado; Node 22.23.5.
-- 032 preservó filas de 87 tablas previas y secuencias; rollback completo ante fallo inyectado.
-- Esquema sintético previo a esta revisión: 93 tablas, 76 índices propios y 195 triggers; integridad correcta y cero violaciones FK.
-- Medición histórica anterior (no vigente para la corrección): camino vacío representativo: 10 consultas, 3 sentencias de escritura, 1 transacción y aproximadamente 5,7 ms locales; no incluye latencia remota ni comprobación del marcador.
-- Sin instalaciones de dependencias, pruebas generales, proveedores o generaciones reales.
+- 46 casos nuevos distintos aprobados y 43 anteriores directamente afectados aprobados, con ejecuciones parciales tras las correcciones; no se repite la batería cerrada de Fase 1.
+- TypeScript comprobado con Node 22.23.5, salida 0; registro definitivo en RESULTS.json/Evidence.
+- 033: rollback ante fallo inyectado, conservación de tablas/filas previas, integridad/FK y validadores exactos, incluidas garantías de Fase 1.
+- Pruebas con conexiones SQLite independientes: CAS, corrección, borrado, escrituras tardías y feedback.
+- Compatibilidad de los cuatro estados D/F con 031; una llamada simulada por turno, replays y metadata privada.
+- Comparación offline: 24 escenarios por perfil (120 ensamblados), ES/EN y ambos géneros. Tokens estimados por UTF8/3, no tokenizer ni facturación.
+- Gratuito recurrente: reducción media normalizada estimada 20,75 %; 8/24 escenarios superan 25 %. Ahorro offline del 20,75 % aceptado provisionalmente por el propietario. La comprobación económica real, incluido el objetivo del 25 %, queda en Fase 7 sin recortes adicionales.
+- Calidad real del diálogo y suficiencia de los límites con apéndices densos siguen pendientes de validación controlada autorizada. No se afirma rentabilidad.
+- La implementación y sus pruebas no utilizaron proveedores, credenciales, SQL remoto, generaciones, build, regresión integral, commits, push o despliegue. Cierre posterior: un único commit local autorizado. USD externos 0.
 
 ## Pendientes obligatorios antes del lanzamiento
 
-1. Elegir y conectar el programador (decisión Vercel Pro/Cloudflare pendiente), fijar la cadencia y configurar `RECOVERY_EXPECTED_INTERVAL_SECONDS`.
-2. Programar `/api/cron/gift-delivery` independientemente del recuperador.
-3. Instalar la versión definitiva de `032_operational_recovery.sql`, con respaldo y autorización separada para el destino.
-4. Confirmar y activar los límites de inventario mediante el procedimiento aprobado. El respaldo consultado carece del marcador; el estado vivo de Turso no se ha consultado.
-5. Validar recuperación y alertas reales, incluidos su canal, recepción y supervisión ante caída del programador.
-6. Medir costes operativos efectivos con la frecuencia y carga reales.
+1. Elegir y conectar programador (Vercel Pro/Cloudflare pendiente), cadencia y RECOVERY_EXPECTED_INTERVAL_SECONDS.
+2. Programar /api/cron/gift-delivery independientemente del recuperador; este no inicia inferencias.
+3. Instalar la versión definitiva de 032 con respaldo y autorización separada; 033 también requiere aprobación y procedimiento de instalación antes de activar su feedback en destino.
+4. Confirmar y activar límites de inventario mediante el procedimiento aprobado.
+5. Validar recuperación y alertas reales, canal/recepción y supervisión de caída del programador.
+6. Medir costes operativos efectivos con frecuencia y carga reales.
+7. En Fase 7: verificar calidad, consumo facturado y objetivo económico en cargas comparables antes de afirmar ahorro real o rentabilidad.
 
-El cierre técnico no elimina estos pendientes ni autoriza acciones remotas.
+## Garantías de Fase 1 conservadas
 
-## Límites conservados
-
-- Stars nunca recibido: no importar o acreditar historial sin contrato oficial y vinculación suficiente.
-- Cuota VIP de otro ciclo o ya al tope: no inventar compensación; necesita política explícita o entrega segura original.
-- Resultado incierto, reserva sin padre o evidencia incompleta: incidencia y revisión; no devolver recursos por antigüedad.
-- Capacidad y tiempos dependen de frecuencia y carga; no prometer un plazo máximo sin programador activo.
+Recuperación determinista con claims/fences, incidentes recurrentes deduplicados, revisiones administrativas con actor y hash, restitución exacta e idempotente y límites temporales estrictos. Regalos nunca iniciados mantienen ejecución original separada, snapshot y evento. Resultados inciertos o evidencia insuficiente requieren revisión; no hay inferencia, restitución por antigüedad ni compensación inventada.
 
 ## Siguiente paso
 
-Esperar autorización para resolver los pendientes operativos antes del lanzamiento. No iniciar Fase 2.
-El versionado local no repite pruebas, auditorías ni builds. USD externos 0; sin push, despliegue, servicios externos ni SQL remoto.
+Esperar autorización para resolver los pendientes operativos y las validaciones reales. PHASE2-CORRECTIVE-REVIEW.txt y PHASE2-REVIEW-COMPLETE.txt conservan las entregas aprobadas. No iniciar Fase 3 ni realizar acciones remotas sin autorización expresa.
 
-## Corrección focalizada de Fase 1 tras revisión favorable
+## Correcciones focalizadas de Fase 2 (28/11/2026)
 
-- Se conservan el commit base, las garantías económicas y los archivos de migraciones 001–031.
-- Incidencias: episodios de recurrencia solo ante evidencia de fuente estrictamente nueva; cierres/actor/hash históricos inmutables y alertas sin duplicación por polling.
-- Colas: selección compartida con detección de trabajo, vencimientos/backoff y separación de revisión humana/terminales. Descubrimiento tardío USDT/VIP conservado con espera de 5 minutos a 24 horas persistida antes de consultar; no se caducan facturas por su antigüedad.
-- Coordinador: presupuesto global incluye lecturas iniciales y finalización; los fences alcanzan servicios que importan la conexión global. Finalización de cola ligada al coordinador, `finishJob` exige rowsAffected=1 y ACK; pérdida de propiedad/plazo o ACK incierto no devuelve éxito.
-- Regalos: nueva ruta autenticada `/api/cron/gift-delivery` para la ejecución original nunca iniciada, un evento por invocación, sin otra asignación ni consumo; `initialOnly` revalida dentro de la transacción. Recuperación conserva `recoverOnly` y no infiere. Ninguna ruta se ha invocado con proveedores reales.
-- 032 definitiva de Fase 1 aprobada técnicamente y pendiente de instalación remota: añade revisión de incidencia, una tabla de backoff de descubrimiento y cinco índices respecto al expediente anterior. Validación final específica en `../Corrections/`.
-- Programación de todas las rutas, incluida entrega original de regalos, pendiente de elección Vercel Pro/Cloudflare antes del lanzamiento. No se creó infraestructura. Fase 2 no iniciada.
+- Historial: solo protege índices de una pareja real; vacíos, mensajes exclusivos del personaje y turnos sin respuesta no producen accesos negativos. La petición actual sigue anexándose íntegra en la ruta.
+- D: validación estructural de almacenamiento separada de admisión e inyección. Recuerdos históricos conservados sin reescritura automática; nuevos/modificados y confirmaciones aplican controles vigentes. Una exclusión individual no invalida la relación ni altera HMAC, consentimiento o barreras.
+- Perfil: recibos verificados determinan actividad habitual; compras con estado aplicado y suscripciones históricas pagadas reconocen compradores aunque falte el recibo moderno. review_required sin prueba de aplicación, suscripciones pendientes/fallidas e intentos sin acreditar no elevan el perfil.
+- Una consulta de clasificación, sin escrituras ni cachés; prueba VIP ya disponible evita la consulta. Fallos de consulta quedan explícitos y temporales.
+- Validación correctiva: 13 casos nuevos y 9 anteriores directamente afectados aprobados; TypeScript salida 0. No se repiten las 89 pruebas anteriores ni builds.
+- 033 y migraciones 001–032 intactas. Sin llamadas externas, SQL remoto, commits, push o despliegue. Fase 3 no iniciada. USD externos 0.
 
-## Evidencia de cierre aprobado
+## Cierre definitivo aprobado de Fase 2
 
-- Aprobación técnica expresa del propietario, incluida la corrección focalizada: 19 casos nuevos y 10 anteriores directamente afectados aprobados; TypeScript salida 0. Se reutilizan sus registros sin repetir las pruebas.
-- El único cambio de contenido posterior a esa aprobación es este cierre de PROJECT_STATE.md. El commit incluye exclusivamente los 41 archivos autorizados de la entrega inicial y su delta correctivo.
-- Original 540151c5 y respaldos preservados. Los pendientes operativos anteriores siguen abiertos y Fase 2 no se inicia.
+- Aprobación técnica expresa del propietario, incluida la corrección de los tres hallazgos. No se repiten pruebas, auditorías, comparativas ni builds durante el versionado.
+- Se versionan exclusivamente los 31 archivos del consolidado aprobado; el único cambio posterior de contenido es este cierre de PROJECT_STATE.md.
+- Pendientes conservados: instalación autorizada de 033; validación real del aprendizaje y calidad del diálogo; medición de tokens facturados y rentabilidad; comprobación del objetivo económico en Fase 7. No se afirma rentabilidad ni ahorro facturado.
+- Todos los pendientes operativos de Fase 1 siguen abiertos: programador y cadencia, gift-delivery independiente, instalación definitiva de 032, límites de inventario, recuperación y alertas reales, costes operativos efectivos.
+- Base 2b96db98 y original 540151c5 preservados; sin push, despliegue, SQL remoto ni servicios externos. Fase 3 no iniciada. USD externos 0.

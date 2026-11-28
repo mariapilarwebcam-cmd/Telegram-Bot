@@ -1,3 +1,4 @@
+import {individualFeedbackInstalled} from './narrative-learning-schema'
 import {createHash} from 'node:crypto'
 export type FeedbackSQL={execute(input:any):Promise<{rows:any[];rowsAffected:number;lastInsertRowid?:number|bigint}>;transaction?(mode:'write'|'read'):Promise<FeedbackTx>}
 type FeedbackTx=FeedbackSQL&{commit():Promise<void>;rollback():Promise<void>;close?():void}
@@ -90,7 +91,8 @@ export async function setReaction(db:FeedbackSQL,owner:string,body:any,versioned
   if(expected!==undefined&&expected!==(receipt?.revision??0))throw new FeedbackError(409,'reaction_conflict',reactionAck(message,receipt))
   if(message.reaction===body.reaction)return reactionAck(message,receipt)
   if(!receipt){await tx.execute({sql:'INSERT INTO message_reaction_receipts(message_id,owner_id,reaction_value) VALUES(?,?,?)',args:[message.id,owner,message.reaction]});receipt=(await tx.execute({sql:'SELECT * FROM message_reaction_receipts WHERE message_id=? AND owner_id=?',args:[message.id,owner]})).rows[0]}
-  const learn=body.reaction!==null&&receipt.eligible_epoch===1&&receipt.applied_at===null
+  const individual=await individualFeedbackInstalled(tx)
+  const learn=!individual&&body.reaction!==null&&receipt.eligible_epoch===1&&receipt.applied_at===null
   if(learn){const words=Array.from(new Set(String(message.content).toLowerCase().replace(/[^\w\sáéíóúñ]/g,'').split(/\s+/))).filter(w=>w.length>2&&!STOP_WORDS.has(w)).slice(0,5)
    for(const word of words){const updated=await tx.execute({sql:`INSERT INTO learned_triggers(word,type,weight) VALUES(?,'heat',2) ON CONFLICT(word,type) DO UPDATE SET weight=weight+2 WHERE typeof(weight) IN ('integer','real') AND weight>=0 AND weight<=9007199254740989`,args:[word]});if(updated.rowsAffected!==1)throw new FeedbackError(503,'reaction_learning_unavailable')}
   }
