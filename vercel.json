@@ -29,6 +29,9 @@
     },
     "app/api/cron/maintenance/route.ts": {
       "maxDuration": 60
+    },
+    "app/api/cron/payment-reconciliation/route.ts": {
+      "maxDuration": 60
     }
   },
   "crons": [
@@ -46,7 +49,7 @@
     },
     {
       "path": "/api/bot/cron_referral_notifications",
-      "schedule": "0 3 * * *" 
+      "schedule": "0 3 * * *"
     }
   ]
 }

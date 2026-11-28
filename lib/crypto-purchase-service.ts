@@ -5,6 +5,7 @@ import { assertCryptoInvoiceSchema,getUser,getCryptoInvoice,getCryptoReceipts,ge
   type CommissionTarget } from '@/lib/db-queries'
 
 export interface CryptoPurchaseServiceOptions {
+  fetcher?: typeof fetch
   verifiedOnly?: boolean
   recoveryLeaseToken?: string
   beforeApply?: () => Promise<boolean>
@@ -61,7 +62,7 @@ export async function checkCryptoPurchase(owner:string,reference:unknown,options
     if(options.verifiedOnly && (!receipt || receipts.length!==1 || receipt.status!=='verified'))return review('crypto_recovery_ineligible')
     if(!receipt){
       const result=await discoverAndVerifyTonUsdtPayment({
-        fetch,recipient:invoice.recipient,apiKey:process.env.TONAPI_KEY
+        fetch:options.fetcher??fetch,recipient:invoice.recipient,apiKey:process.env.TONAPI_KEY
       },{reference,expectedAmountUnits:invoice.expected_amount_units})
       if(result.status==='rejected'){
         if(result.reason==='ambiguous_payment'){

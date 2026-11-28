@@ -1,3 +1,4 @@
+import {recoveryInstalled,one as recoveryOne} from './operational-recovery-schema'
 import {onboardingState} from './onboarding-state'
 import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
@@ -32,6 +33,7 @@ async function write<T>(db:ChatSQL,work:(tx:ChatTx)=>Promise<T>):Promise<T>{
 }
 async function one(db:ChatSQL,sql:string,args:any[]=[]){return (await db.execute({sql,args})).rows[0]??null}
 export async function chatSchemaReady(db:ChatSQL){
+ await recoveryInstalled(db)
  const names=['chat_operations','chat_pending_user','chat_initial_hook_claim','chat_identity_immutable',
  'chat_state_transition','chat_result_immutable','chat_presentation_once','chat_no_delete','chat_publication_once']
  const rows=await db.execute({sql:`SELECT name FROM sqlite_schema WHERE name IN (${names.map(()=>'?').join(',')})`,args:names})
@@ -124,11 +126,14 @@ export async function markChatReview(db:ChatSQL,op:ChatOperation,reason:string){
  await db.execute({sql:"UPDATE chat_operations SET status='review',reason=?,updated_at=datetime('now') WHERE id=? AND user_id=? AND status='provider_started'",args:[reason,op.id,op.user_id]})
 }
 export async function refundChat(db:ChatSQL,op:ChatOperation,reason:string,definiteProviderFailure=false){
- return write(db,async tx=>{
+ return write(db,tx=>refundChatInTx(tx,op,reason,definiteProviderFailure))
+}
+export async function refundChatInTx(tx:ChatSQL,op:ChatOperation,reason:string,definiteProviderFailure=false){
   const saved=await getChatOperation(tx,op.user_id,op.request_id)
   if(!saved)throw Error('chat_operation_missing')
   if(saved.status==='refunded')return saved
-  if(saved.status!=='reserved' && !(definiteProviderFailure&&saved.status==='provider_started'))return saved
+  const certified=saved.status==='review'&&await recoveryInstalled(tx)&&await recoveryOne(tx,'SELECT operation_id FROM recovery_chat_resolutions WHERE operation_id=?',[saved.id])
+  if(saved.status!=='reserved' && !(definiteProviderFailure&&(saved.status==='provider_started'||certified)))return saved
   if(saved.mode==='bonus'||saved.mode==='vip_bonus'){
    const restored=await tx.execute({sql:'UPDATE users SET bonus_gems=COALESCE(bonus_gems,0)+? WHERE telegram_id=? RETURNING telegram_id',args:[saved.units,saved.user_id]})
    if(restored.rows.length!==1)throw Error('chat_refund_user_missing')
@@ -144,7 +149,6 @@ export async function refundChat(db:ChatSQL,op:ChatOperation,reason:string,defin
   // hook_initial has no shared grant/debit to undo; its exclusive claim ends here.
   await tx.execute({sql:"UPDATE chat_operations SET status='refunded',reason=?,updated_at=datetime('now') WHERE id=?",args:[reason,saved.id]})
   return (await getChatOperation(tx,saved.user_id,saved.request_id))!
- })
 }
 export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
  return write(db,async tx=>{

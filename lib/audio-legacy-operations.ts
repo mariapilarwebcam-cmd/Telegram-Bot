@@ -1,3 +1,4 @@
+import {resolutionReply,reopenVerifiedArtifact} from './operational-recovery'
 // BL08 adapter for the existing 009/012/020 contract. No legacy economic fallback.
 import {randomUUID} from 'node:crypto'
 import {findOperation,getOperation,markProviderStarted,markProviderFinished,markGenerated,markStored,markReview,
@@ -88,7 +89,8 @@ async function previous(input:Identity,deps:AudioLegacyDependencies){
 async function reply(input:Identity,deps:AudioLegacyDependencies):Promise<AudioLegacyReply>{
  const response=await readPublicMultimediaReplay(deps.db,input.owner,'audio',input.requestId)
  if(response.status===200){
-  const found=await previous(input,deps),audio=await one(deps.db,'SELECT * FROM inventory_audio_details WHERE operation_id=?',[found!.operation.id])
+  const resolved=await resolutionReply(deps.db,input.owner,'audio',input.requestId);if(resolved)return resolved
+ const found=await previous(input,deps),audio=await one(deps.db,'SELECT * FROM inventory_audio_details WHERE operation_id=?',[found!.operation.id])
   if(!audio||audio.phrase_state!=='finished'||audio.tts_state!=='finished')throw Error('audio_result_inconsistent')
   const terms=JSON.parse(String(found!.detail.snapshot_json)).terms,selection=terms.economicSelection
   Object.assign(response.body,{audio_text:audio.phrase_text,emotion:audio.emotion,level:terms.plan.audioSnapshot.level,cost:selection.cost,free_token_used:selection.source==='inventory',vip_token_used:selection.source==='vip',idempotency_scope:'multimedia_legacy_v1'})
@@ -111,7 +113,7 @@ async function stored(deps:AudioLegacyDependencies,lease:MultimediaLease,value:A
  await withMultimediaLease(deps.db,lease,(tx,permit)=>permit('operation',()=>markStored(tx,{operationId:lease.operationId,audio:{audioR2Key:value.key}})))
 }
 async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNullable<Awaited<ReturnType<typeof previous>>>):Promise<AudioLegacyReply>{
- if(found.operation.status!=='pending')return reply(input,deps)
+ if(found.operation.status!=='pending'&&!(found.operation.status==='review'&&found.detail.artifact_manifest_json))return reply(input,deps)
  const lease=await acquireMultimediaLease(deps.db,found.operation.id,300)
  if(!lease)return reply(input,deps)
  const terms=JSON.parse(String(found.detail.snapshot_json)).terms
@@ -122,6 +124,7 @@ async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNull
    const manifest=JSON.parse(String(found.detail.artifact_manifest_json))
    if(manifest.namespace!==terms.plan.storageNamespace)throw Error('audio_storage_namespace_changed')
    const value=await deps.recover(manifest,terms.plan,AbortSignal.timeout(30000))
+   if(found.operation.status==='review')await reopenVerifiedArtifact(deps.db,lease,String(found.detail.artifact_manifest_json))
    await renewMultimediaLease(deps.db,lease,300)
    if(found.operation.stored_at===null)await stored(deps,lease,value)
    return await publish(input,deps,lease)
@@ -133,11 +136,13 @@ async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNull
  return reply(input,deps)
 }
 export async function reconcileLegacyAudioOperation(input:Identity,deps:AudioLegacyDependencies):Promise<AudioLegacyReply|null>{
+ const resolved=await resolutionReply(deps.db,input.owner,'audio',input.requestId);if(resolved)return resolved
  const found=await previous(input,deps)
  if(found&&!found.detail)return null // Existing 3.3 identity belongs to its publisher.
  return found?recover(input,deps,found):{status:409,body:{error:'operation_unknown',retry_safe:false}}
 }
 export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:AudioLegacyDependencies):Promise<AudioLegacyReply|null>{
+ const resolved=await resolutionReply(deps.db,input.owner,'audio',input.requestId);if(resolved)return resolved
  const found=await previous(input,deps)
  if(found)return found.detail?recover(input,deps,found):null
  if(!audioLegacyOperationsEnabled())return {status:503,body:{error:'audio_legacy_operations_disabled',retry_safe:false}}

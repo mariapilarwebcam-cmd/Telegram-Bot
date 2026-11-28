@@ -5,8 +5,8 @@ function loader(overrides={}){
  function load(file){
   if(cache.has(file))return cache.get(file)
   const exports={};cache.set(file,exports)
-  const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
-  vm.runInNewContext(source,{exports,TextEncoder,structuredClone,Buffer,Response,Request,URL,AbortSignal,Date,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,process:{env:{}},console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),require(id){if(id in overrides)return overrides[id];if(id.startsWith('node:'))return require(id);if(id.startsWith('@/'))return load(id.slice(2)+'.ts');if(id.startsWith('.'))return load(path.posix.normalize(path.posix.join(path.posix.dirname(file),id+'.ts')));throw Error('Unexpected import '+id)}})
+  const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
+  vm.runInNewContext(source,{exports,TextEncoder,structuredClone,Buffer,Response,Request,URL,AbortSignal,Date,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,process:{env:overrides.env??{}},console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),require(id){if(id in overrides)return overrides[id];if(id.startsWith('node:'))return require(id);if(id.startsWith('@/'))return load(id.slice(2)+'.ts');if(id.startsWith('.'))return load(path.posix.normalize(path.posix.join(path.posix.dirname(file),id+'.ts')));throw Error('Unexpected import '+id)}})
   return exports
  }
  return load

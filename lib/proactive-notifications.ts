@@ -1,4 +1,6 @@
 import {randomUUID,createHash} from 'node:crypto'
+import {recoveryInstalled} from './operational-recovery-schema'
+import {claimJob,finishJob} from './operational-recovery'
 import {isOfficialCharacter} from './character-catalog'
 import {atomic,automationSchema,one,query,utcEpoch,type AutomationDB,type AutomationSQL} from './automation-schema'
 import {notificationWindow} from './notification-preferences'
@@ -89,14 +91,17 @@ export async function runProactiveNotifications(db:AutomationDB,config:{token:st
  const summary={processed:0,sent:0,uncertain:0,deferred:0,errors:0}
  await recoverProactive(db)
  // Keyset through opted-in accounts prevents archived/ambiguous candidates starving others.
- let cursor=''
+ const job=await recoveryInstalled(db)?await claimJob(db,'proactive_cursor',60):null
+ if(await recoveryInstalled(db)&&!job)return summary
+ let cursor=job?.cursor??''
  for(let batch=0;batch<5&&Date.now()+10000<deadline;batch++){
   const rows=await query(db,'SELECT user_id FROM notification_preferences WHERE enabled=1 AND user_id>? ORDER BY user_id LIMIT 20',[cursor])
-  if(!rows.rows.length)break
+  if(!rows.rows.length){cursor='';break}
   for(const row of rows.rows){if(Date.now()+10000>=deadline)break;cursor=String(row.user_id)
    try{const d=await claimNotification(db,cursor);if(!d)continue;summary.processed++;const result=await dispatchNotification(db,d,config.send??fetch,{...config,appUrl:app.origin,deadline});if(result==='accepted')summary.sent++;else if(result==='uncertain')summary.uncertain++;else summary.deferred++}catch{summary.errors++}
   }
  }
+ if(job)await finishJob(db,job,cursor,summary.errors===0,{processed:summary.processed,errors:summary.errors})
  return summary
 }
 

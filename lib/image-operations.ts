@@ -1,3 +1,4 @@
+import {resolutionReply,reopenVerifiedArtifact} from './operational-recovery'
 import {randomUUID} from 'node:crypto'
 // Protected legacy image coordinator. No SDK mutation and no economic fallback.
 import {getOperation,markProviderStarted,markProviderFinished,markGenerated,markStored,markReview,type InventoryOperationTx,type InventoryOperationRow} from './inventory-operations'
@@ -105,7 +106,7 @@ async function recordStored(deps:ImageOperationDependencies,lease:MultimediaLeas
  await withMultimediaLease(deps.db,lease,async(tx,permit)=>{await permit('operation',()=>markStored(tx,{operationId:lease.operationId,image:stored}))})
 }
 async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDependencies,found:NonNullable<Awaited<ReturnType<typeof lookup>>>,ownedLease?:MultimediaLease):Promise<ImageOperationReply>{
- if(found.operation.status!=='pending')return result(input,deps)
+ if(found.operation.status!=='pending'&&!(found.operation.status==='review'&&found.detail.artifact_manifest_json))return result(input,deps)
  const lease=ownedLease??await acquireMultimediaLease(deps.db,found.operation.id,300)
  if(!lease)return result(input,deps)
  const existing=await one(deps.db,"SELECT name FROM sqlite_master WHERE name='multimedia_existing_artifacts'")
@@ -120,6 +121,7 @@ async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDepe
   // recovery action: no provider invocation, PUT, reselection or second debit.
   try{
    const stored=await deps.recover(JSON.parse(String(found.detail.artifact_manifest_json)),AbortSignal.timeout(30000))
+   if(found.operation.status==='review')await reopenVerifiedArtifact(deps.db,lease,String(found.detail.artifact_manifest_json))
    await renewMultimediaLease(deps.db,lease,300)
    if(found.operation.stored_at===null)await recordStored(deps,lease,stored)
    return await publication(input,deps,lease,stored)
@@ -136,10 +138,12 @@ async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDepe
  return result(input,deps)
 }
 export async function reconcileImageOperation(input:ImageOperationInput,deps:ImageOperationDependencies):Promise<ImageOperationReply>{
+ const resolved=await resolutionReply(deps.db,input.owner,'image',input.requestId);if(resolved)return resolved
  const found=await lookup(input,deps)
  return found?recoverExisting(input,deps,found):{status:409,body:{error:'operation_unknown',retry_safe:false}}
 }
 export async function handleImageOperation(input:ImageOperationInput,deps:ImageOperationDependencies):Promise<ImageOperationReply|null>{
+ const resolved=await resolutionReply(deps.db,input.owner,'image',input.requestId);if(resolved)return resolved
  const previous=await lookup(input,deps)
  if(previous)return recoverExisting(input,deps,previous)
  if(!imageLegacyOperationsEnabled())return null

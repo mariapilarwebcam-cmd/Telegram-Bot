@@ -65,10 +65,10 @@ export async function claimVipTonDispatch(db:Client,row:VipTonRow,sender:string)
   return result.rowsAffected===1
  })
 }
-export async function confirmVipTonIntent(db:Client,owner:string,requestId:string,body:{trace_id?:unknown;discovery_cursor?:unknown}){
+export async function confirmVipTonIntent(db:Client,owner:string,requestId:string,body:{trace_id?:unknown;discovery_cursor?:unknown},worker?:{fetcher:typeof fetch;beforeApply:()=>Promise<boolean>}){
  const row=await readVipTonIntent(db,owner,requestId);if(!row)return null
  const credited=await findCreditedVip(db,row.reference,owner)
  if(credited)return {...vipTonPresentation(row),status:'paid',already:true,subscription:credited}
  if(row.network!=='ton-mainnet'||row.jetton_master!==VIP_TON_MASTER||row.currency!=='USDT')throw Error('vip_ton_snapshot_invalid')
- return {...vipTonPresentation(row),...await confirmVipCrypto(db,owner,{reference:row.reference,plan:row.plan,trace_id:body.trace_id,discovery_cursor:body.discovery_cursor},row.recipient)}
+ return {...vipTonPresentation(row),...await confirmVipCrypto(db,owner,{reference:row.reference,plan:row.plan,trace_id:body.trace_id,discovery_cursor:body.discovery_cursor},row.recipient,worker)}
 }

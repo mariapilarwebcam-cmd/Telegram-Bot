@@ -127,3 +127,21 @@ async def catch_all(request: Request, path: str):
             await bot.session.close()
         except Exception:
             logger.warning("No se pudo cerrar la sesión del bot de soporte")
+
+
+@app.get('/api/support/webhook/recover')
+@app.get('/recover')
+async def recover_support_batch(request: Request):
+    secret = os.getenv('CRON_SECRET', '')
+    if not secret or not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + secret):
+        raise HTTPException(status_code=403, detail='Forbidden')
+    from api.support.recovery import sweep_support
+    bot = Bot(token=SUPPORT_BOT_TOKEN)
+    bot.session.timeout = 8
+    try:
+        async with asyncio.timeout(45):
+            return await sweep_support(bot)
+    except Exception:
+        return JSONResponse({'error': 'support_recovery_unavailable'}, status_code=503)
+    finally:
+        await bot.session.close()

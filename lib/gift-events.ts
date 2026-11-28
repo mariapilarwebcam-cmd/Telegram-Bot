@@ -1,3 +1,4 @@
+import {RECOVERY_DDL} from './operational-recovery-schema'
 import { isOfficialCharacter } from './character-catalog'
 // B1 core. No routes, credentials, migrations or provider imports; disabled by default.
 import { createHash, randomUUID } from 'node:crypto'
@@ -111,6 +112,7 @@ const extendedGiftDDL:Record<string,string> = {
 export async function checkGiftSchema(db: SQL) {
   const rows = (await db.execute('SELECT name,type,tbl_name,sql FROM sqlite_schema')).rows as Row[]
   const issues: string[] = []
+  if(rows.some(r=>String(r.name).startsWith('recovery_')))for(const [name,signature] of Object.entries(RECOVERY_DDL)){const row=rows.find(r=>r.name===name);if(!row||row.type!==signature.type||row.tbl_name!==signature.table||typeof row.sql!=='string'||ddlHash(row.sql)!==signature.hash)issues.push('definition:'+name)}
   for (const [name, hash] of Object.entries(expected)) {
     const row = rows.find(r => r.name === name)
     const actual = typeof row?.sql === 'string' ? ddlHash(row.sql) : ''
@@ -130,6 +132,7 @@ export async function checkGiftSchema(db: SQL) {
         typeof row.sql !== 'string' || ddlHash(row.sql) !== hash) issues.push('definition:' + name)
   }
   for (const row of rows) {
+    if(RECOVERY_DDL[String(row.name)]&&String(row.name).startsWith('recovery_'))continue
     const narrative=reviewedNarrativeDDL[String(row.name)]
     if(narrative){if(!(row.type==='trigger' && row.tbl_name===narrative.table && typeof row.sql==='string' && ddlHash(row.sql)===narrative.hash))issues.push('definition:'+String(row.name));continue}
     if (row.type === 'trigger' && row.tbl_name === 'conversation_history' &&

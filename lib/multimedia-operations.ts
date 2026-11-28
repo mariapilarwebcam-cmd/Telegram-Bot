@@ -1,3 +1,5 @@
+import {recoveryInstalled} from './operational-recovery-schema'
+import {resolutionReply} from './operational-recovery'
 // BL06 infrastructure only. No route/provider integration, no activation of 008.
 import { randomUUID } from 'node:crypto'
 import { startOperation, consumeForOperation, getOperation, findOperation,
@@ -32,6 +34,7 @@ async function write<T>(db: MultimediaDB, work: (tx: MultimediaTx) => Promise<T>
 }
 const required = ['multimedia_operation_details','multimedia_operation_lease','multimedia_no_replace','multimedia_initial','multimedia_identity','multimedia_lease','multimedia_evidence_once','multimedia_compensation','multimedia_manifest','multimedia_result','multimedia_no_delete','multimedia_parent_replace','multimedia_parent_delete','multimedia_parent_update','multimedia_parent_permit','multimedia_parent_evidence','multimedia_audio_insert','multimedia_audio_insert_permit','multimedia_audio_delete','multimedia_audio_update','multimedia_audio_permit','multimedia_reservation_update','multimedia_reservation_permit','multimedia_ledger_update','multimedia_ledger_delete','multimedia_ledger_replace','multimedia_snapshot','multimedia_stable_artifact','multimedia_storage_binding','multimedia_publication_binding','multimedia_exact_image_keys','multimedia_reference_binding','multimedia_no_signed_result']
 export async function requireMultimediaSchema(tx: InventoryOperationTx) {
+  await recoveryInstalled(tx)
   const placeholders = required.map(() => '?').join(',')
   const rows = await sql(tx, 'SELECT name FROM sqlite_master WHERE name IN (' + placeholders + ')', required)
   if (rows.rows.length !== required.length || Number((await one(tx, 'PRAGMA foreign_keys')).foreign_keys) !== 1) throw Error('multimedia_schema_unavailable')
@@ -213,6 +216,8 @@ export async function readPrivateMultimediaResult(db: InventoryOperationTx, owne
 }
 // Whitelist projection: private JSON, keys and the locked original never enter a DTO.
 export async function readPublicMultimediaReplay(db: InventoryOperationTx, owner: string, kind: 'image' | 'audio', requestId: string) {
+ const resolved=await resolutionReply(db,owner,kind,requestId);if(resolved)return resolved
+
   const found = await readPrivateMultimediaResult(db,owner,kind,requestId)
   if (!found) return {status:409,body:{error:'operation_unknown',retry_safe:false}}
   const {operation:o,result:r} = found

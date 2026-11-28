@@ -77,13 +77,14 @@ async function prepare(tx:SQL,e:any,selected:NewImageGenerationAdmission,onGuard
  const context:Context={userId:String(e.user_id),characterId:Number(e.character_id),eventId:Number(e.id),outfitKey:String(e.outfit_key),outfitName:String(o.name),outfitPrompt:String(o.prompt_tag),characterName:String(c.character_name),archetype:String(c.archetype),gender:String(c.gender)}
  return {context,consumedInventoryId:Number(e.consumed_inventory_id),thankYouMessageId:Number(e.thank_you_message_id),providerId:selected.providerId,modelId:selected.modelId,prompt:request.prompt,referenceImageUrl:request.referenceImageUrl,namespace:privatePhotoNamespace(),previewId:randomUUID(),generation:{version:2,request}}
 }
-export function createDurableGiftPhotoWorker(db:DB,options?:{deadlineAt:number}){return {async process(identity:Identity){
+export function createDurableGiftPhotoWorker(db:DB,options?:{deadlineAt:number;recoverOnly?:boolean;initialOnly?:boolean}){return {async process(identity:Identity){
  const deadlineAt=Math.min(options?.deadlineAt??Infinity,Date.now()+150000),budget=createOperationBudget(deadlineAt)
  const namespace=(plan:GiftPhotoPlan)=>{budget.check();if(!privatePhotoStorageReady()||plan.namespace!==privatePhotoNamespace())stop('photo_storage_unavailable')}
  let proof:NewImageGenerationAdmission|undefined,visualGuard:(()=>Promise<void>)|undefined
  const eventSignature=(e:any)=>JSON.stringify([String(e.user_id),Number(e.character_id),Number(e.id),String(e.outfit_key),Number(e.consumed_inventory_id),Number(e.thank_you_message_id)])
- const deps:GiftPhotoDependencies={db,enabled:giftPhotoOperationsEnabled,prepare:async(tx,e)=>{if(!proof)return stop('gift_photo_admission_required');return prepare(tx,e,proof,guard=>{visualGuard=guard?()=>guard(db):undefined})},
+ const deps:GiftPhotoDependencies={db,recoverOnly:options?.recoverOnly,initialOnly:options?.initialOnly,enabled:giftPhotoOperationsEnabled,prepare:async(tx,e)=>{if(!proof)return stop('gift_photo_admission_required');return prepare(tx,e,proof,guard=>{visualGuard=guard?()=>guard(db):undefined})},
   admit:async(e,prior)=>{
+   if(options?.recoverOnly)stop('recovery_generation_forbidden')
    budget.check();await dependenciesReady(db)
    const configurationAtAdmission=admissionConfiguration()
    const c=await character(db,{userId:String(e.user_id),characterId:Number(e.character_id)})

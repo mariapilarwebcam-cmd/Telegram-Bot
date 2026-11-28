@@ -1,3 +1,4 @@
+import {observeRecoveryDB} from './recovery-db-metrics'
 // lib/turso.ts
 // Cliente Turso (libSQL) compartido por todos los API routes
 
@@ -13,11 +14,11 @@ if (!tursoToken) {
   throw new Error('❌ FATAL: Falta TURSO_AUTH_TOKEN')
 }
 
-export const db: Client = createClient({
+export const db: Client = observeRecoveryDB(createClient({
   url: tursoUrl,
   authToken: tursoToken,
   intMode: 'number',
-})
+}))
 
 // ═══════════════════════════════════════════════════════════════
 // Helpers

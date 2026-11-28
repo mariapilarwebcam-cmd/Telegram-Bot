@@ -14,7 +14,7 @@ export async function findCreditedVip(db: Client, reference: string, tid: string
   })).rows[0]
 }
 
-export async function confirmVipCrypto(db: Client, tid: string, body: any, recipient: string) {
+export async function confirmVipCrypto(db: Client, tid: string, body: any, recipient: string, worker?:{fetcher:typeof fetch;beforeApply:()=>Promise<boolean>}) {
   const reference = String(body.reference || '')
   const invoice = (await db.execute({
     sql: "SELECT * FROM vip_invoices WHERE reference = ? AND telegram_id = ? AND payment_method = 'crypto'",
@@ -41,13 +41,13 @@ export async function confirmVipCrypto(db: Client, tid: string, body: any, recip
   // Direct hints permit historical recovery but never authorize a payment.
   if (typeof body.trace_id === 'string' && /^[a-fA-F0-9]{64}$/.test(body.trace_id)) traceId = body.trace_id
   else {
-    const found = await discoverVipTrace(fetch, recipient, reference, process.env.TONAPI_KEY, cursor)
+    const found = await discoverVipTrace(worker?.fetcher??fetch, recipient, reference, process.env.TONAPI_KEY, cursor)
     traceId = found.traceId
     cursor = found.cursor
   }
   if (traceId) {
     const result = await verifyTonVipPayment({
-      fetch, recipient, apiKey: process.env.TONAPI_KEY,
+      fetch:worker?.fetcher??fetch, recipient, apiKey: process.env.TONAPI_KEY,
       isPaymentProcessed: async (scope, id) => (await db.execute({
         sql: `SELECT 1 FROM vip_processed_payments WHERE payment_method = 'crypto'
               AND payment_scope = ? AND provider_payment_id = ? AND reference <> ?`,
@@ -58,6 +58,7 @@ export async function confirmVipCrypto(db: Client, tid: string, body: any, recip
       expectedAmountUnits: Number(invoice.expected_amount_units),
     }, traceId)
     if (result.status === 'verified') {
+      if(worker&&!await worker.beforeApply())return {status:'pending',discovery_cursor:cursor}
       const applied = await applyVipPayment(db, result.evidence)
       if (applied.status === 'review_required') return applied
       return { status: 'paid', subscription: {

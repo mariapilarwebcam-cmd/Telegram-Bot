@@ -8,7 +8,7 @@ type SQL=Pick<Client,'execute'>
 export type GiftPhotoPlan={context:Context;consumedInventoryId:number;thankYouMessageId:number;providerId:string;modelId:string;prompt:string;referenceImageUrl:string;namespace:string;previewId:string;generation?:{version:2;request:Omit<ImageGenerationRequest,'attempt'>}}
 type Lease={eventId:number;token:string;fence:number}
 export type GiftPhotoAdmission={assertContext:(event:any)=>void;prepareInvocation:(plan:GiftPhotoPlan)=>Promise<(attempt:{attemptId:string;onReference:(ref:string)=>Promise<void>})=>Promise<string>>}
-export type GiftPhotoDependencies={db:DB;enabled:()=>boolean;admit:(event:any,plan?:GiftPhotoPlan)=>Promise<GiftPhotoAdmission>;prepare:(tx:SQL,event:any)=>Promise<GiftPhotoPlan>;
+export type GiftPhotoDependencies={db:DB;recoverOnly?:boolean;initialOnly?:boolean;enabled:()=>boolean;admit:(event:any,plan?:GiftPhotoPlan)=>Promise<GiftPhotoAdmission>;prepare:(tx:SQL,event:any)=>Promise<GiftPhotoPlan>;
  store:(url:string,plan:GiftPhotoPlan,attemptId:string,onPrepared:(manifest:GeneratedImageManifest)=>Promise<void>)=>Promise<Artifact>;
  recover:(manifest:GeneratedImageManifest,plan:GiftPhotoPlan)=>Promise<Artifact|null>}
 const query=(tx:SQL,sql:string,args:any[]=[])=>tx.execute({sql,args})
@@ -53,6 +53,8 @@ export async function processGiftPhoto(deps:GiftPhotoDependencies,i:Identity){
   return {kind:'generate' as const,event:giftPhotoView(e,d),e,d}
  })
  let before=await inspect(),admission:GiftPhotoAdmission|undefined
+ if(deps.initialOnly&&before.kind==='recover')return {kind:'deferred' as const,event:before.event}
+ if(deps.recoverOnly&&before.kind==='generate')return {kind:'deferred' as const,event:before.event}
  if(['ready','uncertain','busy'].includes(before.kind))return {kind:before.kind,event:before.event}
  if(before.kind==='generate'){
   try{admission=await deps.admit(before.e,before.d?JSON.parse(before.d.snapshot_json):undefined)}
@@ -62,6 +64,9 @@ export async function processGiftPhoto(deps:GiftPhotoDependencies,i:Identity){
   if(e.photo_status==='ready')return {kind:'ready' as const,event:giftPhotoView(e,d)}
   if(!checked.extended)stop('gift_photo_schema_unavailable')
   if(!d&&e.attempt_count>0)return {kind:'uncertain' as const,event:giftPhotoView(e)}
+  if(deps.initialOnly&&d&&(d.provider_started_at||d.artifact_manifest_json||d.review_reason))return {kind:'deferred' as const,event:giftPhotoView(e,d)}
+  if(deps.recoverOnly&&!d)return {kind:'deferred' as const,event:giftPhotoView(e)}
+  if(deps.recoverOnly&&d&&!d.provider_started_at&&!d.artifact_manifest_json&&!d.review_reason)return {kind:'deferred' as const,event:giftPhotoView(e,d)}
   if(!d){if(!deps.enabled())stop('gift_photo_operations_disabled');if(!admission)return stop('gift_photo_admission_required');admission.assertContext(e);const plan=await deps.prepare(tx,e);await query(tx,'INSERT INTO gift_photo_operation_details(event_id,attempt_id,snapshot_json) VALUES(?,?,?)',[i.eventId,randomUUID(),JSON.stringify(plan)]);d=await detail(tx,i.eventId)}
   if(d.lease_active===1)return {kind:'busy' as const,event:giftPhotoView(e,d)}
   if(!d.provider_started_at&&!d.artifact_manifest_json&&!d.review_reason){if(!deps.enabled())stop('gift_photo_operations_disabled');if(!admission)return stop('gift_photo_admission_required');admission.assertContext(e)}

@@ -1,0 +1,136 @@
+import {randomUUID,randomBytes} from 'node:crypto'
+import {atomic,one,query,recoverySchema,recoveryInstalled,type DB,type SQL} from './operational-recovery-schema'
+import {acquireMultimediaLease,withMultimediaLease,validVipPhotoCycleMarker} from './multimedia-operations'
+
+export async function incident(db:SQL,kind:string,reference:string,reason:string,evidenceVersion=0){
+ if(!/^[a-z_]{1,40}$/.test(kind)||!/^[a-z_]{1,80}$/.test(reason)||!reference||reference.length>100||!Number.isSafeInteger(evidenceVersion)||evidenceVersion<0)throw Error('invalid_incident')
+ // Only a strictly newer source revision can reopen a closed episode.
+ // Polling time is not evidence. Prior closures retain their actor/hash.
+ const key=kind+':'+reference
+ // One SQLite statement serializes recurrence against administrative closure.
+ await query(db,`INSERT INTO recovery_incidents(incident_key,kind,reference,reason,evidence_version)
+ SELECT COALESCE((SELECT incident_key FROM recovery_incidents WHERE kind=? AND reference=? AND resolved_at IS NULL),?),?,?,?,?
+ WHERE NOT EXISTS(SELECT 1 FROM recovery_incidents WHERE kind=? AND reference=? AND evidence_version>=?)
+ ON CONFLICT(incident_key) DO UPDATE SET evidence_version=excluded.evidence_version,reason=excluded.reason,last_at=unixepoch(),occurrences=occurrences+1
+ WHERE recovery_incidents.resolved_at IS NULL AND excluded.evidence_version>recovery_incidents.evidence_version`,
+ [kind,reference,evidenceVersion===0?key:key+':r'+evidenceVersion,kind,reference,reason,evidenceVersion,kind,reference,evidenceVersion])
+}
+export async function claimJob(db:DB,name:string,seconds=60){
+ if(!/^[a-z_]{1,40}$/.test(name)||!Number.isInteger(seconds)||seconds<1||seconds>300)throw Error('invalid_job')
+ return atomic(db,async tx=>{
+  await recoverySchema(tx)
+  await query(tx,'INSERT OR IGNORE INTO recovery_jobs(name)VALUES(?)',[name])
+  return one(tx,"UPDATE recovery_jobs SET lease_token=?,lease_until=unixepoch()+?,fence=fence+1,last_started=unixepoch() WHERE name=? AND next_at<=unixepoch() AND lease_until<=unixepoch() RETURNING *",[randomUUID(),seconds,name])
+ })
+}
+export async function finishJob(db:SQL,job:any,cursor:string,ok:boolean,metrics:Record<string,number>,code='ok'){
+ const wait=ok?60:Math.min(3600,60*2**Math.min(job.failures,6))
+ const result=await query(db,"UPDATE recovery_jobs SET cursor=?,next_at=unixepoch()+?,failures=?,last_finished=unixepoch(),last_code=?,metrics_json=?,lease_token=NULL,lease_until=0 WHERE name=? AND lease_token=? AND fence=? AND lease_until>unixepoch()",[cursor,wait,ok?0:job.failures+1,code,JSON.stringify(metrics),job.name,job.lease_token,job.fence])
+ if(result.rowsAffected!==1)throw Error('recovery_finish_unconfirmed')
+ return result
+}
+export async function resolutionReply(db:SQL,owner:string,kind:string,requestId:string){
+ if(!await recoveryInstalled(db))return null
+ const row=await one(db,'SELECT r.operation_id,r.funding_kind,r.units FROM recovery_resolutions r JOIN inventory_operation_results o ON o.id=r.operation_id WHERE o.user_id=? AND o.operation_kind=? AND o.operation_key=? AND r.owner=o.user_id',[owner,kind,requestId])
+ return row?{status:409,body:{error:'operation_failed',status:'resolved',refunded:row.funding_kind!=='free',resolution:'exact_restitution',operation_id:Number(row.operation_id),retry_safe:false}}:null
+}
+export async function previewResolution(db:DB,actor:string,operation:number,evidence:string){
+ if(!/^[1-9][0-9]{0,19}$/.test(actor)||!Number.isSafeInteger(operation)||operation<1||!/^[a-f0-9]{64}$/.test(evidence))throw Error('resolution_input_invalid')
+ return atomic(db,async tx=>{
+  await recoverySchema(tx)
+  const o=await one(tx,'SELECT o.*,d.funding_kind,d.units FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id WHERE o.id=?',[operation])
+  if(!o||!['pending','review'].includes(o.status)||o.published_at!==null||o.refunded)throw Error('resolution_ineligible')
+  const token=randomBytes(32).toString('hex')
+  await query(tx,'INSERT INTO recovery_admin_confirmations(token,actor,operation_id,evidence_sha256,expires_at)VALUES(?,?,?,?,unixepoch()+300)',[token,actor,operation,evidence])
+  return {token,operation_id:operation,funding:o.funding_kind,units:o.units,expires_in:300,evidence_required:'definitive_non_delivery'}
+ })
+}
+/** Administrative certification only. Timeout/404/age alone never call this function.
+ * The actor must certify definitive non-delivery and retention of supporting evidence.
+ * No amount, funding kind or recipient comes from the request.
+ */
+export async function confirmResolution(db:DB,actor:string,token:string){
+ await recoverySchema(db)
+ if(!/^[a-f0-9]{64}$/.test(token))throw Error('resolution_token_invalid')
+ const confirmation=await one(db,'SELECT * FROM recovery_admin_confirmations WHERE token=? AND actor=?',[token,actor])
+ if(!confirmation)throw Error('resolution_token_invalid')
+ const prior=await one(db,'SELECT * FROM recovery_resolutions WHERE operation_id=?',[confirmation.operation_id])
+ if(prior)return {resolved:true,operation_id:Number(prior.operation_id),replay:true}
+ const lease=await acquireMultimediaLease(db,Number(confirmation.operation_id),60)
+ if(!lease)throw Error('resolution_busy')
+ return withMultimediaLease(db,lease,async(tx,permit)=>{
+  const conf=await one(tx,'SELECT * FROM recovery_admin_confirmations WHERE token=? AND actor=? AND used_at IS NULL AND expires_at>unixepoch()',[token,actor])
+  if(!conf)throw Error('resolution_token_expired')
+  const o=await one(tx,'SELECT * FROM inventory_operation_results WHERE id=?',[lease.operationId])
+  const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[lease.operationId])
+  if(!o||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.message_id!==null||o.audio_message_id!==null||d.result_json!==null||d.compensated_at!==null)throw Error('resolution_ineligible')
+  let effect='no_debit:'+o.id
+  if(d.funding_kind==='gems'){
+   const original=await one(tx,"SELECT id FROM gem_transactions WHERE id=? AND telegram_id=? AND amount=? AND charge_id=?",[d.debit_ledger_id,o.user_id,-d.units,'multimedia:v1:'+o.id+':debit'])
+   if(!original)throw Error('resolution_debit_unproven')
+   if((await query(tx,'UPDATE users SET purchased_gems=purchased_gems+?,gems=gems+? WHERE telegram_id=?',[d.units,d.units,o.user_id])).rowsAffected!==1)throw Error('resolution_owner_missing')
+   effect='multimedia:v1:'+o.id+':resolution'
+   await query(tx,"INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description,charge_id)VALUES(?,?,'refund','Certified non-delivery',?)",[o.user_id,d.units,effect])
+  }else if(d.funding_kind==='inventory'){
+   const r=await one(tx,"SELECT * FROM inventory_consumption_reservations WHERE id=? AND operation_kind=? AND operation_key=? AND user_id=? AND status='pending'",[d.inventory_reservation_id,o.operation_kind,o.operation_key,o.user_id])
+   if(!r)throw Error('resolution_reservation_unproven')
+   const item=await one(tx,'INSERT INTO user_inventory(user_id,item_type,item_key)VALUES(?,?,?) RETURNING id',[r.user_id,r.item_type,r.item_key])
+   await permit('inventory',()=>query(tx,"UPDATE inventory_consumption_reservations SET status='refunded',refunded_inventory_id=?,resolved_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending'",[item.id,r.id]))
+   effect='inventory:'+r.id
+  }else if(d.funding_kind==='vip_photo'||d.funding_kind==='vip_audio'){
+   const photo=d.funding_kind==='vip_photo',field=photo?'photo_tokens':'audio_tokens',cycle=photo?'photo_tokens_at':'audio_last_refill_at'
+   const user=await one(tx,'SELECT '+field+' balance,CAST('+cycle+' AS TEXT) marker,typeof('+cycle+') type FROM users WHERE telegram_id=?',[o.user_id])
+   if(!user||user.marker!==d.vip_cycle_marker||!Number.isSafeInteger(user.balance)||user.balance<0||user.balance>=5||photo&&!validVipPhotoCycleMarker(user.marker,user.type))throw Error('resolution_vip_policy_required')
+   if((await query(tx,'UPDATE users SET '+field+'='+field+'+1 WHERE telegram_id=? AND '+field+'=? AND CAST('+cycle+' AS TEXT)=?',[o.user_id,user.balance,d.vip_cycle_marker])).rowsAffected!==1)throw Error('resolution_vip_conflict')
+   effect='vip:'+o.id
+  }else if(d.funding_kind!=='free')throw Error('resolution_funding_invalid')
+  await query(tx,'INSERT INTO recovery_resolutions(operation_id,owner,evidence_sha256,actor,funding_kind,units,effect_reference)VALUES(?,?,?,?,?,?,?)',[o.id,o.user_id,conf.evidence_sha256,actor,d.funding_kind,d.units,effect])
+  await query(tx,'UPDATE recovery_admin_confirmations SET used_at=unixepoch() WHERE token=? AND used_at IS NULL',[token])
+  await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE incident_key=? AND resolved_at IS NULL ",['multimedia:'+o.id])
+  return {resolved:true,operation_id:Number(o.id),replay:false}
+ })
+}
+
+/** Called only AFTER the existing storage adapter verified original/preview bytes and hashes. */
+export async function reopenVerifiedArtifact(db:DB,lease:{operationId:number;token:string;fence:number},manifest:string){
+ await recoverySchema(db)
+ return withMultimediaLease(db,lease,async(tx,permit)=>{
+  const row=await one(tx,'SELECT status FROM inventory_operation_results WHERE id=?',[lease.operationId])
+  if(row?.status!=='review')return
+  const existing=await one(tx,'SELECT manifest_json FROM recovery_verified_artifacts WHERE operation_id=?',[lease.operationId])
+  if(existing&&existing.manifest_json!==manifest)throw Error('artifact_proof_conflict')
+  if(!existing)await query(tx,'INSERT INTO recovery_verified_artifacts(operation_id,manifest_json)VALUES(?,?)',[lease.operationId,manifest])
+  await permit('operation',()=>query(tx,"UPDATE inventory_operation_results SET status='pending',review_reason=NULL WHERE id=? AND status='review'",[lease.operationId]))
+ })
+}
+
+import {refundChatInTx} from './chat-operations'
+export async function previewChatResolution(db:DB,actor:string,operation:string,evidence:string){
+ if(!/^[1-9][0-9]{0,19}$/.test(actor)||!/^[a-f0-9-]{36}$/.test(operation)||!/^[a-f0-9]{64}$/.test(evidence))throw Error('resolution_input_invalid')
+ return atomic(db,async tx=>{
+  await recoverySchema(tx)
+  const o=await one(tx,"SELECT id,mode,units FROM chat_operations WHERE id=? AND status IN('provider_started','review') AND response_text IS NULL AND user_message_id IS NULL AND assistant_message_id IS NULL",[operation])
+  if(!o)throw Error('resolution_ineligible')
+  const token=randomBytes(32).toString('hex')
+  await query(tx,'INSERT INTO recovery_admin_confirmations(token,actor,chat_operation_id,evidence_sha256,expires_at)VALUES(?,?,?,?,unixepoch()+300)',[token,actor,operation,evidence])
+  return {token,operation_id:operation,funding:o.mode,units:o.units,expires_in:300,evidence_required:'definitive_non_delivery'}
+ })
+}
+export async function confirmChatResolution(db:DB,actor:string,token:string){
+ return atomic(db,async tx=>{
+  await recoverySchema(tx)
+  const conf=await one(tx,'SELECT * FROM recovery_admin_confirmations WHERE token=? AND actor=? AND chat_operation_id IS NOT NULL',[token,actor])
+  if(!conf)throw Error('resolution_token_invalid')
+  const old=await one(tx,'SELECT operation_id FROM recovery_chat_resolutions WHERE operation_id=?',[conf.chat_operation_id])
+  if(old)return {resolved:true,operation_id:old.operation_id,replay:true}
+  if(conf.used_at!==null||Number(conf.expires_at)<=Date.now()/1000)throw Error('resolution_token_expired')
+  const op=await one(tx,"SELECT * FROM chat_operations WHERE id=? AND status IN('provider_started','review') AND response_text IS NULL",[conf.chat_operation_id])
+  if(!op)throw Error('resolution_ineligible')
+  await query(tx,'INSERT INTO recovery_chat_resolutions(operation_id,actor,evidence_sha256)VALUES(?,?,?)',[op.id,actor,conf.evidence_sha256])
+  const result=await refundChatInTx(tx,op,'certified_non_delivery',true)
+  if(result.status!=='refunded')throw Error('chat_refund_not_confirmed')
+  await query(tx,'UPDATE recovery_admin_confirmations SET used_at=unixepoch() WHERE token=? AND used_at IS NULL',[token])
+  await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE incident_key=? AND resolved_at IS NULL",['chat:'+op.id])
+  return {resolved:true,operation_id:op.id,replay:false}
+ })
+}
