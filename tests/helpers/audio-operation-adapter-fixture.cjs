@@ -3,7 +3,8 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto'),assert=require('node:assert/strict')
 const base=require('./audio-legacy-fixture.cjs'),root=path.resolve(__dirname,'../..')
 function fixture(t,settings={}){
- const h=base.fixture(t),env=h.env,raw=h.db,objects=new Map(),calls={phrase:0,tts:0,put:0,get:0,oldEconomy:0,auth:0},faults=[]
+ const h=base.fixture(t);for(const file of ['018_chat_operations.sql','029_narrative_memory.sql'])h.native.exec(fs.readFileSync(path.join(root,'migrations',file),'utf8'))
+ const env=h.env,raw=h.db,objects=new Map(),calls={phrase:0,tts:0,put:0,get:0,oldEconomy:0,auth:0},faults=[]
  const config=Object.freeze({version:1,line:Object.freeze({provider:'openrouter',model:'synthetic-model'}),tts:Object.freeze({provider:'deepinfra',model:'ResembleAI/chatterbox-multilingual',voice:'provider_default'})})
  const state={storageReady:true,providersReady:true,namespace:h.namespace,phraseFailure:false,ttsFailure:false,putFailure:false}
  const execute=async(tx,input)=>{const f=faults.find(f=>f.remaining>0&&f.pattern.test(input.sql));if(f){f.remaining--;throw Error('synthetic SQL failure')}return tx.execute(input)}

@@ -1,90 +1,85 @@
 # Taboo Realm — estado maestro vigente
 
-Actualizado: 28/11/2026. Fase 1 cerrada y aprobada; Fase 2 cerrada técnicamente y aprobada por el propietario. Fase 3 no autorizada.
+Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técnicamente y aprobada por el propietario. Fase 4 no autorizada.
 
 ## Candidatos y protección
 
-- Punto de recuperación de Fase 2: `2b96db98faef41abd9c6f05ec7e37041e75c84c2`, Fase 1 aprobada, rama original `work/phase1-operational-recovery`.
-- Original Fase 1 preservado: C:/Users/user/TabooRealm-Backups/Phase1-540151c5-20261128/Candidate.
-- Candidato oficial anterior preservado: `540151c5e9a580918624fb33787fec4085a8520e`, C:/Users/user/TabooRealm-Backups/Deployable-Final-0c4c19d-20261127/Candidate.
-- Copia independiente actual: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128/Candidate.
-- Rama actual: `work/phase2-individual-learning`; cierre autorizado mediante un único commit local de 31 archivos sobre 2b96db98. SHA y evidencia definitiva en ../Local-Commit/COMMIT-RESULT.json.
-- Expediente Fase 2: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128. Incluye REPORT.md, RESULTS.json, comparación, inventario, parche completo y PHASE2-REVIEW-COMPLETE.txt.
-- El cierre histórico de Fase 1 y sus pruebas permanecen en el commit base y el expediente Phase1; no se reabren.
-- Turso 001–031, R2 y variables de lanzamiento: estado comunicado por el propietario, sin comprobación remota en esta fase.
-- D/F/031 y los 72 personajes Turbo se conservan. Consentimiento individual obligatorio. LoRA individual 1, ocho pasos, CFG 1, 768×1024. Elusarca e img2img desactivados.
+- Base y punto de recuperación: `9a206704c39a2ea610ac3a589ddaebc7a46bc202`.
+- Original aprobado preservado: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128/Candidate, rama work/phase2-individual-learning.
+- Copia independiente actual: C:/Users/user/TabooRealm-Backups/Phase3-9a206704-20261128/Candidate.
+- Rama: work/phase3-relationship-context. Cierre autorizado mediante un único commit local de 18 archivos sobre 9a206704. SHA y evidencia definitiva en ../Local-Commit/COMMIT-RESULT.json.
+- Históricos anteriores: Fase 1 en 2b96db98; candidato 540151c5 y expedientes anteriores preservados. No se reabren cierres.
+- Entrega de Fase 3: expediente Phase3-9a206704-20261128, con PHASE3-REVIEW-COMPLETE.txt, informe, métricas, SQL034, resultados, inventario y diff.
+- D/F/031 y 72 personajes Turbo conservados; consentimiento individual obligatorio. LoRA individual1, ocho pasos, CFG1, 768×1024. Elusarca e img2img desactivados.
 
-## Estado de las fases
+## Estado de fases
 
 | Fase | Estado |
 |---|---|
-| 1. Seguridad, pagos y autonomía | Cerrada técnicamente y aprobada; pendientes operativos antes del lanzamiento |
-| 2. Aprendizaje individual y rentabilidad | CERRADA TÉCNICAMENTE Y APROBADA; validación económica real pendiente en Fase 7 |
-| 3. Personalidad y contexto | No autorizada |
-| 4. Audio y voces | Pendiente; sistema actual preservado |
-| 5. Inteligencia comercial | Pendiente; cambios de límites promocionales aplazados |
-| 6. Pool y vestuario contextual | Pendiente; funcionalidades aprobadas preservadas |
-| 7. Validación integral | Pendiente; no confundir fixtures con calidad real |
-| 8. Consolidación y lanzamiento | Pendiente; sin autorización de push o despliegue |
+| 1. Seguridad, pagos y autonomía | Cerrada técnicamente; pendientes operativos conservados |
+| 2. Aprendizaje individual y rentabilidad | Cerrada técnicamente; validación real y económica pendiente en Fase7 |
+| 3. Personalidad, emociones y continuidad | CERRADA TÉCNICAMENTE Y APROBADA; validaciones reales pendientes |
+| 4. Audio y voces | No autorizada; voces y síntesis actuales preservadas |
+| 5. Inteligencia comercial | Pendiente; promociones no modificadas |
+| 6. Pool y vestuario contextual | Pendiente; contratos aprobados preservados |
+| 7. Validación integral | Pendiente |
+| 8. Consolidación y lanzamiento | Pendiente; sin autorización remota |
 
-## Fase 2: implementación local
+## Fase 3 implementada y cerrada técnicamente
 
-- D es la única memoria narrativa. Preferencias abiertas y citas verificables; incertidumbre requiere confirmación. Aislamiento por usuario/personaje, consentimiento, corrección, olvido y supresión.
-- Una política central define cinco perfiles deterministas basados en compras acreditadas y suscripción; un saldo agotado no convierte a un comprador en gratuito. Los errores de consulta usan un perfil ocasional temporal, sin persistir clasificación ni conceder derechos. Solo pagos aplicados o historial acreditado establecen comprador; intentos pendientes/fallidos no lo establecen.
-- Consolidación 6/24/12/8/6 turnos. Preferencias importantes de comunicación, límites y correcciones explícitas se procesan inmediatamente después de publicar; ordinarios no vencidos no consultan consolidación.
-- Una única llamada habitual al modelo de chat; D2 incremental con citas y referencias al contexto existente. Captura acotada de una fuente pendiente por intervalo y revisión de hasta 96 operaciones por lote; cursor sin omisiones silenciosas.
-- Historial y selección de recuerdos según perfil; mensaje actual y último intercambio completo intactos. No se eliminan recuerdos al cambiar de perfil.
-- Salidas iniciales 480/384/560/650/650. D/F/031 comparten el presupuesto; apéndices incompletos o finish_reason=length no se aceptan. Sin llamada de reparación.
-- VIP hasta 24 recuerdos compactos frente a 16 del habitual; JSON máximo de D permanece en 4096 bytes, trabajo 2048 y presupuesto lógico 8192. Prueba local de 24 recuerdos: 3923 bytes.
-- Feedback individual positivo/negativo y espejo de emoji existente, con procedencia, CAS, límites 8/8/16/16/32 filas. Una reacción aislada no produce aprendizaje permanente; adaptación tentativa de longitud con evidencia repetida y caducidad.
-- 033 independiente preparada y validada exclusivamente en SQLite desechable: tabla de evidencia sin texto de conversaciones, índice y dos triggers exactos. No modifica migraciones 001–032 ni se instala remotamente.
-- Telemetría sin contenido: tokens reales informados, razonamiento/caché, modelo/proveedor/perfil y coste reportado, cuando existen; éxito en metadata de la escritura existente y registro saneado. Estimaciones y coste reportado diferenciados.
-- Continuidad 031 conservada mediante CAS de sello solo ante adiciones/cursor sin cambios de privacidad, límites o fuentes; corrección, olvido y consentimiento mantienen la invalidación original.
-- Sin cambios en precios, probabilidades, promociones, voces, emoción dinámica, inventario multimedia, LoRA ni parámetros del proveedor.
+- Personalidades originales intactas. Una proyección emocional por usuario/personaje, separada de personalidad, nivel, derechos y perfil económico. Sin perfil psicológico del usuario.
+- D continúa siendo la única memoria narrativa. Familiaridad derivada de experiencias conjuntas confirmadas del documento completo, no de la selección de contexto, compras, reacciones o número de mensajes.
+- Estado temporal con emoción, intensidad, confianza ficticia, procedencia y caducidad; máximo1536bytes de JSON y ocho referencias. Sin copia de conversaciones o recuerdos.
+- V3 opcional extiende el sobre visual existente. D2/F/V1/V2 siguen admitidos; una llamada habitual de chat y presupuestos480/384/560/650/650. Truncamiento invalida deltas opcionales; sin reparación.
+- Evidencia emocional de la respuesta actual del personaje. Se rechazan referencias al usuario, negaciones, temporalidad incompatible y contenido financiero reconocido. Las verificaciones locales son defensas conservadoras, no certificación semántica infalible.
+- Caducidad usa actividad reciente y conteo existente del chat; conversación activa no caduca solo por la edad del primer estado. Estados negativos sin evidencia renovada tienen límite de persistencia.
+- Familiaridad no pierde aportaciones por recorte de contexto o cambio de perfil. Corrección/olvido invalidan referencias correspondientes; confianza/emoción no desbloquean derechos.
+- Consentimiento de D requerido para persistencia; revocación/borrado eliminan la proyección. CAS, propiedad, época, operación publicada y orden monotónico protegen contra respuestas tardías y replay.
+- Lectura emocional dentro de la transacción de admisión D; persistencia posterior a publicación aislada de rutas económicas.
+- Fotografías usan un indicio facial limitado y subordinado a presentación031, solicitud explícita, personalidad, outfits y derechos. Huella de frescura incluye aportaciones utilizadas.
+- Preparación de audios añade contexto a snapshots nuevos; no modifica voces, síntesis, parámetros ni snapshots históricos.
+- 034_relationship_context.sql independiente: una tabla y dos triggers, verificaciones exactas y transacción. Aplicada exclusivamente en SQLite desechable de validación. 001–033 intactas.
 
-## Validación y límites de evidencia
+## Validación y métricas de Fase 3
 
-- 46 casos nuevos distintos aprobados y 43 anteriores directamente afectados aprobados, con ejecuciones parciales tras las correcciones; no se repite la batería cerrada de Fase 1.
-- TypeScript comprobado con Node 22.23.5, salida 0; registro definitivo en RESULTS.json/Evidence.
-- 033: rollback ante fallo inyectado, conservación de tablas/filas previas, integridad/FK y validadores exactos, incluidas garantías de Fase 1.
-- Pruebas con conexiones SQLite independientes: CAS, corrección, borrado, escrituras tardías y feedback.
-- Compatibilidad de los cuatro estados D/F con 031; una llamada simulada por turno, replays y metadata privada.
-- Comparación offline: 24 escenarios por perfil (120 ensamblados), ES/EN y ambos géneros. Tokens estimados por UTF8/3, no tokenizer ni facturación.
-- Gratuito recurrente: reducción media normalizada estimada 20,75 %; 8/24 escenarios superan 25 %. Ahorro offline del 20,75 % aceptado provisionalmente por el propietario. La comprobación económica real, incluido el objetivo del 25 %, queda en Fase 7 sin recortes adicionales.
-- Calidad real del diálogo y suficiencia de los límites con apéndices densos siguen pendientes de validación controlada autorizada. No se afirma rentabilidad.
-- La implementación y sus pruebas no utilizaron proveedores, credenciales, SQL remoto, generaciones, build, regresión integral, commits, push o despliegue. Cierre posterior: un único commit local autorizado. USD externos 0.
+- 28 casos nuevos distintos y 7 anteriores directamente afectados aprobados; ejecuciones focalizadas y parciales tras cambios. TypeScript salida0, Node22.23.5.
+- Cobertura: protocolo/truncamiento, cinco presupuestos, cuatro combinaciones D/F, piloto y personaje masculino en inglés, personalidad individual, transiciones, actividad, familiaridad, sujeto/temporalidad, privacidad, dos conexiones SQLite, admisión concurrente, fallo posterior a publicación y snapshots históricos de audio.
+- Validación034: rollback, integridad/FK, esquema exacto y compatibilidad de validadores D/F/033/Fase1. Los fallos iniciales de fixtures y sus correcciones se conservan en evidencias.
+- Ensamblado offline de20prompts: +420bytes de entrada, aproximadamente140tokens estimados UTF8/3; delta emocional de ejemplo +17bytes, aproximadamente5–6tokens estimados. No tokenizer ni consumo facturado.
+- Camino sin cambios posteriores a publicación: cero consultas/escrituras adicionales. Con cambio: una escritura CAS, más lecturas de validación; conteos iniciales en METRICS.json y corrección vigente en Corrections/SQL-METRICS.json.
+- No se repite la comparativa económica de Fase2. Ahorro offline20,75% aceptado provisionalmente; comprobación real en Fase7.
+- Implementación y validación sin llamadas externas, credenciales, generaciones reales, SQL remoto, commits, push, despliegue, regresión general o build. Cierre posterior autorizado: un único commit local, sin repetir validaciones. USD externos0.
 
-## Pendientes obligatorios antes del lanzamiento
+## Pendientes obligatorios conservados
 
-1. Elegir y conectar programador (Vercel Pro/Cloudflare pendiente), cadencia y RECOVERY_EXPECTED_INTERVAL_SECONDS.
-2. Programar /api/cron/gift-delivery independientemente del recuperador; este no inicia inferencias.
-3. Instalar la versión definitiva de 032 con respaldo y autorización separada; 033 también requiere aprobación y procedimiento de instalación antes de activar su feedback en destino.
-4. Confirmar y activar límites de inventario mediante el procedimiento aprobado.
-5. Validar recuperación y alertas reales, canal/recepción y supervisión de caída del programador.
-6. Medir costes operativos efectivos con frecuencia y carga reales.
-7. En Fase 7: verificar calidad, consumo facturado y objetivo económico en cargas comparables antes de afirmar ahorro real o rentabilidad.
-
-## Garantías de Fase 1 conservadas
-
-Recuperación determinista con claims/fences, incidentes recurrentes deduplicados, revisiones administrativas con actor y hash, restitución exacta e idempotente y límites temporales estrictos. Regalos nunca iniciados mantienen ejecución original separada, snapshot y evento. Resultados inciertos o evidencia insuficiente requieren revisión; no hay inferencia, restitución por antigüedad ni compensación inventada.
+1. Elegir y conectar programador (Vercel Pro/Cloudflare), cadencia y RECOVERY_EXPECTED_INTERVAL_SECONDS.
+2. Programar gift-delivery independientemente del recuperador.
+3. Instalar032definitiva con respaldo y autorización del destino.
+4. Confirmar y activar límites de inventario.
+5. Validar recuperación, alertas reales y supervisión del programador.
+6. Medir costes operativos efectivos.
+7. Instalar033con autorización; validar aprendizaje y calidad real del diálogo.
+8. Medir tokens facturados, rentabilidad y objetivo económico en Fase7.
+9. Instalar 034 con autorización y respaldo del destino; validar naturalidad emocional y coherencia multimedia efectiva. La síntesis emocional específica sigue siendo Fase 4 y no se implementa ahora.
+10. Medir consumo, latencia y costes reales de Fase 3 en Fase 7.
 
 ## Siguiente paso
 
-Esperar autorización para resolver los pendientes operativos y las validaciones reales. PHASE2-CORRECTIVE-REVIEW.txt y PHASE2-REVIEW-COMPLETE.txt conservan las entregas aprobadas. No iniciar Fase 3 ni realizar acciones remotas sin autorización expresa.
+Esperar autorización para resolver los pendientes operativos y realizar las validaciones reales. PHASE3-REVIEW-COMPLETE.txt y PHASE3-CORRECTIVE-REVIEW.txt conservan las entregas aprobadas. No iniciar Fase 4 ni realizar operaciones remotas sin aprobación expresa.
 
-## Correcciones focalizadas de Fase 2 (28/11/2026)
+## Corrección focalizada posterior a revisión favorable
 
-- Historial: solo protege índices de una pareja real; vacíos, mensajes exclusivos del personaje y turnos sin respuesta no producen accesos negativos. La petición actual sigue anexándose íntegra en la ruta.
-- D: validación estructural de almacenamiento separada de admisión e inyección. Recuerdos históricos conservados sin reescritura automática; nuevos/modificados y confirmaciones aplican controles vigentes. Una exclusión individual no invalida la relación ni altera HMAC, consentimiento o barreras.
-- Perfil: recibos verificados determinan actividad habitual; compras con estado aplicado y suscripciones históricas pagadas reconocen compradores aunque falte el recibo moderno. review_required sin prueba de aplicación, suscripciones pendientes/fallidas e intentos sin acreditar no elevan el perfil.
-- Una consulta de clasificación, sin escrituras ni cachés; prueba VIP ya disponible evita la consulta. Fallos de consulta quedan explícitos y temporales.
-- Validación correctiva: 13 casos nuevos y 9 anteriores directamente afectados aprobados; TypeScript salida 0. No se repiten las 89 pruebas anteriores ni builds.
-- 033 y migraciones 001–032 intactas. Sin llamadas externas, SQL remoto, commits, push o despliegue. Fase 3 no iniciada. USD externos 0.
+- Confianza omitida: se hereda únicamente la disposición efectiva vigente, nunca el valor crudo caducado. Se comprueba actividad anterior al intercambio recién publicado para no reactivar el estado por esa publicación.
+- Sin nuevo delta, una proyección caducada se elimina una sola vez después de publicar; familiaridad y apoyos válidos permanecen. En conversación activa se conserva confianza vigente; una confianza nueva explícita sigue permitida.
+- Reutilización privada de datos dentro de la misma transacción: operación, bytes publicados, orden, actividad y conteos se validan una vez y se reutilizan. Consentimiento, procedencia, esquema exacto, época, CAS y concurrencia conservados; sin cachés entre transacciones.
+- Lectura más actualización de emoción existente: 5+7=12 consultas adicionales frente a16; una escritura CAS. No equivale a una reducción demostrada de coste o escaneo: medición efectiva pendiente en Fase7. Sin trabajo/expiración pendiente, publicación conserva cero consultas/escrituras de relación.
+- Diez casos nuevos y seis anteriores directamente afectados aprobados; TypeScript salida0. No se repitieron las35pruebas completas, comparativas económicas, auditorías o builds.
+- Entrega correctiva: PHASE3-CORRECTIVE-REVIEW.txt. Conteos vigentes en Corrections/SQL-METRICS.json; entrega inicial preservada. SQL034y migraciones001–033sin cambios. Se acepta el incremento de140tokens estimados sin recortes. Fase4no iniciada; USD externos0.
 
-## Cierre definitivo aprobado de Fase 2
+## Cierre definitivo aprobado de Fase 3
 
-- Aprobación técnica expresa del propietario, incluida la corrección de los tres hallazgos. No se repiten pruebas, auditorías, comparativas ni builds durante el versionado.
-- Se versionan exclusivamente los 31 archivos del consolidado aprobado; el único cambio posterior de contenido es este cierre de PROJECT_STATE.md.
-- Pendientes conservados: instalación autorizada de 033; validación real del aprendizaje y calidad del diálogo; medición de tokens facturados y rentabilidad; comprobación del objetivo económico en Fase 7. No se afirma rentabilidad ni ahorro facturado.
-- Todos los pendientes operativos de Fase 1 siguen abiertos: programador y cadencia, gift-delivery independiente, instalación definitiva de 032, límites de inventario, recuperación y alertas reales, costes operativos efectivos.
-- Base 2b96db98 y original 540151c5 preservados; sin push, despliegue, SQL remoto ni servicios externos. Fase 3 no iniciada. USD externos 0.
+- Aprobación técnica expresa del propietario, incluidos los dos ajustes focalizados. Se conserva íntegramente la evidencia existente, sin repetir pruebas, auditorías, comparativas ni builds.
+- El commit contiene exclusivamente los 18 archivos del consolidado autorizado. El único cambio de contenido posterior a la aprobación es este cierre de PROJECT_STATE.md.
+- Pendientes de Fase 3: instalación autorizada de 034, naturalidad emocional real, coherencia multimedia efectiva y medición de consumo, latencia y costes reales en Fase 7.
+- Todos los pendientes de Fases 1 y 2 continúan abiertos: programador/cadencia, gift-delivery independiente, instalación de 032 y 033, límites de inventario, recuperación y alertas reales, aprendizaje y calidad del diálogo, costes operativos, tokens facturados, rentabilidad y objetivo económico en Fase 7.
+- Base 9a206704 y candidato original preservados. Sin push, despliegue, SQL remoto ni servicios externos. Fase 4 no iniciada. USD externos 0.

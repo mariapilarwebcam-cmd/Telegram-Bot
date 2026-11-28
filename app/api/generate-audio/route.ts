@@ -66,7 +66,7 @@ async function bl12_POST(request: Request) {
     const conversation = await loadMultimediaConversation(db,tid,character_id,level.level)
     const contextMessages = conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]
     const effectiveLevel = conversation.policy.effectiveLevel
-    const characterPrompt = audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:user.first_name})
+    const characterPrompt = audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:user.first_name})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')
 
 
     const tokenPreparation=await prepareAudio({...operationInput,snapshot:{

@@ -73,3 +73,5 @@ export function withResponseBudget(system:string,profile:EconomicProfile,level:n
  const limit=visibleCharacterBudget(profile,level),pattern=/\b(Maximo |Maximum )\d+( caracteres| characters)/
  return pattern.test(system)?system.replace(pattern,(_all,before,after)=>before+limit+after):system+'\nVisible reply: at most '+limit+' characters; complete natural dialogue before optional appendices.'
 }
+
+export const RELATIONSHIP_LIMITS=Object.freeze({jsonBytes:1536,sources:8,shortSeconds:1800,longSeconds:14400,shortTurns:2,longTurns:6})

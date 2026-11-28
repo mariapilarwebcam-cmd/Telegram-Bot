@@ -1,3 +1,4 @@
+import {readRelationship,sharedRelationshipPrompt} from './relationship-context'
 import {resolveContentPolicy} from './content-policy'
 import {NARRATIVE_MEMORY_ENABLED} from './narrative-memory-policy'
 import {readMemory,filterRecentMemory,type SQL} from './narrative-memory'
@@ -8,5 +9,7 @@ export async function loadMultimediaConversation(db:SQL,owner:string,characterId
  const authorized=memory?filterRecentMemory(memory,rows):rows
  const messages:Array<{role:string;content:string}>=authorized.filter((r:any)=>typeof r.content==='string').map((r:any)=>({role:r.role as string,content:r.content.replace(/\[\[(?:audio|photo):[^\]]*\]\]/g,'').replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/https?:\/\/\S+/g,'[link]').slice(0,600)}))
  const policy=resolveContentPolicy(level,{latestText,history:authorized.filter((r:any)=>typeof r.content==='string'),rememberedPreference:memory?.enabled?memory.memory.pace:undefined})
- return {messages,policy}
+ let relationshipPrompt=''
+ try{const r=await readRelationship(db,owner,characterId,-1,memory);relationshipPrompt=sharedRelationshipPrompt(r?.view??null)}catch{/* Optional state never breaks an existing multimedia operation. */}
+ return {messages,policy,relationshipPrompt}
 }

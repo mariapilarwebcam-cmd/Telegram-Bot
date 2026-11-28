@@ -42,8 +42,9 @@ export async function saveMemory(db:SQL,s:State,memory:Memory,options:{cursor?:n
 }
 export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:number;jsonBytes:number}){
  const m=structuredClone(s.memory)
- if(action.type==='clear'){const floor=await checkHistory(db);await (await import('./narrative-feedback')).clearIndividualLearning(db,s);return saveMemory(db,s,{...emptyMemory(),feedbackFloor:floor},{cursor:Math.max(s.cursor,floor),work:null,epoch:randomBytes(16).toString('hex')})}
+ if(action.type==='clear'){await (await import('./relationship-context')).forgetRelationship(db,s);const floor=await checkHistory(db);await (await import('./narrative-feedback')).clearIndividualLearning(db,s);return saveMemory(db,s,{...emptyMemory(),feedbackFloor:floor},{cursor:Math.max(s.cursor,floor),work:null,epoch:randomBytes(16).toString('hex')})}
  if(action.type==='enabled'){
+  await (await import('./relationship-context')).forgetRelationship(db,s)
   if(typeof action.value!=='boolean')throw Error('memory_invalid')
   const floor=await checkHistory(db);m.feedbackFloor=Math.max(m.feedbackFloor??0,floor);await (await import('./narrative-feedback')).clearIndividualLearning(db,s)
   return saveMemory(db,s,m,{enabled:action.value?1:0,work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,floor)})
@@ -61,6 +62,7 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
  const item=m.items.find(f=>f.id===action.id)
  if(!item)throw Error('memory_item_missing')
  if(action.type==='forget'||action.type==='correct'){
+  await (await import('./relationship-context')).forgetRelationship(db,s,item.id)
   m.paused=false
   await (await import('./narrative-feedback')).clearIndividualLearning(db,s,item.key)
   const keys=conceptDigests(s,item.text,item.key)
@@ -183,7 +185,7 @@ export async function persistPace(db:SQL,owner:string,character:number,epoch:str
 }
 export async function admitMemoryProvider(
  db:SQL & {transaction?:(mode:'write')=>Promise<SQL & {commit:()=>Promise<void>;rollback:()=>Promise<void>;close?:()=>void}>},
- snapshot:State|null,start:(tx:SQL)=>Promise<boolean>,scope:Pick<State,'user_id'|'character_id'>
+ snapshot:State|null,start:(tx:SQL,current:State|null)=>Promise<boolean>,scope:Pick<State,'user_id'|'character_id'>
 ){
  if(!db.transaction)throw Error('memory_transaction_required')
  const tx=await db.transaction('write')
@@ -191,7 +193,7 @@ export async function admitMemoryProvider(
   let current:State|null=null
   try{current=await readMemory(tx,scope.user_id,scope.character_id)}catch{/* invalid memory can never authorize a stale prompt */}
   const useMemory=!!snapshot&&!!current&&current.enabled===1&&current.epoch===snapshot.epoch&&current.revision===snapshot.revision
-  const started=await start(tx)
+  const started=await start(tx,current)
   await tx.commit()
   return {started,current,useMemory}
  }catch(error){await tx.rollback().catch(()=>{});throw error}

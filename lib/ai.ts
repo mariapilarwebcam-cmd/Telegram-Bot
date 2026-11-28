@@ -543,7 +543,7 @@ export async function generateChatResponse(
 export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string,options?:ChatResourceOptions){
  const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
  const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
- if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
+ if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
  const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
  throw new ChatGenerationError('chat_provider_failed',definite)
 }
@@ -551,6 +551,6 @@ export async function generateNarrativeChatResponse(messages:Array<{role:string;
 export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
  const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
  const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
- if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
+ if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
  throw new ChatGenerationError('chat_provider_failed',typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status))
 }

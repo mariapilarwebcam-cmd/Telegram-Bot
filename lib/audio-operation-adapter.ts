@@ -29,7 +29,7 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    const lang=s.user.language==='en'?'en':'es',character=s.character
    const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level)
    const effectiveLevel=conversation.policy.effectiveLevel
-   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})
+   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')
    return {presentationLevel:effectiveLevel,audioSnapshot:{messages:conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig:getDurableAudioProviderSnapshot(),storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase)=>{

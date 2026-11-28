@@ -1,3 +1,4 @@
+import {readRelationship} from './relationship-context'
 import {loadVisualPresentation} from './visual-context-state'
 import {createHash} from 'node:crypto'
 import {CHARACTER_PERSONALITIES} from '@/lib/character-personalities'
@@ -116,7 +117,7 @@ export function resolveVisualPresentation(input:{characterKey:string;level:numbe
 // Image-only acquisition. Shared multimedia/audio loader is deliberately untouched.
 export async function loadTurboVisualContext(db:SQL,owner:string,characterId:number,level:number,latestText?:string,gender='female'){
 
- const rows=(await db.execute({sql:"SELECT h.id,h.role,h.content FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
+ const rows=(await db.execute({sql:"SELECT h.id,h.role,h.content,c.gender,c.archetype FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
  const state=NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,characterId):null
  const allowed=state?filterRecentMemory(state,rows):rows
  const policy=resolveContentPolicy(level,{latestText,history:allowed,rememberedPreference:state?.enabled?state.memory.pace:undefined})
@@ -134,7 +135,9 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
  const privacyScope=Object.keys(memoryPresentation).length+Object.keys(memoryExclusions).length?createHash('sha256').update('visual-private-v1|'+owner+'|'+characterId).digest('hex'):undefined
  let semantic:{fields:VisualFields;semantic:boolean;privateScope?:string}={fields:{},semantic:true}
  try{semantic=await loadVisualPresentation(db,owner,characterId,policy.effectiveLevel,gender,state)}catch{/* Invalid or missing state never revives historical keyword guesses. */}
- const memoryStamp=state?createHash('sha256').update(JSON.stringify([state.epoch,state.revision,state.enabled,state.memory])).digest('hex'):'none'
+ let relationshipStamp=''
+ try{const r=await readRelationship(db,owner,characterId,-1,state);const e=r?.view.emotion;const expressions:Record<string,string>={joy:'gentle smile',enthusiasm:'gentle smile',calm:'calm attentive expression',sadness:'subdued reflective expression',concern:'calm attentive expression',annoyance:'serious expression',affection:'appreciative smile',playfulness:'playful smile'};if(r&&e&&e!=='neutral'&&!semantic.fields.expression&&expressions[e]){const who=rows[0] as any,identity=who?CHARACTER_PERSONALITIES[who.gender+'_'+who.archetype]?.en.identity??'':'';const choices=e==='joy'||e==='enthusiasm'?/reserved|precise|stoic|restrained/i.test(identity)?['confident expression','gentle smile']:/playful|teasing|jokes|humor/i.test(identity)?['playful smile','appreciative smile','gentle smile']:['gentle smile','appreciative smile']:[expressions[e]];semantic.fields.expression=variant(characterId+'|'+r.through+'|'+identity,choices);relationshipStamp=JSON.stringify([r.epoch,r.revision,r.view]);semantic.privateScope=createHash('sha256').update('relationship-private|'+owner+'|'+characterId).digest('hex')}}catch{/* Optional projection never widens rights. */}
+ const memoryStamp=state?createHash('sha256').update(JSON.stringify([state.epoch,state.revision,state.enabled,state.memory])+relationshipStamp).digest('hex'):'none'
  return {messages,policy,memoryPresentation,memoryExclusions,privacyScope,memoryStamp,semanticFields:semantic.fields,semantic:semantic.semantic,semanticScope:semantic.privateScope}
 }
 

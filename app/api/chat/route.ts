@@ -1,3 +1,5 @@
+import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
+import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
 import {relevantMemory} from '@/lib/narrative-memory-selection'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
@@ -355,6 +357,7 @@ async function bl12_POST(request: Request) {
     let commercialSignal:CommercialSignal|undefined
     const fCandidate=COMMERCIAL_INTELLIGENCE_ENABLED&&(detectPhotoRequest(message,lang)||isPeakDesire||(newLevel.level>=3&&nextUserMsgCount%6===0&&!usedPass)||isPhotoMilestone(nextUserMsgCount,(user.purchased_gems||0)>=getImageCost(newLevel.level)))
     const fNonce=fCandidate?randomUUID():undefined
+    let relationship:RelationshipSnapshot|null=null,relationshipDelta:EmotionalChange|undefined
     let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
     const vNonce=randomUUID()
     let responseText:string
@@ -362,7 +365,7 @@ async function bl12_POST(request: Request) {
     try{
 
       if(NARRATIVE_MEMORY_ENABLED){
-        const admitted=await admitMemoryProvider(db,memory,tx=>beginChatProvider(tx,operation!),{user_id:tid,character_id})
+        const admitted=await admitMemoryProvider(db,memory,async (tx,current)=>{try{relationship=await readRelationship(tx,tid,character_id,currentUserMsgCount,current)}catch{relationship=null}return beginChatProvider(tx,operation!)},{user_id:tid,character_id})
         started=admitted.started
         if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==memory.revision):!!admitted.current)){
           batch=null;memory=admitted.current
@@ -391,9 +394,10 @@ async function bl12_POST(request: Request) {
       try{learningFrame=await prepareLearning(db,memory,message,sortedHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
       try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
+      if(relationship&&visualSnapshot)systemPrompt+=relationshipInstruction((relationship as RelationshipSnapshot).view)
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
        const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
-       responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual
+       responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
       }else if(NARRATIVE_MEMORY_ENABLED){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
        responseText=generated.reply;delta=generated.delta
@@ -423,6 +427,7 @@ async function bl12_POST(request: Request) {
       evidence.push({id:Number(published.assistant_message_id),role:'assistant',content:responseText})
       await applyVisualDelta(db,tid,character_id,operation!.id,visualSnapshot,visualDelta,evidence)
     })
+    if(relationship)await afterPublishedMemory(()=>applyRelationship(db,relationship!,operation!.id,relationshipDelta,messages,responseText))
     let learnedState:State|undefined
     if(NARRATIVE_MEMORY_ENABLED)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message);if(r.changed&&'state' in r)learnedState=r.state})
     if(NARRATIVE_MEMORY_ENABLED)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
