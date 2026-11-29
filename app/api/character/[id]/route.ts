@@ -22,7 +22,7 @@ async function bl12_GET(
   try {
     const tid = request.headers.get('x-telegram-id-validated')
     if (!tid) {
-      return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
+    return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
 
     const { id } = await params

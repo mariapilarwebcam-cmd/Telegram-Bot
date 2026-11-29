@@ -1,13 +1,13 @@
 # Taboo Realm — estado maestro vigente
 
-Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técnicamente y aprobada por el propietario. Fase 4 cerrada técnicamente y aprobada por el propietario. Fase 5 no autorizada.
+Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técnicamente y aprobada por el propietario. Fase 4 cerrada técnicamente y aprobada por el propietario. Fase 5 cerrada tecnicamente y aprobada por el propietario.
 
 ## Candidatos y protección
 
 - Base y punto de recuperación de Fase 4: `b2b85d7ee8220a0e035773e50e67f4c6f017fe4b` (Fase 3 aprobada).
 - Original aprobado preservado: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128/Candidate, rama work/phase2-individual-learning.
 - Repositorio de trabajo actual: C:/Users/user/TabooRealm-Backups/Phase3-9a206704-20261128/Candidate.
-- Rama actual: work/phase4-vocal-identity. Cierre de Fase 4 autorizado en un único commit local sobre b2b85d7. La rama work/phase3-relationship-context conserva el punto aprobado.
+- Rama actual: work/phase5-commercial-multimedia. Cierre de Fase5 autorizado en un unico commit local sobre fd26fe5a4ddd4d7295c2777c63af04d7eb34a4fa; este commit base preserva Fase4 aprobada. Rama anterior work/phase4-vocal-identity conservada. Cierre de Fase 4 autorizado en un único commit local sobre b2b85d7. La rama work/phase3-relationship-context conserva el punto aprobado.
 - Históricos anteriores: Fase 1 en 2b96db98; candidato 540151c5 y expedientes anteriores preservados. No se reabren cierres.
 - Entrega de Fase 3: expediente Phase3-9a206704-20261128, con PHASE3-REVIEW-COMPLETE.txt, informe, métricas, SQL034, resultados, inventario y diff.
 - D/F/031 y 72 personajes Turbo conservados; consentimiento individual obligatorio. LoRA individual1, ocho pasos, CFG1, 768×1024. Elusarca e img2img desactivados.
@@ -20,7 +20,7 @@ Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técni
 | 2. Aprendizaje individual y rentabilidad | Cerrada técnicamente; validación real y económica pendiente en Fase7 |
 | 3. Personalidad, emociones y continuidad | CERRADA TÉCNICAMENTE Y APROBADA; validaciones reales pendientes |
 | 4. Audio y voces | CERRADA TÉCNICAMENTE Y APROBADA; calidad acústica en Fase 7 desde Mini App |
-| 5. Inteligencia comercial | Pendiente; promociones no modificadas |
+| 5. Inteligencia comercial | CERRADA TECNICAMENTE Y APROBADA; promociones de audio OFF |
 | 6. Pool y vestuario contextual | Pendiente; contratos aprobados preservados |
 | 7. Validación integral | Pendiente |
 | 8. Consolidación y lanzamiento | Pendiente; sin autorización remota |
@@ -65,7 +65,7 @@ Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técni
 
 ## Siguiente paso
 
-Esperar autorización para resolver los pendientes operativos y realizar las validaciones reales. PHASE3-REVIEW-COMPLETE.txt y PHASE3-CORRECTIVE-REVIEW.txt conservan las entregas aprobadas. Revisar la entrega técnica de Fase 4; no iniciar Fase 5 ni realizar operaciones remotas sin aprobación expresa.
+Esperar autorización para resolver los pendientes operativos y realizar las validaciones reales. PHASE3-REVIEW-COMPLETE.txt y PHASE3-CORRECTIVE-REVIEW.txt conservan las entregas aprobadas. Fase4 cerrada y aprobada. Fase5 aprobada para cierre y commit local; instalacion remota y activaciones promocionales pendientes de autorizacion. Fase6 no autorizada.
 
 ## Corrección focalizada posterior a revisión favorable
 
@@ -124,3 +124,33 @@ Esperar autorización para resolver los pendientes operativos y realizar las val
 - Pendientes obligatorios: configurar ocho voice_id reales con procedencia autorizada; validar calidad acústica, diferenciación, pronunciación, duración y expresividad directamente desde Mini App en Fase7; medir consumo y costes reales. Sin pilotos independientes.
 - Todos los pendientes de Fases1–3 continúan abiertos: programador y gift-delivery independiente; instalación autorizada032/033/034; límites de inventario; recuperación y alertas reales; aprendizaje, diálogo, naturalidad emocional, coherencia multimedia y objetivo económico en Fase7.
 - Migraciones001–034 y contratos históricos preservados. Sin push, despliegue, SQL remoto, servicios externos ni gastos externos. Fase5 no autorizada ni iniciada.
+
+## Fase 5 vigente: inteligencia comercial multimedia, cerrada y aprobada
+
+- Base aprobada fd26fe5a4ddd4d7295c2777c63af04d7eb34a4fa, trabajo directo sin copias nuevas ni commits. La prohibicion de iniciar Fase5 en cierres anteriores es historica y fue sustituida por la autorizacion explicita vigente.
+- F sigue siendo el unico selector. Fotos y audios comparten politica central por cinco perfiles, maximos globales2/24h y6/7dias; son techos, no objetivos. Las solicitudes explicitas validas no consumen esos cupos, sin saltarse exclusiones o derechos.
+- Separacion de exposicion, apertura, adquisicion corroborada, publicacion, entrega, reproduccion iniciada/finalizada, rechazo, expiracion, falta de respuesta observable y desconocido. ACKs del cliente nunca acreditan pagos, consumos o derechos; reproduccion no equivale a satisfaccion.
+- Preferencias comerciales separadas de D y emociones. Controles de consulta, correccion, olvido y desactivacion por relacion; CAS y barreras monotónicas contra reconstruccion desde fuentes anteriores. Conserva preferencias explicitas no relacionadas y restricciones narrativas.
+- Protocolo Fv2 reutiliza la llamada de chat; no duplica contexto y se omite si no hay actuacion elegible. Presupuestos480/384/560/650/650 conservados; apendices invalidos/truncados no publican actuaciones ni provocan reparacion.
+- Audios usan voces y snapshots Fase4, aceptacion explicita y operaciones duraderas; historicos y replays intactos. Sin inferencias especulativas. Fallos de proyeccion posteriores a publicacion aislados de reembolso y regeneracion.
+- Promociones de audio implementadas y DESACTIVADAS: una muestra/usuario/campana; limites configurables USD0.002/muestra,0.02/dia global y0.20/mes global. Exigen voz operativa, evidencia de coste integral y autorizacion del propietario. Resultado incierto conserva reserva; cierre usa cota conservadora separada de coste facturado. Pausa revisable, no suspension definitiva ni significacion estadistica supuesta.
+- 035_commercial_multimedia.sql: cinco tablas auxiliares y tres indices, solo SQLite local desechable; transaccion, preflight, integridad/FK y validador exacto. Migraciones001-034 intactas. Sin035 no se bloquean chat ni contenidos adquiridos.
+- Validacion:41casos nuevos y11anteriores directamente afectados con ultimo resultado aprobado; TypeScript salida0. Sin regresion general, builds, llamadas externas o generaciones. Detalles y fallos iniciales conservados en expediente Phase5-fd26fe5a-20261128.
+- Incremento medido Fase5: ejemplo+97bytes/~33tokens UTF8/3 de entrada; preflight8lecturas/0escrituras incluyendo validador. Sin elegibilidad,0bytes de apendice ampliado. No es consumo facturado. Proyecciones y mantenimiento acotados; metricas adicionales en METRICS.json.
+- Pendientes adicionales: instalar035 con respaldo/autorizacion; revisar esta entrega; comprobar naturalidad, exposicion/reproduccion, conversion y coste integral desde Mini App en Fase7; promociones siguen OFF hasta autorizacion posterior.
+- Todos los pendientes Fases1-4 siguen vigentes: programador, gift-delivery independiente,032/033/034, limites de inventario, recuperacion/alertas reales, aprendizaje/dialogo/emociones/coherencia multimedia, ocho voice_id reales y validacion acustica, tokens facturados y rentabilidad/objetivo economico Fase7. Sin pilotos vocales independientes.
+- Entrega externa PHASE5-REVIEW-COMPLETE.txt: informe, metricas, SQL, resultados, inventario/hashes y diff completo. USD externos0. Sin credenciales, SQL remoto, commits, push ni despliegue. Fase6 no iniciada.
+
+### Fase 5: correccion focalizada de revision promocional
+- Revision de campana confirmada en transaccion independiente antes de admision economica; un rechazo/rollback de aceptacion no borra la pausa. La transaccion de financiacion vuelve a comprobarla y conserva atomicidad, presupuesto y ausencia de consumo.
+- Grupos de diez muestras maduras aun no revisadas, ordenados por publicacion/ID. Recibos por operacion evitan omitir publicaciones tardias de IDs menores. El avance se confirma con y sin conversiones; conversiones de grupos antiguos no protegen los nuevos.
+- Cuatro pruebas nuevas y cuatro directamente afectadas aprobadas; sin repetir52pruebas, auditorias, metricas, TypeScript o builds. Migracion035 y limites/presupuestos intactos. Promociones OFF.
+- Entrega correctiva PHASE5-CORRECTIVE-REVIEW.txt en expediente Phase5-fd26fe5a-20261128, con delta y nuevo inventario35archivos. Entrega inicial preservada. Pendientes anteriores y Fase7 intactos. Sin servicios externos, generaciones, SQL remoto o commits. Fase6 no iniciada.
+
+## Cierre definitivo aprobado de Fase 5
+
+- Implementacion y dos correcciones focalizadas aprobadas tecnicamente por el propietario. Un unico commit local de35archivos sobre fd26fe5a4ddd4d7295c2777c63af04d7eb34a4fa. Trabajo directo en el repositorio actual, sin copias nuevas.
+- Unica actualizacion posterior a la aprobacion: este cierre documental. Inventario, hashes, staging y diff definitivo comprobados. Sin repetir pruebas, TypeScript, auditorias, metricas o builds. Evidencia externa en Phase5-fd26fe5a-20261128/Local-Commit.
+- Pendientes obligatorios: instalacion autorizada de035 con respaldo; promociones de audio DESACTIVADAS hasta autorizacion posterior; validacion comercial y rentabilidad real desde Mini App en Fase7.
+- Todos los pendientes Fases1-4 conservados: programador/cadencia y gift-delivery independiente;032/033/034; inventario y recuperacion/alertas; aprendizaje, calidad del dialogo y continuidad emocional/multimedia; ocho voice_id reales y comprobaciones acusticas desde Mini App; tokens facturados, costes efectivos y objetivo economico Fase7. Sin pilotos independientes.
+- Base y migraciones previas preservadas. Sin servicios externos, generaciones, SQL remoto, push o despliegue. USD externos0. Fase6 no autorizada ni iniciada.

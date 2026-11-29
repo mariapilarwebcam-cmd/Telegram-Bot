@@ -13,6 +13,12 @@ export function observeCommercialPhotos(root:HTMLElement,send:Send,seen:Set<stri
  }
  const observer=new IntersectionObserver(entries=>{for(const entry of entries){const node=entry.target as HTMLElement
   if(!entry.isIntersecting||entry.intersectionRatio<0.6){visible.delete(node);continue}visible.add(node)
+  const audioReference=node.getAttribute('data-commercial-audio-reference')
+  if(audioReference){
+   const character=Number(node.getAttribute('data-commercial-character-id')),key='audio-presented:'+audioReference
+   if(!seen.has(key)&&!pending.has(key)){pending.add(key);void sendMediaObservation(send,{character_id:character,media:'audio',reference:audioReference,kind:'presented'}).then(ok=>{if(ok)seen.add(key)}).finally(()=>pending.delete(key))}
+   continue
+  }
   const messageId=Number(node.closest('[data-commercial-message-id]')?.getAttribute('data-commercial-message-id'))
   const reminder=Number(node.getAttribute('data-commercial-reminder-offer-id'))
   if(reminder>0&&messageId>0){void submit('reminder:'+reminder,{kind:'reminder_shown',offer_id:reminder,message_id:messageId});continue}
@@ -29,11 +35,15 @@ export function observeCommercialPhotos(root:HTMLElement,send:Send,seen:Set<stri
    else void submit('delivery:'+messageId,{kind:'delivery_confirmed',message_id:messageId})
   }).catch(()=>{})
  }},{threshold:[0.6]})
- for(const node of root.querySelectorAll('[data-locked-id],[data-image-url],[data-commercial-opportunity-message-id],[data-commercial-reminder-offer-id]'))observer.observe(node)
+ for(const node of root.querySelectorAll('[data-commercial-audio-reference],[data-locked-id],[data-image-url],[data-commercial-opportunity-message-id],[data-commercial-reminder-offer-id]'))observer.observe(node)
  return ()=>{stopped=true;observer.disconnect()}
 }
 /** A decline click must never bubble into the enclosing acceptance banner. */
 export async function declineCommercialOpportunity(event:{stopPropagation:()=>void},send:Send,id:string,onConfirmed:()=>void){
  event.stopPropagation()
  if(await sendCommercialObservation(send,{kind:'explicit_rejection',opportunity_id:id}))onConfirmed()
+}
+
+export async function sendMediaObservation(send:Send,input:{character_id:number;media:'photo'|'audio';reference:string;kind:string}){
+ try{const r=await send('/api/commercial/events',{method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},body:JSON.stringify(input)});return r.ok}catch{return false}
 }

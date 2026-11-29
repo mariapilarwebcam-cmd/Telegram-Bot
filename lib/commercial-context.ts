@@ -1,3 +1,4 @@
+import {mediaSchema,commercialState} from './commercial-media'
 import {preference,resolveContentPolicy} from './content-policy'
 // Owner-authorized activation in the isolated final-test copy only.
 export const COMMERCIAL_INTELLIGENCE_ENABLED=true
@@ -47,6 +48,7 @@ export function commercialVisualLevel(economicLevel:number,state:ContextState,la
 }
 export async function revalidateCommercialTerms(tx:SQL,owner:string,character:number,stored:any,enabled=COMMERCIAL_INTELLIGENCE_ENABLED){
  if(stored?.f_version!==1)return
+ if(stored.media_revision!==undefined){if(!await mediaSchema(tx))throw Error('commercial_media_unavailable');const r=await commercialState(tx,owner,character);if(!r.enabled||r.state.blocked.includes('photo')||r.revision!==stored.media_revision)throw Error('commercial_opportunity_context_changed')}
  if(!enabled)throw Error('commercial_intelligence_disabled')
  const current=await readCommercialContext(tx,owner,character)
  const declined=await one(tx,"SELECT id FROM commercial_events WHERE user_id=? AND character_id=? AND kind='explicit_rejection' AND operation_ref=? LIMIT 1",[owner,character,'opportunity:'+stored.opportunity_id])

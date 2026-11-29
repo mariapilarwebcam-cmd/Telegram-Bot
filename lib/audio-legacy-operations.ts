@@ -1,3 +1,4 @@
+import {claimCommercialAudio,bindCommercialAudio} from './commercial-audio'
 import {resolutionReply,reopenVerifiedArtifact} from './operational-recovery'
 // BL08 adapter for the existing 009/012/020 contract. No legacy economic fallback.
 import {randomUUID} from 'node:crypto'
@@ -9,8 +10,8 @@ import {reserveMultimedia,acquireMultimediaLease,renewMultimediaLease,withMultim
 import {isOfficialCharacter} from './character-catalog'
 import {getLevelFromMessages,getAudioCost} from './levels'
 
-export type AudioLegacyInput={owner:string;characterId:number;requestId:string;fingerprint:string;audioTokenOnly?:boolean}
-export type AudioLegacySelection={character:any;user:any;level:number;messageCount:number;funding:MultimediaFunding;source:'inventory'|'vip'|'gems';cost:number}
+export type AudioLegacyInput={owner:string;characterId:number;requestId:string;fingerprint:string;audioTokenOnly?:boolean;commercialOpportunityId?:string}
+export type AudioLegacySelection={character:any;user:any;level:number;messageCount:number;funding:MultimediaFunding;source:'inventory'|'vip'|'gems'|'promotion';cost:number;commercial?:{id:string;promo:boolean;presentationLevel:number}}
 export type AudioSnapshot={messages:Array<{role:string;content:string}>;prompt:string;level:number;lang:'es'|'en';gender:'female'|'male'}
 export type AudioLegacyPlan=Record<string,any>&{audioSnapshot:AudioSnapshot;providerConfig?:Record<string,unknown>;storageNamespace:string}
 export type AudioLegacyPhrase={text:string;emotion:string;exaggeration:number}
@@ -47,10 +48,12 @@ export async function selectLegacyAudioEconomy(tx:InventoryOperationTx,input:Aud
  const messageCount=Number((await one(tx,"SELECT COUNT(*) AS n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[input.owner,input.characterId])).n)
  if(!Number.isSafeInteger(messageCount)||messageCount<0)throw Error('audio_context_unavailable')
  const level=getLevelFromMessages(messageCount).level,cost=getAudioCost(level)
+ const commercial=await claimCommercialAudio(tx,input,character,level)
+ if(commercial?.promo)return {character,user,level,messageCount,funding:{kind:'free'},source:'promotion',cost:0,commercial}
  const stock=await sql(tx,"SELECT item_key FROM user_inventory WHERE user_id=? AND item_type='audio_token' ORDER BY id",[input.owner])
  const token=stock.rows.find(r=>typeof r.item_key==='string'&&r.item_key.trim().length>0)
  if(stock.rows.length&&!token)throw Error('inventory_legacy_invalid')
- if(token)return {character,user,level,messageCount,funding:{kind:'inventory',itemType:'audio_token',itemKey:token.item_key},source:'inventory',cost:0}
+ if(token)return {character,user,level,messageCount,funding:{kind:'inventory',itemType:'audio_token',itemKey:token.item_key},source:'inventory',cost:0,...(commercial?{commercial}:{})}
  if(input.audioTokenOnly)throw Error('audio_token_unavailable')
  const vip=await one(tx,"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND expires_at>datetime('now') ORDER BY expires_at DESC LIMIT 1",[input.owner])
  if(vip){
@@ -70,10 +73,10 @@ export async function selectLegacyAudioEconomy(tx:InventoryOperationTx,input:Aud
    const changed=await one(tx,"UPDATE users SET audio_tokens=?,audio_last_refill_at=CASE WHEN ?>=5 THEN datetime('now') ELSE datetime(audio_last_refill_at,'+'||?||' days') END WHERE telegram_id=? RETURNING audio_last_refill_at",[tokens,tokens,days,input.owner])
    if(!changed||!validCycle(changed.audio_last_refill_at))throw Error('audio_vip_refill_failed')
   }
-  if(tokens>0)return {character,user,level,messageCount,funding:{kind:'vip_audio'},source:'vip',cost:0}
+  if(tokens>0)return {character,user,level,messageCount,funding:{kind:'vip_audio'},source:'vip',cost:0,...(commercial?{commercial}:{})}
  }
  if(!Number.isSafeInteger(user.purchased_gems)||user.purchased_gems<cost)throw Error('insufficient_gems')
- return {character,user,level,messageCount,funding:{kind:'gems',units:cost},source:'gems',cost}
+ return {character,user,level,messageCount,funding:{kind:'gems',units:cost},source:'gems',cost,...(commercial?{commercial}:{})}
 }
 type Identity=Omit<AudioLegacyInput,'fingerprint'|'audioTokenOnly'>&{fingerprint?:string}
 async function previous(input:Identity,deps:AudioLegacyDependencies){
@@ -157,6 +160,7 @@ export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:Aud
   if(!a||a.level!==selection.level||a.gender!==selection.character.gender||!['es','en'].includes(a.lang)||typeof a.prompt!=='string'||!a.prompt.trim()||!Array.isArray(a.messages)||!a.messages.length||a.messages.some(m=>!m||!['user','assistant'].includes(m.role)||typeof m.content!=='string')||typeof plan.storageNamespace!=='string'||!plan.storageNamespace||plan.storageNamespace.length>256)throw Error('audio_plan_invalid')
   return {funding:selection.funding,snapshot:{economicSelection:selection,plan}}
  },onReserved:async(tx,id)=>{
+  await bindCommercialAudio(tx,input,id)
   const token=randomUUID(),claim=await one(tx,'UPDATE multimedia_operation_details SET lease_token=?,fence=fence+1,lease_until=unixepoch()+300 WHERE operation_id=? AND lease_token IS NULL RETURNING fence',[token,id])
   if(!claim)throw Error('audio_initial_lease_unavailable')
   lease={operationId:id,token,fence:Number(claim.fence)}

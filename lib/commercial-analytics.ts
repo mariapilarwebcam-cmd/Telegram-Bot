@@ -1,3 +1,4 @@
+import {multimediaPerformanceReport} from './commercial-media-analytics'
 import { opportunitySchema } from '@/lib/commercial-opportunities'
 import type { PhotoSQL } from '@/lib/photo-rights'
 import { commercialEpoch,commercialMetrics,commercialEvidenceSQL } from '@/lib/commercial-events'
@@ -12,7 +13,8 @@ export async function commercialPerformanceReport(tx:PhotoSQL,scope:{userId:stri
  FROM evidence s WHERE s.user_id=? AND s.character_id=? AND s.kind='reminder_shown' AND s.image_id>? AND s.offer_id>? AND s.message_id>? AND s.created_at+86400<=?`,args:[...evidence.args,scope.userId,scope.characterId,epoch.image_floor,epoch.offer_floor,epoch.message_floor,now]})
  const quality=await tx.execute({sql:`${evidence.sql} SELECT (SELECT COUNT(*) FROM commercial_events WHERE user_id=? AND character_id=?)-(SELECT COUNT(*) FROM evidence) AS excluded`,args:[...evidence.args,scope.userId,scope.characterId]})
  const association=rows.rows[0],exposures=Number(association.exposures),generated=Number(base?.new_generations??0),unknown=Number(base?.generations_without_estimate??0)
- return {...base,data_quality:{source:'verified_events',excluded_events:Number(quality.rows[0].excluded)},reminders:{matured_exposures:exposures,paid_after:Number(association.paid_after),rejected_after:Number(association.rejected_after),paid_rate:exposures?Number(association.paid_after)/exposures:null,rejection_rate:exposures?Number(association.rejected_after)/exposures:null,window_seconds:86400,incremental_lift:null,interpretation:'temporal_association_only'},
+ let multimedia=null;try{multimedia=await multimediaPerformanceReport(tx,scope.userId,scope.characterId,now)}catch{/* Incomplete optional schema does not falsify historical reporting. */}
+ return {...base,multimedia,data_quality:{source:'verified_events',excluded_events:Number(quality.rows[0].excluded)},reminders:{matured_exposures:exposures,paid_after:Number(association.paid_after),rejected_after:Number(association.rejected_after),paid_rate:exposures?Number(association.paid_after)/exposures:null,rejection_rate:exposures?Number(association.rejected_after)/exposures:null,window_seconds:86400,incremental_lift:null,interpretation:'temporal_association_only'},
   costs:{known_generation_microusd:base?.estimated_generation_cost_microusd??null,estimate_coverage:generated?(generated-unknown)/generated:null,reuse_delivery_cost:null,cash_revenue:null,profit:null}}
 }
 /** Aggregate opt-in experiments; never used to change policies or auto-promote a variant. */

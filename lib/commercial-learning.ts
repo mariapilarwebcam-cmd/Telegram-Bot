@@ -1,3 +1,4 @@
+import {COMMERCIAL_POLICY as MEDIA_POLICY} from './commercial-policy'
 import { createHash } from 'node:crypto'
 import type { PhotoSQL } from '@/lib/photo-rights'
 import { commercialEpoch,commercialEvidenceSQL } from '@/lib/commercial-events'
@@ -6,9 +7,10 @@ export type TagEvidence={paid:number;vip:number;free:number;inventory:number;int
 export type CommercialLearning={tags:Map<string,TagEvidence>;projectionConsistent:boolean;source:'verified_events';version:1}
 const emptyTag=():TagEvidence=>({paid:0,vip:0,free:0,inventory:0,interest:0,rejection:0,exposures:0,independent:0,lastInterest:0,lastRejection:0,recentPaid:0,recentVip:0,recentFree:0,recentInventory:0})
 /** No counter alone is purchase evidence. Facts are scoped, new, alias-bound and financially corroborated for gems. */
-export async function loadCommercialLearning(tx:PhotoSQL,scope:{userId:string;characterId:number},now=Math.floor(Date.now()/1000)):Promise<CommercialLearning|null>{
+export async function loadCommercialLearning(tx:PhotoSQL,scope:{userId:string;characterId:number},now=Math.floor(Date.now()/1000),afterEvent?:number):Promise<CommercialLearning|null>{
  const epoch=await commercialEpoch(tx);if(!epoch)return null
- const {sql:facts,args}=commercialEvidenceSQL(epoch,scope,now)
+ const evidence= commercialEvidenceSQL(epoch,scope,now)
+ const facts=afterEvent===undefined?evidence.sql:evidence.sql.replace('evidence AS (SELECT e.* FROM verified e WHERE',"evidence AS (SELECT e.* FROM verified e WHERE e.id>"+afterEvent+" AND e.created_at>="+(now-MEDIA_POLICY.learningDays*86400)+" AND (")+')',args=evidence.args
  const r=await tx.execute({sql:`${facts} SELECT j.value AS tag,e.kind,e.payment_mode,COUNT(DISTINCT e.photo_id) AS samples,
  COUNT(DISTINCT CASE WHEN e.created_at>=? THEN e.photo_id END) AS recent_samples,MAX(e.id) AS last_id
  FROM evidence e JOIN json_each(e.tags_json) j WHERE j.type='text' GROUP BY j.value,e.kind,e.payment_mode`,args:[...args,now-30*86400]})
@@ -27,8 +29,8 @@ export async function loadCommercialLearning(tx:PhotoSQL,scope:{userId:string;ch
   else if(row.kind==='offer_shown')value.exposures=n // Observation is a denominator, never positive preference or inferred refusal.
  }
  // Independent CONTENT units, not tag count or repeated exposures. One photo cannot provide multiple units of confidence.
- const units=await tx.execute({sql:`${facts} SELECT j.value AS tag,COUNT(DISTINCT e.photo_id) AS n FROM evidence e JOIN json_each(e.tags_json) j WHERE e.kind IN('acquisition_confirmed','interest_expressed') AND j.type='text' GROUP BY j.value`,args})
- for(const row of units.rows){const value=tags.get(String(row.tag));if(value)value.independent=Math.min(Number(row.n),value.paid+value.vip+value.free+value.inventory+value.interest)}
+ const units=await tx.execute({sql:`${facts} SELECT j.value AS tag,COUNT(DISTINCT e.photo_id) AS n,COUNT(DISTINCT date(e.created_at,'unixepoch')) AS occasions FROM evidence e JOIN json_each(e.tags_json) j WHERE e.kind IN('acquisition_confirmed','interest_expressed') AND j.type='text' GROUP BY j.value`,args})
+ for(const row of units.rows){const value=tags.get(String(row.tag));if(value)value.independent=afterEvent!==undefined&&Number(row.occasions)<MEDIA_POLICY.minOccasions?0:Math.min(Number(row.n),value.paid+value.vip+value.free+value.inventory+value.interest)}
  const projection=await tx.execute({sql:'SELECT tag,signal,sample_count FROM commercial_preferences WHERE user_id=? AND character_id=?',args:[scope.userId,scope.characterId]})
  let projectionConsistent=projection.rows.length===projected.size
  for(const row of projection.rows)if(projected.get(String(row.tag)+':'+String(row.signal))!==Number(row.sample_count))projectionConsistent=false

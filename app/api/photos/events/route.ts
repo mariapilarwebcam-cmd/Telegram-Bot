@@ -1,3 +1,4 @@
+import {observePhotoProjection} from '@/lib/commercial-photo-evidence'
 import { withPrivateRoute } from '@/lib/private-route'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { db } from '@/lib/turso'
@@ -20,6 +21,7 @@ async function bl12_POST(request:Request){try{
  }
  if(body.opportunity_id!==undefined&&(typeof body.opportunity_id!=='string'||!/^[a-f0-9-]{36}$/.test(body.opportunity_id)||body.offer_id!==undefined||body.kind!=='explicit_rejection'))return Response.json({error:'invalid_commercial_event'},{status:400,headers})
  const result=await observeCommercialEvent(db,auth.telegramId,{kind:body.kind,offerId:body.offer_id,messageId:body.message_id,opportunityId:body.opportunity_id})
+ try{await observePhotoProjection(db,auth.telegramId,{kind:body.kind,offerId:body.offer_id,messageId:body.message_id,opportunityId:body.opportunity_id})}catch{/* Optional projection must not invalidate historical ACKs. */}
  return Response.json({ok:true,...result},{headers})
 }catch(error){const message=error instanceof Error?error.message:'';const status=message==='commercial_context_not_found'?404:message==='invalid_commercial_observation'?400:503;return Response.json({error:status===503?'commercial_observation_unavailable':message},{status,headers})}}
 export const POST=withPrivateRoute('write',bl12_POST)

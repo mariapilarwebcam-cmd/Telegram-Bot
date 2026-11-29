@@ -1,3 +1,7 @@
+import {applyMediaDeclaration} from '@/lib/commercial-media-learning'
+import {mediaPreflight} from '@/lib/commercial-media'
+import {audioCommercialReady,synchronizeAudioCommerce} from '@/lib/commercial-audio'
+import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commercial-followups'
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
@@ -9,7 +13,7 @@ import {readVisualState,visualSummary,applyVisualDelta,preserveVisualAfterAdditi
 import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
-import {fInstruction,type CommercialSignal} from '@/lib/commercial-signals'
+import {sensitiveCommercialContext,fInstruction,type CommercialSignal} from '@/lib/commercial-signals'
 import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
 import {readMemory,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
 import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
@@ -355,8 +359,21 @@ async function bl12_POST(request: Request) {
 
     if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+relevantMemory(memory.memory,message,profile)
     let commercialSignal:CommercialSignal|undefined
-    const fCandidate=COMMERCIAL_INTELLIGENCE_ENABLED&&(detectPhotoRequest(message,lang)||isPeakDesire||(newLevel.level>=3&&nextUserMsgCount%6===0&&!usedPass)||isPhotoMilestone(nextUserMsgCount,(user.purchased_gems||0)>=getImageCost(newLevel.level)))
-    const fNonce=fCandidate?randomUUID():undefined
+    let fFrame:Awaited<ReturnType<typeof mediaPreflight>>=null
+    try{
+     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,detectPhotoRequest(message,lang)||/\b(?:quiero|want|send|mandame|enviame)\b[^.!?]{0,40}\b(?:audio|voice|voz)\b/i.test(message))
+    }catch{/* Optional 035 never prevents ordinary dialogue. */}
+    if(fFrame&&vipUpsellPrompt)systemPrompt=systemPrompt.replace(vipUpsellPrompt,'')
+    let fHints=''
+    if(fFrame?.eligible)try{
+     const photosReady=!fFrame.state.blocked.includes('photo')&&await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
+     const audioReady=!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character)
+     if(!photosReady&&!audioReady||sensitiveCommercialContext(messages))fFrame={...fFrame,eligible:false}
+     else fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
+
+     if(nextUserMsgCount%12===0){await matureCommercialExposures(db,tid,character_id);await synchronizeAudioCommerce(db,tid,character_id)}
+    }catch{fFrame=null}
+    let fNonce=COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible?randomUUID():undefined
     let relationship:RelationshipSnapshot|null=null,relationshipDelta:EmotionalChange|undefined
     let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
     const vNonce=randomUUID()
@@ -393,10 +410,12 @@ async function bl12_POST(request: Request) {
 
       try{learningFrame=await prepareLearning(db,memory,message,sortedHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
       try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
+      // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
+      if(sensitiveCommercialContext(messages)){fNonce=undefined;if(fFrame)fFrame={...fFrame,eligible:false}}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
       if(relationship&&visualSnapshot)systemPrompt+=relationshipInstruction((relationship as RelationshipSnapshot).view)
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
-       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
+       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
        responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
       }else if(NARRATIVE_MEMORY_ENABLED){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
@@ -472,18 +491,19 @@ async function bl12_POST(request: Request) {
       spendState?.level !== 'rest'
 
     let commercialOpportunityMessageId:number|undefined
-    let commercialOffer:{id:string;mode:string;invitation:string;message_id:number}|undefined
+    let commercialOffer:{id:string;mode:string;invitation:string;message_id:number;price?:number}|undefined
     let commercialReminder:{offer_id:number;message_id:number;text:string}|undefined
+    if(fFrame)try{await applyMediaDeclaration(db,tid,character_id,published.user_message_id!,message)}catch{/* Optional commercial declarations never affect published dialogue. */}
     const wasEligible=shouldShowPhotoBanner
     shouldShowPhotoBanner=false
-    if(assistantMessageId&&fReady&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')){try{
+    if(assistantMessageId&&fReady&&fFrame?.eligible&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')){try{
       const opportunities=await import('@/lib/commercial-opportunities')
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
-        sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,COMMERCIAL_INTELLIGENCE_ENABLED?messages:sortedHistory),eligible:wasEligible,lang,privateReady:ready})
+        profile,explicit:fFrame?.explicit,sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,COMMERCIAL_INTELLIGENCE_ENABLED?messages:sortedHistory),eligible:wasEligible,lang,privateReady:ready})
       if(prepared.enabled){
         if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity
-          commercialOffer={id:String(o.id),mode:String(o.mode),invitation:String(o.invitation),message_id:Number(o.message_id)}
+          commercialOffer={id:String(o.id),mode:String(o.mode),invitation:String(o.invitation),message_id:Number(o.message_id),...('price' in o?{price:Number(o.price)}:{})}
           commercialOpportunityMessageId=Number(o.message_id);shouldShowPhotoBanner=true
           finalText+='\n\n'+String(o.invitation)
         }
@@ -493,6 +513,10 @@ async function bl12_POST(request: Request) {
 
     // ✅ FIX #6: passMessage era código muerto (siempre ''). Eliminado.
 
+    if(assistantMessageId&&!commercialOffer&&!commercialReminder&&fFrame?.eligible&&commercialSignal?.fit==='yes')try{
+     const followup=await prepareCommercialFollowup(db,{user:tid,character:character_id,message:assistantMessageId,sequence:nextUserMsgCount,profile,latest:message,language:lang,name:character.character_name})
+     if(followup)finalText+='\n\n'+followup
+    }catch{/* Optional follow-up never retries or refunds the published chat. */}
     const nextLevelAt = getNextLevelThreshold(newLevel.level)
 
     // ✅ FIX #7: Reusar vipUsed en lugar de llamar countVipMessagesToday otra vez.

@@ -15,6 +15,10 @@ function route(db,options={}){
    getRecentMessages:async(...args)=>{if(options.historyError)throw Error('synthetic history failure');return real.getRecentMessages(...args)}}
  const post=loader({
   'node:crypto':require('node:crypto'),
+  '@/lib/commercial-media':{...require('./narrative-memory-harness.cjs').loader()('lib/commercial-media.ts'),...options.media},
+  '@/lib/commercial-audio':{audioCommercialReady:async()=>!!options.audioReady,synchronizeAudioCommerce:async()=>{}},
+  '@/lib/commercial-followups':require('./narrative-memory-harness.cjs').loader()('lib/commercial-followups.ts'),
+  '@/lib/commercial-media-learning':require('./narrative-memory-harness.cjs').loader()('lib/commercial-media-learning.ts'),
   '@/lib/chat-resource-policy':{...require('./narrative-memory-harness.cjs').loader()('lib/chat-resource-policy.ts'),...(options.profile?{economicProfile:async()=>({profile:options.profile,evidence:'test_fixture'})}:{})},
   '@/lib/commercial-context':{...require('./narrative-memory-harness.cjs').loader()('lib/commercial-context.ts'),...options.fContext},
   '@/lib/chat-operations':options.beforeReserve?{...chat,reserveChat:async(...args)=>{await options.beforeReserve();return chat.reserveChat(...args)}}:chat,

@@ -19,9 +19,10 @@ import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/cha
 import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
+import CommercialPreferences from '@/components/CommercialPreferences'
 import { createPhotoMemoryCache, PhotoMemoryCache } from '@/lib/photo-memory-cache'
 import { parsePhotoReference } from '@/lib/photo-contracts'
-import {declineCommercialOpportunity, observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
+import {sendMediaObservation,declineCommercialOpportunity, observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
 import {
   GEM_COSTS,
   getDisplayName,
@@ -135,7 +136,7 @@ export default function ChatPage() {
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [commercialEnabled,setCommercialEnabled]=useState(false)
-  const [commercialOffer,setCommercialOffer]=useState<{id:string;mode:string;invitation:string;message_id:number;expires_at?:number;status?:string}|null>(null)
+  const [commercialOffer,setCommercialOffer]=useState<{id:string;mode:string;invitation:string;message_id:number;expires_at?:number;status?:string;price?:number}|null>(null)
   const [commercialReminders,setCommercialReminders]=useState<Record<number,number>>({})
   const [commercialReminderExpires,setCommercialReminderExpires]=useState<Record<number,number>>({})
   const [commercialOpportunity,setCommercialOpportunity]=useState<number|undefined>()
@@ -1015,7 +1016,7 @@ export default function ChatPage() {
     }
   }
 
-  const playAudio = async (newIntent = false) => {
+  const playAudio = async (newIntent = false, opportunityId?:string) => {
     if (!user || audioRequestInFlight.current) return
     const scope=imageScope
     const currentView=viewScope.current.capture()
@@ -1029,13 +1030,14 @@ export default function ChatPage() {
     setGeneratingAudio(true)
     try {
       const res=await requestAudio({scope,storage:multimediaPointerStore(localStorage,sessionStorage),send:tgFetch,newIntent,
-        body:{character_id:characterId,recent_messages:recentContext,text:lastAssistant?.content||'',
+        body:{character_id:characterId,recent_messages:recentContext,text:lastAssistant?.content||'',...(opportunityId?{commercial_opportunity_id:opportunityId}:{}),
           // Preserve legacy premium/balance access, while allowing a real free token.
-          audio_token_only:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
+          audio_token_only:opportunityId&&commercialOffer?.mode==='audio_promo'?false:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
       const data=await res.json()
       if(!isCurrent())return
       if(!res.ok) { alert(data.message||data.error||'Error'); return }
       confirmed=true
+      if(opportunityId){setCommercialOffer(null);setPhotoOfferActive(false)}
       setLastAudio(data)
       if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
         id:data.message_id,role:'assistant',content:(data.audio_text||'')+'\n\n[[audio:'+data.audio_url+']]'}))
@@ -1048,7 +1050,12 @@ export default function ChatPage() {
       const audio=new Audio(blobUrl)
       playingAudio.current=audio
       setIsPlayingAudio(true)
-      audio.onended=()=>{if(isCurrent())setIsPlayingAudio(false)}
+      const audioRef=/operation_id=([1-9][0-9]*)/.exec(data.audio_url??'')?.[1]
+      let observedAudio=Promise.resolve()
+      const observeAudio=(kind:string)=>{if(audioRef&&isCurrent())observedAudio=observedAudio.then(async()=>{await sendMediaObservation(tgFetch,{character_id:characterId,media:'audio',reference:'audio:'+audioRef,kind})})}
+      observeAudio('delivered')
+      audio.onplaying=()=>observeAudio('play_started')
+      audio.onended=()=>{if(isCurrent()){setIsPlayingAudio(false);observeAudio('play_ended')}}
       audio.onerror=()=>{if(isCurrent())setIsPlayingAudio(false)}
       audio.play().catch(()=>{if(isCurrent())setIsPlayingAudio(false)})
       // UI refresh is separate from delivery; failure must not lose a confirmed result.
@@ -1247,7 +1254,12 @@ export default function ChatPage() {
   }
 
   const handleBannerTap = () => {
-    if(commercialOffer)void generateImage(false,commercialOffer.id)
+    if(commercialOffer?.mode.startsWith('audio')){
+      const quote=commercialOffer.mode==='audio_promo'?(lang==='es'?'Muestra gratuita; no consume tus recursos.':'Free sample; your resources will not be consumed.'):(lang==='es'?'Se utilizara un token disponible o la cuota VIP; en su defecto, '+(commercialOffer.price??currentAudioCost)+' gemas compradas.':'An available token or VIP allowance will be used; otherwise '+(commercialOffer.price??currentAudioCost)+' purchased gems.')
+      if(!window.confirm(quote+(lang==='es'?' Preparar este audio?':' Prepare this audio?')))return
+      void sendMediaObservation(tgFetch,{character_id:characterId,media:'audio',reference:commercialOffer.id,kind:'opened'})
+      void playAudio(false,commercialOffer.id)
+    }else if(commercialOffer)void generateImage(false,commercialOffer.id)
   }
 
   const handleCameraTap = () => {
@@ -1979,7 +1991,7 @@ export default function ChatPage() {
 
                 {m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1] &&
                   <PrivateAudio source={m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)![1]}
-                    scope={imageScope} language={lang} />}
+                    scope={imageScope} language={lang} characterId={characterId} />}
                 {m.reaction && (
                   <button
                     data-reaction-ui
@@ -2098,9 +2110,10 @@ export default function ChatPage() {
           </div>
         )}
 
-        {photoOfferActive && !hasFantasyPass && (
+        <CommercialPreferences key={imageScope} characterId={characterId} language={lang} />
+        {photoOfferActive && (!hasFantasyPass||commercialOffer?.mode.startsWith('audio')) && (
           <div
-            onClick={handleBannerTap} data-commercial-opportunity-message-id={commercialEnabled?commercialOpportunity:undefined}
+            onClick={handleBannerTap} data-commercial-audio-reference={commercialOffer?.mode.startsWith('audio')?commercialOffer.id:undefined} data-commercial-character-id={characterId} data-commercial-opportunity-message-id={commercialEnabled&&!commercialOffer?.mode.startsWith('audio')?commercialOpportunity:undefined}
             style={{
               position: 'relative',
               marginBottom: 12,
@@ -2175,8 +2188,8 @@ export default function ChatPage() {
                   fontWeight: 600,
                   textShadow: '0 1px 4px rgba(0,0,0,0.6)',
                 }}>
-                  {COMMERCIAL_INTELLIGENCE_ENABLED&&commercialOffer&&commercialOffer.status!=='started'&&<button type="button" onClick={event=>{if(commercialOffer)void declineCommercialOpportunity(event,tgFetch,commercialOffer.id,()=>{setCommercialOffer(null);setPhotoOfferActive(false)})}}>{lang==='es'?'Ahora no':'Not now'}</button>}
-                  {commercialOffer?.mode==='pool'?(lang==='es'?'Fotografia disponible':'Available photo'):(lang==='es'?'Propuesta de foto nueva':'New photo proposal')}
+                  {COMMERCIAL_INTELLIGENCE_ENABLED&&commercialOffer&&commercialOffer.status!=='started'&&<button type="button" onClick={event=>{if(commercialOffer?.mode.startsWith('audio')){event.stopPropagation();void sendMediaObservation(tgFetch,{character_id:characterId,media:'audio',reference:commercialOffer.id,kind:'rejected'}).then(ok=>{if(ok){setCommercialOffer(null);setPhotoOfferActive(false)}})}else if(commercialOffer)void declineCommercialOpportunity(event,tgFetch,commercialOffer.id,()=>{setCommercialOffer(null);setPhotoOfferActive(false)})}}>{lang==='es'?'Ahora no':'Not now'}</button>}
+                  {commercialOffer?.mode.startsWith('audio')?(lang==='es'?'Propuesta de audio':'Audio proposal'):commercialOffer?.mode==='pool'?(lang==='es'?'Fotografia disponible':'Available photo'):(lang==='es'?'Propuesta de foto nueva':'New photo proposal')}
                 </p>
               </div>
 

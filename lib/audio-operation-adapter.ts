@@ -1,3 +1,4 @@
+import {reviewPromotionAcceptance,synchronizeAudioCommerce} from './commercial-audio'
 import {newAudioVoiceSnapshot} from './audio-render-policy'
 import {audioRequest} from './audio-preparation-protocol'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
@@ -31,9 +32,9 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    const lang=s.user.language==='en'?'en':'es',character=s.character
    const providerConfig=newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
    const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true)
-   const effectiveLevel=conversation.policy.effectiveLevel
+   const effectiveLevel=Math.min(conversation.policy.effectiveLevel,s.commercial?.presentationLevel??s.level)
    const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
-   return {presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig,storageNamespace:privateAudioNamespace()}
+   return {...(s.commercial?{commercial:s.commercial}:{}),presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig,storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase)=>{
    const s=plan.audioSnapshot
@@ -60,7 +61,7 @@ async function publicReply(i:Scope,result:AudioLegacyReply):Promise<AudioLegacyR
 export async function dispatchProtectedAudio(i:Input):Promise<AudioLegacyReply>{
  try{
   if(!Number.isSafeInteger(i.characterId)||i.characterId<=0||typeof i.requestId!=='string'||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(i.requestId)||(i.body.audio_token_only!==undefined&&typeof i.body.audio_token_only!=='boolean'))return {status:400,body:{error:'invalid_operation_input'}}
-  const input:AudioLegacyInput={...i,fingerprint:audioFingerprint(i.characterId,i.body),audioTokenOnly:i.body.audio_token_only===true}
+  const input:AudioLegacyInput={...i,fingerprint:audioFingerprint(i.characterId,i.body),audioTokenOnly:i.body.audio_token_only===true,...(i.body.commercial_opportunity_id?{commercialOpportunityId:i.body.commercial_opportunity_id}:{})}
   const extended=await hasExtendedAudioOperation({telegramId:i.owner,characterId:i.characterId,requestId:i.requestId})
   if(!extended){
    const schema=await one(db,"SELECT name FROM sqlite_master WHERE name='inventory_operation_results' AND type='table'")
@@ -69,9 +70,12 @@ export async function dispatchProtectedAudio(i:Input):Promise<AudioLegacyReply>{
    if(!privateAudioStorageReady())return {status:503,body:{error:'audio_storage_unavailable'}}
    try{assertDurableAudioProvidersReady()}catch{return {status:503,body:{error:'audio_services_unavailable'}}}
   }
+  if(!extended&&input.commercialOpportunityId)await reviewPromotionAcceptance(db,i.owner,i.characterId,input.commercialOpportunityId)
   const result=await handleLegacyAudioOperation(input,dependencies(i,!extended))
   if(!result)return {status:503,body:{error:'audio_operation_unavailable',retry_safe:false}}
-  return await publicReply(i,result)
+  const reply=await publicReply(i,result)
+  try{await synchronizeAudioCommerce(db,i.owner,i.characterId)}catch{/* Optional evidence never reaches compensation or provider paths. */}
+  return reply
  }catch(error){return safeError(error)}
 }
 export async function reconcileProtectedAudio(i:Scope&{signal?:AbortSignal;deadlineAt?:number}):Promise<AudioLegacyReply>{

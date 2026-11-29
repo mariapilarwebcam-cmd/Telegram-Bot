@@ -24,6 +24,7 @@ export function audioContext(body: any): Snapshot['messages'] {
 }
 export function audioFingerprint(characterId: number, body: any): string {
   const request=audioRequest(body)
+  if(body.commercial_opportunity_id!==undefined){if(typeof body.commercial_opportunity_id!=='string'||!/^[a-f0-9-]{36}$/i.test(body.commercial_opportunity_id))throw Error('audio_request_invalid');return buildRequestFingerprint(['audio-commercial-v1',characterId,body.audio_token_only===true,audioContext(body),request??null,body.commercial_opportunity_id])}
   return request?buildRequestFingerprint(['audio-intent-v2',characterId,body.audio_token_only===true,audioContext(body),request]):buildRequestFingerprint(['audio-intent-v1', characterId, body.audio_token_only===true, audioContext(body)])
 }
 async function write<T>(work: (tx: InventoryOperationTx) => Promise<T>): Promise<T> {
