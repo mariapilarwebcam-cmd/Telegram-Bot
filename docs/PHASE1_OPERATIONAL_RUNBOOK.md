@@ -114,3 +114,12 @@ Los casos ambiguos requieren intervención; no hay una garantía de resolución 
 - No es posible cancelar una petición externa o COMMIT ya admitido por el transporte. Un ACK perdido conserva incertidumbre; no autoriza repetir inferencia, cobrar ni restituir por suposición.
 - La 032 local aún no instalada incorpora `recovery_probes`, revisión de evidencia y cinco índices adicionales. Las migraciones 001–031 permanecen intactas. Requiere la misma instalación futura autorizada, sin alterar el procedimiento de seguridad.
 - Evidencia específica y delta: `../Corrections/`. No se repitieron las 42 pruebas completas ni builds. La decisión Vercel Pro/Cloudflare sigue pendiente.
+
+## Decision vigente Fase7: programador Vercel Pro
+
+La eleccion Pro/Cloudflare y las cadencias pendientes en secciones anteriores son historicas.
+Vercel Pro es la plataforma prevista; no Cloudflare Workers. Programacion exacta en vercel.json,
+RECOVERY_EXPECTED_INTERVAL_SECONDS=300. Gift-delivery independiente cada2min; coordinador cada5min;
+VIPStars y referidos cada15min; soporte cada5min; proactivas4/h; mantenimiento1/h; health2/h.
+Estas cadencias solo se conectaran en Production del proyecto privado de pruebas tras configurar
+dependencias y aplicar032-036. No han sido activadas remotamente. Guia vigente:docs/PHASE7_DEPLOYMENT_RUNBOOK.md.

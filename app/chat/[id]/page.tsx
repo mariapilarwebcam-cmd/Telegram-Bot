@@ -1,7 +1,7 @@
 // app/chat/[id]/page.tsx
 "use client"
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
-import {COMMERCIAL_INTELLIGENCE_ENABLED} from '@/lib/commercial-context'
+import {COMMERCIAL_INTELLIGENCE_ENABLED} from '@/lib/commercial-flags'
 import NarrativeMemoryPanel from '@/components/NarrativeMemoryPanel'
 import {createViewScope} from '@/lib/frontend-operation-scope'
 import {multimediaPointerStore} from '@/lib/multimedia-pointer-store'

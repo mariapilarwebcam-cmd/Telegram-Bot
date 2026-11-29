@@ -1,13 +1,13 @@
 # Taboo Realm — estado maestro vigente
 
-Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técnicamente y aprobada por el propietario. Fase 4 cerrada técnicamente y aprobada por el propietario. Fase 5 cerrada tecnicamente y aprobada por el propietario.
+Actualizado: 29/11/2026. Fases1-6 cerradas y aprobadas. Fase7 autorizada para ejecucion local integral; configuracion y validaciones reales pendientes. Sin autorizacion de push, deploy o Fase8.
 
 ## Candidatos y protección
 
-- Base y punto de recuperación de Fase 4: `b2b85d7ee8220a0e035773e50e67f4c6f017fe4b` (Fase 3 aprobada).
+- Base vigente Fase7: `0df2dedfd42524b89a6f695ee5e39f8a0e0a9dc7` (Fase6 aprobada). Puntos anteriores preservados en commits y ramas historicas.
 - Original aprobado preservado: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128/Candidate, rama work/phase2-individual-learning.
 - Repositorio de trabajo actual: C:/Users/user/TabooRealm-Backups/Phase3-9a206704-20261128/Candidate.
-- Rama actual: work/phase5-commercial-multimedia. Cierre de Fase5 autorizado en un unico commit local sobre fd26fe5a4ddd4d7295c2777c63af04d7eb34a4fa; este commit base preserva Fase4 aprobada. Rama anterior work/phase4-vocal-identity conservada. Cierre de Fase 4 autorizado en un único commit local sobre b2b85d7. La rama work/phase3-relationship-context conserva el punto aprobado.
+- Rama actual: work/phase7-controlled-validation, repositorio actual sin copias adicionales. Ramas de fases anteriores y commit base preservados. No commits de Fase7.
 - Históricos anteriores: Fase 1 en 2b96db98; candidato 540151c5 y expedientes anteriores preservados. No se reabren cierres.
 - Entrega de Fase 3: expediente Phase3-9a206704-20261128, con PHASE3-REVIEW-COMPLETE.txt, informe, métricas, SQL034, resultados, inventario y diff.
 - D/F/031 y 72 personajes Turbo conservados; consentimiento individual obligatorio. LoRA individual1, ocho pasos, CFG1, 768×1024. Elusarca e img2img desactivados.
@@ -21,8 +21,8 @@ Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técni
 | 3. Personalidad, emociones y continuidad | CERRADA TÉCNICAMENTE Y APROBADA; validaciones reales pendientes |
 | 4. Audio y voces | CERRADA TÉCNICAMENTE Y APROBADA; calidad acústica en Fase 7 desde Mini App |
 | 5. Inteligencia comercial | CERRADA TECNICAMENTE Y APROBADA; promociones de audio OFF |
-| 6. Pool y vestuario contextual | Pendiente; contratos aprobados preservados |
-| 7. Validación integral | Pendiente |
+| 6. Pool y vestuario contextual | CERRADA TECNICAMENTE Y APROBADA; instalacion036 y prueba real pendientes |
+| 7. Validacion integral | Preparacion local completada para revision; configuracion/validaciones reales pendientes |
 | 8. Consolidación y lanzamiento | Pendiente; sin autorización remota |
 
 ## Fase 3 implementada y cerrada técnicamente
@@ -190,3 +190,55 @@ Esperar autorización para resolver los pendientes operativos y realizar las val
 - Pendientes obligatorios Fases1-6: elegir/conectar programador y cadencia; programar gift-delivery independientemente; instalacion autorizada de032/033/034/035/036 con respaldo; confirmar limites de inventario; validar recuperacion y alertas reales; aprendizaje, calidad del dialogo, continuidad emocional y multimedia; configurar ocho voice_id autorizados y validar acustica desde Mini App; medir tokens facturados, reutilizacion, lecturas, latencia, costes efectivos, rentabilidad y objetivo economico en Fase7.
 - Promociones de audio DESACTIVADAS hasta autorizacion posterior. D/F/031 y funcionalidades aprobadas conservadas; identidades, derechos, snapshots historicos y mecanismos economicos/de recuperacion intactos.
 - Base y migraciones anteriores preservadas. Sin push, despliegue, SQL remoto ni servicios externos. USD externos0. Fase7 no autorizada ni iniciada.
+
+## Fase 7 vigente: ejecucion local integral autorizada
+
+- Base0df2dedfd42524b89a6f695ee5e39f8a0e0a9dc7, trabajo directo sin copias, rama work/phase7-controlled-validation. Bloques7.1-7.9 autorizados secuencialmente, sin aprobaciones intermedias. Fases1-6 cerradas.
+- Infraestructura prevista:Vercel Pro; se sustituye la decision anterior pendiente Pro/Cloudflare. Sin Workers adicionales, contrataciones ni cambios remotos.
+- Preparacion, comprobaciones locales y correcciones demostradas autorizadas. No push, deploy, SQL remoto, secretos, gastos, generaciones reales ni commits. Promociones de audio OFF. Intervenciones del propietario se registran sin detener tareas independientes.
+- Entrega externa en Phase7-0df2ded-20261129; estados por bloque y evidencia. Fase8 no autorizada.
+
+### Fase7.1 completada localmente
+- vercel.json preparado para Pro con8cron existentes independientes; recovery300s, regalos2min, VIP/referrals15min, soporte5min, proactivas4/h, mantenimiento1/h y health2/h. Sin nuevas infraestructuras o activacion remota.
+- Node22.x declarado en manifest/lock metadata; dependencias sin cambios. Duraciones60s y health30s. Capacidad/tarifas/Fluid/memoria del proyecto pendientes de verificacion del propietario, sin inventar cifras.
+- Defecto concreto descubierto: GET de recuperacion soporte sombreado por catch-all; corregido orden de rutas. Prueba ASGI focalizada pendiente. Fases1-6 no reabiertas.
+
+### Fase7.2-7.4 preparacion completada; configuracion remota pendiente
+- Migrations032-036 copiadas byteporbyte a expedienteSQL con hashes/orden; preflight y verify SOLOLECTURA preparados, sin aplicacion ni nueva auditoria. Limites de inventario exigen marcador/evidencia008; no se inserta automaticamente.
+- Guia diferencial env, ocho voces y despliegueprivado en docs/PHASE7_DEPLOYMENT_RUNBOOK.md. Ningun voice_id/evidencia inventado; contrato remoto exacto de registro pendiente verificacio?n oficial por propietario.
+- VercelPro/cuentas/bots/DB/buckets/webhooks privados no accesibles/autorizados remotamente durante ausencia: PENDIENTE DE CONFIGURACION. No declarar listo ni abrir al publico.
+- PlanMiniApp, metrica/facturacion y presupuestoPROPUESTO posteriorUSD1.00 en docs/PHASE7_REAL_VALIDATION.md. GastoautorizadoactualUSD0; muestras/registro/inferencias reales no ejecutados. Continua7.5local.
+
+### Fase7.5-7.7 validacion y correcciones locales
+-13casosNode nuevos aprobados (12iniciales+1fixture corregido);3ASGI nuevos y4standardlib soporte aprobados;3regresionesHTTP afectadas aprobadas. TypeScriptLinux22.23.5salida0. Sin suites previas completas.
+- GETsupport shadow corregido y comprobadoASGI (403sinsecreto,200conautorizacion,503fallosweep,sinreintento). PythonWindowsoriginalexistente reutilizado; WSLsinFastAPI no requirio instalaciones.
+- Revision independiente sin bloqueanteslocales. Ejemplocurl corregido; especificados amboswebhooks/proteccion y DEEPINFRA_TOKEN efectivo (nombredocAPI_KEY no esvariableproyecto).
+- CSV/planFase7.6 preparado reutilizando metricas cerradas, sin repetir comparativa. Objetivo25% y aprendizaje/calidad/rentabilidad siguen PENDIENTES DE PRUEBA REAL.
+- Unico buildLinuxoffline en curso, en directorio existente,795fuentes verificadas; no nuevas copias independientes/repos, toolchain/dependencias conservadas.
+
+### Defecto de build demostrado y correccion7.7
+- Primer buildLinux fallo por node:crypto en bundlecliente: chat/page importaba bandera de commercial-context, que arrastraba commercial-media servidor. Causa comunicada antes de modificar.
+- Bandera unica Ftrue extraida a commercial-flags puro compartido; backend reexporta para conservar contrato, pagina importa solo modulo puro. Sin cambios de politica, desactivacion, derechos o economia.
+- Se valida frontera nueva y regresiones directamente afectadas; se autoriza reintento del build FALLIDO tras este cambio, no repeticion de un build exitoso.
+
+### Fase7.8 verificacion consolidada final y7.9entrega
+
+-26casos unicos aprobados:21nuevos y5anteriores directamente afectados. TypeScriptfinal Linuxsalida0 tras correccion de frontera; no suites anteriores completas ni comparativa economica repetidas.
+- Build finalLinux de produccion APROBADO,158.689segundos, Node22.23.5/Next15.5.29, sinredniinstalaciones. Un primer intento fallo por importacionNodecryptoencliente; corregido y reintentado con cambio justificado. Ningun build exitoso se repite.
+- EmpaquetadoAPROBADO:796fuentes de entrada verificadas;96NFT,1506archivos trazados,72referencias presentes/conhash/ytrazadas,0rutas/archivos/referencias ausentes y812artefactos. PythonASGIvalidadoWindows; empaquetado Python real deVercel pendiente de despliegue autorizado.
+- Localmente completados bloques7.1-7.9; expedientePHASE7-REVIEW-COMPLETE.txt preparado para revision, sin commit. Esto no cierra la validacion real ni autoriza lanzamiento.
+- Pendientesobligatorios: cuentaPro/ajustes/tarifas/proteccionprivada y compatibilidadWebView/cron/amboswebhooks; identificarrecursostestaislados; respaldo/instalacionmanual032-036 y activacioninventarioconevidencia; ocho voice_idyprocedencias; alertas/recovery/medios/pagos/calidad/duracion/rentabilidad desdeMiniApp con presupuestoposterior.
+- PromocionesOFF, LoRAindividual1, Elusarca/img2imgOFF, D/F/031 y permisos/consentimientos conservados. Ningun secreto solicitado ni fichero.env leido. Solo documentacionpublicaoficial consultada;0operacionesautenticadas,0generaciones/compras/SQLremoto/push/deploy/commits. USDexternos0.
+- Las advertencias historicaslint/Sentry no se ocultan ni resuelven como mejoras opcionales. Fases1-6 y sus decisiones preservadas salvo dos defectos demostrados y corregidos en7.7. Fase8 no iniciada.
+
+## Orden operativo vigente: Fase7 ABIERTA y preparacion local aprobada
+
+- Preparacion local de Fase7 aprobada por el propietario. Autorizado un unico commit local de los16archivos revisados sobre0df2dedfd42524b89a6f695ee5e39f8a0e0a9dc7. La fase sigue ABIERTA para configuracion y pruebas reales; no se inicia Fase8.
+- Cambio vigente: aplazar contratacion/activacion/prueba de Vercel Pro hasta tener configuracion, muestras/voces, SQL y entorno privado preparados. Sustituye cualquier orden anterior que situara la activacion de Pro al principio.
+- vercel.json se conserva EXACTO, con8cron paraPro. No modificar frecuencias, eliminar tareas, crear ramas alternativas ni intentar desplegarlo enHobby.
+- Antes dePro: identificar recursosaislados existentes; respaldo/preflight e instalacion MANUAL futura de032-036 por propietario; preparar acreditacioninventario; obtener muestrasvocales sinteticas/autorizadas, registrovocal posteriorautorizado,8IDsevidenciasreales yJSON; completar solo variablesnuevas/actualizadas y confirmar aislamiento/seguridad.
+- Activacionacreditada de inventario solo tras verificar TODOS los escritores con la version desplegada y drenar/reconciliar previos; no insertar marcador por suposicion ni anticipar esa acreditacion antes del despliegue.
+- Cuando lo anterior este listo: propietario activaPro justo antes del despliegueprivado que autorice, verificaWebView/cron/amboswebhooks, acredita inventario y comienzaMiniApp con presupuestoreal autorizado.
+- Guia breve vigente y evidencia del commit en Phase7-0df2ded-20261129/Local-Commit. SQL exactos y comprobaciones en Phase7-0df2ded-20261129/SQL. Plantillavocalpreparada sinIDs enCONFIG/AUDIO-VOICES.example.json, sin confundirla con configuracionoperativa.
+- PromocionesdeaudioOFF; D/F/031, LoRA1, img2img/ElusarcaOFF y restricciones individuales conservados. PendientesFases1-6 siguen vigentes.
+- Unica actualizacion de codigo/documentacionversionada posterior a esta aprobacion: este orden enPROJECT_STATE.md. Sin repetir pruebas, TypeScript, auditorias, metricas o builds; sin SQLremoto, voces/generaciones, contratacion, push o despliegue. USDexternos0.

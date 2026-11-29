@@ -2,6 +2,7 @@ import {authorizedVipWorker} from '@/lib/vip-inbox'
 import {db} from '@/lib/turso'
 import {recoveryHealth} from '@/lib/operational-recovery-runner'
 export const dynamic='force-dynamic'
+export const maxDuration=30
 export async function GET(request:Request){
  if(!authorizedVipWorker(request.headers.get('authorization'),process.env.CRON_SECRET))return Response.json({error:'unauthorized'},{status:401})
  const interval=Number(process.env.RECOVERY_EXPECTED_INTERVAL_SECONDS)

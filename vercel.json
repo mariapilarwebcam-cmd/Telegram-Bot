@@ -32,24 +32,49 @@
     },
     "app/api/cron/payment-reconciliation/route.ts": {
       "maxDuration": 60
+    },
+    "app/api/cron/gift-delivery/route.ts": {
+      "maxDuration": 60
+    },
+    "app/api/cron/vip-payments/route.ts": {
+      "maxDuration": 60
+    },
+    "app/api/cron/recovery-health/route.ts": {
+      "maxDuration": 30
     }
   },
   "crons": [
     {
+      "path": "/api/cron/payment-reconciliation",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/gift-delivery",
+      "schedule": "1-59/2 * * * *"
+    },
+    {
       "path": "/api/cron/vip-payments",
-      "schedule": "0 1 * * *"
-    },
-    {
-      "path": "/api/cron/proactive",
-      "schedule": "0 6 * * *"
-    },
-    {
-      "path": "/api/cron/maintenance",
-      "schedule": "0 0 * * *"
+      "schedule": "3-59/15 * * * *"
     },
     {
       "path": "/api/bot/cron_referral_notifications",
-      "schedule": "0 3 * * *"
+      "schedule": "4-59/15 * * * *"
+    },
+    {
+      "path": "/api/support/webhook/recover",
+      "schedule": "2-59/5 * * * *"
+    },
+    {
+      "path": "/api/cron/proactive",
+      "schedule": "7,22,37,52 * * * *"
+    },
+    {
+      "path": "/api/cron/maintenance",
+      "schedule": "11 * * * *"
+    },
+    {
+      "path": "/api/cron/recovery-health",
+      "schedule": "13,43 * * * *"
     }
   ]
 }
