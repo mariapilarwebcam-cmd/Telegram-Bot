@@ -18,7 +18,7 @@ function load(relative, dependencies = {}, environment = {}) {
   const exports = {}
   vm.runInNewContext(compiled, {
     exports, process: { env: environment }, URL,
-    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
+    require(name) {if(['@/lib/pool-wardrobe-schema','@/lib/visual-wardrobe'].includes(name))return require('./helpers/narrative-memory-harness.cjs').loader()(name.slice(2)+'.ts');if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (!(name in dependencies)) throw new Error(`Unexpected dependency: ${name}`)
       return dependencies[name]
     },

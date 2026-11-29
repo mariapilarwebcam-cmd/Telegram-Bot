@@ -1,3 +1,6 @@
+import {WARDROBE_POLICY} from './visual-wardrobe-policy'
+import {poolWardrobeSchema} from './pool-wardrobe-schema'
+import {validPoolMatch,poolMatchCompatible,poolMatchDiversity,poolEquivalence,type PoolMatchDescriptor} from './photo-pool-matching'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 import type { Client } from '@libsql/client'
@@ -86,18 +89,24 @@ export async function ensureStaticPhoto(db:Pick<Client,'transaction'>,input:{gen
   }catch(e){await tx.rollback().catch(()=>{});throw e}
 }
 /** Only evidenced reusable catalog entries. Unknown legacy content is not silently made shareable. */
-export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;faceLevel?:number;excludePending?:boolean;excludeOpportunityId?:string;tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean;excludeExpiredOffers?:boolean}){
+export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;faceLevel?:number;excludePending?:boolean;excludeOpportunityId?:string;match?:PoolMatchDescriptor;tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean;excludeExpiredOffers?:boolean}){
  if(!commercialPhotoPoolEnabled())return []
   const namespace=input.privateMode?process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME:'legacy-public:'+process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/,'')
   const epoch=await commercialEpoch(db)
   const pool=await readPhotoPool(db)
   if((pool.installed&&!pool.epoch)||(input.privateMode&&!pool.epoch)||(pool.epoch&&!input.privateMode))return []
   const membership=pool.epoch?` AND gi.id>${Number(pool.epoch.image_floor)} AND p.rowid>${Number(pool.epoch.asset_floor)} AND EXISTS(SELECT 1 FROM photo_pool_members pm WHERE pm.photo_id=p.id AND pm.epoch_token=? AND pm.original_key=p.original_key AND pm.preview_key=p.preview_key AND pm.storage_namespace=p.storage_namespace AND pm.content_sha256=p.content_sha256 AND pm.provenance='server_generation') AND gi.r2_key=p.original_key AND gi.blur_r2_key=p.preview_key` : ''
-  const result=await db.execute({sql:`SELECT gi.*,p.id AS canonical_id,p.metadata_json FROM generated_images gi JOIN photo_asset_aliases a ON a.image_id=gi.id JOIN photo_assets p ON p.id=a.photo_id
-    WHERE (? IS NULL OR gi.tag_key=?)${membership} AND gi.status='active' AND gi.id>${epoch?Number(epoch.image_floor):0} AND p.category='reusable' AND p.character_key=?
+  let flexible=false
+  if(input.match&&validPoolMatch(input.match)&&!input.match.private)try{flexible=await poolWardrobeSchema(db)}catch{/* Exact historical lookup stays available. */}
+  const hard=flexible?input.match!.hard:[]
+  const soft=flexible?Object.keys(input.match!.fields).filter(k=>!hard.includes(k)):[]
+  const similarity=soft.map(k=>"(json_extract(mi.descriptor_json,'$.fields."+k+"')=?)").join('+')||'0'
+  const constraints=hard.map(k=>" AND json_extract(mi.descriptor_json,'$.fields."+k+"')=?").join('')
+  const result=await db.execute({sql:`SELECT gi.*,p.id AS canonical_id,p.metadata_json FROM generated_images gi JOIN photo_asset_aliases a ON a.image_id=gi.id JOIN photo_assets p ON p.id=a.photo_id ${flexible?'JOIN photo_pool_match_index mi ON mi.photo_id=p.id':''}
+    WHERE ${flexible?'1=1':'(? IS NULL OR gi.tag_key=?)'}${membership} AND gi.status='active' AND gi.id>${epoch?Number(epoch.image_floor):0} AND p.category='reusable' AND p.character_key=?
       AND p.storage_access=? AND p.storage_namespace=? AND gi.max_level ${input.turbo?'=':'<='} ?
       AND json_extract(p.metadata_json,'$.outfit') IS ?
-      AND ${input.turbo?"json_extract(p.metadata_json,'$.poolKey')=?":'1=1'}
+      AND ${input.turbo&&!flexible?"json_extract(p.metadata_json,'$.poolKey')=?":'1=1'}
       AND gi.gender||'_'||gi.archetype=p.character_key
       AND (?=1 OR ((gi.first_user_id IS NULL OR gi.first_user_id<>?)
       AND NOT EXISTS(SELECT 1 FROM photo_access_grants g WHERE g.user_id=? AND g.photo_id=p.id)
@@ -107,9 +116,19 @@ export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;f
     ${input.faceLevel!==undefined?"AND json_extract(p.metadata_json,'$.faceLevel')=?":''}
     ${input.excludePending?`AND NOT EXISTS(SELECT 1 FROM photo_offers old JOIN photo_asset_aliases oa ON oa.image_id=old.image_id WHERE old.user_id=? AND oa.photo_id=p.id)
     AND NOT EXISTS(SELECT 1 FROM commercial_opportunities co JOIN photo_asset_aliases ca ON ca.image_id=co.image_id WHERE co.user_id=? AND ca.photo_id=p.id AND co.id IS NOT ? AND ((co.status IN('ready','started') AND (co.status='started' OR co.expires_at>unixepoch())) OR EXISTS(SELECT 1 FROM commercial_events rejected WHERE rejected.user_id=co.user_id AND rejected.character_id=co.character_id AND rejected.kind='explicit_rejection' AND rejected.operation_ref='opportunity:'||co.id)))`:''}
-    ORDER BY gi.times_used ASC,gi.created_at ASC,gi.id ASC LIMIT 100`,
-    args:[input.tagKey??null,input.tagKey??null,...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[]),...(input.scene?[input.scene]:[]),...(input.faceLevel!==undefined?[input.faceLevel]:[]),...(input.excludePending?[input.userId,input.userId,input.excludeOpportunityId??null]:[])]})
-  return result.rows
+    ${flexible?"AND mi.descriptor_json=json_extract(p.metadata_json,'$.poolMatch') AND mi.character_key=? AND mi.contract_hash=? AND mi.level=? AND mi.face_level=? AND mi.outfit_key IS ?"+constraints:''}
+    ORDER BY ${flexible?similarity+' DESC,':''} gi.times_used ASC,gi.created_at ASC,gi.id ASC LIMIT 100`,
+    args:[...(flexible?[]:[input.tagKey??null,input.tagKey??null]),...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo&&!flexible?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[]),...(input.scene?[input.scene]:[]),...(input.faceLevel!==undefined?[input.faceLevel]:[]),...(input.excludePending?[input.userId,input.userId,input.excludeOpportunityId??null]:[]),...(flexible?[input.match!.character,input.match!.contract,input.match!.level,input.match!.face,input.match!.outfit,...hard.map(k=>input.match!.fields[k]),...soft.map(k=>input.match!.fields[k])]:[])]})
+  if(!flexible)return result.rows
+  const candidates=result.rows.filter(row=>{try{return poolMatchCompatible(input.match!,JSON.parse(String(row.metadata_json)).poolMatch)}catch{return false}})
+  if(candidates.length<2)return candidates
+  // Bounded per-user novelty/diversity; grants remain authority, never this projection.
+  const recent=await db.execute({sql:`SELECT mi.descriptor_json FROM photo_access_grants g JOIN photo_pool_match_index mi ON mi.photo_id=g.photo_id WHERE g.user_id=? AND mi.character_key=? AND mi.contract_hash=? ORDER BY g.rowid DESC LIMIT ?`,args:[input.userId,input.characterKey,input.match!.contract,WARDROBE_POLICY.recentPhotos]})
+  const prior=recent.rows.flatMap(r=>{try{const d=JSON.parse(String(r.descriptor_json));return validPoolMatch(d)?[d]:[]}catch{return []}})
+  const score=(row:any)=>{const d=JSON.parse(String(row.metadata_json)).poolMatch as PoolMatchDescriptor
+   return [soft.filter(k=>d.fields[k]===input.match!.fields[k]).length,prior.some(p=>poolEquivalence(p)===poolEquivalence(d))?1:0,poolMatchDiversity(d,prior)]
+  }
+  return candidates.sort((a,b)=>{const x=score(a),y=score(b);return y[0]-x[0]||x[1]-y[1]||x[2]-y[2]||Number(a.times_used)-Number(b.times_used)||Number(a.id)-Number(b.id)})
 }
 export async function findReusablePhoto(db:Parameters<typeof listReusablePhotos>[0],input:Parameters<typeof listReusablePhotos>[1]){return (await listReusablePhotos(db,input))[0]??null}
 

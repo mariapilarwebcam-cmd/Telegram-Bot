@@ -1,3 +1,4 @@
+import {recordManualWardrobe} from '@/lib/visual-wardrobe'
 import { withPrivateRoute } from '@/lib/private-route'
 // app/api/outfits/equip/route.ts
 import { NextResponse } from 'next/server'
@@ -64,6 +65,7 @@ async function bl12_POST(request: Request) {
           sql: `UPDATE user_characters SET equipped_outfit = ? WHERE id = ? AND telegram_id = ?`,
           args: [outfit_key, character_id, tid]
         })
+        await recordManualWardrobe(tx,tid,character_id,outfit_key)
         await tx.commit()
         return NextResponse.json({ success: true, message: 'Outfit alternado' })
       }

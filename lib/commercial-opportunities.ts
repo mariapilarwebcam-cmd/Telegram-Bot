@@ -1,3 +1,6 @@
+import {composeWardrobePhoto} from './image-presentation-selection'
+import type {PoolMatchDescriptor} from './photo-pool-matching'
+import type {WardrobeResolution} from './visual-wardrobe'
 import {mediaAffinity} from './commercial-media-learning'
 import {mediaPreflight,recordAction,mediaSchema,commercialState} from './commercial-media'
 import {prepareCommercialAudio} from './commercial-audio'
@@ -46,14 +49,16 @@ export function conversationalPhotoContext(latest:string,history:{role:string;co
  return latest
 }
 export function contextScene(text:string){if(scenes[text])return text;const s=normalize(text);return Object.entries(scenes).find(([,v])=>v.pattern.test(s))?.[0]??null}
-type Context={f_version?:number;opportunity_id?:string;context_revision?:number;presentationLevel?:number;faceLevel?:number;characterKey:string;level:number;outfit:string|number|null;turbo:boolean;poolKey?:string;scene:string|null;privateMode:boolean;archetype:string;photoId?:string;media_revision?:number;decision?:Record<string,unknown>}
+type Context={match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;f_version?:number;opportunity_id?:string;context_revision?:number;presentationLevel?:number;faceLevel?:number;characterKey:string;level:number;outfit:string|number|null;turbo:boolean;poolKey?:string;scene:string|null;privateMode:boolean;archetype:string;photoId?:string;media_revision?:number;decision?:Record<string,unknown>}
 export async function commercialContext(tx:PhotoSQL,character:any,level:number,text:string,visual?:{presentationLevel:number;faceLevel:number}):Promise<Context>{
  const scene=contextScene(text),routing=resolveImageGenerationProfile(character),turbo=routing.mode==='identity_lora'
  const base:Context={characterKey:character.gender+'_'+character.archetype,level,outfit:character.equipped_outfit??null,turbo,scene,privateMode:process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true',archetype:character.archetype}
  if(turbo){
   if(!isCharacterImageDeliveryEnabled(routing))throw Error('commercial_opportunities_unavailable')
   const outfit=base.outfit?(await tx.execute({sql:'SELECT prompt_tag FROM gacha_outfits WHERE id=?',args:[base.outfit]})).rows[0]:null
-  const composition=composeTurboPrompt({faceLevel:visual?.faceLevel,characterKey:routing.characterKey,profile:routing.profile,gender:character.gender,level:visual?.presentationLevel??level,outfitKey:character.equipped_outfit,outfitPrompt:outfit?.prompt_tag as string|undefined,preferences:[],hint:scene??'',contextTurns:[]})
+  const resolved=await composeWardrobePhoto(tx,String(character.telegram_id),character,{faceLevel:visual?.faceLevel,characterKey:routing.characterKey,profile:routing.profile,gender:character.gender,level:visual?.presentationLevel??level,outfitKey:character.equipped_outfit,outfitPrompt:outfit?.prompt_tag as string|undefined,preferences:[],hint:scene??'',contextTurns:[]})
+  const composition=resolved.composition
+  if(resolved.wardrobe){base.match=composition.poolMatch;base.wardrobe=resolved.wardrobe;base.outfit=resolved.wardrobe.outfit}
   if(visual&&scene&&scene!==composition.sceneKey)throw Error('commercial_scene_unsupported')
   base.scene=composition.sceneKey;base.poolKey=buildTurboPoolKey({...composition,characterKey:routing.characterKey,profile:routing.profile,level:visual?.presentationLevel??level})
  }
@@ -62,7 +67,7 @@ export async function commercialContext(tx:PhotoSQL,character:any,level:number,t
 async function candidates(tx:PhotoSQL,userId:string,context:Context,includeOwned=false){
  if(!commercialPhotoPoolEnabled())return []
  // Apply expiry before the pool LIMIT, without changing 016 membership or generation modalities.
- return listReusablePhotos(tx,{userId,characterKey:context.characterKey,level:context.presentationLevel??context.level,faceLevel:context.faceLevel,scene:context.f_version?context.scene:undefined,excludePending:!!context.f_version,excludeOpportunityId:context.opportunity_id,turbo:context.turbo,privateMode:context.privateMode,outfit:context.outfit,includeOwned,excludeExpiredOffers:true,tagKey:context.turbo?context.poolKey:undefined})
+ return listReusablePhotos(tx,{userId,characterKey:context.characterKey,level:context.presentationLevel??context.level,faceLevel:context.faceLevel,scene:context.f_version?context.scene:undefined,excludePending:!!context.f_version,excludeOpportunityId:context.opportunity_id,turbo:context.turbo,privateMode:context.privateMode,outfit:context.outfit,includeOwned,excludeExpiredOffers:true,tagKey:context.turbo?context.poolKey:undefined,...(context.match?{match:context.match}: {})})
 }
 function invitation(character:any,mode:string,scene:string|null,lang:string,explicit=false,experiment?:CommercialExperiment){
  const place=scene&&scenes[scene]?(lang==='en'?scenes[scene].en:scenes[scene].es):''

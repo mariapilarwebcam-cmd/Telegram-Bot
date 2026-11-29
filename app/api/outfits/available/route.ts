@@ -1,3 +1,6 @@
+import {poolWardrobeSchema} from '@/lib/pool-wardrobe-schema'
+import {readWardrobe} from '@/lib/visual-wardrobe'
+import {db} from '@/lib/turso'
 import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { query, queryOne } from '@/lib/turso'
@@ -31,7 +34,10 @@ async function bl12_GET(request: Request) {
       }
     }
 
-    return NextResponse.json({ 
+    let wardrobeState=null
+    if(characterId)try{if(await poolWardrobeSchema(db))wardrobeState=await readWardrobe(db,tid,Number(characterId))}catch{/* Historical armory remains readable. */}
+    return NextResponse.json({
+      wardrobe_state:wardrobeState,
       inventory_items: inventory,
       inventory_stacks: groupOutfitInventory(inventory),
       outfit_catalog: catalog,

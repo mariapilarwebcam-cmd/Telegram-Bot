@@ -1,3 +1,5 @@
+import {assertWardrobeFresh,type WardrobeResolution} from './visual-wardrobe'
+import type {PoolMatchDescriptor} from './photo-pool-matching'
 // BL07 compatibility preparation only. No route, cron, gate or pool activation.
 import { createHash } from 'node:crypto'
 import { findOperation, getOperation, publishOperation, type InventoryOperationTx } from './inventory-operations'
@@ -11,7 +13,7 @@ import { photoReference } from './photo-contracts'
 import { isOfficialCharacter } from './character-catalog'
 const query = (tx: InventoryOperationTx, sql: string, args: any[] = []) => tx.execute({sql,args})
 const one = async (tx: InventoryOperationTx, sql: string, args: any[] = []) => (await query(tx,sql,args)).rows[0]
-export type PoolContext = {faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
+export type PoolContext = {match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
 type Verified = Readonly<{owner:string;characterId:number;imageId:number;photoId:string;epochToken:string;namespace:string;
   key:string;previewKey:string;sha256:string;previewSha256:string;bytes:number;previewBytes:number;verifiedAt:number;context:Readonly<PoolContext>}>
 const verified = new WeakMap<object,number>()
@@ -22,6 +24,7 @@ export async function requireExistingArtifactSchema(tx:InventoryOperationTx){
   if(found.rows.length!==objects.length||!(await one(tx,'SELECT version FROM multimedia_existing_schema WHERE version=22')))throw Error('existing_artifact_schema_unavailable')
 }
 async function candidate(tx:InventoryOperationTx,input:{owner:string;characterId:number;imageId:number;context:PoolContext}){
+  if(input.context.wardrobe)await assertWardrobeFresh(tx,input.owner,input.characterId,input.context.wardrobe)
   const rows=await listReusablePhotos(tx,{...input.context,userId:input.owner,privateMode:true,includeOwned:true})
   const row=rows.find(r=>Number(r.id)===input.imageId)
   if(!row)throw Error('existing_photo_not_eligible')

@@ -1,3 +1,4 @@
+import {recordManualWardrobe} from './visual-wardrobe'
 import {RECOVERY_DDL} from './operational-recovery-schema'
 import { isOfficialCharacter } from './character-catalog'
 // B1 core. No routes, credentials, migrations or provider imports; disabled by default.
@@ -250,6 +251,7 @@ export function createGiftEventService(db: DB, options: {
           if (owned.includes(s.outfitKey)) {
             if(final)await tx.execute({ sql: 'UPDATE user_characters SET equipped_outfit=? WHERE id=? AND telegram_id=?',
               args: [s.outfitKey, s.characterId, s.userId] })
+            if(final)await recordManualWardrobe(tx,s.userId,s.characterId,s.outfitKey)
             return { kind: 'alternated' as const, event: previous ? view(previous) : null }
           }
           if(!isOfficialCharacter(c.gender,c.archetype))stop('character_archived')

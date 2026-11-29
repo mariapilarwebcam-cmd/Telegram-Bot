@@ -154,3 +154,39 @@ Esperar autorización para resolver los pendientes operativos y realizar las val
 - Pendientes obligatorios: instalacion autorizada de035 con respaldo; promociones de audio DESACTIVADAS hasta autorizacion posterior; validacion comercial y rentabilidad real desde Mini App en Fase7.
 - Todos los pendientes Fases1-4 conservados: programador/cadencia y gift-delivery independiente;032/033/034; inventario y recuperacion/alertas; aprendizaje, calidad del dialogo y continuidad emocional/multimedia; ocho voice_id reales y comprobaciones acusticas desde Mini App; tokens facturados, costes efectivos y objetivo economico Fase7. Sin pilotos independientes.
 - Base y migraciones previas preservadas. Sin servicios externos, generaciones, SQL remoto, push o despliegue. USD externos0. Fase6 no autorizada ni iniciada.
+
+## Fase 6: entrega inicial, historial previo al cierre aprobado
+
+- Base preservada c734f961de45ca7734ccad7fe962797280125cfd; trabajo directo en Phase3-9a206704-20261128/Candidate, rama work/phase6-pool-wardrobe. No se crea otra copia ni commit. Las prohibiciones historicas de iniciar Fase6 quedan sustituidas por la autorizacion vigente.
+- Reutilizacion descriptiva sin IA adicional: identidad/modelo/LoRA/parametros, privacidad, igualdad de nivel y derechos faciales, outfit y campos explicitos/determinantes obligatorios antes del LIMIT100. Despues: relevancia, novedad individual, diversidad reciente y reutilizacion. La equivalencia descriptiva no acredita similitud visual.
+- 036_pool_wardrobe.sql preparada y validada solo en SQLite desechable: dos tablas auxiliares, dos indices, descriptor JSON hasta2048bytes y estado de armario hasta1024bytes. Definiciones exactas, sin cambios a001-035 o sus validadores. Sin036 se conserva la ruta historica segura; el indice no concede derechos ni reclasifica contenido.
+- Armario permanente existente conservado. Seleccion manual, equipamiento automatico y resolucion por fotografia separados; prioridad manual salvo peticion posterior valida o incompatibilidad obligatoria. Continuidad de escena vigente y acceso al vestuario normal; sin nuevas copias consumidas. Contrato inicial del regalo intacto: outfit exacto, nivel1, exclusivo, destinatario y snapshot.
+- Segunda busqueda acotada anterior a reserva de nueva generacion, sin esperar inferencias ni adoptar pendientes. Origen admitido y snapshots anteriores inmutables. CAS y revalidacion de propiedad/catalogo/seleccion; fallo opcional posterior a publicacion aislado de cobros, reembolsos y regeneraciones.
+- Validacion:30 pruebas nuevas y18 anteriores directamente afectadas aprobadas, Node22.23.5; TypeScript salida0. Sin suites generales ni build. Evidencias de fallos iniciales y correcciones conservadas en Phase6-c734f961-20261128/Evidence.
+- Incremento offline medido:0tokens/0llamadas IA adicionales; recorrido completo sintetico286->345lecturas y31->33escrituras (+59/+2), incluidos validadores/revalidaciones y segunda busqueda. Componentes, capacidades y escenarios hipoteticos en METRICS.json y FLOW-METRICS.json. No son costes facturados ni tasas reales de reutilizacion.
+- Entrega externa:Phase6-c734f961-20261128/PHASE6-REVIEW-COMPLETE.txt con informe, metricas, SQL, resultados, inventario/hashes y diff completo. Sin servicios externos, credenciales, generaciones reales, SQL remoto, commits, push ni despliegue; USD externos0.
+- Pendientes propios:revision del propietario; instalacion autorizada036 con respaldo; comprobar relevancia visual efectiva y rendimiento/coste real desde Mini App en Fase7. D/F/031 y contratos previos conservados; promociones de audio DESACTIVADAS.
+- Todos los pendientes Fases1-5 se mantienen:programador/cadencia y gift-delivery independiente; instalacion autorizada032/033/034/035; limites de inventario; recuperacion/alertas reales; aprendizaje, calidad del dialogo, emociones y coherencia multimedia; ocho voice_id reales y validacion acustica; tokens facturados, costes, rentabilidad y objetivo economico en Fase7.
+- Fase7 no autorizada ni iniciada.
+
+### Fase 6: optimizacion SQL focalizada, historial previo al cierre aprobado
+
+- Sustituye las metricas de la entrega inicial, que permanecen como evidencia historica. No cambia funcionalidades ni inicia Fase7.
+- assertWardrobeFresh une propiedad y revision en una lectura y reutiliza la propiedad solo dentro de una transaccion real; mantiene decodificador estricto, catalogo, autoridad y CAS. Clientes SQL independientes conservan la ultima lectura de propiedad. No cache ni evidencia compartida entre transacciones.
+- La consulta de ultimo regalo se omite solo si no puede afectar la resolucion. Comprobacion duplicada del armario retirada del adaptador porque el verificador del artefacto la ejecuta despues y la reserva vuelve a validarla.
+- Precomprobacion amplia y no autorizante evita interpretar contexto cuando no hay ninguna imagen reusable candidata. Se ejecuta en ambas busquedas; un error es desconocido y conserva la seleccion completa. No suprime candidatos por rostro, outfit, contexto o preferencias ni reemplaza filtros/validaciones de seleccion.
+- Recorrido inicial medido con los mismos fixtures:345->297lecturas (-48),33->33escrituras. Incremento frente a c734: +11lecturas/+2escrituras, antes+59/+2. Con seleccion manual352->302; reutilizacion lista286->281; pool no coincidente345->343. Incluye validadores y revalidaciones; ninguna mejora de coste o latencia real afirmada.
+- Validacion exclusivamente focalizada:7pruebas nuevas y9anteriores afectadas aprobadas; TypeScript salida0. Sin repetir48pruebas completas, auditorias o builds. Fallo inicial del contador de consultas de una prueba nueva corregido; evidencia conservada.
+- Entrega PHASE6-CORRECTIVE-REVIEW.txt: delta correctivo, metricas SQL, resultados e inventario actualizado25archivos. Consolidado actualizado y hashes en subcarpeta Corrective; entrega original intacta.
+- Base c734 y migraciones001-036 intactas; staging real sin cambios. Sin servicios externos, generaciones reales, SQL remoto, commits, push o despliegue. USD externos0. Promociones de audio siguen DESACTIVADAS.
+- Todos los pendientes Fases1-6 conservados. Medicion real de lecturas/coste/latencia y validacion desde Mini App quedan para Fase7, todavia no autorizada ni iniciada.
+
+## Cierre definitivo aprobado de Fase 6
+
+- Implementacion y optimizacion SQL aprobadas tecnicamente por el propietario. Fase6 cerrada definitivamente; las referencias previas a revision pendiente corresponden al historial de sus entregas.
+- Un unico commit local autorizado con25archivos sobre c734f961de45ca7734ccad7fe962797280125cfd. Trabajo directo en el repositorio actual, sin copias adicionales. Unica modificacion posterior a la aprobacion: este cierre de PROJECT_STATE.md.
+- Inventario, hashes y correspondencia exacta entre consolidado aprobado y staging verificados; diferencias de contenido limitadas al cierre documental. Evidencia final en Phase6-c734f961-20261128/Local-Commit.
+- No se repiten pruebas, TypeScript, auditorias, metricas ni builds. Resultados y entregas anteriores preservados.
+- Pendientes obligatorios Fases1-6: elegir/conectar programador y cadencia; programar gift-delivery independientemente; instalacion autorizada de032/033/034/035/036 con respaldo; confirmar limites de inventario; validar recuperacion y alertas reales; aprendizaje, calidad del dialogo, continuidad emocional y multimedia; configurar ocho voice_id autorizados y validar acustica desde Mini App; medir tokens facturados, reutilizacion, lecturas, latencia, costes efectivos, rentabilidad y objetivo economico en Fase7.
+- Promociones de audio DESACTIVADAS hasta autorizacion posterior. D/F/031 y funcionalidades aprobadas conservadas; identidades, derechos, snapshots historicos y mecanismos economicos/de recuperacion intactos.
+- Base y migraciones anteriores preservadas. Sin push, despliegue, SQL remoto ni servicios externos. USD externos0. Fase7 no autorizada ni iniciada.

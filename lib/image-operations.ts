@@ -164,8 +164,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   }
   await deps.onReserved?.(tx,id,selection)
  }
- const chosen=await deps.existing?.choose()
- if(chosen){
+ const useExisting=async(chosen:any)=>{
   let verifiedImageId:number|undefined
   const reserve=await reserveExistingPoolPhoto(deps.db,{...input,verify:async()=>{const proof=await chosen.verify();verifiedImageId=proof.imageId;return proof},
    selectFunding:async tx=>{
@@ -196,6 +195,8 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   if(!found)throw Error('image_operation_missing')
   return recoverExisting(input,deps,found,reserve.replay?undefined:initialLease)
  }
+ const chosen=await deps.existing?.choose()
+ if(chosen)return useExisting(chosen)
  // Provider readiness never runs under the economic write lock.
  let admission:ImageGenerationAdmission
  try{
@@ -210,6 +211,8 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
  }
  const raced=await lookup(input,deps)
  if(raced)return recoverExisting(input,deps,raced)
+ const late=await deps.existing?.choose()
+ if(late)return useExisting(late)
  const uncertain=async():Promise<ImageOperationReply>=>{
   // Only read confirmed terminal evidence. Never reconcile/compensate an uncertain commit here.
   try{const saved=await lookup(input,deps);if(saved&&saved.operation.status!=='pending')return await result(input,deps)}catch{}

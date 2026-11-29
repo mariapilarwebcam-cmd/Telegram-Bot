@@ -1,3 +1,6 @@
+import {composeWardrobePhoto} from '@/lib/image-presentation-selection'
+import {assertWardrobeFresh,publishWardrobe} from '@/lib/visual-wardrobe'
+import {projectPoolMatch} from '@/lib/photo-pool-index'
 import {loadTurboVisualContext,assertVisualRequest,assertVisualFresh} from '@/lib/turbo-visual-context'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
 // HTTP integration of the shared durable contract. No fallback or economic ledger here.
@@ -40,6 +43,7 @@ async function publicReply(i:{owner:string;characterId:number;requestId:string},
  return {...reply,body:{...reply.body,level:selection.level,cost:selection.funding.kind==='gems'?selection.funding.units:0,free:selection.source==='free'||selection.source==='inventory',vip_quota:selection.source==='vip',photo_token_used:selection.funding.kind==='inventory'&&selection.funding.itemType==='photo_token',remaining_gems:Number(balance.gems),remaining_purchased_gems:Number(balance.purchased_gems)}}
 }
 function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
+ let existingWardrobe:import('./visual-wardrobe').WardrobeResolution|undefined
  let poolTicket:Awaited<ReturnType<typeof beginPhotoPoolGeneration>>|undefined
  let preparePool=false
  let visualGuard:(()=>Promise<void>)|undefined
@@ -85,16 +89,17 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   const prefix=turbo?'turbo:'+turbo.characterKey+':':''
   const preferences=turbo&&!epoch&&!opportunity&&origin!=='existing_verified'?(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 AND substr(tag,1,?)=? ORDER BY score DESC,tag ASC LIMIT 3',args:[i.owner,prefix.length,prefix]})).rows.map(r=>String(r.tag)):[]
   if(turbo&&!opportunity)assertVisualRequest(hint,maximumLevel??renderLevel,!!c.equipped_outfit)
-  const composition=turbo?composeTurboPrompt({semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope,faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences,hint,mood:opportunity?undefined:mood,conversationHint:opportunity?undefined:conversationHint,contextTurns:opportunity?undefined:conversation?.messages,memoryPresentation:visualMemory?.memoryPresentation,memoryExclusions:visualMemory?.memoryExclusions,privacyScope:visualMemory?.privacyScope,maximumLevel,isFantasyPass:i.body.is_fantasy_pass===true}):undefined
+  const visualSelection=turbo?await composeWardrobePhoto(tx,i.owner,c,{semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope,faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences,hint,mood:opportunity?undefined:mood,conversationHint:opportunity?undefined:conversationHint,contextTurns:opportunity?undefined:conversation?.messages,memoryPresentation:visualMemory?.memoryPresentation,memoryExclusions:visualMemory?.memoryExclusions,privacyScope:visualMemory?.privacyScope,maximumLevel,isFantasyPass:i.body.is_fantasy_pass===true}):undefined
+  const composition=visualSelection?.composition,wardrobe=visualSelection?.wardrobe
   const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:renderLevel}):undefined
   const tagKey=poolKey??buildTagKey(c.archetype,c.gender,mood||'default',levelBucket)
-  if(origin==='existing_verified')return {prompt:'existing_verified',tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,userHint:hint,opportunityId:opportunity?.id??null}
+  if(origin==='existing_verified')return {wardrobe:opportunity?JSON.parse(String(opportunity.context_json)).wardrobe:existingWardrobe,prompt:'existing_verified',tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,userHint:hint,opportunityId:opportunity?.id??null}
   const selected=prepared!.proof
   const reference=getCharacterImageUrl(c.archetype,c.gender),base=resolveCharacterImageIdentity(c,reference)
   const identity=turbo?{...base,mode:'identity_lora',version:turbo.profile.version,profile:turbo.profile}:base
   const tags=turbo||epoch?[]:(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 ORDER BY score DESC LIMIT 3',args:[i.owner]})).rows.map(r=>String(r.tag))
   const prompt=buildImagePrompt({character:c,level:renderLevel,faceVisibility:getFaceVisibility(faceLevel),userHint:hint,isFantasyPass:i.body.is_fantasy_pass===true,isGiftPhoto:false,outfitPrompt:outfit?.prompt_tag?outfit.prompt_tag+', ':'',userTopTagsPrompt:tags.length?'user favorite elements: '+tags.join(', '):'',mood,conversationHint,maximumLevel,turboComposition:composition,identityLora:!!turbo,identityEvidence:turbo?(selected.referenceContract?'reference_lora':'lora'):'reference'})
-  return {privateVisual:composition?.privateVisual??false,renderLevel,faceLevel,prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
+  return {wardrobe,poolMatch:composition?.poolMatch,resolvedOutfit:wardrobe?wardrobe.outfit:c.equipped_outfit??null,privateVisual:composition?.privateVisual??false,renderLevel,faceLevel,prompt,tagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
    providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:renderLevel,identity,...(selected.referenceContract?{referenceContract:selected.referenceContract}:{})},opportunityId:opportunity?.id??null}
  }
  const deps:ImageOperationDependencies={db:imageCommercialDB(db,{owner:i.owner,characterId:i.characterId,requestId:i.requestId??''}),ready:()=>ready,prepare:buildPlan,
@@ -120,12 +125,12 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     if(preparePool)poolTicket=await beginPhotoPoolGeneration(db)
     combinedSignal.throwIfAborted()
     let invoked=false
-    return async attempt=>{if(visualGuard)await visualGuard();if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
+    return async attempt=>{if(plan.wardrobe)await assertWardrobeFresh(db,i.owner,i.characterId,plan.wardrobe);if(visualGuard)await visualGuard();if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
    }}
   },
   store:async(url,plan,onPrepared,signal)=>{
    const category=plan.inventory?'exclusive':plan.privateVisual||plan.userHint?'private':plan.turbo?'reusable':'unclassified'
-   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.renderLevel??plan.level,faceLevel:plan.faceLevel??plan.level,outfit:plan.character.equipped_outfit??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
+   return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',model:plan.modelId,provider:plan.providerId,level:plan.renderLevel??plan.level,faceLevel:plan.faceLevel??plan.level,outfit:plan.resolvedOutfit??null,poolMatch:plan.poolMatch??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
   },
   recover:async(manifest,signal)=>{
    const stored=await recoverStoredGeneratedImage(manifest,combined(signal))
@@ -157,13 +162,34 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     const n=Number((await one(db,"SELECT COUNT(*) AS n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[i.owner,i.characterId])).n)
     const level=getLevelFromMessages(n).level
     const routing=resolveImageGenerationProfile(c),turbo=routing.mode==='identity_lora'
-    let context={characterKey:c.gender+'_'+c.archetype,level,turbo,outfit:c.equipped_outfit??null,tagKey:undefined as string|undefined}
+    let context:any={characterKey:c.gender+'_'+c.archetype,level,turbo,outfit:c.equipped_outfit??null,tagKey:undefined as string|undefined}
     let image:any
+    if(turbo&&!i.body.commercial_opportunity_id){
+     // Cheap superset only: absence cannot hide an eligible image. Privacy,
+     // exact rights, wardrobe and provenance are still validated on every hit.
+     // Each search executes this again; no evidence crosses SQL transactions.
+     let possible=true
+     try{possible=!!await one(db,`SELECT 1 FROM photo_assets p JOIN photo_asset_aliases a ON a.photo_id=p.id JOIN generated_images gi ON gi.id=a.image_id
+       WHERE p.character_key=? AND p.category='reusable' AND gi.status='active' AND gi.max_level BETWEEN 1 AND ? LIMIT 1`,[context.characterKey,level])}catch{/* Unknown schema is not evidence of an empty pool. */}
+     if(!possible)return null
+    }
     if(i.body.commercial_opportunity_id){
      const op=await readOpportunity(db,i.owner,i.characterId,i.body.commercial_opportunity_id)
      if(op.mode!=='pool')return null
-     const saved=JSON.parse(String(op.context_json));context={...context,level:saved.presentationLevel??level,tagKey:saved.poolKey,...(saved.f_version===1?{faceLevel:saved.faceLevel,scene:saved.scene,excludePending:true,excludeOpportunityId:String(op.id)}:{})};image={id:op.image_id}
+     const saved=JSON.parse(String(op.context_json));context={...context,level:saved.presentationLevel??level,tagKey:saved.poolKey,...(saved.match?{match:saved.match,wardrobe:saved.wardrobe,outfit:saved.match.outfit}:{}),...(saved.f_version===1?{faceLevel:saved.faceLevel,scene:saved.scene,excludePending:true,excludeOpportunityId:String(op.id)}:{})};image={id:op.image_id}
     }else{
+     if(turbo){
+      const conversation=await loadTurboVisualContext(db,i.owner,i.characterId,level,i.userHint,c.gender)
+      const outfit=c.equipped_outfit?await one(db,'SELECT prompt_tag FROM gacha_outfits WHERE id=?',[c.equipped_outfit]):null
+      const resolved=await composeWardrobePhoto(db,i.owner,c,{characterKey:routing.characterKey,profile:routing.profile,gender:c.gender,level,faceLevel:level,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,hint:i.userHint,semanticFields:conversation.semanticFields,semantic:conversation.semantic,semanticScope:conversation.semanticScope,memoryPresentation:conversation.memoryPresentation,memoryExclusions:conversation.memoryExclusions,privacyScope:conversation.privacyScope,maximumLevel:conversation.policy.effectiveLevel,contextTurns:conversation.messages})
+      if(resolved.wardrobe){
+       existingWardrobe=resolved.wardrobe
+       context={...context,level:conversation.policy.effectiveLevel,faceLevel:level,match:resolved.composition.poolMatch,outfit:resolved.wardrobe.outfit,wardrobe:resolved.wardrobe,excludePending:true,tagKey:buildTurboPoolKey({...resolved.composition,characterKey:routing.characterKey,profile:routing.profile,level:conversation.policy.effectiveLevel})}
+       visualGuard=()=>assertVisualFresh(db,i.owner,i.characterId,conversation.policy.effectiveLevel,c.gender,conversation)
+       image=await findReusablePhoto(db,{...context,userId:i.owner,privateMode:true})
+       return image?{verify:async()=>{await visualGuard?.();return verifyExistingPoolPhoto(db,{owner:i.owner,characterId:i.characterId,imageId:Number(image.id),context})}}:null
+      }
+     }
      if(i.userHint)return null
      // Reuse the existing scene/profile context filters; never select historical/static images.
      const commerce=await import('@/lib/commercial-events'),epoch=await commerce.commercialEpoch(db)
@@ -217,6 +243,15 @@ export async function dispatchProtectedImage(i:Input){
   if(!result||!i.requestId)return result
   const scope={owner:i.owner,characterId:i.characterId,requestId:i.requestId}
   const eventsReady=await repairImageCommercialEvents(db,scope)
+  try{
+   const op=await readMultimediaIntent(db,i.owner,'image',i.requestId)
+   if(op?.status==='succeeded'){
+    const d=await one(db,'SELECT snapshot_json,artifact_manifest_json FROM multimedia_operation_details WHERE operation_id=?',[op.id])
+    const plan=JSON.parse(d.snapshot_json).terms.plan,manifest=d.artifact_manifest_json?JSON.parse(d.artifact_manifest_json):null
+    if(plan.poolMatch&&manifest?.catalog?.id)await projectPoolMatch(db,manifest.catalog.id,plan.poolMatch)
+    if(plan.wardrobe&&plan.wardrobe.enabled){const tx=await db.transaction('write');try{await publishWardrobe(tx,i.owner,i.characterId,plan.wardrobe);await tx.commit()}catch{await tx.rollback().catch(()=>{})}finally{tx.close?.()}}
+   }
+  }catch{/* Optional projections cannot reach provider, debit or refund paths. */}
   const reply=await publicReply(scope,result)
   return eventsReady==='ready'?reply:{...reply,body:{...reply.body,...(eventsReady==='review'?{commercial_learning_review_required:true}:{commercial_events_pending:true})}}
  }catch(e){return responseError(e)}
