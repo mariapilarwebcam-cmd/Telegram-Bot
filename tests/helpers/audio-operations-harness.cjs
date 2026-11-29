@@ -7,7 +7,7 @@ function compile(file,deps,extra={}) {
  const exports={}
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{
   compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS}}).outputText,{
-  exports,require(name){if(name==='@/lib/character-personalities')return require('./character-personalities.cjs');if(name==='@/lib/private-route')return require('./private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};if(name==='@/lib/character-catalog')return require('./character-catalog.cjs');if(!(name in deps))throw Error('Unexpected dependency '+name);return deps[name]},
+  exports,require(name){if(name==='@/lib/character-personalities')return require('./character-personalities.cjs');if(name==='@/lib/private-route')return require('./private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};if(name==='@/lib/character-catalog')return require('./character-catalog.cjs');if(!(name in deps)&&['./chat-resource-policy','./chat-text-usage','./chat-auxiliary-protocol','./audio-render-policy','./audio-preparation-protocol','./content-policy'].includes(name))return require('./content-policy.cjs').loadPresentationModule('lib/'+name.slice(2)+'.ts');if(!(name in deps))throw Error('Unexpected dependency '+name);return deps[name]},
   process:{env:{NEXT_PUBLIC_R2_PUBLIC_URL:'https://media.invalid',TELEGRAM_BOT_TOKEN:'synthetic-audio-token'}},
   console:{log(){},warn(){},error(){}},Buffer,URL,URLSearchParams,Response,Request,TextEncoder,Uint8Array,
   crypto:webcrypto,AbortSignal,AbortController,setTimeout,clearTimeout,fetch(){throw Error('Network forbidden')},

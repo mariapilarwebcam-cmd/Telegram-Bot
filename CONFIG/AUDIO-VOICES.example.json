@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "voices": {
+    "f_warm": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "f_bright": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "f_firm": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "f_reflective": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "m_warm": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "m_bright": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "m_firm": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    },
+    "m_reflective": {
+      "voice_id": "",
+      "validated": false,
+      "rights": "synthetic",
+      "evidence_sha256": ""
+    }
+  }
+}

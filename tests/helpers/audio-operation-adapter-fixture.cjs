@@ -5,7 +5,9 @@ const base=require('./audio-legacy-fixture.cjs'),root=path.resolve(__dirname,'..
 function fixture(t,settings={}){
  const h=base.fixture(t);for(const file of ['018_chat_operations.sql','029_narrative_memory.sql'])h.native.exec(fs.readFileSync(path.join(root,'migrations',file),'utf8'))
  const env=h.env,raw=h.db,objects=new Map(),calls={phrase:0,tts:0,put:0,get:0,oldEconomy:0,auth:0},faults=[]
- const config=Object.freeze({version:1,line:Object.freeze({provider:'openrouter',model:'synthetic-model'}),tts:Object.freeze({provider:'deepinfra',model:'ResembleAI/chatterbox-multilingual',voice:'provider_default'})})
+ const vocal=require('./narrative-memory-harness.cjs').loader({env}),catalog=vocal('lib/audio-voice-catalog.ts')
+ env.AUDIO_VOICE_BINDINGS_JSON=JSON.stringify({version:1,voices:Object.fromEntries(Object.keys(catalog.AUDIO_VOICE_PROFILES).map(p=>[p,{voice_id:'fixture_'+p,validated:false,rights:'synthetic',evidence_sha256:'a'.repeat(64)}]))})
+ const character=h.native.prepare('SELECT gender,archetype FROM user_characters WHERE id=1').get(),config=vocal('lib/audio-render-policy.ts').newAudioVoiceSnapshot(character.gender,character.archetype)
  const state={storageReady:true,providersReady:true,namespace:h.namespace,phraseFailure:false,ttsFailure:false,putFailure:false}
  const execute=async(tx,input)=>{const f=faults.find(f=>f.remaining>0&&f.pattern.test(input.sql));if(f){f.remaining--;throw Error('synthetic SQL failure')}return tx.execute(input)}
  const db={execute:input=>execute(raw,input),async transaction(mode){const tx=await raw.transaction(mode);return {execute:input=>execute(tx,input),commit:()=>tx.commit(),rollback:()=>tx.rollback(),close:()=>tx.close?.()}}}
@@ -42,6 +44,6 @@ function fixture(t,settings={}){
  const generate=load('app/api/audio-operations/v2/generate/route.ts').POST,reconcile=load('app/api/audio-operations/v2/reconcile/route.ts').POST
  function body(extra={}){return {character_id:1,request_id:crypto.randomUUID(),recent_messages:[{role:'user',content:'Synthetic context'}],...extra}}
  function token(key=' token exact '){h.native.prepare("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES('u','audio_token',?)").run(key)}
- return {...h,db,objects,calls,state,faults,one,load,body,token,request,generate: (body,options)=>generate(request(body,options)),reconcile:(body,options)=>reconcile(request(body,{...options,path:'/api/audio-operations/v2/reconcile'}))}
+ return {...h,db,ai,objects,calls,state,faults,one,load,body,token,request,generate: (body,options)=>generate(request(body,options)),reconcile:(body,options)=>reconcile(request(body,{...options,path:'/api/audio-operations/v2/reconcile'}))}
 }
 module.exports={fixture}

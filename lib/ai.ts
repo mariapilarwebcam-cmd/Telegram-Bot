@@ -1,3 +1,5 @@
+import {assertAudioVoiceSnapshot,vocalPayload,type AudioVoiceSnapshot,AUDIO_LINE_MODEL,AUDIO_RENDER_POLICY} from './audio-render-policy'
+import {audioPreparationInstruction,parseAudioPreparation} from './audio-preparation-protocol'
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
 import {splitChatAuxiliary} from './chat-auxiliary-protocol'
@@ -256,10 +258,12 @@ export async function generateShortAudioLine(
   signal?: AbortSignal,
   options?: DurableAudioProviderOptions
 ): Promise<{ text: string; emotion: string; exaggeration: number }> {
-  const systemPrompt = buildShortAudioPrompt(characterPrompt, lang, level)
+  const modern=options?.snapshot?.version===2
+  const contentLevel=modern?Math.min(level,options?.presentationLevel??level):level
+  const systemPrompt = modern?characterPrompt+audioPreparationInstruction(lang,contentLevel,level):buildShortAudioPrompt(characterPrompt, lang, level)
 
   // Usar DeepSeek para generar la frase
-  const temperature = level >= 4 ? 0.9 : 0.85
+  const temperature = contentLevel >= 4 ? 0.9 : 0.85
 
   if (options !== undefined) {
     assertDurableAudioOptions(options)
@@ -269,11 +273,12 @@ export async function generateShortAudioLine(
       throw new Error('audio_provider_invalid_input')
     }
     const payload = { model: options.snapshot?.line?.model, messages: [{ role: 'system', content: systemPrompt }, ...recentMessages],
-      temperature, max_tokens: MAX_TOKENS, provider: { sort: 'throughput' } }
+      temperature, max_tokens: modern?AUDIO_RENDER_POLICY.maxTokens:MAX_TOKENS, provider: { sort: 'throughput' } }
     const data = await durableAudioRequest('phrase', payload, signal, options)
     const text = data?.choices?.[0]?.message?.content
     if (typeof text !== 'string' || !text.trim()) throw new Error('audio_phrase_response_invalid')
-    const result = cleanShortAudioLine(text.trim(), level)
+    if(modern)try{console.info?.('[audio-text-usage]',textUsage(data,options.snapshot.line.model,recentMessages,systemPrompt,data?.choices?.[0]?.finish_reason??null))}catch{}
+    const result = modern?parseAudioPreparation(text,level,data?.choices?.[0]?.finish_reason):cleanShortAudioLine(text.trim(), level)
     if (!result.text) throw new Error('audio_phrase_response_invalid')
     return result
   }
@@ -322,9 +327,10 @@ export async function generateAudio(
     if (typeof text !== 'string' || !text.trim() || text.length > 4000 ||
         !['male', 'female'].includes(gender) || !['es', 'en'].includes(language) ||
         !Number.isFinite(exaggeration) || exaggeration < 0 || exaggeration > 1) throw new Error('audio_provider_invalid_input')
-    const data = await durableAudioRequest('tts', audioPayload(text, language, exaggeration), signal, options)
+    const data = await durableAudioRequest('tts', options.snapshot.version===2?vocalPayload(options.snapshot,text,language,exaggeration):audioPayload(text, language, exaggeration), signal, options)
     const audio = data?.audio || data?.result?.audio || data?.output?.audio
     if (typeof audio !== 'string' || !audio || audio.length > 12 * 1024 * 1024) throw new Error('audio_tts_response_invalid')
+    if(options.snapshot.version===2)try{console.info?.('[audio-usage]',{model:options.snapshot.tts.model,voice_profile:options.snapshot.voice.profile,characters_utf16:text.length,characters_codepoints:Array.from(text).length,published_estimated_tts_usd:Array.from(text).length*AUDIO_RENDER_POLICY.publishedUSDPerMillionCharacters/1000000,reported_cost_usd:typeof data.cost_usd==='number'&&Number.isFinite(data.cost_usd)&&data.cost_usd>=0?data.cost_usd:null,reported_cost_value:typeof data.inference_status?.cost==='number'&&Number.isFinite(data.inference_status.cost)&&data.inference_status.cost>=0?data.inference_status.cost:null,reported_cost_value_unit:'unverified',provider_runtime_ms:typeof data.inference_status?.runtime_ms==='number'&&Number.isFinite(data.inference_status.runtime_ms)&&data.inference_status.runtime_ms>=0?data.inference_status.runtime_ms:null,billing_verified:false})}catch{}
     return audio
   }
   const langCode = language === 'es' ? 'es' : 'en'
@@ -361,7 +367,7 @@ export async function generateAudio(
 
 
 // Backend snapshots contain public provider configuration only, never credentials.
-export type DurableAudioProviderSnapshot = Readonly<{
+export type DurableAudioProviderSnapshot = AudioVoiceSnapshot | Readonly<{
   version: 1
   line: Readonly<{ provider: 'openrouter'; model: string }>
   tts: Readonly<{ provider: 'deepinfra'; model: 'ResembleAI/chatterbox-multilingual'; voice: 'provider_default' }>
@@ -370,9 +376,10 @@ export type DurableAudioProviderOptions = Readonly<{
   attemptId: string
   snapshot: DurableAudioProviderSnapshot
   deadlineAt?: number
+  presentationLevel?:number
 }>
 export function getDurableAudioProviderSnapshot(): DurableAudioProviderSnapshot {
-  return Object.freeze({ version: 1, line: Object.freeze({ provider: 'openrouter', model: MODEL_CHAIN[0] }),
+  return Object.freeze({ version: 1, line: Object.freeze({ provider: 'openrouter', model: AUDIO_LINE_MODEL }),
     tts: Object.freeze({ provider: 'deepinfra', model: 'ResembleAI/chatterbox-multilingual', voice: 'provider_default' }) })
 }
 export function assertDurableAudioProvidersReady(phase?: 'phrase' | 'tts'): void {
@@ -385,8 +392,10 @@ export function assertDurableAudioProvidersReady(phase?: 'phrase' | 'tts'): void
 function assertDurableAudioOptions(options: DurableAudioProviderOptions): void {
   if (!options || typeof options.attemptId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.attemptId) ||
-      (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt))) throw new Error('audio_provider_attempt_invalid')
-  const s = options.snapshot, expected = getDurableAudioProviderSnapshot()
+      (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) || (options.presentationLevel!==undefined&&(!Number.isInteger(options.presentationLevel)||options.presentationLevel<1||options.presentationLevel>5))) throw new Error('audio_provider_attempt_invalid')
+  const s = options.snapshot
+  if(s?.version===2){assertAudioVoiceSnapshot(s);return}
+  const expected = getDurableAudioProviderSnapshot() as Extract<DurableAudioProviderSnapshot,{version:1}>
   if (!s || s.version !== 1 || s.line?.provider !== expected.line.provider || s.line.model !== expected.line.model ||
       s.tts?.provider !== expected.tts.provider || s.tts.model !== expected.tts.model || s.tts.voice !== expected.tts.voice) {
     throw new Error('audio_provider_snapshot_changed')

@@ -1,3 +1,4 @@
+import {audioRequest} from '@/lib/audio-preparation-protocol'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
 import {audioCharacterPrompt} from '@/lib/multimedia-personality'
 import { withPrivateRoute } from '@/lib/private-route'
@@ -29,6 +30,7 @@ async function bl12_POST(request: Request) {
 
     const body = await request.json().catch(() => ({}))
     const { character_id, recent_messages, text, request_id } = body
+    try{audioRequest(body)}catch{return NextResponse.json({error:'audio_request_invalid'},{status:400})}
     if (body.action !== undefined) return NextResponse.json({error:'audio_action_not_supported'},{status:410})
     if (!Number.isSafeInteger(character_id) || character_id <= 0 ||
       (request_id !== undefined && (typeof request_id !== 'string' ||
@@ -45,6 +47,9 @@ async function bl12_POST(request: Request) {
     }
     const replay=await lookupAudio(operationInput)
     if (replay) return NextResponse.json(replay.body,{status:replay.status,headers:{'Cache-Control':'no-store'}})
+
+    // New voice-aware deliveries require the existing durable adapter. Historical replay above is unchanged.
+    if(!(process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true'))return NextResponse.json({error:'audio_operations_disabled'},{status:503})
 
     const character = await getCharacter(character_id, tid)
     if (!character) {

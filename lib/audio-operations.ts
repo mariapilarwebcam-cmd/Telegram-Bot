@@ -1,3 +1,4 @@
+import {audioRequest} from './audio-preparation-protocol'
 import { db } from '@/lib/turso'
 import { buildRequestFingerprint, startOperation, consumeForOperation, findOperation,
   getOperation, failOperation, markReview, markProviderStarted, markProviderFinished, markGenerated, markStored,
@@ -22,7 +23,8 @@ export function audioContext(body: any): Snapshot['messages'] {
   return context.length ? context : [{role: 'user', content: '...'}]
 }
 export function audioFingerprint(characterId: number, body: any): string {
-  return buildRequestFingerprint(['audio-intent-v1', characterId, body.audio_token_only===true, audioContext(body)])
+  const request=audioRequest(body)
+  return request?buildRequestFingerprint(['audio-intent-v2',characterId,body.audio_token_only===true,audioContext(body),request]):buildRequestFingerprint(['audio-intent-v1', characterId, body.audio_token_only===true, audioContext(body)])
 }
 async function write<T>(work: (tx: InventoryOperationTx) => Promise<T>): Promise<T> {
   const tx = await db.transaction('write')

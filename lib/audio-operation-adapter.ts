@@ -1,10 +1,12 @@
+import {newAudioVoiceSnapshot} from './audio-render-policy'
+import {audioRequest} from './audio-preparation-protocol'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
 import {audioCharacterPrompt} from '@/lib/multimedia-personality'
 // BL08 HTTP adapter. No provider work from replay/reconciliation and no legacy debit fallback.
 import {db} from '@/lib/turso'
 import {audioContext,audioFingerprint,lookupAudio,reconcileAudio,hasExtendedAudioOperation} from '@/lib/audio-operations'
 import {handleLegacyAudioOperation,reconcileLegacyAudioOperation,type AudioLegacyDependencies,type AudioLegacyInput,type AudioLegacyPlan,type AudioLegacyReply} from '@/lib/audio-legacy-operations'
-import {generateShortAudioLine,generateAudio,getDurableAudioProviderSnapshot,assertDurableAudioProvidersReady,type DurableAudioProviderSnapshot} from '@/lib/ai'
+import {generateShortAudioLine,generateAudio,assertDurableAudioProvidersReady,type DurableAudioProviderSnapshot} from '@/lib/ai'
 import {storeAudio,recoverStoredAudio,type AudioArtifactManifest} from '@/lib/audio-storage'
 import {privateAudioStorageReady,privateAudioNamespace} from '@/lib/audio-r2'
 import {publishAudioOperation} from '@/lib/inventory-operations-http'
@@ -15,8 +17,8 @@ const one=async(tx:InventoryOperationTx,sql:string,args:any[]=[]) => (await tx.e
 export const protectedAudioEnabled=()=>process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true'
 function safeError(error:unknown):AudioLegacyReply{
  const code=error instanceof Error?error.message:''
- const known=['idempotency_conflict','operation_conflict','character_archived','character_not_found','insufficient_gems','audio_token_unavailable','inventory_legacy_invalid','invalid_request_id','audio_vip_cycle_invalid','audio_vip_quota_invalid']
- return {status:code==='character_archived'?410:code==='character_not_found'?404:['insufficient_gems','audio_token_unavailable'].includes(code)?402:known.includes(code)?409:503,body:{error:known.includes(code)?code:'audio_operation_unavailable',retry_safe:false}}
+ const known=['audio_voice_not_configured','audio_voice_configuration_invalid','audio_request_invalid','idempotency_conflict','operation_conflict','character_archived','character_not_found','insufficient_gems','audio_token_unavailable','inventory_legacy_invalid','invalid_request_id','audio_vip_cycle_invalid','audio_vip_quota_invalid']
+ return {status:code==='audio_request_invalid'?400:code.startsWith('audio_voice_')?503:code==='character_archived'?410:code==='character_not_found'?404:['insufficient_gems','audio_token_unavailable'].includes(code)?402:known.includes(code)?409:503,body:{error:known.includes(code)?code:'audio_operation_unavailable',retry_safe:false}}
 }
 function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
  const deadlineAt=i.deadlineAt??Date.now()+50000
@@ -27,14 +29,15 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    assertDurableAudioProvidersReady()
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
    const lang=s.user.language==='en'?'en':'es',character=s.character
-   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level)
+   const providerConfig=newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
+   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true)
    const effectiveLevel=conversation.policy.effectiveLevel
-   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')
-   return {presentationLevel:effectiveLevel,audioSnapshot:{messages:conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig:getDurableAudioProviderSnapshot(),storageNamespace:privateAudioNamespace()}
+   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
+   return {presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig,storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase)=>{
    const s=plan.audioSnapshot
-   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.presentationLevel??s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt})
+   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.providerConfig?.version===2?s.level:plan.presentationLevel??s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt,presentationLevel:plan.presentationLevel??s.level})
   },
   tts:async(phrase,plan,attempt,phase)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt}),
   store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared,includeBase64:false})},

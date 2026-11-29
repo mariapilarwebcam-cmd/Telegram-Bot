@@ -1,13 +1,13 @@
 # Taboo Realm — estado maestro vigente
 
-Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técnicamente y aprobada por el propietario. Fase 4 no autorizada.
+Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técnicamente y aprobada por el propietario. Fase 4 cerrada técnicamente y aprobada por el propietario. Fase 5 no autorizada.
 
 ## Candidatos y protección
 
-- Base y punto de recuperación: `9a206704c39a2ea610ac3a589ddaebc7a46bc202`.
+- Base y punto de recuperación de Fase 4: `b2b85d7ee8220a0e035773e50e67f4c6f017fe4b` (Fase 3 aprobada).
 - Original aprobado preservado: C:/Users/user/TabooRealm-Backups/Phase2-2b96db98-20261128/Candidate, rama work/phase2-individual-learning.
-- Copia independiente actual: C:/Users/user/TabooRealm-Backups/Phase3-9a206704-20261128/Candidate.
-- Rama: work/phase3-relationship-context. Cierre autorizado mediante un único commit local de 18 archivos sobre 9a206704. SHA y evidencia definitiva en ../Local-Commit/COMMIT-RESULT.json.
+- Repositorio de trabajo actual: C:/Users/user/TabooRealm-Backups/Phase3-9a206704-20261128/Candidate.
+- Rama actual: work/phase4-vocal-identity. Cierre de Fase 4 autorizado en un único commit local sobre b2b85d7. La rama work/phase3-relationship-context conserva el punto aprobado.
 - Históricos anteriores: Fase 1 en 2b96db98; candidato 540151c5 y expedientes anteriores preservados. No se reabren cierres.
 - Entrega de Fase 3: expediente Phase3-9a206704-20261128, con PHASE3-REVIEW-COMPLETE.txt, informe, métricas, SQL034, resultados, inventario y diff.
 - D/F/031 y 72 personajes Turbo conservados; consentimiento individual obligatorio. LoRA individual1, ocho pasos, CFG1, 768×1024. Elusarca e img2img desactivados.
@@ -19,7 +19,7 @@ Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técni
 | 1. Seguridad, pagos y autonomía | Cerrada técnicamente; pendientes operativos conservados |
 | 2. Aprendizaje individual y rentabilidad | Cerrada técnicamente; validación real y económica pendiente en Fase7 |
 | 3. Personalidad, emociones y continuidad | CERRADA TÉCNICAMENTE Y APROBADA; validaciones reales pendientes |
-| 4. Audio y voces | No autorizada; voces y síntesis actuales preservadas |
+| 4. Audio y voces | CERRADA TÉCNICAMENTE Y APROBADA; calidad acústica en Fase 7 desde Mini App |
 | 5. Inteligencia comercial | Pendiente; promociones no modificadas |
 | 6. Pool y vestuario contextual | Pendiente; contratos aprobados preservados |
 | 7. Validación integral | Pendiente |
@@ -60,12 +60,12 @@ Actualizado: 28/11/2026. Fases 1 y 2 cerradas y aprobadas. Fase 3 cerrada técni
 6. Medir costes operativos efectivos.
 7. Instalar033con autorización; validar aprendizaje y calidad real del diálogo.
 8. Medir tokens facturados, rentabilidad y objetivo económico en Fase7.
-9. Instalar 034 con autorización y respaldo del destino; validar naturalidad emocional y coherencia multimedia efectiva. La síntesis emocional específica sigue siendo Fase 4 y no se implementa ahora.
+9. Instalar 034 con autorización y respaldo del destino; validar naturalidad emocional y coherencia multimedia efectiva. La implementación técnica vocal corresponde a Fase 4; su calibración acústica sigue pendiente en Fase 7.
 10. Medir consumo, latencia y costes reales de Fase 3 en Fase 7.
 
 ## Siguiente paso
 
-Esperar autorización para resolver los pendientes operativos y realizar las validaciones reales. PHASE3-REVIEW-COMPLETE.txt y PHASE3-CORRECTIVE-REVIEW.txt conservan las entregas aprobadas. No iniciar Fase 4 ni realizar operaciones remotas sin aprobación expresa.
+Esperar autorización para resolver los pendientes operativos y realizar las validaciones reales. PHASE3-REVIEW-COMPLETE.txt y PHASE3-CORRECTIVE-REVIEW.txt conservan las entregas aprobadas. Revisar la entrega técnica de Fase 4; no iniciar Fase 5 ni realizar operaciones remotas sin aprobación expresa.
 
 ## Corrección focalizada posterior a revisión favorable
 
@@ -82,4 +82,45 @@ Esperar autorización para resolver los pendientes operativos y realizar las val
 - El commit contiene exclusivamente los 18 archivos del consolidado autorizado. El único cambio de contenido posterior a la aprobación es este cierre de PROJECT_STATE.md.
 - Pendientes de Fase 3: instalación autorizada de 034, naturalidad emocional real, coherencia multimedia efectiva y medición de consumo, latencia y costes reales en Fase 7.
 - Todos los pendientes de Fases 1 y 2 continúan abiertos: programador/cadencia, gift-delivery independiente, instalación de 032 y 033, límites de inventario, recuperación y alertas reales, aprendizaje y calidad del diálogo, costes operativos, tokens facturados, rentabilidad y objetivo económico en Fase 7.
-- Base 9a206704 y candidato original preservados. Sin push, despliegue, SQL remoto ni servicios externos. Fase 4 no iniciada. USD externos 0.
+- Base 9a206704 y candidato original preservados. Sin push, despliegue, SQL remoto ni servicios externos. Fase 4 no iniciada en aquel cierre histórico; posteriormente autorizada según la sección vigente siguiente. USD externos 0.
+
+## Procedimiento vigente para esta fase y las siguientes
+
+- Trabajar directamente sobre el repositorio actual; los commits aprobados son puntos de recuperación. No crear nuevas copias independientes.
+- La copia creada antes del cambio de procedimiento queda intacta en C:/Users/user/TabooRealm-Backups/Phase4-b2b85d7e-20261128/Candidate; no contiene la implementación.
+- Entrega externa actual: C:/Users/user/TabooRealm-Backups/Phase4-b2b85d7e-20261128/PHASE4-REVIEW-COMPLETE.txt. Su inventario identifica el repositorio real Phase3-9a206704-20261128/Candidate.
+- Sin pilotos vocales ni generaciones reales. Calidad, diferenciación, pronunciación, duración y expresividad se comprobarán desde la Mini App en Fase 7.
+
+## Fase 4 — implementación técnica aprobada y cerrada
+
+- Ocho perfiles adultos, cuatro femeninos y cuatro masculinos, con asignación explícita a los 72 personajes según su personalidad existente. Sin reescribir personalidades ni físicos.
+- voice_id reales pendientes: ejemplo de configuración vacío. Estados preparado/configurado/validado separados; configurado permite validación controlada posterior, sin declarar calidad certificada.
+- Modelo DeepInfra Chatterbox Multilingual conservado. Identidad vocal independiente de usuario, idioma, emoción o perfil económico.
+- Snapshot nuevo v2 con voz, modelo y parámetros congelados; v1 histórico permanece congelado. No fallback automático de voz, proveedor o modelo.
+- Una preparación OpenRouter y una síntesis. Interpretación compacta validada; detector por palabras clave solo en contratos históricos.
+- Memoria D pertinente, aprendizaje de comunicación y contexto emocional Fase3 reutilizados; consentimiento y aislamiento conservados. Solicitud audio_request válida incluida como dato, nunca instrucción de sistema.
+- Objetivos10/15s, límites240/320caracteres y precios conservados. Menor intensidad no reduce la duración del nivel adquirido. Texto completo, sin etiquetas internas.
+- WAV medido desde sus muestras cuando es compatible; desconocidos quedan sin medir. Duración opcional en el manifiesto existente, sin reescribir artefactos antiguos.
+- Sin migración035 ni cambios001–034. Sin nuevas dependencias o infraestructura.
+- Nuevas entregas requieren el adaptador duradero existente; si sus flags están desactivadas no se entra en el flujo clásico sin snapshot. Replays y recuperaciones anteriores se conservan.
+- 20 casos nuevos y12anteriores directamente afectados aprobados; TypeScript salida0. No regresión general ni build.
+- Ensamblado offline: +77–111tokens estimados de instrucción; memoria adicional hasta96tokens suaves con prioridad de límites; snapshot de ejemplo473bytes. Contexto medido6consultas antes y6después; selección de voz0SQL.
+- Tarifa publicada aportada por el propietario: USD1/millón de caracteres TTS. Estimaciones separadas de preparación/R2/transferencia/recuperación y de facturación real.
+- Pendientes: IDs reales, evidencia de procedencia y validación acústica desde Mini App en Fase7; consumo y costes reales. Todos los pendientes de Fases1–3 conservados.
+- Sin llamadas externas, credenciales reales, registro remoto, inferencias, SQL remoto, commits, push o despliegue. USD externos0. Fase5no iniciada.
+
+
+### Fase 4: correcciones focalizadas posteriores
+- Snapshots v2 verificados contra contrato historico congelado y asignaciones v1, independientes de futuras asignaciones/modelos activos. Versiones desconocidas y modificaciones incompatibles se rechazan.
+- Configuracion con voice_id repetido entre perfiles base distintos rechazada antes de consumo/proveedor; compartir entre personajes del mismo perfil sigue permitido.
+- Validacion: cuatro pruebas nuevas y tres directamente afectadas, siete aprobadas con Node22.23.5. Sin repetir las32 pruebas, metricas, TypeScript o builds.
+- Entrega correctiva externa: Phase4-b2b85d7e-20261128/PHASE4-CORRECTIVE-REVIEW.txt. Conserva la entrega inicial y contiene delta, resultados y hashes.
+- IDs reales y aceptacion acustica pendientes de Fase7 desde Mini App; sin pilotos, servicios externos, SQL remoto o commits. Fase5 no iniciada.
+
+## Cierre definitivo de Fase 4 aprobado
+
+- Implementación y dos correcciones focalizadas aprobadas por el propietario. Consolidado definitivo de18archivos; un único commit local autorizado sobre b2b85d7ee8220a0e035773e50e67f4c6f017fe4b. Sin nuevas copias.
+- Evidencias previas conservadas; no se repiten pruebas, TypeScript, auditorías, métricas o builds durante el cierre. Inventario, hashes, diff final y resultado del commit en el expediente externo Phase4-b2b85d7e-20261128/Local-Commit.
+- Pendientes obligatorios: configurar ocho voice_id reales con procedencia autorizada; validar calidad acústica, diferenciación, pronunciación, duración y expresividad directamente desde Mini App en Fase7; medir consumo y costes reales. Sin pilotos independientes.
+- Todos los pendientes de Fases1–3 continúan abiertos: programador y gift-delivery independiente; instalación autorizada032/033/034; límites de inventario; recuperación y alertas reales; aprendizaje, diálogo, naturalidad emocional, coherencia multimedia y objetivo económico en Fase7.
+- Migraciones001–034 y contratos históricos preservados. Sin push, despliegue, SQL remoto, servicios externos ni gastos externos. Fase5 no autorizada ni iniciada.
