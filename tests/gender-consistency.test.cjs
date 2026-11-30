@@ -104,24 +104,28 @@ test('4. género desconocido del usuario usa la forma por defecto sin romper', (
   }
 })
 
-test('5. contexto romántico correcto en las cuatro combinaciones', () => {
+test('5. las cuatro combinaciones conservan concordancia sin inferir orientación o relación', () => {
   const expectations = [
-    ['male', 'female', /heterosexual/, /Romantic context: straight/],
-    ['female', 'male', /heterosexual/, /Romantic context: straight/],
-    ['male', 'male', /dos hombres/, /Romantic context: two men/],
-    ['female', 'female', /dos mujeres/, /Romantic context: two women/],
+    ['male', 'female', 'hombre', 'mujer'],
+    ['female', 'male', 'mujer', 'hombre'],
+    ['male', 'male', 'hombre', 'hombre'],
+    ['female', 'female', 'mujer', 'mujer'],
   ]
 
-  for (const [userGender, charGender, esPattern, enPattern] of expectations) {
+  for (const [userGender, charGender, userLabel, charLabel] of expectations) {
     const es = gender.buildGenderRules(userGender, charGender, 'es')
     const en = gender.buildGenderRules(userGender, charGender, 'en')
 
-    assert.match(es, esPattern)
-    assert.match(en, enPattern)
+    assert.ok(es.includes(`El USUARIO es ${userLabel}. TÚ (el personaje) eres ${charLabel}.`), es)
+    assert.ok(en.includes(`The USER is a ${userGender === 'male' ? 'man' : 'woman'}. YOU (the character) are a ${charGender === 'male' ? 'man' : 'woman'}.`), en)
+    assert.doesNotMatch(es, /Contexto romántico:|heterosexual|dos hombres|dos mujeres/i)
+    assert.doesNotMatch(en, /Romantic context:|straight|two men|two women/i)
 
-    // Contexto interno: nunca tema recurrente ni etiqueta espontánea.
-    assert.match(es, /NO anuncies, expliques, recuerdes ni menciones espontáneamente/)
-    assert.match(en, /Do NOT announce, explain, remind or spontaneously mention/)
+    // El género no decide orientación, atracción ni el tipo de relación.
+    assert.match(es, /No deduzcas orientación sexual, atracción ni tipo de relación/)
+    assert.match(en, /Do not infer sexual orientation, attraction or relationship type/)
+    assert.match(es, /No menciones espontáneamente la orientación sexual/)
+    assert.match(en, /Do not spontaneously mention sexual orientation/)
 
     // Las reglas gramaticales siguen intactas.
     assert.ok(es.includes('"cansado"') && es.includes('"cansada"'), es)
@@ -358,6 +362,7 @@ test('17. regresión: la concordancia dirigida al usuario usa {uo}', () => {
   assert.ok(render('knight', 'male').includes('dispuesta a escucharlo'), render('knight', 'male'))
   assert.ok(render('oni_male', 'male').includes('muy tonta'), render('oni_male', 'male'))
   assert.ok(render('kitsune').includes('veo que tienes curiosidad'), render('kitsune'))
+  assert.ok(render('childhood_friend', 'male').includes('ponte cómoda'), render('childhood_friend', 'male'))
   assert.ok(render('doctor').includes('estamos a solas'), render('doctor'))
   assert.ok(render('nun_fantasy').includes('Reza conmigo'), render('nun_fantasy'))
   assert.ok(!render('nun_fantasy').includes('juntos'), render('nun_fantasy'))
@@ -367,6 +372,7 @@ test('17. regresión: la concordancia dirigida al usuario usa {uo}', () => {
   assert.ok(render('knight', 'male', 'male').includes('dispuesto a escucharlo'))
   assert.ok(render('oni_male', 'male', 'male').includes('muy tonto'))
   assert.ok(render('kitsune', 'female', 'male').includes('veo que tienes curiosidad'))
+  assert.ok(render('childhood_friend', 'male', 'male').includes('ponte cómodo'))
 })
 
 test('18. las reglas globales piden no llamar "usuario" a la persona', () => {
@@ -396,18 +402,26 @@ test('18. las reglas globales piden no llamar "usuario" a la persona', () => {
   }
 })
 
-test('19. los prompts de escena no concuerdan con el usuario', () => {
-  const ai = readFileSync(path.resolve(__dirname, '../lib/ai.ts'), 'utf8')
-
-  assert.ok(!ai.includes('recuperándose juntos'), 'plural concordado con el usuario')
-  assert.ok(!ai.includes('para él/ella'), 'barra de género en el prompt de escena')
-
-  // Las dos apariciones (nivel normal y nivel 5) usan la forma neutra.
-  const neutral = ai.match(/Respiración calmándose lentamente, al unísono/g) || []
-  assert.equal(neutral.length, 2, 'se esperaban dos apariciones neutras')
-  assert.ok(
-    ai.includes('Confiesa que esto ya no es solo un juego'),
-    'la confesión debe ser neutra'
-  )
+test('19. los compositores vigentes de escena y audio no infieren una relación en los cinco niveles', () => {
+  const audio = require('./helpers/multimedia-personality.cjs')
+  const image = require('./helpers/image-prompt.cjs').loadImagePrompt({})
+  const protocol = require('./helpers/narrative-memory-harness.cjs').loader()('lib/audio-preparation-protocol.ts')
+  for (const lang of ['es', 'en']) for (const level of [1, 2, 3, 4, 5]) {
+    for (const charGender of ['male', 'female']) for (const userGender of ['male', 'female']) {
+      const characterPrompt = audio.audioCharacterPrompt({gender:charGender,archetype:'actor',level,language:lang,name:'Alex',userGender})
+      const prompt = characterPrompt + protocol.audioPreparationInstruction(lang,level)
+      const grammar = gender.buildGenderRules(userGender,charGender,lang)
+      assert.equal(prompt.split(grammar).length - 1, 1)
+      assert.ok(prompt.includes(`Language=${lang}`))
+      assert.ok(prompt.includes('Complete sentences; natural punctuation'))
+      assert.doesNotMatch(prompt, /recuperándose juntos|para él\/ella|Contexto romántico:|Romantic context:|heterosexual|\bstraight\b/)
+      // Las alternativas gramaticales internas (tuyo/tuya) no son texto de escena.
+      assert.doesNotMatch(characterPrompt.replace(grammar, ''), GENDER_SLASH)
+      const scene = image.buildImagePrompt({character:{gender:charGender,archetype:'actor'},level,faceVisibility:'full',userHint:'',outfitPrompt:'',userTopTagsPrompt:'',mood:'',isFantasyPass:false,isGiftPhoto:false,identityLora:true,identityEvidence:'lora'})
+      assert.ok(scene.includes('one unmistakably adult '+(charGender==='male'?'man':'woman')+', solo'))
+      assert.doesNotMatch(scene, /recuperándose juntos|para él\/ella|Contexto romántico:|Romantic context:|heterosexual|\bstraight\b/)
+      assert.doesNotMatch(scene, GENDER_SLASH)
+    }
+  }
 })
 

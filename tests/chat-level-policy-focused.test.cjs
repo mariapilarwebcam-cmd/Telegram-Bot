@@ -1,6 +1,15 @@
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),crypto=require('node:crypto')
-const {setup,OWNER}=require('./helpers/chat-operations-harness.cjs')
+const {setup:baseSetup,OWNER}=require('./helpers/chat-operations-harness.cjs')
+const fs=require('node:fs'),path=require('node:path')
+const gender=require('./helpers/narrative-memory-harness.cjs').loader()('lib/gender.ts')
+async function setup(t,options){
+ const h=await baseSetup(t,options)
+ // D is active: this fixture needs its real schema to test earned intensity,
+ // rather than the intentional conservative ceiling for unavailable memory.
+ await h.db.executeMultiple(fs.readFileSync(path.resolve(__dirname,'../migrations/029_narrative_memory.sql'),'utf8'))
+ return h
+}
 for(const [before,level,intensity] of [[4,2,'HIGH'],[14,3,'VERY_HIGH'],[39,4,'MAXIMUM'],[89,5,'ULTRA']]){
  test('actual chat uses one next counter for personality, intensity and response at '+before,async t=>{
   const h=await setup(t,{bonus:10})
@@ -23,6 +32,21 @@ test('Hook first response, replay and remaining units keep the economic contract
  assert.equal(next.status,200,JSON.stringify(nextBody));assert.equal(nextBody.hook_messages_remaining,4)
  assert.equal(nextBody.intensity,'NORMAL');assert.equal(nextBody.photo_offer_available,false)
  assert.equal((await h.db.execute("SELECT COUNT(*) n FROM gem_transactions")).rows[0].n,0)
+})
+
+test('real chat keeps all gender combinations inclusive independently of interest in both languages',async t=>{
+ const h=await setup(t,{bonus:100})
+ for(const lang of ['es','en'])for(const characterGender of ['male','female'])for(const userGender of ['male','female']){
+  await h.db.execute({sql:'UPDATE users SET language=?,gender=?,interested_in=? WHERE telegram_id=?',args:[lang,userGender,characterGender==='male'?'female':'male',OWNER]})
+  await h.db.execute({sql:'UPDATE user_characters SET gender=?,archetype=? WHERE id=1',args:[characterGender,'actor']})
+  const r=h.route({realPrompts:true}),response=await r.post({message:lang==='es'?'Hola, quiero conocerte.':'Hi, I want to get to know you.'}),body=await response.json()
+  assert.equal(response.status,200,JSON.stringify(body));assert.equal(r.counts.provider,1)
+  const rules=gender.buildGenderRules(userGender,characterGender,lang)
+  assert.equal(r.counts.prompt.split(rules).length-1,1)
+  assert.ok(r.counts.prompt.startsWith(lang==='es'?'Responde UNICAMENTE en espanol.':'Respond ONLY in English.'))
+  assert.doesNotMatch(r.counts.prompt,/Contexto romántico:|Romantic context:|heterosexual|\bstraight\b/)
+  assert.equal(body.response,'Synthetic response')
+ }
 })
 test('actual chat honors lower intensity while preserving earned level, cost and replay',async t=>{
  const h=await setup(t,{bonus:10})

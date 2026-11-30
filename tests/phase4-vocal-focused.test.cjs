@@ -164,3 +164,37 @@ test('duplicate base voice rejects a new durable operation before consumption or
  assert.equal(h.one('SELECT count(*) n FROM user_inventory').n,1);
  assert.equal(h.calls.phrase,0);assert.equal(h.calls.tts,0);
 });
+
+for(const lang of ['es','en'])test('new audio uses recipient grammar but keeps the character voice and frozen replay in '+lang,async t=>{
+ const h=require('./helpers/audio-operation-adapter-fixture.cjs').fixture(t),grammar=loader()('lib/gender.ts'),original=h.ai.generateShortAudioLine,captured=[];
+ h.ai.generateShortAudioLine=(...args)=>{captured.push(args);return original(...args)};
+ const voices=[];
+ for(const userGender of ['male','female']){
+  h.native.prepare("UPDATE users SET language=?,gender=? WHERE telegram_id='u'").run(lang,userGender);
+  const body=h.body(),response=await h.generate(body);assert.equal(response.status,200,JSON.stringify(await response.json()));
+  const plan=JSON.parse(h.one('SELECT snapshot_json FROM multimedia_operation_details ORDER BY operation_id DESC').snapshot_json).terms.plan;
+  const expected=grammar.buildGenderRules(userGender,'female',lang);
+  assert.equal(plan.audioSnapshot.prompt.split(expected).length-1,1);assert.equal(captured.at(-1)[1],plan.audioSnapshot.prompt);assert.equal(captured.at(-1)[2],lang);
+  assert.equal(plan.audioSnapshot.gender,'female');assert.equal(plan.providerConfig.tts.voice_id,'fixture_f_firm');voices.push(plan.providerConfig);
+  assert.doesNotMatch(plan.audioSnapshot.prompt,/Contexto romántico:|Romantic context:|heterosexual|\bstraight\b/);
+  h.native.prepare("UPDATE users SET gender=? WHERE telegram_id='u'").run(userGender==='male'?'female':'male');
+  const calls={...h.calls};assert.equal((await h.generate(body)).status,200);assert.deepEqual(h.calls,{...calls,auth:calls.auth+1});
+  assert.equal(JSON.parse(h.one('SELECT snapshot_json FROM multimedia_operation_details ORDER BY operation_id DESC').snapshot_json).terms.plan.audioSnapshot.prompt,plan.audioSnapshot.prompt);
+ }
+ assert.deepEqual(voices[0],voices[1]);assert.equal(h.calls.phrase,2);assert.equal(h.calls.tts,2);
+});
+
+test('pending historical audio retains its prompt and voice after recipient gender changes without another inference',async t=>{
+ const h=require('./helpers/audio-operation-adapter-fixture.cjs').fixture(t),composer=h.load('lib/multimedia-personality.ts'),original=composer.audioCharacterPrompt;
+ h.native.prepare("UPDATE users SET gender='male' WHERE telegram_id='u'").run();
+ composer.audioCharacterPrompt=()=> 'Historical frozen prompt without recipient gender rules.';
+ h.state.phraseFailure=true;const body=h.body(),first=await h.generate(body);assert.equal(first.status,409);
+ assert.equal(h.one('SELECT status FROM inventory_operation_results').status,'review');
+ const before=h.one('SELECT operation_id,snapshot_json FROM multimedia_operation_details');
+ assert.equal(JSON.parse(before.snapshot_json).terms.plan.audioSnapshot.prompt,'Historical frozen prompt without recipient gender rules.');
+ composer.audioCharacterPrompt=original;h.native.prepare("UPDATE users SET gender='female' WHERE telegram_id='u'").run();
+ h.state.phraseFailure=false;delete h.env.AUDIO_VOICE_BINDINGS_JSON;
+ const calls={...h.calls},replay=await h.generate(body);assert.equal(replay.status,409);assert.deepEqual(h.calls,{...calls,auth:calls.auth+1});
+ assert.deepEqual(h.one('SELECT operation_id,snapshot_json FROM multimedia_operation_details'),before);
+ assert.equal(h.calls.phrase,1);assert.equal(h.calls.tts,0);
+});

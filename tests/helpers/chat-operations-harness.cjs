@@ -7,6 +7,7 @@ const catalog=require('./character-catalog.cjs')
 function core(){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants})('lib/chat-operations.ts')}
 function route(db,options={}){
  const real=economicFixture().loadDbQueries(db).lib,counts={provider:0,personalityLevels:[]}
+ const presentation=options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):null
  const sql=async(text,args=[])=>db.execute({sql:text,args})
  const chat=core()
  const queries={...real,updateLastActive:async()=>{},getReferralByReferred:async()=>null,
@@ -30,8 +31,8 @@ function route(db,options={}){
   '@/lib/db-queries':queries,
   '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},
   '@/lib/constants':{...catalog.constants,getLevelPersonality:(archetype,level,lang)=>{counts.personalityLevels.push(level);return catalog.constants.getLevelPersonality(archetype,level,lang)}},
-  '@/lib/gender':{buildGenderRules:()=>''},
-  '@/lib/ai':{generateCommercialChatResponse:async(messages,prompt,intensity,dNonce,fNonce,vNonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary(raw,messages,dNonce,fNonce,vNonce)},generateNarrativeChatResponse:async(messages,prompt,intensity,nonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity,resources)=>{
+  '@/lib/gender':require('./narrative-memory-harness.cjs').loader()('lib/gender.ts'),
+  '@/lib/ai':{generateCommercialChatResponse:async(messages,prompt,intensity,dNonce,fNonce,vNonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary(raw,messages,dNonce,fNonce,vNonce)},generateNarrativeChatResponse:async(messages,prompt,intensity,nonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(presentation?{getIntensity:presentation.getIntensity,buildSystemPrompt:presentation.buildSystemPrompt}:{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity,resources)=>{
     counts.resources=resources
     counts.prompt=prompt;counts.intensity=intensity
     counts.provider++

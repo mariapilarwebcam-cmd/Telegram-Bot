@@ -33,7 +33,7 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    const providerConfig=newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
    const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true)
    const effectiveLevel=Math.min(conversation.policy.effectiveLevel,s.commercial?.presentationLevel??s.level)
-   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
+   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name,userGender:s.user.gender})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
    return {...(s.commercial?{commercial:s.commercial}:{}),presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig,storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase)=>{
