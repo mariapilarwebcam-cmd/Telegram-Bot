@@ -1,6 +1,7 @@
 import {applyMediaDeclaration} from '@/lib/commercial-media-learning'
 import {mediaPreflight} from '@/lib/commercial-media'
 import {audioCommercialReady,synchronizeAudioCommerce} from '@/lib/commercial-audio'
+import {resolveConversationLanguage} from '@/lib/conversation-language'
 import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commercial-followups'
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
@@ -206,7 +207,8 @@ async function bl12_POST(request: Request) {
       console.warn('[chat] updateLastActive failed:')
     )
 
-    const lang = (user.language || 'es') as 'es' | 'en'
+    const languageContext=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',user.language)
+    const lang = languageContext.language
     const vipSub = await getActiveSubscription(tid)
     const isVip = !!vipSub
 
@@ -367,7 +369,7 @@ async function bl12_POST(request: Request) {
     let fHints=''
     if(fFrame?.eligible)try{
      const photosReady=!fFrame.state.blocked.includes('photo')&&await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
-     const audioReady=!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character)
+     const audioReady=!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character,languageContext)
      if(!photosReady&&!audioReady||sensitiveCommercialContext(messages))fFrame={...fFrame,eligible:false}
      else fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
 
@@ -408,6 +410,7 @@ async function bl12_POST(request: Request) {
         return NextResponse.json(saved?chatOperationBody(saved):{status:'pending'},{status:202})
       }
 
+      if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
       try{learningFrame=await prepareLearning(db,memory,message,sortedHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
       try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.

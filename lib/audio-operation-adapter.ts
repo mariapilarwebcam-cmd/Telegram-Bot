@@ -1,5 +1,7 @@
 import {reviewPromotionAcceptance,synchronizeAudioCommerce} from './commercial-audio'
 import {newAudioVoiceSnapshot} from './audio-render-policy'
+import {resolveConversationLanguage} from './conversation-language'
+import {launchVoiceSnapshot} from './audio-voice-contract-v3'
 import {audioRequest} from './audio-preparation-protocol'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
 import {audioCharacterPrompt} from '@/lib/multimedia-personality'
@@ -29,16 +31,16 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
   prepare:async(tx,s)=>{
    assertDurableAudioProvidersReady()
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
-   const lang=s.user.language==='en'?'en':'es',character=s.character
-   const providerConfig=newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
+   const character=s.character,languageContext=await resolveConversationLanguage(tx,i.owner,character.gender==='male'?'male':'female',s.user.language),lang=languageContext.language
+   const providerConfig=languageContext.installed?launchVoiceSnapshot(languageContext.voice):newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
    const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true)
    const effectiveLevel=Math.min(conversation.policy.effectiveLevel,s.commercial?.presentationLevel??s.level)
-   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name,userGender:s.user.gender})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
+   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name,userGender:s.user.gender,linguisticInstruction:languageContext.instruction})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
    return {...(s.commercial?{commercial:s.commercial}:{}),presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig,storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase)=>{
    const s=plan.audioSnapshot
-   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.providerConfig?.version===2?s.level:plan.presentationLevel??s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt,presentationLevel:plan.presentationLevel??s.level})
+   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.providerConfig?.version===2||plan.providerConfig?.version===3?s.level:plan.presentationLevel??s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt,presentationLevel:plan.presentationLevel??s.level})
   },
   tts:async(phrase,plan,attempt,phase)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt}),
   store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared,includeBase64:false})},

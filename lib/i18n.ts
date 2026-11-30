@@ -2,6 +2,15 @@
 
 export const translations = {
   es: {
+    languageVoicesTitle: 'Idioma y voces',
+    conversationLanguage: 'Idioma de conversación',
+    femaleVoice: 'Voz femenina',
+    maleVoice: 'Voz masculina',
+    voiceDefault: 'predeterminada',
+    saveVoices: 'Guardar preferencias',
+    reloadVoices: 'Recuperar preferencias',
+    voicesError: 'No se confirmó el cambio. Recupera las preferencias antes de guardar de nuevo.',
+    voicesSaved: 'Preferencias guardadas',
     welcome: 'Hola',
     loading: 'Cargando...',
     back: 'Volver',
@@ -150,6 +159,15 @@ export const translations = {
     dailyClaimRewardsTitle: 'Recompensas',
   },
   en: {
+    languageVoicesTitle: 'Language and voices',
+    conversationLanguage: 'Conversation language',
+    femaleVoice: 'Female voice',
+    maleVoice: 'Male voice',
+    voiceDefault: 'default',
+    saveVoices: 'Save preferences',
+    reloadVoices: 'Reload preferences',
+    voicesError: 'Change not confirmed. Reload preferences before saving again.',
+    voicesSaved: 'Preferences saved',
     welcome: 'Hello',
     loading: 'Loading...',
     back: 'Back',

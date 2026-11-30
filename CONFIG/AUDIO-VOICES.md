@@ -1,4 +1,7 @@
-# Configuración vocal — Fase 4
+# Configuración vocal histórica - Fase 4
+
+Estado vigente: el lanzamiento utiliza el catálogo de diez voces en lib/audio-launch-catalog.ts y su referencia CONFIG/AUDIO-LAUNCH-VOICES.example.json. Guía de instalación037, configuración y pruebas: docs/LINGUISTIC_VOCAL_DEPLOYMENT.md.
+El contenido siguiente se conserva para compatibilidad v1/v2 y AUDIO_VOICE_BINDINGS_JSON; no registrar nuevamente estas ocho voces ni sustituir las diez aprobadas por estos perfiles.
 
 Configuración exclusiva del servidor: AUDIO_VOICE_BINDINGS_JSON. No usar prefijo NEXT_PUBLIC ni aceptar IDs desde clientes.
 

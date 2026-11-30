@@ -1,16 +1,22 @@
 import {mediaAffinity} from './commercial-media-learning'
 import {newAudioVoiceSnapshot} from './audio-render-policy'
+import {resolveConversationLanguage} from './conversation-language'
+import {launchVoiceSnapshot} from './audio-voice-contract-v3'
 import {privateAudioStorageReady} from './audio-r2'
 import {assertDurableAudioProvidersReady} from './ai'
 import {getAudioCost} from './levels'
 import {mediaSchema,mediaOne,mediaOwner,mediaPreflight,commercialState,mediaEvent,recordAction,mediaUUID,type MediaDB} from './commercial-media'
 import {reviewAudioPromotionCampaign,reserveAudioPromotion,linkPromotionOperation,settleAudioPromotion,promotionConfiguration} from './commercial-promotions'
 import {COMMERCIAL_POLICY as P} from './commercial-policy'
-export async function audioCommercialReady(character:any){
- try{if(!(process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true')||!privateAudioStorageReady())return false;assertDurableAudioProvidersReady();newAudioVoiceSnapshot(character.gender,character.archetype);return true}catch{return false}
+export async function audioCommercialReady(character:any,context?:Awaited<ReturnType<typeof resolveConversationLanguage>>){
+ try{if(!(process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true')||!privateAudioStorageReady())return false;assertDurableAudioProvidersReady();if(context?.installed)launchVoiceSnapshot(context.voice);else newAudioVoiceSnapshot(character.gender,character.archetype);return true}catch{return false}
+}
+async function commercialLanguage(db:MediaDB,user:string,character:any){
+ const u=await mediaOne(db,'SELECT language FROM users WHERE telegram_id=?',[user])
+ return resolveConversationLanguage(db,user,character.gender==='male'?'male':'female',u?.language)
 }
 export async function prepareCommercialAudio(db:MediaDB,input:any){
- if(!await audioCommercialReady(input.character))return {enabled:true}
+ if(!await audioCommercialReady(input.character,await commercialLanguage(db,input.userId,input.character)))return {enabled:true}
  const tx=await db.transaction('write');try{
  const {userId:user,character,sequence,messageId:message}=input,id=Number(character.id)
  const existing=await mediaOne(tx,'SELECT * FROM commercial_audio_opportunities WHERE message_id=? AND user_id=? AND character_id=?',[message,user,id])
@@ -89,7 +95,7 @@ export async function activeCommercialAudio(tx:any,user:string,character:number)
  const state=await commercialState(tx,user,character)
  if(!state.enabled||state.state.blocked.includes('audio'))return null
  const c=await mediaOne(tx,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[character,user])
- if(!c||!await audioCommercialReady(c))return null
+ if(!c||!await audioCommercialReady(c,await commercialLanguage(tx,user,c)))return null
  const o=await mediaOne(tx,"SELECT * FROM commercial_audio_opportunities WHERE user_id=? AND character_id=? AND revision=? AND (status='started' OR status='ready' AND expires_at>unixepoch()) ORDER BY created_at DESC LIMIT 1",[user,character,state.revision])
  if(!o)return null
  return {id:o.id,mode:o.mode,invitation:o.invitation,message_id:o.message_id,expires_at:o.expires_at,status:o.status,price:JSON.parse(o.context_json).price}

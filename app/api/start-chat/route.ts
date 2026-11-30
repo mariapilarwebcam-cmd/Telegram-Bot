@@ -1,4 +1,5 @@
 import { assertOnboardingReady,OnboardingError } from '@/lib/onboarding'
+import {resolveConversationLanguage} from '@/lib/conversation-language'
 import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/start-chat/route.ts
@@ -64,7 +65,7 @@ async function bl12_POST(request: Request) {
     }
 
     const activePass = await getActivePass(tid)
-    const lang = (user.language === 'en' ? 'en' : 'es') as 'es' | 'en'
+    const {language:lang}=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',user.language)
 
     // Construir el mensaje de apertura ANTES de la transacción (es JS puro, no toca BD)
     const openingTemplate = OPENING_LINES[character.archetype]

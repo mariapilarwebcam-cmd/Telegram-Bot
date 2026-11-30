@@ -69,3 +69,14 @@ test('last Hook unit keeps its narrative mode and the next request remains econo
  assert.equal(blocked.status,200);assert.equal((await blocked.json()).blocked,true);assert.equal(r.counts.provider,1)
  assert.equal((await h.db.execute("SELECT COUNT(*) n FROM gem_transactions")).rows[0].n,0)
 })
+
+test('037 conversation language overrides only dialogue and shares the selected voice style',async t=>{
+ const h=await setup(t,{bonus:10});await h.db.executeMultiple(fs.readFileSync(path.resolve(__dirname,'../migrations/037_linguistic_preferences.sql'),'utf8'))
+ const p=require('./helpers/narrative-memory-harness.cjs').loader()('lib/linguistic-preferences.ts')
+ await h.db.execute("UPDATE users SET language='en' WHERE telegram_id='123456789'")
+ let preferences=await p.saveLinguisticPreferences(h.db,OWNER,{...p.defaultLinguisticPreferences('es'),es_female:'es_es_female'})
+ const spanish=h.route({realPrompts:true}),r=await spanish.post({message:'Hola'});assert.equal(r.status,200);assert(spanish.counts.prompt.startsWith('Responde UNICAMENTE en espanol.'));assert.match(spanish.counts.prompt,/peninsular/);assert.equal(spanish.counts.provider,1)
+ preferences=await p.saveLinguisticPreferences(h.db,OWNER,{...preferences,language:'en'})
+ const english=h.route({realPrompts:true});assert.equal((await english.post({message:'Hello'})).status,200);assert(english.counts.prompt.startsWith('Respond ONLY in English.'));assert.doesNotMatch(english.counts.prompt,/peninsular/);assert.equal(english.counts.provider,1)
+ assert.equal((await h.db.execute("SELECT language FROM users WHERE telegram_id='123456789'")).rows[0].language,'en')
+})

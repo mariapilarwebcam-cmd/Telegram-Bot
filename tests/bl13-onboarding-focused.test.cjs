@@ -32,11 +32,22 @@ test('new selection without valid onboarding preserves the active character and 
 test('already-active owned selection replays without onboarding mutation or another character',async t=>{const h=fixture(t);h.native.exec('UPDATE user_characters SET is_active=1 WHERE id=1');const r=await select(h)(request({gender:'female',archetype:'model'}));assert.equal(r.status,200);assert.equal((await r.json()).character_id,1);assert.equal(user(h).age_verified,0);assert.equal(h.native.prepare("SELECT count(*) n FROM user_characters WHERE telegram_id='u'").get().n,2)})
 
 function opening(h){return base.compile('app/api/start-chat/route.ts',{
+ '@/lib/conversation-language':require('./helpers/narrative-memory-harness.cjs').loader()('lib/conversation-language.ts'),
  '@/lib/onboarding':h,'@/lib/turso':{db:h.db},'@/lib/constants':require('./helpers/character-catalog.cjs').constants,
  '@/lib/db-queries':{getCharacter:async()=>h.native.prepare('SELECT * FROM user_characters WHERE id=1').get(),ensureUser:async()=>user(h),getActiveSubscription:async()=>null,getActivePass:async()=>null},
  'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}}).POST}
 test('new opening rejects incomplete historical profile before debit or history insertion',async t=>{const h=fixture(t),before=balances(h);const r=await opening(h)(request({character_id:1}));assert.equal(r.status,409);assert.equal((await r.json()).error,'onboarding_required');assert.deepEqual(balances(h),before);assert.equal(h.native.prepare('SELECT count(*) n FROM conversation_history').get().n,0)})
 test('published opening remains recoverable with an incomplete historical profile and no new charge',async t=>{const h=fixture(t);h.native.exec("INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES('u',1,'assistant','existing')");const before=balances(h);const r=await opening(h)(request({character_id:1}));assert.equal(r.status,200);assert.equal((await r.json()).already_started,true);assert.deepEqual(balances(h),before);assert.equal(h.native.prepare('SELECT count(*) n FROM conversation_history').get().n,1)})
+
+test('new opening follows conversation language while an existing opening remains frozen',async t=>{
+ const h=fixture(t);complete(h);h.native.exec("UPDATE users SET language='es',bonus_gems=2 WHERE telegram_id='u'")
+ h.native.exec(require('node:fs').readFileSync(path.resolve(__dirname,'../migrations/037_linguistic_preferences.sql'),'utf8'))
+ const p=require('./helpers/narrative-memory-harness.cjs').loader()('lib/linguistic-preferences.ts'),preferences=await p.saveLinguisticPreferences(h.db,'u',p.defaultLinguisticPreferences('en'))
+ const response=await opening(h)(request({character_id:1})),body=await response.json();assert.equal(response.status,200,JSON.stringify(body));const c=h.native.prepare('SELECT * FROM user_characters WHERE id=1').get(),constants=require('./helpers/character-catalog.cjs').constants
+ assert.equal(body.response,constants.renderOpeningLine(constants.OPENING_LINES[c.archetype].en,c.character_name,c.gender,'female'))
+ const before=h.native.prepare('SELECT * FROM conversation_history ORDER BY id').all(),resources=balances(h)
+ await p.saveLinguisticPreferences(h.db,'u',{...preferences,language:'es'});const replay=await opening(h)(request({character_id:1}));assert.equal((await replay.json()).already_started,true);assert.deepEqual(h.native.prepare('SELECT * FROM conversation_history ORDER BY id').all(),before);assert.deepEqual(balances(h),resources)
+})
 
 const chatHarness=require('./helpers/chat-operations-harness.cjs'),uuid=()=>require('node:crypto').randomUUID()
 test('BL03 first message rejects before reservation/provider and retries with the same UUID after onboarding',async t=>{const h=await chatHarness.setup(t,{incompleteProfile:true}),r=h.route(),id=uuid(),before=await h.balance();const denied=await r.post({request_id:id});assert.equal(denied.status,409);const body=await denied.json();assert.equal(body.error,'onboarding_required');assert.equal(body.request_id,id);assert.equal(body.retry_safe,true);assert.equal(await h.count('chat_operations'),0);assert.equal(r.counts.provider,0);assert.deepEqual(await h.balance(),before);await h.db.execute("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1");const accepted=await r.post({request_id:id});assert.equal(accepted.status,200);assert.equal(r.counts.provider,1);const replay=await r.post({request_id:id});assert.equal(replay.status,200);assert.equal(r.counts.provider,1);assert.equal(await h.count('chat_operations'),1)})

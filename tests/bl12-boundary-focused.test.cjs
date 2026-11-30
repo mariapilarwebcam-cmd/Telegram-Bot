@@ -7,11 +7,12 @@ function signed({id=USER,age=0}={}){const params=new URLSearchParams({auth_date:
 function harness(options={}){
  const effects={handler:0,limited:[],recovery:[],db:[],network:0,accountChecks:0,ensureUser:0},cache=new Map()
  const override={
+  '@/lib/linguistic-preferences':{readLinguisticPreferences:async(_db,owner)=>{effects.db.push(owner);return {installed:true,preferences:{language:'es',es_female:'es_female_03',es_male:'es_male_03',en_female:'en_female_02',en_male:'en_male_02',revision:0}}},saveLinguisticPreferences:async(_db,owner,input)=>{effects.db.push(owner);return {...input,revision:input.revision+1}}},
   '@/lib/notification-preferences':{readNotificationPreference:async(_db,owner)=>{effects.db.push(owner);return {enabled:false,timezone:null,version:0}},saveNotificationPreference:async(_db,owner,input)=>{effects.db.push(owner);return {enabled:input.enabled,timezone:input.timezone,version:input.version+1}}},
   '@/lib/request-limits':{limitPrivateRequest:async(owner,kind)=>{effects.limited.push({owner,kind});if(options.limit)return options.limit(owner,kind);return {ok:true}}},
   '@/lib/request-recovery':{recoveryRequest:async(owner,kind,body)=>{effects.recovery.push({owner,kind,body});return options.recovery===true}},
   '@/lib/turso':{db:{execute:async input=>{effects.accountChecks++;if(options.userReadError)throw Error('synthetic SQL unavailable');assert.equal(input.sql,'SELECT telegram_id FROM users WHERE telegram_id=?');assert.equal(input.args[0],String(USER));return {rows:options.existing===false?[]:[{telegram_id:String(USER)}]}}}},
-  '@/lib/db-queries':{ensureUser:async owner=>{effects.ensureUser++;return {telegram_id:owner}},getActiveCharacter:async owner=>{effects.db.push(owner);return {id:1,telegram_id:owner}},getAllUserCharacters:async owner=>{effects.db.push(owner);return [{id:1,telegram_id:owner}]}},
+  '@/lib/db-queries':{getUser:async owner=>({telegram_id:owner,language:'es'}),ensureUser:async owner=>{effects.ensureUser++;return {telegram_id:owner}},getActiveCharacter:async owner=>{effects.db.push(owner);return {id:1,telegram_id:owner}},getAllUserCharacters:async owner=>{effects.db.push(owner);return [{id:1,telegram_id:owner}]}},
   'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
  }
  for(const [name,value]of Object.entries({...override}))if(name.startsWith('@/lib/'))override['./'+name.slice('@/lib/'.length)]=value
@@ -161,3 +162,21 @@ test('legacy spin cannot borrow a protected UUID to bypass mandatory new-operati
 test('BL16 preferences reject forged middleware identity without Telegram authentication',async()=>{const h=harness();const r=await h.load('app/api/notification-preferences/route.ts').GET(request({auth:null,method:'GET',url:'https://local.invalid/api/notification-preferences',headers:{'x-telegram-id-validated':String(USER)}}));assert.equal(r.status,401);assert.equal(h.effects.db.length,0)})
 test('BL16 preference ownership comes from Telegram, never URL identity',async()=>{const h=harness();const r=await h.load('app/api/notification-preferences/route.ts').GET(request({method:'GET',url:'https://local.invalid/api/notification-preferences?user_id=999'}));assert.equal(r.status,200);assert.deepEqual(h.effects.db,[String(USER)])})
 test('BL16 preference writes retain direct auth, byte limits and authenticated write budget',async()=>{const h=harness();const r=await h.load('app/api/notification-preferences/route.ts').PUT(request({method:'PUT',url:'https://local.invalid/api/notification-preferences',body:{enabled:true,timezone:'UTC',version:0}}));assert.equal(r.status,200);assert.deepEqual(h.effects.db,[String(USER)]);assert.equal((await r.json()).preference.version,1);assert(h.effects.limited.some(x=>x.kind==='write'))})
+
+test('B37 preferences reject unsigned and forged identities with the real private wrapper',async()=>{
+ const h=harness(),route=h.load('app/api/linguistic-preferences/route.ts')
+ for(const opts of [{auth:null,headers:{'x-telegram-id-validated':String(USER)}},{headers:{'x-telegram-id-validated':'999'}}]){
+  const r=await route.GET(request({method:'GET',url:'https://local.invalid/api/linguistic-preferences',...opts}));assert.equal(r.status,401)
+ }
+ assert.equal(h.effects.db.length,0);assert.equal(h.effects.network,0)
+})
+test('B37 preferences ownership comes only from signed Telegram and public options omit provider IDs',async()=>{
+ const h=harness(),r=await h.load('app/api/linguistic-preferences/route.ts').GET(request({method:'GET',url:'https://local.invalid/api/linguistic-preferences?user_id=999'}))
+ assert.equal(r.status,200);assert.deepEqual(h.effects.db,[String(USER)])
+ const data=await r.json();assert.equal(data.options.length,10);assert(!JSON.stringify(data).includes('01yk7gp5zag9l7otgrbn'));assert(r.headers.get('Cache-Control').includes('no-store'))
+})
+test('B37 writes use authenticated write budget and reject oversized requests before persistence',async()=>{
+ const h=harness(),route=h.load('app/api/linguistic-preferences/route.ts'),body={language:'en',es_female:'es_female_03',es_male:'es_male_03',en_female:'en_female_02',en_male:'en_male_02',revision:0}
+ const r=await route.PUT(request({method:'PUT',url:'https://local.invalid/api/linguistic-preferences',body}));assert.equal(r.status,200);assert.equal((await r.json()).preferences.revision,1);assert(h.effects.limited.some(x=>x.kind==='write'))
+ const count=h.effects.db.length,tooLarge=await route.PUT(request({method:'PUT',url:'https://local.invalid/api/linguistic-preferences',body:{text:'x'.repeat(17000)}}));assert.equal(tooLarge.status,413);assert.equal(h.effects.db.length,count);assert.equal(h.effects.network,0)
+})

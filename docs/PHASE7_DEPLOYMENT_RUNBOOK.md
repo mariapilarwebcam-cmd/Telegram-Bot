@@ -1,3 +1,8 @@
+> ESTADO VIGENTE - 30/11/2026: Fase7 ABIERTA; base local aprobada c0126c7f9d68012655a4a0c4edd75cfea60efddb, rama work/phase7-controlled-validation. Correccion de genero cerrada y versionada. Integracion linguistica/vocal A-F implementada y validada localmente:145casos unicos aprobados y TypeScript0; pendiente configuracion/validacion real.
+> Infraestructura:032-036 instaladas el29/11/2026 segun evidencia comunicada por el propietario (56/56objetos,103tablas,87indices,199triggers,integridad/FKcorrectas); NO reejecutar.037 preparada exclusivamente local, pendiente instalacion remota autorizada. Inventario remoto no activado;8cron conservados,intervalo300s,Pro/configuracion real pendientes.
+> Catalogo vigente:10voces (8personalizadas+2genericas autorizadas),ES/EN,selections separadas por genero del personaje. CONFIG/AUDIO-LAUNCH-VOICES.example.json y docs/LINGUISTIC_VOCAL_DEPLOYMENT.md sustituyen las instrucciones historicas de registrar ocho perfiles. AUDIO_VOICE_BINDINGS_JSON historico se conserva. Calidad manual aprobada; autorizacion comercial de referencias pendiente de evidencia, sin hashes inventados.
+> Promocionesaudio,img2img,ElusarcaOFF;D/F/031 y derechos/consentimiento intactos. Sin push,deploy,SQLremoto,inferencias ni pagos.USD0. Fase8 no iniciada. El contenido inferior conserva antecedentes; para operacion vigente prevalece la guia citada y el informe final de esta entrega.
+
 # Fase7 - Preparacion operativa privada
 Estado: preparado localmente. NO despliegue, SQL remoto, credenciales o altas de servicios ejecutados.
 Base0df2ded; fases1-6 cerradas. La decision vigente es Vercel Pro. No Workers adicionales.

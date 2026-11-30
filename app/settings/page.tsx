@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from 'react'
+import LanguageVoicePreferences from '@/components/LanguageVoicePreferences'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
@@ -377,6 +378,7 @@ export default function SettingsPage() {
       {/* ═══════════════════════════════════════════════
           ✅ NUEVA SECCIÓN 3: LEGAL
       ═══════════════════════════════════════════════ */}
+      <LanguageVoicePreferences />
       <section style={{ padding: '40px 16px 0' }}>
         <p
           style={{

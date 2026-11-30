@@ -1,4 +1,5 @@
 import {assertAudioVoiceSnapshot,vocalPayload,type AudioVoiceSnapshot,AUDIO_LINE_MODEL,AUDIO_RENDER_POLICY} from './audio-render-policy'
+import {assertAudioVoiceSnapshotV3,launchVocalPayload,type AudioVoiceSnapshotV3} from './audio-voice-contract-v3'
 import {audioPreparationInstruction,parseAudioPreparation} from './audio-preparation-protocol'
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
@@ -258,7 +259,7 @@ export async function generateShortAudioLine(
   signal?: AbortSignal,
   options?: DurableAudioProviderOptions
 ): Promise<{ text: string; emotion: string; exaggeration: number }> {
-  const modern=options?.snapshot?.version===2
+  const modern=options?.snapshot?.version===2||options?.snapshot?.version===3
   const contentLevel=modern?Math.min(level,options?.presentationLevel??level):level
   const systemPrompt = modern?characterPrompt+audioPreparationInstruction(lang,contentLevel,level):buildShortAudioPrompt(characterPrompt, lang, level)
 
@@ -280,7 +281,7 @@ export async function generateShortAudioLine(
     if(modern)try{console.info?.('[audio-text-usage]',textUsage(data,options.snapshot.line.model,recentMessages,systemPrompt,data?.choices?.[0]?.finish_reason??null))}catch{}
     const result = modern?parseAudioPreparation(text,level,data?.choices?.[0]?.finish_reason):cleanShortAudioLine(text.trim(), level)
     if (!result.text) throw new Error('audio_phrase_response_invalid')
-    return result
+    return options.snapshot.version===3?{...result,exaggeration:options.snapshot.tts.exaggeration}:result
   }
 
   for (const model of MODEL_CHAIN) {
@@ -327,10 +328,12 @@ export async function generateAudio(
     if (typeof text !== 'string' || !text.trim() || text.length > 4000 ||
         !['male', 'female'].includes(gender) || !['es', 'en'].includes(language) ||
         !Number.isFinite(exaggeration) || exaggeration < 0 || exaggeration > 1) throw new Error('audio_provider_invalid_input')
-    const data = await durableAudioRequest('tts', options.snapshot.version===2?vocalPayload(options.snapshot,text,language,exaggeration):audioPayload(text, language, exaggeration), signal, options)
+    if(options.snapshot.version===3&&gender!==options.snapshot.voice.gender)throw Error('audio_provider_invalid_input')
+    const data = await durableAudioRequest('tts', options.snapshot.version===3?launchVocalPayload(options.snapshot,text,language,exaggeration):options.snapshot.version===2?vocalPayload(options.snapshot,text,language,exaggeration):audioPayload(text, language, exaggeration), signal, options)
     const audio = data?.audio || data?.result?.audio || data?.output?.audio
     if (typeof audio !== 'string' || !audio || audio.length > 12 * 1024 * 1024) throw new Error('audio_tts_response_invalid')
     if(options.snapshot.version===2)try{console.info?.('[audio-usage]',{model:options.snapshot.tts.model,voice_profile:options.snapshot.voice.profile,characters_utf16:text.length,characters_codepoints:Array.from(text).length,published_estimated_tts_usd:Array.from(text).length*AUDIO_RENDER_POLICY.publishedUSDPerMillionCharacters/1000000,reported_cost_usd:typeof data.cost_usd==='number'&&Number.isFinite(data.cost_usd)&&data.cost_usd>=0?data.cost_usd:null,reported_cost_value:typeof data.inference_status?.cost==='number'&&Number.isFinite(data.inference_status.cost)&&data.inference_status.cost>=0?data.inference_status.cost:null,reported_cost_value_unit:'unverified',provider_runtime_ms:typeof data.inference_status?.runtime_ms==='number'&&Number.isFinite(data.inference_status.runtime_ms)&&data.inference_status.runtime_ms>=0?data.inference_status.runtime_ms:null,billing_verified:false})}catch{}
+    if(options.snapshot.version===3)try{console.info?.('[audio-usage]',{model:options.snapshot.tts.model,voice_profile:options.snapshot.voice.id,characters_utf16:text.length,characters_codepoints:Array.from(text).length,published_estimated_tts_usd:Array.from(text).length*AUDIO_RENDER_POLICY.publishedUSDPerMillionCharacters/1000000,reported_cost_value:typeof data.inference_status?.cost==='number'&&Number.isFinite(data.inference_status.cost)&&data.inference_status.cost>=0?data.inference_status.cost:null,reported_cost_value_unit:'USD',provider_runtime_ms:typeof data.inference_status?.runtime_ms==='number'&&Number.isFinite(data.inference_status.runtime_ms)?data.inference_status.runtime_ms:null,billing_verified:false})}catch{}
     return audio
   }
   const langCode = language === 'es' ? 'es' : 'en'
@@ -367,7 +370,7 @@ export async function generateAudio(
 
 
 // Backend snapshots contain public provider configuration only, never credentials.
-export type DurableAudioProviderSnapshot = AudioVoiceSnapshot | Readonly<{
+export type DurableAudioProviderSnapshot = AudioVoiceSnapshotV3 | AudioVoiceSnapshot | Readonly<{
   version: 1
   line: Readonly<{ provider: 'openrouter'; model: string }>
   tts: Readonly<{ provider: 'deepinfra'; model: 'ResembleAI/chatterbox-multilingual'; voice: 'provider_default' }>
@@ -394,6 +397,7 @@ function assertDurableAudioOptions(options: DurableAudioProviderOptions): void {
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.attemptId) ||
       (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) || (options.presentationLevel!==undefined&&(!Number.isInteger(options.presentationLevel)||options.presentationLevel<1||options.presentationLevel>5))) throw new Error('audio_provider_attempt_invalid')
   const s = options.snapshot
+  if(s?.version===3){assertAudioVoiceSnapshotV3(s);return}
   if(s?.version===2){assertAudioVoiceSnapshot(s);return}
   const expected = getDurableAudioProviderSnapshot() as Extract<DurableAudioProviderSnapshot,{version:1}>
   if (!s || s.version !== 1 || s.line?.provider !== expected.line.provider || s.line.model !== expected.line.model ||
