@@ -25,11 +25,13 @@ function load(source, dependencies) {
   } }).outputText
   vm.runInNewContext(compiled, {
     exports, Buffer, Set, Date, Math,
-    require(name) {if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
+    require(name) {
+      if(name==='@/lib/multimedia-context'&&!Object.hasOwn(dependencies,name))return require('./helpers/multimedia-context-fixture.cjs')
+      if(name==='@/lib/visual-wardrobe'&&!Object.hasOwn(dependencies,name))return require('./helpers/narrative-memory-harness.cjs').loader()('lib/visual-wardrobe.ts');if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if(name==='@/lib/image-provider-admission'){
         const policy={}
         const code=ts.transpileModule(readFileSync(path.resolve(__dirname,'../lib/image-provider-admission.ts'),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText
-        vm.runInNewContext(code,{exports:policy,process:{env:{}},AbortSignal,Error,require(id){assert.ok(Object.hasOwn(dependencies,id),'Unexpected admission dependency '+id);return dependencies[id]}})
+        vm.runInNewContext(code,{exports:policy,process:{env:{}},AbortSignal,Error,require(id){if(id==='@/lib/character-image-composition')return require('./helpers/narrative-memory-harness.cjs').loader()('lib/character-image-composition.ts');assert.ok(Object.hasOwn(dependencies,id),'Unexpected admission dependency '+id);return dependencies[id]}})
         return policy
       }
       if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
@@ -37,7 +39,7 @@ function load(source, dependencies) {
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
       if(name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
 
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
+      if(!Object.hasOwn(dependencies,name)&&['@/lib/turbo-visual-context','@/lib/character-image-composition','@/lib/multimedia-context','@/lib/audio-preparation-protocol','@/lib/multimedia-personality'].includes(name))return require('./helpers/narrative-memory-harness.cjs').loader()(name.slice(2)+'.ts');assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
       return dependencies[name]
     },
     process: { env: { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid' } },
@@ -160,9 +162,10 @@ function equipHarness(owned = [], exists = true) {
   const tx = {
     async execute(stmt) {
       calls.push({ name: 'execute', sql: stmt.sql, args: [...stmt.args] })
+      if (stmt.sql.includes('sqlite_schema'))return {rows:[]}
       if (stmt.sql.includes('SELECT equipped_outfit')) {
         assert.deepEqual([...stmt.args], [CHAR, TID])
-        return { rows: exists ? [{ owned_outfits: JSON.stringify(owned), equipped_outfit: 'previous' }] : [] }
+        return { rows: exists ? [{ owned_outfits: JSON.stringify(owned), equipped_outfit: 'previous',gender:'female' }] : [] }
       }
       assert.match(stmt.sql, /^UPDATE user_characters SET equipped_outfit = \? WHERE id = \? AND telegram_id = \?$/)
       return { rowsAffected: 1 }
@@ -288,7 +291,7 @@ for (const extra of [{}, { is_new: true, is_gift_photo: false }, { gift_event_id
     }
     assert.equal(h.calls.filter(c => c.name === 'rollback').length, 2)
     assert.equal(h.calls.some(c => c.name === 'commit'), false)
-    assert.ok(h.calls.filter(c => c.name === 'execute').every(c => c.sql.startsWith('SELECT equipped_outfit')))
+    assert.ok(h.calls.filter(c => c.name === 'execute').every(c => c.sql.startsWith('SELECT equipped_outfit')||/^SELECT\b/.test(c.sql)&&c.sql.includes('sqlite_schema')))
     assert.deepEqual(h.errors, [])
   })
 }
@@ -298,7 +301,7 @@ test('already delivered outfit can still be alternated without reward or invento
   const res = await h.post(request({ character_id: CHAR, outfit_key: 'old' }))
   assert.equal(res.status, 200)
   assert.deepEqual(await res.json(), { success: true, message: 'Outfit alternado' })
-  assert.deepEqual(h.calls.map(c => c.name), ['transaction', 'execute', 'execute', 'commit'])
+  assert.deepEqual(h.calls.map(c => c.name), ['transaction', 'execute', 'execute', 'execute','commit'])
   assert.deepEqual(h.calls[2].args, ['old', CHAR, TID])
   assert.deepEqual(h.errors, [])
 })

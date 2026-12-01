@@ -26,7 +26,7 @@ test('protected real adapter, current client and private playback avoid re-encod
 })
 test('legacy B1-07 wire contract remains base64 plus URL; base64-only still performs no GET',async t=>{
  const h=await require('./helpers/audio-operations-harness.cjs').room(t);h.token()
- const response=await h.post(),data=await response.json();assert.equal(response.status,200);assert.equal(typeof data.audio,'string');assert.equal(typeof data.audio_url,'string')
+ const response=await h.generateHistoricalAudio(),data=await response.json();assert.equal(response.status,200);assert.equal(typeof data.audio,'string');assert.equal(typeof data.audio_url,'string')
  const api=require('./helpers/audio-operations-harness.cjs').compile('lib/audio-playback.ts',{},{Blob,atob});let gets=0
  const blob=await api.loadAuthorizedAudio(data,async url=>{gets++;return h.getContent(new URL(url,'https://local.invalid').search.slice(1))})
  assert.equal(blob.size,44);assert.equal(gets,1);assert.equal(Buffer.byteLength(data.audio),60)

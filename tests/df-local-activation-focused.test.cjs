@@ -11,7 +11,7 @@ require('node:test').after(()=>{sqliteScope.close();for(const key of ['TEMP','TM
 const config={TURSO_DATABASE_URL:pathToFileURL(database).href,TURSO_AUTH_TOKEN:'local-only-unused',RUNWARE_TURBO_IMG2IMG_EXPERIMENTAL:'false'};
 function localModule(config){
  const e={},js=ts.transpileModule(fs.readFileSync(path.join(root,'lib/turso.ts'),'utf8'),{compilerOptions:{module:1,target:9}}).outputText;
- vm.runInNewContext(js,{exports:e,process:{env:config},Error,console,require(id){assert.equal(id,'@libsql/client');return {createClient:settings=>sqliteScope.createClient({url:"file:"+fileURLToPath(settings.url)})}},fetch(){assert.fail('Network forbidden')}});
+ vm.runInNewContext(js,{exports:e,process:{env:config},Error,console,require(id){if(id==='./recovery-db-metrics')return load('lib/recovery-db-metrics.ts');assert.equal(id,'@libsql/client');return {createClient:settings=>sqliteScope.createClient({url:"file:"+fileURLToPath(settings.url)})}},fetch(){assert.fail('Network forbidden')}});
  return e;
 }
 test('D and F are actually ON in this copy and the existing client uses the isolated SQLite configuration',async()=>{
@@ -68,8 +68,8 @@ test('both active modules update a local synthetic POST once, preserve consent a
  }finally{m.db.close()}
 });
 
-test('activation preserves approved unrelated audio and multimedia files byte for byte',()=>{
- const previous=JSON.parse(fs.readFileSync(path.join(__dirname,'fixtures/visual/approved-integrated-hashes.json'),'utf8'));
+test('phase7 protected approved audio and multimedia files remain byte for byte',()=>{
+ const previous=require('./fixtures/phase7-approved-production-sha256.json');assert.equal(previous.commit,'2b15ed8e754c05a80431bf5a3fad0427929add21');
  const names=['lib/audio-operation-adapter.ts','lib/audio-operations.ts','app/api/generate-audio/route.ts','lib/multimedia-context.ts','lib/multimedia-personality.ts'];
- for(const file of names){const expected=previous.files.find(f=>f.file===file);assert(expected,file);assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex'),expected.sha256,file)}
+ for(const file of names){const expected=previous.files[file];assert(expected,file);assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex'),expected,file)}
 });

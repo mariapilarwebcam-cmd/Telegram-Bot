@@ -84,10 +84,11 @@ function normal(options = {}) {
     '@/lib/levels': { getLevelFromMessages: () => ({ level: options.level || 3 }), getImageCost: () => 10,
       getFaceVisibility: () => options.visibility || 'full', getClothingLevel: () => 'clothed' },
     '@/lib/r2-upload': { r2Available: true, buildTagKey: () => 'tag' },
-    '@/lib/image-provider-factory': { createImageProvider: spy('factory', async settings => {
+    '@/lib/image-provider-factory': { createImageProvider: spy('factory', async (settings,character) => {
       if(settings===undefined) await options.beforeFactory?.(inventory)
       if (options.configFailure) throw new Error('synthetic config failure')
-      return { providerId: options.provider || 'runware', modelId: 'synthetic-model', capabilities:{referenceImages:true,characterLora:false,architecture:'sdxl'}, provider: {
+      const providerId=options.provider||'runware',identity=providerId==='runware'?load('@/lib/image-generation-profile').resolveImageGenerationProfile(character):undefined
+      return {providerId,modelId:identity?.profile.model??'synthetic-model',...(identity?{identityProfile:identity}:{}),capabilities:identity?{referenceImages:false,characterLora:true,architecture:'z_image_turbo'}:{referenceImages:true,characterLora:false,architecture:'seedream'},provider: {
         generate: spy('provider', request => {
           if (options.providerFailure) throw new Error('synthetic provider failure')
           assert.equal(request.referenceImageUrl, 'https://images.invalid/male.webp')
@@ -145,10 +146,10 @@ function normal(options = {}) {
   if (options.turbo) {
     delete deps['@/lib/image-provider-factory']
     deps['node:crypto'] = require('node:crypto')
-    if (options.enabled) {
+    {
       const registry = loader({})('@/lib/character-image-profiles')
       deps['@/lib/character-image-profiles'] = { ...registry,
-        CHARACTER_IMAGE_DELIVERY: { female_best_friends_gf: { deliveryEnabled: true } } }
+        CHARACTER_IMAGE_DELIVERY: { female_best_friends_gf: { deliveryEnabled: options.enabled===true } } }
     }
   }
   // Pool key construction is pure crypto, also imported by the legacy route.
@@ -171,8 +172,8 @@ function normal(options = {}) {
     deps['@/lib/turso'].db={transaction:async()=>({execute:async q=>{assert(q.sql.includes('INSERT INTO conversation_history'));calls.push({name:'insertMessage',args:[{content:q.args[2]}]});return {rows:[{id:91}],rowsAffected:1}},commit:async()=>{},rollback:async()=>{}})}
 
   }
-  deps['@/lib/turso'].db={...deps['@/lib/turso'].db,execute:spy('serverConversation',q=>{assert.match(q.sql,/SELECT h.id,h.role,h.content FROM conversation_history/);assert.deepEqual(Array.from(q.args),['u',1]);return {rows:[{id:1,role:'user',content:'sonrisa'}]}})}
-  const env = { IMAGE_PROVIDER:options.provider||'runware', IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:options.restrictive, ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
+  deps['@/lib/turso'].db={...deps['@/lib/turso'].db,execute:spy('serverConversation',q=>{if(/sqlite_schema|sqlite_master/.test(q.sql))return {rows:[]};assert.match(q.sql,/SELECT h.id,h.role,h.content(?:,c.gender,c.archetype)? FROM conversation_history/);assert.deepEqual(Array.from(q.args),['u',1]);const character=options.character??{gender:'male',archetype:'actor'};return {rows:[{id:1,role:'user',content:'sonrisa',gender:character.gender,archetype:character.archetype}]}})}
+  const env = { IMAGE_PROVIDER:options.provider||'runware',CHARACTER_IMAGE_PROFILES_ENABLED:options.provider==='wiro'?'false':'true',CHARACTER_IMAGE_PROFILE_ALLOWLIST:'male_actor,female_model,female_best_friends_gf', IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:options.restrictive, ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
     ...(options.turbo ? { IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: 'synthetic',
       CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_best_friends_gf' } : {}),
   }
@@ -215,23 +216,21 @@ for (const provider of ['runware', 'wiro']) {
     assert.equal(response.status, 200)
     const body = await response.json()
     assert.equal(body.provider, provider)
-    assert.equal(body.model, 'synthetic-model')
+    assert.equal(body.model,provider==='runware'?'runware:z-image@turbo':'synthetic-model')
     const identity = h.calls.find(c => c.name === 'provider').args[0].identity
-    assert.deepEqual(JSON.parse(JSON.stringify(identity)), {
-      characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: 'https://images.invalid/male.webp',
-    })
+    if(provider==='runware'){const expected=require('./helpers/narrative-memory-harness.cjs').loader()('lib/character-image-profiles.ts').CHARACTER_IMAGE_PROFILES.male_actor;assert.deepEqual(JSON.parse(JSON.stringify(identity)),{characterKey:'male_actor',version:expected.version,mode:'identity_lora',referenceImageUrl:'https://images.invalid/male.webp',profile:JSON.parse(JSON.stringify(expected))})}else assert.deepEqual(JSON.parse(JSON.stringify(identity)),{characterKey:'male_actor',version:1,mode:'reference',referenceImageUrl:'https://images.invalid/male.webp'})
     assert.ok(Object.isFrozen(identity))
     assert.equal(h.calls.filter(c => c.name === 'factory').length,2)
     for (const name of ['provider','storage']) assert.equal(h.calls.filter(c => c.name === name).length, 1)
     const label = h.calls.find(c => c.name === 'execute' && c.args[0].startsWith('UPDATE image_generations SET model'))
-    assert.equal(label.args[1][0], `${provider}:synthetic-model`)
+    assert.equal(label.args[1][0],provider+':'+(provider==='runware'?'runware:z-image@turbo':'synthetic-model'))
     const settings = h.calls.filter(c => c.name === 'factory').at(-1).args[0]
     assert.ok(settings.deadlineAt <= Date.now() + 30000)
   })
 }
 for (const branch of ['static', 'pool']) {
   test(`${branch} branch never selects or invokes a provider or storage`, async () => {
-    const h = normal({ [branch]: true })
+    const h = normal({ [branch]: true,provider:'wiro' })
     const response = await h.post()
     assert.equal(response.status, 200)
     assert.equal((await response.json()).source, branch === 'static' ? 'r2_static' : 'pool')
@@ -520,9 +519,10 @@ function giftHarness(db, options = {}) {
   const deps = {
     'node:crypto': require('node:crypto'),
     '@/lib/constants': { getCharacterImageUrl: () => 'https://images.invalid/reference.webp' },
-    '@/lib/image-provider-factory': { async createImageProvider(settings) {
+    '@/lib/image-provider-factory': { async createImageProvider(settings,character) {
       calls.push({ name: 'factory', settings })
-      return { providerId: options.provider || 'runware', modelId: 'synthetic-model', capabilities:{referenceImages:true,characterLora:false,architecture:options.provider==='wiro'?'seedream':'sdxl'}, provider: {
+      const providerId=options.provider||'runware',identity=providerId==='runware'?load('@/lib/image-generation-profile').resolveImageGenerationProfile(character):undefined
+      return {providerId,modelId:identity?.profile.model??'synthetic-model',...(identity?{identityProfile:identity}:{}),capabilities:identity?{referenceImages:false,characterLora:true,architecture:'z_image_turbo'}:{referenceImages:true,characterLora:false,architecture:'seedream'},provider: {
         async generate(request) {
           calls.push({ name: 'provider', request })
           if (options.onGenerate) await options.onGenerate()
@@ -546,7 +546,7 @@ function giftHarness(db, options = {}) {
     } },
   }
 
-  const load = loader(deps, {GIFT_EVENTS_ENABLED:options.disabled?'false':'true',GIFT_PHOTO_OPERATIONS_ENABLED:'true',PHOTO_PRIVATE_DELIVERY_ENABLED:'true',NEXT_PUBLIC_ASSETS_BASE_URL:'https://images.invalid'})
+  const load = loader(deps, {GIFT_EVENTS_ENABLED:options.disabled?'false':'true',GIFT_PHOTO_OPERATIONS_ENABLED:'true',PHOTO_PRIVATE_DELIVERY_ENABLED:'true',NEXT_PUBLIC_ASSETS_BASE_URL:'https://images.invalid',IMAGE_PROVIDER:options.provider||'runware',CHARACTER_IMAGE_PROFILES_ENABLED:options.provider==='wiro'?'false':'true',CHARACTER_IMAGE_PROFILE_ALLOWLIST:'female_model,female_best_friends_gf'})
   return { calls, core: load('@/lib/gift-events').createGiftEventService(db, {
     assertAssignmentReady:async()=>{},env: { GIFT_EVENTS_ENABLED: 'true' }, generate: async () => { throw new Error('Fixture must use real worker') },
   }),
@@ -556,6 +556,7 @@ async function giftFixture(t, options = {}) {
   const db = open(':memory:')
   t.after(() => db.close())
   initialize(db)
+  for(const [table,file]of [['chat_operations','018_chat_operations.sql'],['narrative_memories','029_narrative_memory.sql'],['visual_context_states','031_visual_context.sql']])if(!db.native.prepare('SELECT 1 FROM sqlite_schema WHERE name=?').get(table))db.native.exec(readFileSync(path.join(root,'migrations',file),'utf8'))
   db.native.exec(readFileSync(path.join(root,'migrations/024_gift_photo_operation_details.sql'),'utf8'))
   await db.execute("INSERT INTO gacha_outfits(id,name,prompt_tag,rarity) VALUES ('outfit_maid_sexy','Maid','adult maid outfit','rare')")
   await db.execute("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES ('u','outfit','outfit_maid_sexy')")
@@ -570,7 +571,7 @@ for (const provider of ['runware', 'wiro']) {
     assert.equal((await h.worker.process(h.identity)).kind, 'ready')
     assert.deepEqual(h.calls.map(c => c.name), ['factory','factory','provider','storage'])
     assert.equal(h.calls.find(c=>c.name==='provider').request.level,1)
-    assert.match(h.calls.find(c=>c.name==='provider').request.prompt,/fully clothed/)
+    assert.match(h.calls.find(c=>c.name==='provider').request.prompt,/Maximum content: SFW/);assert.match(h.calls.find(c=>c.name==='provider').request.prompt,/opaque/)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM user_inventory')).rows[0].n, 0)
     assert.equal((await h.db.execute('SELECT count(*) AS n FROM generated_images')).rows[0].n, 1)
   })

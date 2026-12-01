@@ -26,28 +26,37 @@ function fixture({ run = { result: true, taskid: 'synthetic-task-1', socketacces
     const exports = {}; cache.set(name, exports)
     const source = fs.readFileSync(path.join(root, name.slice(2) + '.ts'), 'utf8')
     vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText, {
-      exports, require: load, process: { env }, URL, Buffer, Error, Date, AbortController, setTimeout, clearTimeout,
+      exports, require: dep => load(dep.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(name), dep)) : dep), process: { env }, URL, Buffer, Error, Date, AbortController, AbortSignal, setTimeout, clearTimeout,
       console: { error() {}, log() {} },
       async fetch(url, options) { const payload = JSON.parse(options.body)[0]; events.push(['fetch', payload]); if (fetchError) throw fetchError; return Response.json({ data: [{ taskType: 'imageInference', taskUUID: payload.taskUUID, imageURL: IMAGE }] }) },
     }, { filename: name })
     return exports
   }
-  return { events, env, load }
+  // Preserve real Turbo validation/transport; only supply the trusted server identity.
+  function turbo() {
+    const characterKey = 'male_actor'
+    const profile = load('@/lib/character-image-profiles').CHARACTER_IMAGE_PROFILES[characterKey]
+    const provider = load('@/lib/runware-turbo-image-provider').createRunwareTurboImageProvider(
+      { mode: 'identity_lora', providerId: 'runware', characterKey, profile }, undefined, env)
+    return { provider, input: { ...request, identity: { mode: 'identity_lora', characterKey,
+      version: profile.version, referenceImageUrl: request.referenceImageUrl, profile } } }
+  }
+  return { events, env, load, turbo }
 }
 
 for (const kind of ['runware', 'wiro']) {
-  test(`${kind}: legacy calls preserve imageUrl-only response`, async () => {
+  test(`${kind}: calls without a durable attempt preserve imageUrl-only response`, async () => {
     const h = fixture()
-    const provider = kind === 'runware' ? h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env) : h.load('@/lib/wiro-image-provider').wiroImageProvider
-    const result = await provider.generate(request)
+    const { provider, input } = kind === 'runware' ? h.turbo() : { provider: h.load('@/lib/wiro-image-provider').wiroImageProvider, input: request }
+    const result = await provider.generate(input)
     assert.equal(result.imageUrl, IMAGE)
     assert.deepEqual(Object.keys(result), ['imageUrl'])
   })
   test(`${kind}: rejects malformed durable attempt before external start`, async () => {
     const h = fixture()
-    const provider = kind === 'runware' ? h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env) : h.load('@/lib/wiro-image-provider').wiroImageProvider
+    const { provider, input } = kind === 'runware' ? h.turbo() : { provider: h.load('@/lib/wiro-image-provider').wiroImageProvider, input: request }
     for (const attemptId of ['', 'request-id', UUID + ' ', '00000000-0000-0000-0000-000000000000']) {
-      await assert.rejects(provider.generate({ ...request, attempt: { attemptId } }), /image_provider_attempt_invalid/)
+      await assert.rejects(provider.generate({ ...input, attempt: { attemptId } }), /image_provider_attempt_invalid/)
     }
     assert.equal(h.events.length, 0)
   })
@@ -55,8 +64,8 @@ for (const kind of ['runware', 'wiro']) {
 
 test('Runware: persisted UUID is submitted unchanged after durable callback', async () => {
   const h = fixture()
-  const provider = h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env)
-  await provider.generate({ ...request, attempt: { attemptId: UUID, async onReference(ref) { h.events.push(['reference', ref]) } } })
+  const { provider, input } = h.turbo()
+  await provider.generate({ ...input, attempt: { attemptId: UUID, async onReference(ref) { h.events.push(['reference', ref]) } } })
   assert.equal(h.events[0][0], 'reference'); assert.equal(h.events[0][1], UUID)
   assert.equal(h.events[1][0], 'fetch'); assert.equal(h.events[1][1].taskUUID, UUID)
   assert.equal(h.events.filter(e => e[0] === 'fetch').length, 1)
@@ -64,15 +73,15 @@ test('Runware: persisted UUID is submitted unchanged after durable callback', as
 
 test('Runware: failed durable callback prevents any external request', async () => {
   const h = fixture()
-  const provider = h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env)
-  await assert.rejects(provider.generate({ ...request, attempt: { attemptId: UUID, async onReference() { throw new Error('synthetic_db_failure') } } }))
+  const { provider, input } = h.turbo()
+  await assert.rejects(provider.generate({ ...input, attempt: { attemptId: UUID, async onReference() { throw new Error('synthetic_db_failure') } } }))
   assert.equal(h.events.length, 0)
 })
 
 test('Runware: ambiguous transport does not retry or invent another UUID', async () => {
   const h = fixture({ fetchError: new Error('lost response') })
-  const provider = h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env)
-  await assert.rejects(provider.generate({ ...request, attempt: { attemptId: UUID } }), /runware_transport_error/)
+  const { provider, input } = h.turbo()
+  await assert.rejects(provider.generate({ ...input, attempt: { attemptId: UUID } }), /runware_transport_error/)
   assert.equal(h.events.length, 1); assert.equal(h.events[0][1].taskUUID, UUID)
 })
 
@@ -110,8 +119,8 @@ test('Wiro: polling timeout preserves one submitted task, never automatically re
 for (const kind of ['runware', 'wiro']) {
   test(kind + ': null attempt cannot bypass validation', async () => {
     const h = fixture()
-    const provider = kind === 'runware' ? h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env) : h.load('@/lib/wiro-image-provider').wiroImageProvider
-    await assert.rejects(provider.generate({ ...request, attempt: null }), /image_provider_attempt_invalid/)
+    const { provider, input } = kind === 'runware' ? h.turbo() : { provider: h.load('@/lib/wiro-image-provider').wiroImageProvider, input: request }
+    await assert.rejects(provider.generate({ ...input, attempt: null }), /image_provider_attempt_invalid/)
     assert.equal(h.events.length, 0)
   })
 }
@@ -125,4 +134,12 @@ test('Turbo: same durable UUID and callback are propagated to the single transpo
   assert.equal(h.events[0][1], UUID)
   assert.equal(h.events[1][1].taskUUID, UUID)
   assert.equal(h.events[1][1].model, 'runware:z-image@turbo')
+})
+
+test('retired SDXL entry points reject before any external request', async () => {
+  const h = fixture()
+  assert.throws(() => h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env), { message: 'runware_sdxl_retired' })
+  assert.throws(() => h.load('@/lib/runware').createRunwareClient(undefined, h.env), { message: 'runware_sdxl_retired' })
+  await assert.rejects(h.load('@/lib/runware').generateRunwareImage(request.prompt, request.referenceImageUrl, request.level), { message: 'runware_sdxl_retired' })
+  assert.equal(h.events.length, 0)
 })

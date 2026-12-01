@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),vm=r
 const root=path.resolve(__dirname,'../..'),OWNER='123456789',OTHER='987654321',chain=require('./ton-usdt-fixture.cjs')
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex'),uuid=()=>crypto.randomUUID()
 const compiled=new Map()
-function schema(native){
+function schema(native,revision){
  native.exec('PRAGMA foreign_keys=ON;'+fs.readFileSync(path.join(root,'tests/fixtures/outfit-legacy-schema.sql'),'utf8'))
  // Reuse only the data-free economic DDL, not a test module (no accidental test registration).
  const econ=fs.readFileSync(path.join(root,'tests/gem-purchase-atomic-sqlite.test.cjs'),'utf8')
@@ -19,6 +19,7 @@ function schema(native){
  native.prepare("INSERT INTO user_characters(id,telegram_id,character_name,gender,archetype)VALUES(?,?,'Synthetic','female','model')").run(id,owner)
  }
  native.exec("INSERT INTO gacha_outfits(id,name,prompt_tag,rarity)VALUES('outfit_maid_sexy','Synthetic maid','maid outfit','rare');INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level)VALUES('123456789',1,'prior_fixture','synthetic-historical-first-photo',1)")
+ if(!revision)for(const migration of ['029_narrative_memory.sql','030_commercial_context.sql','031_visual_context.sql']){native.exec(fs.readFileSync(path.join(root,'migrations',migration),'utf8'));applied.push(migration)}
  return applied
 }
 async function fixture(t,options={}){
@@ -32,7 +33,7 @@ async function fixture(t,options={}){
  const native=timed('sqlite_open',()=>new DatabaseSync(file));let applied,clockOffset=options.clockOffsetSeconds??0
  const configure=c=>{c.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=10000');if(options.clockOffsetSeconds!==undefined)c.function('unixepoch',{varargs:true},(...args)=>{assert.equal(args.length,0,'Scoped lease clock supports unixepoch() only');return Math.floor(Date.now()/1000)+clockOffset})}
  configure(native)
- try{applied=options.attachFile?[]:timed('schema',()=>schema(native))}catch(error){native.close();throw Object.assign(Error('BL22_SCHEMA_BLOCKED: '+error.message),{cause:error})}
+ try{applied=options.attachFile?[]:timed('schema',()=>schema(native,options.sourceRevision))}catch(error){native.close();throw Object.assign(Error('BL22_SCHEMA_BLOCKED: '+error.message),{cause:error})}
  const calls={image:0,download:0,phrase:0,tts:0,put:0,get:0,rng:0,network:0},objects=new Map(),faults={},logs=[];let tail=Promise.resolve(),active=0
  const open=()=>timed('sqlite_open',()=>{const c=new DatabaseSync(file);configure(c);return c})
  const sqlHook=(phase,input,transaction)=>options.hooks?.execute?.(phase,typeof input==='string'?{sql:input,args:[]}:input,{transaction})
@@ -44,7 +45,7 @@ async function fixture(t,options={}){
  }}
  t.after(async()=>{try{await options.beforeClose?.();assert.equal(active,0,'No live SQL transaction at cleanup');timed('fixture_cleanup',()=>{native.close();if(!options.attachFile){assert.equal(path.dirname(dir),temp);fs.rmSync(dir,{recursive:true,force:true})}})}finally{options.afterClose?.()}})
  const env={GEM_PROCESSOR_SECRET:'synthetic-bl22',TELEGRAM_BOT_TOKEN:'999:synthetic',TON_RECIPIENT_WALLET:chain.owner.toRawString(),NEXT_PUBLIC_ASSETS_BASE_URL:'https://assets.invalid',PHOTO_PRIVATE_DELIVERY_ENABLED:'true',MULTIMEDIA_LEGACY_OPERATIONS_ENABLED:'true',IMAGE_LEGACY_OPERATIONS_ENABLED:'true',AUDIO_LEGACY_OPERATIONS_ENABLED:'true',COMMERCIAL_PHOTOS_ENABLED:'true',COMMERCIAL_PHOTO_POOL_ENABLED:'false',GIFT_EVENTS_ENABLED:'true',GIFT_PHOTO_OPERATIONS_ENABLED:'true',IMAGE_PROVIDER:'runware',PHOTO_R2_ACCOUNT_ID:'synthetic',PHOTO_R2_BUCKET_NAME:'private',PHOTO_R2_PRIVATE_CONFIRMED:'true'}
- Object.assign(env,options.env??{})
+ Object.assign(env,options.env??{});if(!options.sourceRevision){env.CHARACTER_IMAGE_PROFILES_ENABLED='true';env.CHARACTER_IMAGE_PROFILE_ALLOWLIST='female_model';env.AUDIO_VOICE_BINDINGS_JSON=JSON.stringify({version:1,voices:Object.fromEntries(Object.keys(require('./narrative-memory-harness.cjs').loader()('lib/audio-voice-catalog.ts').AUDIO_VOICE_PROFILES).map(p=>[p,{voice_id:'fixture_'+p,validated:false,rights:'synthetic',evidence_sha256:'a'.repeat(64)}]))})}
  const effects=(name,payload)=>options.effect?options.effect(name,payload):Promise.resolve(undefined)
  const cache=new Map(),overrides=new Map(),sourceTrace=[],configuration={version:1,line:{provider:'openrouter',model:'synthetic'},tts:{provider:'deepinfra',model:'ResembleAI/chatterbox-multilingual',voice:'provider_default'}},rng=[]
  let tonFetch=()=>{throw Error('Unconfigured simulated TON response')}
@@ -72,8 +73,8 @@ async function fixture(t,options={}){
  overrides.set('lib/r2-upload.ts',{buildTagKey:(a,g,m,l)=>[a,g,m,l].join('_'),downloadImage:network,uploadToR2:network})
  const pixels=await require('sharp')({create:{width:32,height:48,channels:3,background:'#407080'}}).webp().toBuffer()
  overrides.set('lib/image-download.ts',{downloadRunwareImage:async(url,signal)=>{signal?.throwIfAborted();calls.download++;await effects('download',{});assert.equal(new URL(url).hostname,'im.runware.ai');return {buffer:pixels,contentType:'image/webp',width:32,height:48}}})
- overrides.set('lib/image-provider-factory.ts',{createImageProvider:async()=>{assert.equal(active,0,'Provider factory outside transactions');return {providerId:'runware',modelId:'synthetic',capabilities:{referenceImages:true,characterLora:false,architecture:'sdxl'},provider:{generate:async input=>{assert.equal(active,0);calls.image++;await effects('image',{});await input.attempt?.onReference('synthetic-task-'+calls.image);return {imageUrl:'https://im.runware.ai/synthetic.webp'}}}}}})
- overrides.set('lib/ai.ts',{assertDurableAudioProvidersReady(){},getDurableAudioProviderSnapshot:()=>configuration,generateShortAudioLine:async()=>{calls.phrase++;await effects('phrase',{});return {text:'Synthetic audio',emotion:'warm',exaggeration:0.4}},generateAudio:async()=>{calls.tts++;await effects('tts',{});return Buffer.from('RIFF0000WAVEsynthetic-audio').toString('base64')}})
+ overrides.set('lib/image-provider-factory.ts',{createImageProvider:async()=>{assert.equal(active,0,'Provider factory outside transactions');return {providerId:'runware',modelId:options.sourceRevision?'synthetic':'runware:z-image@turbo',...(options.sourceRevision?{}:{identityProfile:load('lib/image-generation-profile.ts').resolveImageGenerationProfile({gender:'female',archetype:'model'})}),capabilities:options.sourceRevision?{referenceImages:true,characterLora:false,architecture:'sdxl'}:{referenceImages:false,characterLora:true,architecture:'z_image_turbo'},provider:{generate:async input=>{assert.equal(active,0);calls.image++;await effects('image',{});await input.attempt?.onReference('synthetic-task-'+calls.image);return {imageUrl:'https://im.runware.ai/synthetic.webp'}}}}}})
+ overrides.set('lib/ai.ts',{assertDurableAudioProvidersReady(){},getDurableAudioProviderSnapshot:()=>configuration,generateShortAudioLine:async()=>{calls.phrase++;await effects('phrase',{});return {text:'Synthetic audio',emotion:'warm',exaggeration:options.sourceRevision?0.4:0.5}},generateAudio:async()=>{calls.tts++;await effects('tts',{});return Buffer.from('RIFF0000WAVEsynthetic-audio').toString('base64')}})
  const one=(sql,args=[])=>native.prepare(sql).get(...args),count=(table,where='',args=[])=>Number(one('SELECT COUNT(*) n FROM '+table+(where?' WHERE '+where:''),args).n)
  const balance=(owner=OWNER)=>one('SELECT gems,purchased_gems,bonus_gems,photo_tokens,audio_tokens,audio_last_refill_at FROM users WHERE telegram_id=?',[owner])
  const request=(body,owner=OWNER)=>new Request('https://local.invalid/synthetic',{method:'POST',headers:{'Content-Type':'application/json','x-synthetic-owner':owner,Authorization:'Bearer synthetic-bl22'},body:JSON.stringify(body)})

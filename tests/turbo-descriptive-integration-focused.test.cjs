@@ -5,9 +5,9 @@ const {fixture}=require('./helpers/image-operation-adapter-fixture.cjs'),{loader
 function install(h){if(!h.native.prepare("SELECT name FROM sqlite_schema WHERE name='narrative_memories'").get()){if(!h.native.prepare("SELECT name FROM sqlite_schema WHERE name='chat_operations'").get())h.native.exec(fs.readFileSync('migrations/018_chat_operations.sql','utf8'));h.native.exec(fs.readFileSync('migrations/029_narrative_memory.sql','utf8'))}}
 function message(h,text){h.native.prepare("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('u',1,'user',?)").run(text)}
 test('normal durable Turbo snapshots current descriptive context and replay never recomposes it',async t=>{
- const h=fixture(t,{identityLora:true});install(h);message(h,'garden, walking, white t-shirt, blue jeans');
+ const h=fixture(t,{identityLora:true});install(h);require('./helpers/current-visual-contract.cjs').seedSemantic(h,{scene:{base:'garden'},pose:{base:'walking naturally'},clothing:{base:'casual top and denim jeans',mod:['white']}},'garden, walking naturally, white casual top and denim jeans');
  const input=h.input(),r=await h.api.dispatchProtectedImage(input);assert.equal(r.status,200,JSON.stringify(h.diagnostic()));
- const prompt=h.calls.usedInput.prompt;assert.match(prompt,/green garden with flowers/);assert.match(prompt,/walking at an easy pace/);assert.match(prompt,/white casual t-shirt/);assert.doesNotMatch(prompt,/Character temperament context|reference image|Narrative facts/);
+ const prompt=h.calls.usedInput.prompt;assert.match(prompt,/green garden with flowers/);assert.match(prompt,/walking naturally/);assert.match(prompt,/white opaque casual top and denim jeans/);assert.doesNotMatch(prompt,/Character temperament context|reference image|Narrative facts/);
  const old=h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json;message(h,'bedroom, seated');await h.api.dispatchProtectedImage(input);assert.equal(h.calls.generate,1);assert.equal(h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json,old);
 });
 test('consented memory-derived photo remains private with no private text in prompt or commercial tags',async t=>{

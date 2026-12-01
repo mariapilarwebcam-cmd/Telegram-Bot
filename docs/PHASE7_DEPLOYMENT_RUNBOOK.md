@@ -1,3 +1,17 @@
+## Correccion operativa vigente - 2026-12-01
+
+Usar exclusivamente el proyecto Vercel original **taboo-realm**, con su dominio e integracion GitHub existentes. No crear staging, proyecto privado alternativo ni variante Hobby. Las referencias inferiores a un proyecto privado separado o recursos distintos son historicas y quedan sustituidas por esta decision del propietario.
+
+Migraciones **032-037 instaladas y verificadas segun el propietario**: no repetirlas ni ejecutar guardas SQL remotas. Inventario sigue sin activarse y requiere autorizacion independiente. Conservar los ocho cron actuales; Pro/Fluid Compute, variables por entorno, webhooks, restauracion y rollback se deben acreditar en la cuenta original antes de apertura.
+
+La plantilla CONFIG/PHASE7.env.example conserva nombres/flags historicos; no constituye un inventario completo ni autoriza otro proyecto. La referencia FINAL.env.example de esa plantilla no existe en este candidato. Para las diez voces y preferencias vigentes, usar CONFIG/AUDIO-LAUNCH-VOICES.example.json y docs/LINGUISTIC_VOCAL_DEPLOYMENT.md; conservar bindings historicos v1. No inventar derechos comerciales ni evidencia.
+
+La consulta GitHub de esta intervencion observo main remoto9a8d982; los checks antiguos citan proyectos taboo-realm-staging y telegram-bot, no acreditan el estado actual de taboo-realm. El plugin Vercel esta disponible pero no instalado/conectado; tampoco se encontro vinculacion .vercel ni CLI/autenticacion locales. No se cambiaron configuraciones remotas.
+
+Detalle operativo consolidado y decisiones indispensables: expediente externo Phase7-Test-Repair-2b15ed8-20261201/OPERATIONAL-CONSOLIDATED.txt. Los comandos de publicacion inferiores son procedimientos futuros y no se han ejecutado. La rama local de reparacion es work/phase7-test-infrastructure; ningun commit nuevo autorizado o creado.
+
+---
+
 > ESTADO VIGENTE - 30/11/2026: Fase7 ABIERTA; base local aprobada c0126c7f9d68012655a4a0c4edd75cfea60efddb, rama work/phase7-controlled-validation. Correccion de genero cerrada y versionada. Integracion linguistica/vocal A-F implementada y validada localmente:145casos unicos aprobados y TypeScript0; pendiente configuracion/validacion real.
 > Infraestructura:032-036 instaladas el29/11/2026 segun evidencia comunicada por el propietario (56/56objetos,103tablas,87indices,199triggers,integridad/FKcorrectas); NO reejecutar.037 preparada exclusivamente local, pendiente instalacion remota autorizada. Inventario remoto no activado;8cron conservados,intervalo300s,Pro/configuracion real pendientes.
 > Catalogo vigente:10voces (8personalizadas+2genericas autorizadas),ES/EN,selections separadas por genero del personaje. CONFIG/AUDIO-LAUNCH-VOICES.example.json y docs/LINGUISTIC_VOCAL_DEPLOYMENT.md sustituyen las instrucciones historicas de registrar ocho perfiles. AUDIO_VOICE_BINDINGS_JSON historico se conserva. Calidad manual aprobada; autorizacion comercial de referencias pendiente de evidencia, sin hashes inventados.

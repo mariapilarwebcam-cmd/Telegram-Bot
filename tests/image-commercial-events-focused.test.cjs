@@ -106,7 +106,7 @@ test('replay repair failure retains paid content and reports pending without a n
 })
 
 test('verified pool paid acquisition links the same debit event used by commercial metrics',async t=>{
- const h=fixture(t,{seed:true});paid(h);h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true';const i=h.input({recent:['un beso lento']}),r=await h.api.dispatchProtectedImage(i)
+ const h=fixture(t,{seed:true});paid(h);h.native.exec("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('u',1,'user','un beso lento')");h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true';const i=h.input({recent:['un beso lento']}),r=await h.api.dispatchProtectedImage(i)
  assert.equal(r.status,200);assert.equal(r.body.source,'pool');assert.equal(money(h).length,1);assert.equal(h.calls.generate,0)
  const metrics=await h.commerce.commercialMetrics(h.db,{userId:'u',characterId:1});assert.equal(Number(metrics.paid_acquisitions),1);assert.equal(Number(metrics.gems_spent),15)
 })

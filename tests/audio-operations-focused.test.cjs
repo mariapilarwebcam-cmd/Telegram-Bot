@@ -9,7 +9,7 @@ test('012 additive migration is repeatable and does not activate or change balan
 test('token -> persisted phrase/TTS -> durable audio -> atomic publication -> replay',async t=>{
  const h=await room(t);h.token(' original ')
  const response=await h.post(),body=await response.json()
- assert.equal(response.status,200);assert.equal(body.cost,0);assert.equal(body.idempotency_scope,'audio_token_only')
+ assert.equal(response.status,200);assert.equal(body.cost,0);assert.equal(body.idempotency_scope,'audio_multimedia_v1')
  assert.equal(body.audio_text,'Synthetic voice');assert.equal(body.audio_url,'/api/audio-operations/content?operation_id=1')
  assert.equal(h.database.prepare('SELECT count(*) AS c FROM user_inventory').get().c,0)
  assert.equal(h.database.prepare('SELECT item_key,status FROM inventory_consumption_reservations').get().item_key,' original ')
@@ -29,7 +29,7 @@ test('NULL/empty/space keys are untouched; a later valid key is reserved exactly
 })
 test('invalid-only inventory blocks provider, VIP and gems',async t=>{
  const h=await room(t,{vip:true});h.token(null);h.token(' ')
- const r=await h.post();assert.equal(r.status,409);assert.equal((await r.json()).error,'invalid_inventory_item_key')
+ const r=await h.post();assert.equal(r.status,409);assert.equal((await r.json()).error,'inventory_legacy_invalid')
  assert.deepEqual(h.calls,[]);assert.equal(h.database.prepare('SELECT gems,audio_tokens FROM users').get().audio_tokens,2)
 })
 test('empty stock keeps gem fallback legacy; token-only request never falls back',async t=>{
@@ -37,7 +37,7 @@ test('empty stock keeps gem fallback legacy; token-only request never falls back
  const no=await h.post({audio_token_only:true});assert.equal(no.status,402);assert.deepEqual(h.calls,[])
  const r=await h.post();assert.equal(r.status,200);assert.equal((await r.json()).cost,10)
  assert.equal(h.database.prepare('SELECT gems FROM users').get().gems,90)
- assert.equal(h.database.prepare('SELECT count(*)AS c FROM inventory_operation_results').get().c,0)
+ assert.equal(h.database.prepare('SELECT count(*)AS c FROM inventory_operation_results').get().c,1);assert.equal(h.database.prepare('SELECT count(*)AS c FROM gem_transactions WHERE amount=-10').get().c,1);const before=h.calls.length;assert.equal((await h.post()).status,200);assert.equal(h.calls.length,before);assert.equal(h.database.prepare('SELECT gems FROM users').get().gems,90)
 })
 test('two requests, same ID, independent SQLite connections: one consume and provider chain',async t=>{
  const h=await room(t);h.token();h.token()
@@ -50,19 +50,19 @@ test('two requests, same ID, independent SQLite connections: one consume and pro
 test('same ID different explicit context conflicts without generation',async t=>{
  const h=await room(t);h.token();await h.post()
  const r=await h.post({text:'Different intention'});assert.equal(r.status,409)
- assert.equal((await r.json()).error,'idempotency_conflict');assert.equal(h.calls.length,3)
+ assert.equal((await r.json()).error,'operation_conflict');assert.equal(h.calls.length,3)
 })
 for(const fault of ['lineFailure','ttsFailure','storageFailure'])test(fault+' retains reservation for review without blind refund',async t=>{
  const h=await room(t,{[fault]:true});h.token()
  const r=await h.post();assert.equal(r.status,409)
- assert.equal(h.database.prepare('SELECT status,refunded FROM inventory_operation_results').get().status,'review')
+ assert.equal(h.database.prepare('SELECT status,refunded FROM inventory_operation_results').get().status,fault==='storageFailure'?'pending':'review');if(fault==='storageFailure')assert(h.database.prepare('SELECT artifact_manifest_json FROM multimedia_operation_details').get().artifact_manifest_json)
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM user_inventory').get().c,0)
  const calls=h.calls.length;assert.equal((await h.reconcile()).status,409);assert.equal(h.calls.length,calls)
 })
 test('SQL failure creating details rolls back consume/reservation and never calls provider',async t=>{
  const h=await room(t);h.token(' original ')
  h.faults.push({match:/INSERT INTO inventory_audio_details/,remaining:1})
- assert.equal((await h.post()).status,500)
+ assert.equal((await h.post()).status,503)
  assert.equal(h.database.prepare('SELECT item_key FROM user_inventory').get().item_key,' original ')
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM inventory_operation_results').get().c,0)
  assert.deepEqual(h.calls,[])
@@ -72,20 +72,21 @@ test('publication SQL failure retains stored result; reconciliation publishes wi
  h.faults.push({match:/INSERT INTO conversation_history/,remaining:2})
  assert.equal((await h.post()).status,409)
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM conversation_history').get().c,0)
+ assert.equal((await h.reconcile()).status,409);h.advance(301);assert.equal((await h.reconcile()).status,409);assert.equal(h.database.prepare('SELECT count(*)AS c FROM conversation_history').get().c,0);h.advance(301)
  const r=await h.reconcile();assert.equal(r.status,200)
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM conversation_history').get().c,1)
  assert.deepEqual(h.calls,['line','tts','storage'])
 })
 test('missing 012 fails closed before consuming token',async t=>{
  const h=await room(t);h.token();h.database.exec('DROP TABLE inventory_audio_details')
- assert.equal((await h.post()).status,500);assert.equal(h.calls.length,0)
+ assert.equal((await h.post()).status,503);assert.equal(h.calls.length,0)
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM user_inventory').get().c,1)
 })
 test('lost prepare commit response is reconciled, never repeats consumption or provider',async t=>{
  const h=await room(t);h.token()
  // lookup is read-only; next write is preparation.
  h.options.commitLost=true
- assert.equal((await h.post()).status,500)
+ assert.equal((await h.post()).status,503)
  assert.equal((await h.reconcile()).status,409);assert.deepEqual(h.calls,[])
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM inventory_consumption_reservations').get().c,1)
 })
@@ -102,7 +103,8 @@ test('reconciliation with live phrase/TTS does not start new work or refund',asy
  let release;const gate=new Promise(r=>release=r)
  const h=await room(t,{pauseLine:()=>gate});h.token()
  const generating=h.post()
- while(!h.calls.includes('line'))await new Promise(r=>setTimeout(r,1))
+ let generationFinished=false;generating.then(()=>{generationFinished=true},()=>{generationFinished=true})
+ while(!h.calls.includes('line')){assert.equal(generationFinished,false,'Generation finished before the required phrase checkpoint');await new Promise(r=>setTimeout(r,1))}
  assert.equal((await h.reconcile()).status,409)
  assert.equal(h.database.prepare('SELECT count(*)AS c FROM user_inventory').get().c,0)
  release();assert.equal((await generating).status,200);assert.equal(h.calls.filter(x=>x==='tts').length,1)
@@ -177,7 +179,7 @@ test('active lease and recent queued preparation cannot be automatically refunde
 })
 test('stored audio survives client ambiguity; concurrent reconciliations publish once',async t=>{
  const h=await room(t);h.token()
- h.faults.push({match:/INSERT INTO conversation_history/,remaining:2});await h.post()
+ h.faults.push({match:/INSERT INTO conversation_history/,remaining:2});await h.post();assert.equal((await h.reconcile()).status,409);h.advance(301);assert.equal((await h.reconcile()).status,409);h.advance(301)
  const r=await Promise.all([h.reconcile(),h.reconcile()])
  assert(r.every(x=>x.status===200));assert.equal(h.database.prepare('SELECT count(*)AS c FROM conversation_history').get().c,1)
  assert.deepEqual(h.calls,['line','tts','storage'])
@@ -203,10 +205,11 @@ test('versioned generation authenticates directly and cannot forge ownership or 
 test('inconsistent stored evidence cannot be published or refunded during reconciliation',async t=>{
  const h=await room(t);h.token()
  h.faults.push({match:/INSERT INTO conversation_history/,remaining:2});await h.post()
- h.database.exec("UPDATE inventory_audio_details SET tts_state='started'")
- assert.equal((await h.reconcile()).status,500)
- assert.equal(h.database.prepare('SELECT count(*)AS c FROM conversation_history').get().c,0)
- assert.equal(h.database.prepare('SELECT refunded FROM inventory_operation_results').get().refunded,0)
- assert.equal(h.database.prepare('SELECT count(*)AS c FROM user_inventory').get().c,0)
- assert.deepEqual(h.calls,['line','tts','storage'])
+ assert.throws(()=>h.database.exec("UPDATE inventory_audio_details SET tts_state='started'"),/immutable|unfenced/)
+ const old=await room(t);old.token();old.faults.push({match:/INSERT INTO conversation_history/,remaining:2});await old.generateHistoricalAudio();old.database.exec("UPDATE inventory_audio_details SET tts_state='started'")
+ assert.equal((await old.reconcile()).status,500)
+ assert.equal(old.database.prepare('SELECT count(*)AS c FROM conversation_history').get().c,0)
+ assert.equal(old.database.prepare('SELECT refunded FROM inventory_operation_results').get().refunded,0)
+ assert.equal(old.database.prepare('SELECT count(*)AS c FROM user_inventory').get().c,0)
+ assert.deepEqual(old.calls,['line','tts','storage'])
 })

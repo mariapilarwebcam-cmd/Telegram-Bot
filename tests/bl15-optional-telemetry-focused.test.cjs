@@ -4,7 +4,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const root=path.resolve(__dirname,'..'),uuid='11111111-1111-4111-8111-111111111111'
 function compile(file,deps={},env={},globals={}) {
  const exports={}
- vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,{exports,process:{env},URL,ArrayBuffer,Uint8Array,atob,Event,Response,Request,AbortSignal,Promise,console:{warn(){},log(){assert.fail('no logging')},error(){assert.fail('no logging')}},require(id){if(id in deps)return deps[id];throw Error('Unexpected import '+id)},...globals})
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,esModuleInterop:true}}).outputText,{exports,process:{env},URL,ArrayBuffer,Uint8Array,atob,Event,Response,Request,AbortSignal,Promise,console:{warn(){},log(){assert.fail('no logging')},error(){assert.fail('no logging')}},require(id){if(id in deps)return deps[id];if(id==='@/components/LanguageVoicePreferences')return compile('components/LanguageVoicePreferences.tsx',deps,env,globals);throw Error('Unexpected import '+id)},...globals})
  return exports
 }
 function fixture({enabled=true,configured=true,missing=false,throws, rejects,store}={}) {

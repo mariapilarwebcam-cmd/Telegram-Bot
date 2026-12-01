@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {memoryRoom,barrier,hash,record}=require('./helpers/bl23-r2-cost-fixture.cjs')
 const baseline=require('./helpers/bl23-b1-photo-effect-baseline.cjs')
 function historyView(t,h,{strict=false,offerReference}={}){
- const {JSDOM}=require('jsdom'),dom=new JSDOM('<div id="root"></div>',{url:'https://local.invalid',pretendToBeVisual:true})
+ const {JSDOM}=require('./tooling/node_modules/jsdom'),dom=new JSDOM('<div id="root"></div>',{url:'https://local.invalid',pretendToBeVisual:true})
  const globals=['window','document','navigator','HTMLElement','IS_REACT_ACT_ENVIRONMENT'],saved=new Map(globals.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]))
  for(const [k,value] of Object.entries({window:dom.window,document:dom.window.document,navigator:dom.window.navigator,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true}))Object.defineProperty(globalThis,k,{value,writable:true,configurable:true})
  const React=require('react'),{createRoot}=require('react-dom/client'),{act}=React

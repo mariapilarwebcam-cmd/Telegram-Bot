@@ -2,7 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript')
 const root=path.resolve(__dirname,'../..'),cache=new Map()
 function load(file){
- if(!['lib/content-policy.ts','lib/levels.ts','lib/ai.ts','lib/narrative-memory-policy.ts','lib/narrative-memory-protocol.ts','lib/chat-auxiliary-protocol.ts','lib/commercial-signals.ts','lib/chat-resource-policy.ts','lib/chat-text-usage.ts','lib/narrative-learning-protocol.ts','lib/relationship-context-protocol.ts','lib/audio-render-policy.ts','lib/audio-preparation-protocol.ts','lib/audio-voice-catalog.ts','lib/visual-context-protocol.ts','lib/audio-launch-catalog.ts','lib/audio-voice-contract-v3.ts'].includes(file))throw Error('Forbidden presentation module '+file)
+ if(!['lib/content-policy.ts','lib/levels.ts','lib/ai.ts','lib/narrative-memory-policy.ts','lib/narrative-memory-protocol.ts','lib/chat-auxiliary-protocol.ts','lib/commercial-signals.ts','lib/chat-resource-policy.ts','lib/chat-text-usage.ts','lib/narrative-learning-protocol.ts','lib/relationship-context-protocol.ts','lib/audio-render-policy.ts','lib/audio-preparation-protocol.ts','lib/audio-voice-catalog.ts','lib/visual-context-protocol.ts','lib/audio-launch-catalog.ts','lib/audio-voice-contract-v3.ts','lib/audio-wave-metrics.ts'].includes(file))throw Error('Forbidden presentation module '+file)
  if(cache.has(file))return cache.get(file)
  const exports={};cache.set(file,exports)
  const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText

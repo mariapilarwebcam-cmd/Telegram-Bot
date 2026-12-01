@@ -1,0 +1,9 @@
+{
+  "name": "taboo-realm-isolated-test-tooling",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DOM dependency for isolated local history regression tests; not a runtime application dependency.",
+  "devDependencies": {
+    "jsdom": "26.1.0"
+  }
+}

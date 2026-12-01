@@ -33,6 +33,7 @@ function runModule(file, dependencies = {}) {
       if(name==='@/lib/character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
       if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
+      if(!Object.hasOwn(dependencies,name)&&['@/lib/turbo-visual-context','@/lib/multimedia-context','@/lib/character-image-composition','@/lib/audio-preparation-protocol'].includes(name))return require('./helpers/narrative-memory-harness.cjs').loader()(name.slice(2)+'.ts');
       assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
       return dependencies[name]
     },
@@ -170,6 +171,8 @@ const publishInput = (operationId, overrides = {}) => ({
 
 // Real POST + real economic helpers; only unrelated dependencies are simulated.
 function routeHarness(db, options = {}) {
+ db.exec('CREATE TABLE IF NOT EXISTS users(telegram_id TEXT PRIMARY KEY)');
+ for(const [table,file]of [['chat_operations','018_chat_operations.sql'],['narrative_memories','029_narrative_memory.sql']])if(!db.prepare('SELECT 1 FROM sqlite_schema WHERE name=?').get(table))db.exec(read('migrations/'+file));
   db.exec(`CREATE TABLE image_generations (id INTEGER PRIMARY KEY, telegram_id TEXT,
     character_id INTEGER, tag_key TEXT, model TEXT, level INTEGER,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP)`)
@@ -750,11 +753,12 @@ for (const direct of [true, false]) {
   test(`S32-03 genuinely empty inventory retains ${direct ? 'gems' : 'VIP'} fallback`, async t => {
     const { db } = room(t)
     activate(db)
-    const h = routeHarness(db, { subscriptionFailure: false, vip: !direct })
     db.exec(`CREATE TABLE users (telegram_id TEXT PRIMARY KEY, gems INTEGER, purchased_gems INTEGER,
       photo_tokens INTEGER, photo_tokens_at INTEGER);
       INSERT INTO users VALUES ('${USER}', 100, 100, 2, unixepoch());
-      INSERT INTO image_generations (telegram_id, character_id) VALUES ('${USER}', ${CHARACTER});`)
+    `)
+    const h = routeHarness(db, { subscriptionFailure: false, vip: !direct })
+    db.exec(`INSERT INTO image_generations (telegram_id, character_id) VALUES ('${USER}', ${CHARACTER})`)
     const response = await h.post(randomUUID(), { is_direct_request: direct })
     assert.equal(response.status, 500) // Simulated provider failure: fallback debit is refunded.
     assert.equal(h.calls.subscription, 1)

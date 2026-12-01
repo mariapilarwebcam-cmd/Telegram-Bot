@@ -19,11 +19,13 @@ test('explicit independent rails have fixed bounded server options',async()=>{
  assert.equal(h.calls.length,2);assert.equal(h.calls[0][2].limit,5);assert.equal(h.calls[1][1].maxItems,5)
  assert(h.calls[0][2].budgetMs<=20000);assert(h.calls[1][1].budgetMs<=15000)
 })
-test('no new recovery cron is configured and HTTP scheduler authenticates before execution',async()=>{
- const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));assert(!config.crons.some(x=>x.path==='/api/cron/payment-reconciliation'))
+test('eight approved cron entries remain and scheduler authenticates before coordinator and activation checks',async()=>{
+ const config=JSON.parse(fs.readFileSync('vercel.json','utf8'));assert.equal(config.crons.filter(x=>x.path==='/api/cron/payment-reconciliation').length,1);assert.equal(config.crons.find(x=>x.path==='/api/cron/payment-reconciliation').schedule,'*/5 * * * *');assert.equal(config.crons.length,8)
  let calls=0
- const route=compile('app/api/cron/payment-reconciliation/route.ts',{'@/lib/vip-inbox':{authorizedVipWorker:(h,s)=>!!s&&h==='Bearer '+s},'@/lib/payment-reconciliation':{runPaymentReconciliation:async()=>{calls++;return{enabled:false}}},'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}},{CRON_SECRET:'synthetic'})
- assert.equal((await route.GET(new Request('https://local.invalid/cron'))).status,401);assert.equal(calls,0)
+ let activations=0
+ const route=compile('app/api/cron/payment-reconciliation/route.ts',{'@/lib/vip-inbox':{authorizedVipWorker:(h,s)=>!!s&&h==='Bearer '+s},'@/lib/operational-recovery-runner':{runRecovery:async(_db,_lanes,budget)=>{calls++;assert.equal(budget,45000);return {errors:0}},inventoryActivation:async()=>{activations++}},'@/lib/operational-recovery-services':{defaultRecoveryLanes:()=>[]},'@/lib/operational-recovery-lanes':{recoveryWorkLanes:()=>[]},'@/lib/recovery-db-metrics':{measureRecovery:async work=>({value:await work(),metrics:{queries:0}})},'@/lib/turso':{db:{}}},{CRON_SECRET:'synthetic'})
+
+ assert.equal((await route.GET(new Request('https://local.invalid/cron'))).status,401);assert.equal(calls,0);assert.equal(activations,0)
  assert.equal((await route.GET(new Request('https://local.invalid/cron',{headers:{Authorization:'Bearer synthetic'}}))).status,200)
- assert.equal(calls,1)
+ assert.equal(calls,1);assert.equal(activations,1)
 })

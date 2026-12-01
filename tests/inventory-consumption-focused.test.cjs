@@ -33,6 +33,7 @@ function loadRoute(file, dependencies) {
       exports, Buffer, Set, Map, WeakMap, Date, Math, Error,
       AbortController, AbortSignal, setTimeout, clearTimeout,
       require(name) {
+        if(name==='@/lib/multimedia-context'&&!Object.hasOwn(dependencies,name))return require('./helpers/multimedia-context-fixture.cjs')
         if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs')
         if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})}
         if(name==='@/lib/image-provider-admission')return load('lib/image-provider-admission.ts')
@@ -41,7 +42,7 @@ function loadRoute(file, dependencies) {
         if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
         if(name === '@/lib/photo-rights')return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
 
-        assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
+        if(!Object.hasOwn(dependencies,name)&&['@/lib/turbo-visual-context','@/lib/character-image-composition','@/lib/multimedia-context','@/lib/audio-preparation-protocol','@/lib/multimedia-personality'].includes(name))return require('./helpers/narrative-memory-harness.cjs').loader()(name.slice(2)+'.ts');assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
         return dependencies[name]
       },
       process: { env: { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid' } },
@@ -293,29 +294,25 @@ test('S32-01 subscription failure after consumption restores the exact token onc
   assert.equal([...h.inventory.values()][0].item_key, 'level_34')
 })
 
-test('E2: audio refund keeps the original item_key', async () => {
-  for (const itemKey of ['free', 'legacy-key', null]) {
-    const h = audioHarness({ tokens: [{ id: 21, item_key: itemKey }] })
-    const res = await h.post(request({ character_id: CHAR }))
-    assert.equal(res.status, 500)
-    assert.deepEqual(h.removed, [21])
-    assert.equal(h.refunds.length, 1)
-    assert.deepEqual([...h.refunds[0].args], [TID, itemKey])
-    assert.match(h.refunds[0].sql, /'audio_token'/)
-    assert.equal([...h.inventory.values()][0].item_key, itemKey)
-  }
+test('E2: safe queued audio recovery retains exact original keys; NULL stock is never consumed', async t => {
+ const {room}=require('./helpers/audio-operations-harness.cjs')
+ for(const itemKey of ['free','legacy-key']){
+  const h=await room(t);h.token(itemKey)
+  const prepared=await h.audio.prepareAudio({...h.input,snapshot:h.snapshot});assert.equal(prepared.kind,'prepared')
+  assert.equal(h.database.prepare('SELECT count(*) n FROM user_inventory').get().n,0)
+  h.database.exec("UPDATE inventory_operation_results SET created_at=datetime('now','-901 seconds')")
+  await h.reconcile();await h.reconcile()
+  const rows=h.database.prepare('SELECT item_type,item_key FROM user_inventory').all().map(row=>({...row}))
+  assert.deepEqual(rows,[{item_type:'audio_token',item_key:itemKey}]);assert.equal(h.database.prepare('SELECT refunded FROM inventory_operation_results').get().refunded,1);assert.deepEqual(h.calls,[])
+ }
+ const h=await room(t);h.token(null);const response=await h.post({audio_token_only:true});assert.equal(response.status,409);assert.equal((await response.json()).error,'inventory_legacy_invalid');assert.equal(h.database.prepare('SELECT item_key FROM user_inventory').get().item_key,null);assert.equal(h.database.prepare('SELECT count(*) n FROM inventory_operation_results').get().n,0);assert.deepEqual(h.calls,[])
 })
-
-test('audio: two simultaneous requests cannot consume the same token', async () => {
-  const h = audioHarness({ tokens: [{ id: 21, item_key: 'free' }], delayDelete: true })
-  const [first, second] = await Promise.all([
-    h.post(request({ character_id: CHAR })),
-    h.post(request({ character_id: CHAR })),
-  ])
-  assert.deepEqual([first.status, second.status].sort(), [402, 500].sort())
-  assert.deepEqual(h.removed, [21])
-  assert.equal(h.refunds.length, 1)
-  assert.equal(h.inventory.size, 1)
+test('audio: concurrent failed TTS cannot consume the same token twice or refund an uncertain result', async t => {
+ const h=await require('./helpers/audio-operations-harness.cjs').room(t,{ttsFailure:true});h.token('free')
+ const [first,second]=await Promise.all([h.post({audio_token_only:true}),h.post({audio_token_only:true,request_id:require('node:crypto').randomUUID()})])
+ assert.deepEqual([first.status,second.status].sort(),[402,409])
+ assert.equal(h.database.prepare('SELECT count(*) n FROM inventory_consumption_reservations').get().n,1);assert.equal(h.database.prepare('SELECT count(*) n FROM user_inventory').get().n,0);assert.equal(h.database.prepare('SELECT status,refunded FROM inventory_operation_results').get().refunded,0);assert.equal(h.database.prepare('SELECT status FROM inventory_operation_results').get().status,'review');assert.equal(h.database.prepare("SELECT gems FROM users WHERE telegram_id='123456'").get().gems,100);assert.equal(h.calls.filter(x=>x==='tts').length,1)
+ assert.equal((await h.reconcile()).status,409);assert.equal(h.calls.filter(x=>x==='tts').length,1);assert.equal(h.database.prepare('SELECT refunded FROM inventory_operation_results').get().refunded,0)
 })
 
 const tick = () => new Promise(resolve => setImmediate(resolve))

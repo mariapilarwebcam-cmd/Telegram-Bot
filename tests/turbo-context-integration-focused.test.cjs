@@ -28,7 +28,7 @@ test('Turbo payload is descriptive text plus LoRA and enabling combined contract
   const composition=compose({characterKey:key,profile,gender:'female',level:3,mood:'emotional_vulnerable'});
   const prompt=image.buildImagePrompt({character:{gender:'female',archetype:'best_friends_gf'},level:3,faceVisibility:'partial',userHint:'',isGiftPhoto:false,isFantasyPass:false,outfitPrompt:'',userTopTagsPrompt:'',mood:'',identityLora:true,identityEvidence:provider.referenceContract?'reference_lora':'lora',turboComposition:composition});
   await provider.generate({prompt,level:3,referenceImageUrl:'server-reference',referenceContract:provider.referenceContract,identity:{mode:'identity_lora',characterKey:key,version:profile.version,profile,referenceImageUrl:'server-reference'}});
-  assert.equal(!!payload.inputs?.seedImage,combined);assert.equal(payload.lora[0].weight,1);assert.match(payload.positivePrompt,/long wavy brown hair/);
+  assert.equal(!!payload.inputs?.seedImage,combined);assert.equal(payload.lora[0].weight,1);assert.match(payload.positivePrompt,/long voluminous wavy dark brown hair/);
   if(combined){assert.match(payload.positivePrompt,/Identity sources supplied: original reference image and individual identity LoRA/);assert.equal(payload.strength,0.65)}
   else assert.doesNotMatch(payload.positivePrompt,/reference image/);
  }}finally{global.fetch=original}

@@ -1,12 +1,13 @@
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),{DatabaseSync}=require('node:sqlite')
 const root=path.resolve(__dirname,'../..')
+const compiledSources=new Map()
 function loader(overrides={}){
  const cache=new Map()
  function load(file){
   if(cache.has(file))return cache.get(file)
   const exports={};cache.set(file,exports)
-  const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText
-  vm.runInNewContext(source,{exports,TextEncoder,structuredClone,Buffer,Response,Request,URL,AbortSignal,AbortController,Date,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,process:{env:overrides.env??{}},console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),require(id){if(id in overrides)return overrides[id];if(id.startsWith('node:'))return require(id);if(id.startsWith('@/'))return load(id.slice(2)+'.ts');if(id.startsWith('.'))return load(path.posix.normalize(path.posix.join(path.posix.dirname(file),id+'.ts')));throw Error('Unexpected import '+id)}})
+  if(!compiledSources.has(file))compiledSources.set(file,ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText);const source=compiledSources.get(file)
+  vm.runInNewContext(source,{exports,Error,TextEncoder,structuredClone,Buffer,Response,Request,URL,AbortSignal,AbortController,Date,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,process:{env:overrides.env??{}},console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),require(id){if(id in overrides)return overrides[id];if(id.startsWith('node:'))return require(id);if(id.startsWith('@/'))return load(id.slice(2)+'.ts');if(id.startsWith('.'))return load(path.posix.normalize(path.posix.join(path.posix.dirname(file),id+'.ts')));throw Error('Unexpected import '+id)}})
   return exports
  }
  return load
@@ -14,7 +15,7 @@ function loader(overrides={}){
 function fixture(t,file=':memory:'){
  if(file!==':memory:'){const resolved=path.resolve(file);if(!resolved.startsWith(root+path.sep))throw Error('SQLite fixture must be inside repository');fs.mkdirSync(path.dirname(resolved),{recursive:true})}
  const native=new DatabaseSync(file);t.after(()=>native.close())
- native.exec("CREATE TABLE users(telegram_id TEXT PRIMARY KEY);CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT);CREATE TABLE conversation_history(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT);INSERT INTO users VALUES('u'),('other');INSERT INTO user_characters VALUES(1,'u'),(2,'other');")
+ native.exec("CREATE TABLE users(telegram_id TEXT PRIMARY KEY);CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT,gender TEXT DEFAULT 'female',archetype TEXT DEFAULT 'best_friends_gf');CREATE TABLE conversation_history(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT);INSERT INTO users VALUES('u'),('other');INSERT INTO user_characters(id,telegram_id) VALUES(1,'u'),(2,'other');")
  native.exec(fs.readFileSync(path.join(root,'migrations/018_chat_operations.sql'),'utf8'))
  native.exec(fs.readFileSync(path.join(root,'migrations/029_narrative_memory.sql'),'utf8'))
  const db={async execute(q){if(typeof q==='string')q={sql:q};const rows=native.prepare(q.sql).all(...(q.args||[]));return {rows,rowsAffected:native.prepare('SELECT changes() n').get().n,lastInsertRowid:native.prepare('SELECT last_insert_rowid() n').get().n}}}

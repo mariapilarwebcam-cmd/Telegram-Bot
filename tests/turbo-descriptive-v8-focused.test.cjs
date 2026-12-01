@@ -115,9 +115,9 @@ test('confirmed narrative visual limit is scoped, private and honored without ex
 });
 
 
-test('confirmed shared-event memory contributes only a generic private scene, never the event narrative',async t=>{
+test('past shared-event memory never imposes a present scene or leaks its narrative',async t=>{
  const h=memory(t);let s=await h.state();const text='We shared an imaginary walk in a garden.';
  s.memory.items=[{id:'event',kind:'event',text,key:'shared:garden',source:0,start:0,end:text.length,confirmed:true}];await h.lib.saveMemory(h.db,s,s.memory);
- const r=await visual.loadTurboVisualContext(h.db,'u',1,3);assert.equal(r.memoryPresentation.scene,'green garden with flowers');assert(!JSON.stringify(r).includes(text));
- const c=compose({...base,...r});assert.match(c.prompt,/green garden with flowers/);assert.doesNotMatch(c.prompt,/We shared|imaginary walk/);assert.equal(c.privateVisual,true);
+ const r=await visual.loadTurboVisualContext(h.db,'u',1,3);assert.equal(r.memoryPresentation.scene,undefined);assert(!JSON.stringify(r).includes(text));
+ const c=compose({...base,...r});assert.doesNotMatch(c.prompt,/green garden with flowers|We shared|imaginary walk/);assert.equal(c.privateVisual,false);assert.equal((await h.lib.readMemory(h.db,'u',1)).memory.items[0].text,text);
 });

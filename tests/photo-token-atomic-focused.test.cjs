@@ -34,14 +34,15 @@ function load(dependencies) {
   vm.runInNewContext(compiled, {
     exports, Buffer, Set, Map, WeakMap, Date, Math, Error, AbortController, AbortSignal, setTimeout, clearTimeout,
     require(name) {
+        if(name==='@/lib/multimedia-context'&&!Object.hasOwn(dependencies,name))return require('./helpers/multimedia-context-fixture.cjs')
       if(name==='@/lib/constants')return {...require('./helpers/character-catalog.cjs').constants,...dependencies[name]}
-      if(['@/lib/image-provider-admission','@/lib/image-generation-profile','@/lib/character-image-profiles'].includes(name))return moduleFrom(name.slice(2)+'.ts')
+      if(!Object.hasOwn(dependencies,name)&&['@/lib/image-provider-admission','@/lib/image-generation-profile','@/lib/character-image-profiles'].includes(name))return moduleFrom(name.slice(2)+'.ts')
       if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if(name==='@/lib/image-prompt')return require('./helpers/image-prompt.cjs').loadImagePrompt(dependencies)
       if(name==='@/lib/character-catalog'||name==='./character-catalog')return require('./helpers/character-catalog.cjs')
       if(name === '@/lib/commercial-events'||name === '@/lib/commercial-runtime')return require('./helpers/commercial-disabled.cjs')
       if (name === '@/lib/photo-rights') return {photoRightsSchemaPresent:async()=>false,registerPublishedPhoto:async()=>{}}
-      assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
+      if(!Object.hasOwn(dependencies,name)&&['@/lib/turbo-visual-context','@/lib/character-image-composition','@/lib/multimedia-context','@/lib/audio-preparation-protocol','@/lib/multimedia-personality'].includes(name))return require('./helpers/narrative-memory-harness.cjs').loader()(name.slice(2)+'.ts');assert.ok(Object.hasOwn(dependencies, name), `Unexpected import ${name}`)
       return dependencies[name]
     },
     process: { env: { NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid' } },

@@ -668,11 +668,11 @@ test('common owner-confirmed architecture is provenance, not individual or remot
     h.validateCharacterImageProfile(p)
   }
 })
-test('actual production permissions deny all 72 deliveries even with the feature and environment allowlist enabled', () => {
+test('actual production permissions enable exactly the 72 owner-approved deliveries with explicit environment opt-in', () => {
   const real=harness({},null),env={CHARACTER_IMAGE_PROFILES_ENABLED:'true',CHARACTER_IMAGE_PROFILE_ALLOWLIST:Object.keys(real.registry).join(',')}
   for(const key of Object.keys(real.registry)){
     const split=key.indexOf('_'),character={gender:key.slice(0,split),archetype:key.slice(split+1)}
-    assert.throws(()=>real.resolveImageGenerationProfile(character,{env}),{message:'character_image_profile_not_authorized'})
+    const selection=real.resolveImageGenerationProfile(character,{env});assert.equal(selection.mode,'identity_lora');assert.equal(selection.characterKey,key);assert.equal(selection.profile.identity.weight,1);assert.equal(selection.profile.model,'runware:z-image@turbo')
   }
   assert.equal(real.calls.length,0)
 })

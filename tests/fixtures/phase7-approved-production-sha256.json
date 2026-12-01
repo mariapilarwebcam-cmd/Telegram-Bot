@@ -1,0 +1,29 @@
+{
+  "commit": "2b15ed8e754c05a80431bf5a3fad0427929add21",
+  "source": "Final-Integrated-Validation-2b15ed8-20261201/GIT-BLOB-SHA256.json (existing before this task)",
+  "sourceSHA256": "804f852258448a9c0f6e24f1e805375f4f7536db5403e5a389eb67a090899bfd",
+  "purpose": "Current phase7 protected production checkpoint; does not claim that subsequently approved phases equal historical A+B or C.",
+  "files": {
+    "lib/chat-operations.ts": "23c036506579db0ec71a24a67585058dda7ebb0436b9c0f08bbedb577cb41219",
+    "lib/audio-legacy-operations.ts": "badf586e7489147d0284aa0258c8792303b5d7fdc99182411c4682e4d0f92680",
+    "lib/audio-operations.ts": "0bae545463d48415080fac07b9c4934ea122b75ceb2ee510445d30bebc08c311",
+    "lib/image-operations.ts": "3eb5bb0e3434a9fe0673e8f4edc01e144d459235f7a8913de5bb5a281032fe9e",
+    "lib/image-prompt.ts": "e3d15cd443bdcc62b4c2bb6e498745f98e94eed3175337536971c95f78f5af42",
+    "lib/runware-turbo-compositor.ts": "dbbb5343d44f7da6fae99e33ab6a186346ffe1448122815cfdf2824cfa5aad8e",
+    "lib/character-image-profiles.ts": "2ae1effd068a79344f2073fc0d7185cabbcdb57a2ff85eaeea097f017428e5d9",
+    "lib/content-policy.ts": "cc447c431b9877ecb6b2c8d5b17c09d6a774b5f896f6ccbf42ca960510c3d1d7",
+    "lib/commercial-opportunities.ts": "dd3f58c8aea254cad0b576646c6756da6d10a80302e39ca7554943c675271649",
+    "lib/photo-pool-delivery.ts": "18096d03dc77e435bd0106da02f97dc89c9479bb1def713007fc810f412e2dce",
+    "package.json": "9d8eba16192001f93cc57b9a2089ce054a66d38f721a536fbf9c8c3a9357162d",
+    "package-lock.json": "d82477c9e137a6ade44b6cc18282af6b11392676c01889c3454911fb9b69e73c",
+    "lib/audio-operation-adapter.ts": "c53af8a6a7d8a491785a646ee490317c328dff89eef11e2a9854c4594e1addbc",
+    "app/api/generate-audio/route.ts": "3ae846722c9c41c911f778c3d058dae8bcade953b7210490b5ffd88954347832",
+    "lib/multimedia-context.ts": "3d4d4b6b6b7b30f3b5da1c3bdf9ea03a69a90e310273783965c2ae4c02ca856c",
+    "lib/multimedia-personality.ts": "f111ae3b5e25e058514ee8f9c992c8f3b07f83033d75f38f7b8eb3574a986eeb",
+    "lib/image-operation-adapter.ts": "b135769617b8effca30a257abc63fec3ef6d31865b043c682e08093dabfe2d42",
+    "lib/inventory-operations-http.ts": "d35d30fa84421d053247b076905f1192b60f92ed016eaff26f4e08b6a8d8b1f8",
+    "lib/image-generation-profile.ts": "c1d0ff8a62a0a47fb65b88ea153513596951b92884d01764db3489f391c4bf47",
+    "lib/runware-turbo-image-provider.ts": "523464493018ba53852fc956abac6528cce1a283e078e9bb44cb2c4e809c04dd",
+    "lib/runware.ts": "b88e1318657e8cf0d43a893c6212b1bd154528eaae1c55fa252fa6cd7e902c41"
+  }
+}

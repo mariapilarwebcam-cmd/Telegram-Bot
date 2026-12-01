@@ -6,14 +6,17 @@ const vm = require('node:vm')
 const { test } = require('node:test')
 const ts = require('typescript')
 const root = path.resolve(__dirname, '..')
-const MODEL = 'civitai:101055@128078'
+const MODEL = 'runware:z-image@turbo'
+const RETIRED_MODEL = 'civitai:101055@128078'
+const CHARACTER = { gender: 'male', archetype: 'actor' }
 const IMAGE = 'https://im.runware.ai/image/synthetic.webp'
 const REFERENCE = 'https://images.example.invalid/characters/male.webp'
 const request = { prompt: 'Adult male character wearing a blue outfit', referenceImageUrl: REFERENCE, level: 1 }
 
 function harness(overrides = {}, respond) {
   const env = {
-    RUNWARE_API_KEY: 'synthetic-key', RUNWARE_MODEL: MODEL,
+    RUNWARE_API_KEY: 'synthetic-key', RUNWARE_MODEL: RETIRED_MODEL,
+    CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'male_actor,female_model',
     NEXT_PUBLIC_ASSETS_BASE_URL: 'https://images.example.invalid/characters', ...overrides,
   }
   const calls = []
@@ -36,8 +39,8 @@ function harness(overrides = {}, respond) {
     vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
       target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
     } }).outputText, {
-      exports, require: dep => dep === 'node:crypto' ? require('node:crypto') : load(dep),
-      process: { env }, URL, Buffer, Error, AbortController, Date, setTimeout, clearTimeout,
+      exports, require: dep => dep === 'node:crypto' ? require('node:crypto') : load(dep.startsWith('.') ? path.posix.normalize(path.posix.join(path.posix.dirname(name), dep)) : dep),
+      process: { env }, URL, Buffer, Error, AbortController, AbortSignal, Date, setTimeout, clearTimeout,
       console: { log() { assert.fail('Logging forbidden') }, error() { assert.fail('Logging forbidden') } },
       async fetch(url, options) {
         assert.equal(url, 'https://api.runware.ai/v1')
@@ -52,63 +55,101 @@ function harness(overrides = {}, respond) {
   return { load, calls, imports, env, wiro }
 }
 
-test('default factory selects Runware lazily, snapshots configuration, and returns model metadata', async () => {
+// Supply only the trusted identity. The real Turbo adapter validates and constructs HTTP requests.
+function requestFor(selected, changes = {}) {
+  const { characterKey, profile } = selected.identityProfile
+  const input = { ...request, ...changes }
+  return { ...input, identity: { mode: 'identity_lora', characterKey, version: profile.version,
+    profile, referenceImageUrl: input.referenceImageUrl } }
+}
+
+test('default factory selects authorized Turbo lazily, snapshots configuration, and returns model metadata', async () => {
   const h = harness()
   const { createImageProvider } = h.load('@/lib/image-provider-factory')
   assert.equal(h.calls.length, 0)
-  const selected = await createImageProvider()
+  await assert.rejects(createImageProvider(), { message: 'runware_turbo_profile_required' })
+  const selected = await createImageProvider(undefined, CHARACTER)
   assert.equal(selected.providerId, 'runware')
   assert.equal(selected.modelId, MODEL)
-  assert.equal(selected.capabilities.architecture, 'sdxl')
-  assert.equal(selected.capabilities.characterLora, false)
+  assert.equal(selected.capabilities.architecture, 'z_image_turbo')
+  assert.equal(selected.capabilities.characterLora, true)
+  assert.equal(selected.capabilities.referenceImages, false)
   assert.ok(Object.isFrozen(selected.capabilities))
   assert.equal(h.calls.length, 0)
   assert.ok(!h.imports.includes('@/lib/wiro-image-provider'))
+  assert.ok(!h.imports.includes('@/lib/runware-image-provider'))
   h.env.RUNWARE_API_KEY = 'changed'
-  assert.equal((await selected.provider.generate(request)).imageUrl, IMAGE)
+  const input = requestFor(selected)
+  assert.equal((await selected.provider.generate(input)).imageUrl, IMAGE)
   const { payload, options } = h.calls[0]
   assert.equal(options.headers.Authorization, 'Bearer synthetic-key')
   assert.equal(options.redirect, 'error')
-  assert.equal(payload.model, MODEL)
-  assert.equal(payload.numberResults, 1)
-  assert.equal(payload.outputFormat, 'WEBP')
-  assert.equal(payload.deliveryMethod, 'sync')
-  assert.equal(payload.ipAdapters[0].model, 'runware:55@3')
-  assert.deepEqual(payload.ipAdapters[0].guideImages, [REFERENCE])
-  assert.equal(payload.ipAdapters[0].weight, 0.7)
+  assert.equal(options.cache, 'no-store')
+  assert.deepEqual(payload, {
+    model: MODEL, positivePrompt: input.prompt, width: 768, height: 1024, steps: 8, CFGScale: 1,
+    lora: [{ model: selected.identityProfile.profile.identity.model, weight: 1 }],
+    taskType: 'imageInference', taskUUID: payload.taskUUID, numberResults: 1,
+    deliveryMethod: 'sync', outputType: 'URL', outputFormat: 'WEBP',
+  })
   assert.match(payload.taskUUID, /^[0-9a-f-]{36}$/)
-  assert.equal(payload.seedImage, undefined)
-  assert.equal(payload.strength, undefined)
-  assert.equal(payload.lora, undefined)
-  assert.doesNotMatch(payload.negativePrompt, /\bmale\b|\bman\b/)
+  for (const key of ['inputs', 'ipAdapters', 'seedImage', 'strength', 'negativePrompt']) assert.equal(payload[key], undefined)
+  assert(!JSON.stringify(payload).includes(REFERENCE))
 })
 
-test('female references and all valid levels retain the same neutral provider contract', async () => {
+test('female identities and all valid levels retain the admitted text-plus-LoRA provider contract', async () => {
   const h = harness()
-  const provider = h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env)
+  const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, { gender: 'female', archetype: 'model' })
   for (let level = 1; level <= 5; level++) {
-    const result = await provider.generate({ ...request, level, referenceImageUrl: REFERENCE.replace('male.webp', 'female.webp') })
-    assert.equal(result.imageUrl, IMAGE)
+    const input = requestFor(selected, { level, referenceImageUrl: REFERENCE.replace('male.webp', 'female.webp') })
+    assert.equal((await selected.provider.generate(input)).imageUrl, IMAGE)
+    const payload = h.calls.at(-1).payload
+    assert.equal(payload.model, MODEL)
+    assert.deepEqual(payload.lora, [{ model: selected.identityProfile.profile.identity.model, weight: 1 }])
+    assert.equal(payload.inputs, undefined)
+    assert.equal(payload.ipAdapters, undefined)
+    assert(!JSON.stringify(payload).includes(input.referenceImageUrl))
   }
   assert.equal(h.calls.length, 5)
   assert.equal(new Set(h.calls.map(c => c.payload.taskUUID)).size, 5)
 })
 
-for (const [overrides, message] of [
-  [{ IMAGE_PROVIDER: 'invalid' }, 'image_provider_invalid'],
-  [{ IMAGE_PROVIDER: '' }, 'image_provider_invalid'],
-  [{ RUNWARE_API_KEY: '' }, 'runware_api_key_missing_or_invalid'],
-  [{ RUNWARE_MODEL: '' }, 'runware_model_not_reviewed'],
-  [{ RUNWARE_MODEL: 'stability:sdxl@1' }, 'runware_model_not_reviewed'],
-  [{ RUNWARE_MODEL: 'runware:100@1' }, 'runware_model_not_reviewed'],
-  [{ RUNWARE_IP_ADAPTER_MODEL: 'runware:55@8' }, 'runware_ip_adapter_incompatible'],
-  [{ RUNWARE_LORA_MODEL: 'taboorealm:10011@1' }, 'runware_lora_not_reviewed'],
-  [{ NEXT_PUBLIC_ASSETS_BASE_URL: 'http://127.0.0.1' }, 'runware_invalid_url'],
+// Retired model/adapter knobs cannot authorize SDXL, a combined reference or a different identity.
+for (const [overrides, kind, message] of [
+  [{ IMAGE_PROVIDER: 'invalid' }, 'factory', 'image_provider_invalid'],
+  [{ IMAGE_PROVIDER: '' }, 'factory', 'image_provider_invalid'],
+  [{ RUNWARE_API_KEY: '' }, 'factory', 'runware_api_key_missing_or_invalid'],
+  [{ RUNWARE_MODEL: '' }, 'model', 'runware_model_not_reviewed'],
+  [{ RUNWARE_MODEL: 'stability:sdxl@1' }, 'model', 'runware_model_not_reviewed'],
+  [{ RUNWARE_MODEL: 'runware:100@1' }, 'model', 'runware_model_not_reviewed'],
+  [{ RUNWARE_IP_ADAPTER_MODEL: 'runware:55@8' }, 'adapter', 'runware_model_not_reviewed'],
+  [{ RUNWARE_LORA_MODEL: 'taboorealm:10011@1' }, 'identity', 'character_image_identity_invalid'],
+  [{ NEXT_PUBLIC_ASSETS_BASE_URL: 'http://127.0.0.1' }, 'reference', 'runware_reference_snapshot_changed'],
 ]) {
   test(`configuration rejects before HTTP: ${message} ${JSON.stringify(overrides)}`, async () => {
     const h = harness(overrides)
-    await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(), { message })
+    if (kind === 'factory') {
+      await assert.rejects(h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER), { message })
+    } else if (kind === 'model' || kind === 'adapter') {
+      const api = h.load('@/lib/runware')
+      assert.throws(() => api.createRunwareClient(undefined, h.env), { message: 'runware_sdxl_retired' })
+      const inference = api.createRunwareInference(undefined, h.env)
+      await assert.rejects(inference(kind === 'model' ? { model: h.env.RUNWARE_MODEL } : {
+        model: MODEL, ipAdapters: [{ model: h.env.RUNWARE_IP_ADAPTER_MODEL }],
+      }), { message })
+    } else {
+      const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER)
+      const input = requestFor(selected)
+      if (kind === 'identity') {
+        await assert.rejects(selected.provider.generate({ ...input, identity: { ...input.identity,
+          profile: { ...input.identity.profile, identity: { ...input.identity.profile.identity, model: h.env.RUNWARE_LORA_MODEL } },
+        } }), { message })
+      } else {
+        assert.throws(() => h.load('@/lib/runware').createRunwareClient(undefined, h.env), { message: 'runware_sdxl_retired' })
+        await assert.rejects(selected.provider.generate({ ...input, referenceContract: { source: h.env.NEXT_PUBLIC_ASSETS_BASE_URL } }), { message })
+      }
+    }
     assert.equal(h.calls.length, 0)
+    assert.ok(!h.imports.includes('@/lib/wiro-image-provider'))
   })
 }
 
@@ -118,25 +159,29 @@ for (const referenceImageUrl of [
   'https://user:pass@images.example.invalid/characters/a.webp', 'https://images.example.invalid/characters/',
   'https://images.example.invalid/characters/%2fsecret',
 ]) {
-  test(`reference rejected before HTTP: ${referenceImageUrl}`, async () => {
+  test(`retired reference channel rejects before HTTP: ${referenceImageUrl}`, async () => {
     const h = harness()
-    const client = h.load('@/lib/runware').createRunwareClient(undefined, h.env)
-    await assert.rejects(client.generate(request.prompt, referenceImageUrl, 1), /runware_invalid_/)
+    assert.throws(() => h.load('@/lib/runware').createRunwareClient(undefined, h.env), { message: 'runware_sdxl_retired' })
+    const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER)
+    await assert.rejects(selected.provider.generate({ ...requestFor(selected, { referenceImageUrl }),
+      referenceContract: { source: referenceImageUrl },
+    }), { message: 'runware_reference_snapshot_changed' })
     assert.equal(h.calls.length, 0)
   })
 }
 
 test('invalid prompt/level and already aborted/expired requests never send HTTP', async () => {
   const h = harness()
-  const { createRunwareClient } = h.load('@/lib/runware')
-  const client = createRunwareClient(undefined, h.env)
-  for (const [prompt, level] of [['x', 1], ['x'.repeat(3001), 1], [request.prompt, 0], [request.prompt, 1.5]]) {
-    await assert.rejects(client.generate(prompt, REFERENCE, level), /runware_invalid_request/)
+  const factory = h.load('@/lib/image-provider-factory')
+  const selected = await factory.createImageProvider(undefined, CHARACTER)
+  for (const [prompt, level] of [['x', 1], ['x'.repeat(10001), 1], [request.prompt, 0], [request.prompt, 1.5]]) {
+    await assert.rejects(selected.provider.generate(requestFor(selected, { prompt, level })), { message: 'runware_invalid_request' })
   }
   for (const options of [{ deadlineAt: Date.now() - 1 }, { signal: AbortSignal.abort() }]) {
-    await assert.rejects(createRunwareClient(options, h.env).generate(request.prompt, REFERENCE, 1), /operation_deadline_exceeded/)
+    const bounded = await factory.createImageProvider(options, CHARACTER)
+    await assert.rejects(bounded.provider.generate(requestFor(bounded)), { message: 'operation_deadline_exceeded' })
   }
-  assert.throws(() => createRunwareClient({ deadlineAt: NaN }, h.env), /invalid_operation_deadline/)
+  await assert.rejects(factory.createImageProvider({ deadlineAt: NaN }, CHARACTER), { message: 'invalid_operation_deadline' })
   assert.equal(h.calls.length, 0)
 })
 
@@ -158,8 +203,8 @@ const invalidResponses = [
 for (const [name, respond, message] of invalidResponses) {
   test(`single attempt, controlled error and no fallback: ${name}`, async () => {
     const h = harness({}, respond)
-    const { provider } = await h.load('@/lib/image-provider-factory').createImageProvider()
-    await assert.rejects(provider.generate(request), { message })
+    const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER)
+    await assert.rejects(selected.provider.generate(requestFor(selected)), { message })
     assert.equal(h.calls.length, 1)
     assert.ok(!h.imports.includes('@/lib/wiro-image-provider'))
   })
@@ -168,15 +213,18 @@ for (const [name, respond, message] of invalidResponses) {
 test('deadline and parent abort propagate to the mocked HTTP request, without retry', async () => {
   for (const useParent of [false, true]) {
     const controller = new AbortController()
-    const h = harness({}, (p, options) => new Promise((resolve, reject) => {
+    const h = harness({}, (_payload, options) => new Promise((_resolve, reject) => {
       options.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true })
     }))
-    const client = h.load('@/lib/runware').createRunwareClient({
+    const factory = h.load('@/lib/image-provider-factory')
+    // Compile the real module graph before measuring the transport deadline.
+    await factory.createImageProvider(undefined, CHARACTER)
+    const selected = await factory.createImageProvider({
       deadlineAt: Date.now() + (useParent ? 1000 : 40), signal: controller.signal,
-    }, h.env)
-    const pending = client.generate(request.prompt, REFERENCE, 1)
+    }, CHARACTER)
+    const pending = selected.provider.generate(requestFor(selected))
     if (useParent) controller.abort()
-    await assert.rejects(pending, /operation_deadline_exceeded/)
+    await assert.rejects(pending, { message: 'operation_deadline_exceeded' })
     assert.equal(h.calls.length, 1)
     assert.equal(h.calls[0].options.signal.aborted, true)
   }
@@ -213,20 +261,21 @@ test('Wiro requires its own credential and invalid factory deadlines fail before
   assert.ok(!h.imports.includes('@/lib/wiro-image-provider'))
 })
 
-test('legacy Runware function signature still delegates using the isolated environment', async () => {
+test('legacy Runware function signature rejects retired SDXL without HTTP', async () => {
   const h = harness()
-  const result = await h.load('@/lib/runware').generateRunwareImage(request.prompt, REFERENCE, 1)
-  assert.equal(result, IMAGE)
-  assert.equal(h.calls.length, 1)
+  await assert.rejects(h.load('@/lib/runware').generateRunwareImage(request.prompt, REFERENCE, 1), { message: 'runware_sdxl_retired' })
+  assert.throws(() => h.load('@/lib/runware').createRunwareClient(undefined, h.env), { message: 'runware_sdxl_retired' })
+  assert.equal(h.calls.length, 0)
 })
 
-test('SDXL accepts reference identity and rejects unsupported identity before HTTP', async () => {
+test('Turbo accepts its admitted identity and rejects forged identities; SDXL remains retired', async () => {
   const h = harness()
-  const provider = h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env)
-  const identity = { characterKey: 'male_actor', version: 1, mode: 'reference', referenceImageUrl: REFERENCE }
-  assert.equal((await provider.generate({ ...request, identity })).imageUrl, IMAGE)
-  for (const change of [{ mode: 'identity_lora' }, { mode: 'unknown' }, { version: 0 }, { referenceImageUrl: 'https://different.invalid' }]) {
-    await assert.rejects(provider.generate({ ...request, identity: { ...identity, ...change } }), /identity_(invalid|unsupported)/)
+  assert.throws(() => h.load('@/lib/runware-image-provider').createRunwareImageProvider(undefined, h.env), { message: 'runware_sdxl_retired' })
+  const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER)
+  const input = requestFor(selected)
+  assert.equal((await selected.provider.generate(input)).imageUrl, IMAGE)
+  for (const change of [{ mode: 'reference' }, { mode: 'unknown' }, { version: 0 }, { referenceImageUrl: 'https://different.invalid' }]) {
+    await assert.rejects(selected.provider.generate({ ...input, identity: { ...input.identity, ...change } }), { message: 'character_image_identity_invalid' })
   }
   assert.equal(h.calls.length, 1)
 })
@@ -257,16 +306,33 @@ test('real Wiro adapters preserve arguments/options and reject LoRA before submi
   }
   assert.equal(calls.length, 2)
 })
-test('Runware never falls back to the commercial base when the assets base is absent',()=>{
- const h=harness({NEXT_PUBLIC_ASSETS_BASE_URL:undefined,NEXT_PUBLIC_R2_PUBLIC_URL:'https://commercial.example.invalid'})
- assert.throws(()=>h.load('@/lib/runware').createRunwareClient(undefined,h.env),/runware_invalid_url/)
- assert.equal(h.calls.length,0)
+test('Runware never falls back to the commercial base when the assets base is absent', async () => {
+  const commercial = 'https://commercial.example.invalid'
+  const h = harness({ NEXT_PUBLIC_ASSETS_BASE_URL: undefined, NEXT_PUBLIC_R2_PUBLIC_URL: commercial })
+  assert.throws(() => h.load('@/lib/runware').createRunwareClient(undefined, h.env), { message: 'runware_sdxl_retired' })
+  assert.equal(h.calls.length, 0)
+  const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER)
+  await selected.provider.generate(requestFor(selected))
+  const payload = h.calls[0].payload
+  assert.equal(payload.inputs, undefined)
+  assert.equal(payload.ipAdapters, undefined)
+  assert(!JSON.stringify(payload).includes(commercial))
+  assert(!JSON.stringify(payload).includes(REFERENCE))
+  assert.equal(h.calls.length, 1)
 })
-test('Runware references use the assets origin while the commercial origin remains separate',async()=>{
- const h=harness({NEXT_PUBLIC_R2_PUBLIC_URL:'https://commercial.example.invalid'})
- const client=h.load('@/lib/runware').createRunwareClient(undefined,h.env)
- await client.generate(request.prompt,REFERENCE,1)
- assert.deepEqual(h.calls[0].payload.ipAdapters[0].guideImages,[REFERENCE])
- await assert.rejects(client.generate(request.prompt,'https://commercial.example.invalid/characters/male.webp',1),/runware_invalid_reference/)
- assert.equal(h.calls.length,1)
+test('Runware text-plus-LoRA never submits assets or commercial reference origins', async () => {
+  const commercial = 'https://commercial.example.invalid'
+  const h = harness({ NEXT_PUBLIC_R2_PUBLIC_URL: commercial })
+  const selected = await h.load('@/lib/image-provider-factory').createImageProvider(undefined, CHARACTER)
+  await selected.provider.generate(requestFor(selected))
+  const payload = h.calls[0].payload
+  assert.equal(payload.model, MODEL)
+  assert.deepEqual(payload.lora, [{ model: selected.identityProfile.profile.identity.model, weight: 1 }])
+  for (const key of ['inputs', 'seedImage', 'strength', 'ipAdapters']) assert.equal(payload[key], undefined)
+  assert(!JSON.stringify(payload).includes('images.example.invalid'))
+  assert(!JSON.stringify(payload).includes(commercial))
+  await assert.rejects(selected.provider.generate({ ...requestFor(selected, { referenceImageUrl: commercial + '/characters/male.webp' }),
+    referenceContract: { source: commercial },
+  }), { message: 'runware_reference_snapshot_changed' })
+  assert.equal(h.calls.length, 1)
 })

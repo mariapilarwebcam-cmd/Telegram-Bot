@@ -39,8 +39,8 @@ test('lower intensity preserves identity and selects only the softer stage',()=>
   assert(output.includes(catalog[key].en.identity));assert(output.includes(catalog[key].en.stages[0]));assert(!output.includes(catalog[key].en.stages[4]))
  }
 })
-test('economic, LoRA, visual, pool and recovery modules remain exact',()=>{
- const before=process.env.C_BASELINE_ROOT;assert(before)
+test('phase7 protected economic, LoRA, visual, pool and recovery modules remain exact',()=>{
+ const approved=require('./fixtures/phase7-approved-production-sha256.json');assert.equal(approved.commit,'2b15ed8e754c05a80431bf5a3fad0427929add21')
  for(const file of ['lib/chat-operations.ts','lib/audio-legacy-operations.ts','lib/audio-operations.ts','lib/image-operations.ts','lib/image-prompt.ts','lib/runware-turbo-compositor.ts','lib/character-image-profiles.ts','lib/content-policy.ts','lib/commercial-opportunities.ts','lib/photo-pool-delivery.ts','package.json','package-lock.json'])
- assert.deepEqual(fs.readFileSync(path.join(__dirname,'..',file)),fs.readFileSync(path.join(before,file)),file)
+ assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(__dirname,'..',file))).digest('hex'),approved.files[file],file)
 })

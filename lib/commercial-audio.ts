@@ -1,7 +1,7 @@
 import {mediaAffinity} from './commercial-media-learning'
-import {newAudioVoiceSnapshot} from './audio-render-policy'
+import {newAudioVoiceSnapshot,assertAudioVoiceSnapshot} from './audio-render-policy'
 import {resolveConversationLanguage} from './conversation-language'
-import {launchVoiceSnapshot} from './audio-voice-contract-v3'
+import {launchVoiceSnapshot,assertAudioVoiceSnapshotV3} from './audio-voice-contract-v3'
 import {privateAudioStorageReady} from './audio-r2'
 import {assertDurableAudioProvidersReady} from './ai'
 import {getAudioCost} from './levels'
@@ -15,6 +15,30 @@ async function commercialLanguage(db:MediaDB,user:string,character:any){
  const u=await mediaOne(db,'SELECT language FROM users WHERE telegram_id=?',[user])
  return resolveConversationLanguage(db,user,character.gender==='male'?'male':'female',u?.language)
 }
+async function commercialVoiceTerms(db:MediaDB,user:string,character:any){
+ const language=await commercialLanguage(db,user,character)
+ if(language.installed)return {v:2 as const,voiceSnapshot:launchVoiceSnapshot(language.voice)}
+ const voice=newAudioVoiceSnapshot(character.gender,character.archetype)
+ return {v:1 as const,voice_id:voice.tts.voice_id,profile:voice.voice.profile}
+}
+const contextChanged=()=>Error('commercial_opportunity_context_changed')
+function commercialAudioTerms(raw:unknown){
+ let t:any
+ try{t=JSON.parse(String(raw))}catch{throw contextChanged()}
+ if(!t||typeof t!=='object'||Array.isArray(t)||![1,2].includes(t.v))throw contextChanged()
+ const keys=['v','revision','level','presentationLevel','scene','price','campaign',...(t.v===1?['voice_id','profile']:['voiceSnapshot'])].sort()
+ if(Object.keys(t).sort().join(',')!==keys.join(',')||!Number.isSafeInteger(t.revision)||t.revision<0||
+  !Number.isInteger(t.level)||t.level<1||t.level>5||!Number.isInteger(t.presentationLevel)||t.presentationLevel<1||t.presentationLevel>t.level||
+  !Number.isSafeInteger(t.price)||t.price<0||!(t.scene===null||typeof t.scene==='string')||!(t.campaign===null||typeof t.campaign==='string'))throw contextChanged()
+ if(t.v===1){
+  if(typeof t.voice_id!=='string'||!/^[a-zA-Z0-9_-]{1,128}$/.test(t.voice_id)||typeof t.profile!=='string')throw contextChanged()
+ }else try{assertAudioVoiceSnapshotV3(t.voiceSnapshot)}catch{throw contextChanged()}
+ return t
+}
+function sameSnapshot(a:any,b:any):boolean{
+ const canonical=(v:any):any=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v
+ return JSON.stringify(canonical(a))===JSON.stringify(canonical(b))
+}
 export async function prepareCommercialAudio(db:MediaDB,input:any){
  if(!await audioCommercialReady(input.character,await commercialLanguage(db,input.userId,input.character)))return {enabled:true}
  const tx=await db.transaction('write');try{
@@ -26,13 +50,13 @@ export async function prepareCommercialAudio(db:MediaDB,input:any){
  const affinity=await mediaAffinity(tx,user,id,'audio',input.signal?.scene??null)
  if(affinity.veto){await tx.rollback();return {enabled:true}}
  const publication=await mediaOne(tx,"SELECT id FROM conversation_history WHERE id=? AND telegram_id=? AND character_id=? AND role='assistant'",[message,user,id]);if(!publication)throw Error('commercial_source_invalid')
- const voice=newAudioVoiceSnapshot(character.gender,character.archetype),opportunity=mediaUUID()
+ const voiceTerms=await commercialVoiceTerms(tx,user,character),opportunity=mediaUUID()
  const config=promotionConfiguration()
  const prior=await mediaOne(tx,"SELECT id FROM inventory_operation_results WHERE user_id=? AND operation_kind='audio' AND status='succeeded' LIMIT 1",[user])
  const claimed=await mediaOne(tx,'SELECT budget_key FROM commercial_promotion_budgets WHERE user_id=? AND campaign=?',[user,config.campaign])
  const promo=config.enabled&&!prior&&!claimed
- const context={v:1,revision:frame.revision,voice_id:voice.tts.voice_id,profile:voice.voice.profile,level:input.level,presentationLevel:input.presentationLevel??input.level,scene:input.signal?.scene??null,price:promo?0:getAudioCost(input.level),campaign:promo?config.campaign:null}
- const es=input.lang!=='en',invitation=character.character_name+': '+(promo?(es?'Si te apetece, puedo preparar una muestra de audio gratuita.':'If you like, I can prepare a free audio sample.'):(es?'Podria contartelo en un audio. Puedes consultar las opciones antes de aceptarlo.':'I could tell you in an audio. You can review the options before accepting.'))
+ const context={...voiceTerms,revision:frame.revision,level:input.level,presentationLevel:input.presentationLevel??input.level,scene:input.signal?.scene??null,price:promo?0:getAudioCost(input.level),campaign:promo?config.campaign:null}
+ const es=(voiceTerms.v===2?voiceTerms.voiceSnapshot.voice.language:input.lang)!=='en',invitation=character.character_name+': '+(promo?(es?'Si te apetece, puedo preparar una muestra de audio gratuita.':'If you like, I can prepare a free audio sample.'):(es?'Podria contartelo en un audio. Puedes consultar las opciones antes de aceptarlo.':'I could tell you in an audio. You can review the options before accepting.'))
  await tx.execute({sql:'INSERT INTO commercial_audio_opportunities(id,user_id,character_id,message_id,mode,revision,context_json,invitation,expires_at) VALUES(?,?,?,?,?,?,?,?,?)',args:[opportunity,user,id,message,promo?'audio_promo':'audio',frame.revision,JSON.stringify(context),invitation,frame.now+P.opportunitySeconds]})
  await recordAction(tx,user,id,'audio',opportunity,message,sequence,frame.explicit)
  await tx.execute({sql:'UPDATE conversation_history SET content=content||? WHERE id=?',args:['\n\n'+invitation,message]})
@@ -46,8 +70,16 @@ export async function claimCommercialAudio(tx:any,input:{owner:string;characterI
  await mediaOwner(tx,input.owner,input.characterId)
  const o=await mediaOne(tx,'SELECT * FROM commercial_audio_opportunities WHERE id=? AND user_id=? AND character_id=?',[input.commercialOpportunityId,input.owner,input.characterId])
  if(!o||o.status!=='ready'||o.expires_at<=Math.floor(Date.now()/1000))throw Error('commercial_opportunity_expired')
- const state=await commercialState(tx,input.owner,input.characterId),terms=JSON.parse(o.context_json),voice=newAudioVoiceSnapshot(character.gender,character.archetype)
- if(!state.enabled||state.state.blocked.includes('audio')||state.revision!==o.revision||terms.level!==level||terms.voice_id!==voice.tts.voice_id||terms.profile!==voice.voice.profile)throw Error('commercial_opportunity_context_changed')
+ const state=await commercialState(tx,input.owner,input.characterId),terms=commercialAudioTerms(o.context_json)
+ if(!state.enabled||state.state.blocked.includes('audio')||state.revision!==o.revision||terms.revision!==o.revision||terms.level!==level)throw contextChanged()
+ if(terms.v===1){
+  // Missing historical bindings fail before funding; never substitute a v3 voice.
+  const voice=newAudioVoiceSnapshot(character.gender,character.archetype)
+  if(terms.voice_id!==voice.tts.voice_id||terms.profile!==voice.voice.profile)throw contextChanged()
+ }else{
+  const current=await commercialVoiceTerms(tx,input.owner,character)
+  if(current.v!==2||!sameSnapshot(terms.voiceSnapshot,current.voiceSnapshot))throw contextChanged()
+ }
  if(o.mode==='audio_promo'){
   const config=promotionConfiguration();if(config.campaign!==terms.campaign)throw Error('commercial_promotion_disabled')
   await reserveAudioPromotion(tx,{user:input.owner,opportunity:o.id,request:input.requestId},config)
@@ -59,6 +91,20 @@ export async function claimCommercialAudio(tx:any,input:{owner:string;characterI
 }
 export async function bindCommercialAudio(tx:any,input:any,operation:number){
  if(!input.commercialOpportunityId)return
+ // Reservation, plan persistence and this check share one transaction.
+ // Mismatch rolls back funding and the claim before any provider can start.
+ const offer=await mediaOne(tx,"SELECT context_json FROM commercial_audio_opportunities WHERE id=? AND user_id=? AND character_id=? AND request_id=? AND status='started'",[input.commercialOpportunityId,input.owner,input.characterId,input.requestId])
+ const detail=await mediaOne(tx,"SELECT d.snapshot_json FROM multimedia_operation_details d JOIN inventory_operation_results o ON o.id=d.operation_id WHERE o.id=? AND o.user_id=? AND o.character_id=? AND o.operation_kind='audio' AND o.operation_key=?",[operation,input.owner,input.characterId,input.requestId])
+ if(!offer||!detail)throw contextChanged()
+ const terms=commercialAudioTerms(offer.context_json)
+ let plan:any
+ try{plan=JSON.parse(String(detail.snapshot_json)).terms.plan}catch{throw contextChanged()}
+ if(terms.v===2){
+  if(!sameSnapshot(terms.voiceSnapshot,plan?.providerConfig)||plan?.audioSnapshot?.lang!==terms.voiceSnapshot.voice.language||plan?.audioSnapshot?.gender!==terms.voiceSnapshot.voice.gender)throw contextChanged()
+ }else{
+  try{assertAudioVoiceSnapshot(plan?.providerConfig)}catch{throw contextChanged()}
+  if(plan.providerConfig.tts.voice_id!==terms.voice_id||plan.providerConfig.voice.profile!==terms.profile)throw contextChanged()
+ }
  const r=await tx.execute({sql:"UPDATE commercial_audio_opportunities SET operation_id=? WHERE id=? AND user_id=? AND character_id=? AND request_id=? AND status='started' AND operation_id IS NULL",args:[operation,input.commercialOpportunityId,input.owner,input.characterId,input.requestId]})
  if(r.rowsAffected!==1)throw Error('commercial_operation_link_conflict')
  await linkPromotionOperation(tx,input.owner,input.commercialOpportunityId,input.requestId,operation)

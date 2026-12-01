@@ -64,7 +64,7 @@ for(const mutate of [
  "UPDATE inventory_operation_results SET audio_r2_key='private-audio/v1/operations/999.wav'",
  "UPDATE inventory_operation_results SET audio_r2_key='audio/operations/1.wav'"
 ])test('private audio: association/key mismatch cannot expose an object: '+mutate,async t=>{
- const h=await room(t);h.token();await h.post();h.database.exec(mutate)
+ const h=await room(t);h.token();if(mutate.startsWith('UPDATE inventory_operation_results')){const current=await room(t);current.token();await current.post();assert.throws(()=>current.database.exec(mutate),/coordinator/);await h.generateHistoricalAudio()}else await h.post();h.database.exec(mutate)
  assert.equal((await h.getContent()).status,404);assert.equal(h.downloads.length,0)
 })
 test('private audio: internal storage failures never expose SDK errors, keys or secrets',async t=>{
@@ -138,7 +138,7 @@ test('private R2: absent objects are normalized without exposing storage details
 
 test('private audio: an older public stored object is not published as a private delivered result',async t=>{
  const h=await room(t);h.token()
- h.faults.push({match:/INSERT INTO conversation_history/,remaining:2});await h.post()
+ h.faults.push({match:/INSERT INTO conversation_history/,remaining:2});await h.generateHistoricalAudio()
  h.database.exec("UPDATE inventory_operation_results SET audio_r2_key='audio/operations/1.wav'")
  const r=await h.reconcile()
  assert.equal(r.status,500)

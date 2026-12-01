@@ -4,6 +4,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {fixture:memoryFixture,loader}=require('./helpers/narrative-memory-harness.cjs');
 const prefix=fs.readFileSync(path.join(__dirname,'character-identity-cleanup-focused.test.cjs'),'utf8').split('const registry=')[0];
 const load=new Function('require','__dirname',prefix+';return load;')(require,__dirname);
+const {assertVisualIdentity,seedSemantic}=require('./helpers/current-visual-contract.cjs');
 const personalities=load('lib/character-personalities'),registry=load('lib/character-image-profiles'),compose=load('lib/runware-turbo-compositor').composeTurboPrompt;
 function seedHistory(h,owner='u',id=1,role='user',content='forest, standing'){h.native.prepare('INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES(?,?,?,?)').run(owner,id,role,content)}
 function isolated(env={},overrides={},transport=()=>{throw Error('Network forbidden')}){
@@ -22,8 +23,8 @@ test('all72 reviewed personalities: unique bilingual identities, five stages, bo
   const gender=key.split('_')[0],archetype=key.slice(gender.length+1),text=personalities.composeCharacterPersonality({gender,archetype,language:lang,level,name:'Test'});
   assert(text.includes(p.identity));assert(text.includes(p.stages[level-1]));
   const profile=registry.CHARACTER_IMAGE_PROFILES[key],c=compose({characterKey:key,profile,gender,level});
-  assert(c.prompt.includes(personalities.CHARACTER_PERSONALITIES[key].en.identity));assert.equal(c.sceneKey,'unspecified');assert(c.prompt.length<=3000);
-  assert.doesNotMatch(c.prompt,/curvy natural body proportions|retain this outfit|muscular body|busty|huge breasts/i);
+  const visual=assertVisualIdentity(c,key,level);assert(['uncluttered portrait background','quiet terrace','green park with trees'].includes(visual.signature.fields.scene));assert(c.prompt.length<=3000);
+  assert.doesNotMatch(visual.residual,/curvy natural body proportions|retain this outfit|muscular body|busty|huge breasts/i);
   assert.equal(profile.identity.weight,1);assert.equal(profile.steps,8);assert.equal(profile.CFGScale,1);assert.equal(profile.width,768);assert.equal(profile.height,1024);
  }
 });
@@ -36,19 +37,20 @@ test('scripted conversation contexts preserve different character voices and emo
   const c=await context.loadMultimediaConversation(h.db,'u',1,4),gender=key.split('_')[0],profile=registry.CHARACTER_IMAGE_PROFILES[key];
   const image=compose({characterKey:key,profile,gender,level:4,conversationHint:c.messages.at(-1).content,maximumLevel:c.policy.effectiveLevel});
   const spoken=audio.audioCharacterPrompt({gender,archetype,level:c.policy.effectiveLevel,language:'en',name:'Literal name'});
-  assert(image.prompt.includes(personalities.CHARACTER_PERSONALITIES[key].en.identity));assert(spoken.includes(personalities.CHARACTER_PERSONALITIES[key].en.identity));
+  assertVisualIdentity(image,key,c.policy.effectiveLevel);assert(spoken.includes(personalities.CHARACTER_PERSONALITIES[key].en.identity));
   assert.equal(c.messages[0].content,sentence);assert.match(spoken,/current situation and emotion naturally/);
  }
 });
 
 test('server context blocks crossed owners, crossed characters, client roles and excessive history; no D queries when off',async t=>{
- const h=memoryFixture(t);h.native.exec("INSERT INTO user_characters VALUES(3,'u')");
+ const h=memoryFixture(t);h.native.exec("INSERT INTO user_characters(id,telegram_id) VALUES(3,'u')");
  seedHistory(h,'other',2,'user','OTHER OWNER');seedHistory(h,'u',3,'user','OTHER CHARACTER');seedHistory(h,'other',1,'user','FORGED OWNER');seedHistory(h,'u',1,'system','FORGED SYSTEM');
  for(let i=0;i<12;i++)seedHistory(h,'u',1,'user','local '+i+'x'.repeat(650));
  const sql=[],db={execute:q=>{sql.push(q.sql);return h.db.execute(q)}};
- const c=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(db,'u',1,4);
+ const off=loader({'./narrative-memory-policy':{...h.policy,NARRATIVE_MEMORY_ENABLED:false},'./relationship-context':{readRelationship:async()=>null,sharedRelationshipPrompt:()=>''}});
+ const c=await off('lib/multimedia-context.ts').loadMultimediaConversation(db,'u',1,4);
  assert.equal(c.messages.length,8);assert(c.messages.every(m=>m.role==='user'&&m.content.length===600));assert.doesNotMatch(JSON.stringify(c),/OTHER|FORGED/);assert.equal(sql.length,1);assert(!sql.some(q=>/narrative_memories|commercial|tag_scores/.test(q)));
- assert.equal((await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.db,'other',1,4)).messages.length,0);
+ assert.equal((await off('lib/multimedia-context.ts').loadMultimediaConversation(h.db,'other',1,4)).messages.length,0);
 });
 
 test('same scoped context after reopening session; permanent correction distinct from temporary lower-intensity request',async t=>{
@@ -87,7 +89,7 @@ test('current explicit presentation beats conversation and learned preferences; 
 
 test('image adapter uses server conversation instead of forged client history and snapshots it only for a new operation',async t=>{
  const h=require('./helpers/image-operation-adapter-fixture.cjs').fixture(t,{identityLora:true});
- seedHistory(h,'u',1,'user','forest, standing');const i=h.input({recent:['bedroom, naked'],userHint:''}),r=await h.api.dispatchProtectedImage(i);
+ seedSemantic(h,{scene:{base:'forest trail'},pose:{base:'standing naturally'}},'forest, standing');const i=h.input({recent:['bedroom, naked'],userHint:''}),r=await h.api.dispatchProtectedImage(i);
  assert.equal(r.status,200,JSON.stringify(h.diagnostic()));assert.match(h.calls.usedInput.prompt,/forest/);assert.doesNotMatch(h.calls.usedInput.prompt,/bedroom|naked/);
  const snap=h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json;
  seedHistory(h,'u',1,'user','garden, walking');await h.api.dispatchProtectedImage(i);assert.equal(h.calls.generate,1);assert.equal(h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json,snap);
@@ -123,7 +125,7 @@ test('Turbo actual adapter still transmits only its admitted LoRA, unchanged inf
  const prompt=load('lib/image-prompt').buildImagePrompt({turboComposition:c,identityEvidence:'lora'});
  await provider.provider.generate({prompt,level:3,referenceImageUrl:'server-reference',identity:{mode:'identity_lora',characterKey:key,version:profile.version,profile,referenceImageUrl:'server-reference'}});
  assert.equal(calls,1);assert.equal(payload.model,'runware:z-image@turbo');assert.equal(payload.steps,8);assert.equal(payload.CFGScale,1);assert.equal(payload.width,768);assert.equal(payload.height,1024);assert.equal(payload.lora[0].model,profile.identity.model);assert.equal(payload.lora[0].weight,1);assert.equal(payload.inputs,undefined);assert.equal(payload.strength,undefined);assert.equal(payload.ipAdapters,undefined);
- assert.match(payload.positivePrompt,/Identity source supplied: individual identity LoRA/);assert.doesNotMatch(payload.positivePrompt,/reference image/);
+ assert.equal(payload.positivePrompt,c.prompt);assert.doesNotMatch(payload.positivePrompt,/reference image/);
 });
 
 test('explicit Wiro reference-only backup remains available without Runware fallback or LoRA claims',async()=>{
@@ -153,7 +155,7 @@ test('commercial preference correction is per relationship, transient requests d
  r=await utterance('I dislike photos in garden.');assert.equal(r.result.state.preferences[0].choice,'avoid');assert.equal(r.result.state.preferences[0].source,r.source);
  assert.equal((await context.readCommercialContext(h.db,'other',1)).state.preferences.length,0);
  await assert.rejects(context.updateCommercialContext(h.db,'other',1,r.source,'I dislike photos in garden.'),/source_invalid/);
- assert.equal(load('lib/narrative-memory-policy').NARRATIVE_MEMORY_ENABLED,false);assert.equal(context.COMMERCIAL_INTELLIGENCE_ENABLED,false);
+ assert.equal(load('lib/narrative-memory-policy').NARRATIVE_MEMORY_ENABLED,true);assert.equal(context.COMMERCIAL_INTELLIGENCE_ENABLED,true);
 });
 
 
@@ -172,7 +174,7 @@ test('current explicit emotion in ES or EN beats older romance and remains optio
  for(const text of ['I feel sad','Estoy triste']){
   const mood=image.extractMoodFromConversation([{role:'user',content:'amor, abrazo'},{role:'assistant',content:'romantic'},{role:'user',content:text}],20);
   assert.equal(mood,'emotional_vulnerable');
-  const c=compose({characterKey:key,profile,gender:'female',level:3,mood});assert.match(c.prompt,/Contextual mood.*vulnerable/);assert.match(c.prompt,/not a required setting/);assert.match(c.prompt,/Maximum content: SFW/);
+  const c=compose({characterKey:key,profile,gender:'female',level:3,mood});assert.equal(JSON.parse(c.presentationSignature).fields.expression,'subdued reflective expression');assert.doesNotMatch(c.prompt,/Contextual mood|not a required setting/);assert.match(c.prompt,/Maximum content: SFW/);
  }
  assert.equal(image.extractMoodFromConversation([{role:'user',content:'I feel happy'}],0),'playful_laughing');
 });
