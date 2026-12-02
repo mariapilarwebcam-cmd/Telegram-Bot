@@ -93,8 +93,11 @@ async def recover_delivery(request: Request):
     finally:
         await bot.session.close()
 
+from api.cron_monitor import monitor_cron, cron_result
+
 @app.get('/api/support/webhook/recover')
 @app.get('/recover')
+@monitor_cron('support-recover')
 async def recover_support_batch(request: Request):
     secret = os.getenv('CRON_SECRET', '')
     if not secret or not hmac.compare_digest(request.headers.get('authorization', ''), 'Bearer ' + secret):
@@ -104,7 +107,7 @@ async def recover_support_batch(request: Request):
     bot.session.timeout = 8
     try:
         async with asyncio.timeout(45):
-            return await sweep_support(bot)
+            return await sweep_support(bot, on_outcome=cron_result)
     except Exception:
         return JSONResponse({'error': 'support_recovery_unavailable'}, status_code=503)
     finally:

@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 load_dotenv()
 
 from api.bot.notification_delivery import sweep_commissions as sweep_referral_notifications
+from api.cron_monitor import monitor_cron, cron_result
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -33,6 +34,7 @@ app = FastAPI()
 
 @app.api_route("/", methods=["GET"])
 @app.api_route("/{path:path}", methods=["GET"])
+@monitor_cron('referral-notifications')
 async def run_referral_notifications_cron(request: Request, path: str = ""):
     # Autenticacion ANTES de crear ninguna instancia de Bot.
     if not CRON_SECRET:
@@ -64,4 +66,7 @@ async def run_referral_notifications_cron(request: Request, path: str = ""):
     # Nunca se reporta exito si la consulta global fallo.
     if summary.get("error"):
         return JSONResponse({"status": "error", **summary}, status_code=503)
+    cron_result(not summary.get("error") and summary.get("failed", 0) == 0
+                and summary.get("skipped_reason") != "disabled"
+                and summary.get("skipped", 0) == 0 and not summary.get("truncated", False))
     return JSONResponse({"status": "ok", **summary})

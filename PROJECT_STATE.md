@@ -1,3 +1,27 @@
+## Healthchecks: configurado por propietario y commit local autorizado - 2026-12-02
+
+El propietario confirma ocho checks gratuitos, calendarios, filtrosPOST, integraciones y las dos variablesProduction. CRON_MONITORING_ENABLED=false confirmado: envio sinactivar. Evidencia deconfiguracion aportada por elpropietario;no se leyeron secretos ni sehicieron cambios remotos.
+
+Se autoriza completar elcommitLOCAL delparcheHealthchecks aprobado sobrec825ed16aa038d9cb45222f6aa78074edfb6d59c,enwork/phase7-test-infrastructure. ElSHA definitivo,hashes,inventario yarbol limpio quedan registrados fuera delrepositorio enPhase7-Test-Repair-2b15ed8-20261201/Healthchecks-Local-Commit-20261202. Esta nota documental esla unica modificacion posterior a laentrega validada;no cambia producto ni pruebas.
+
+Las822fuentes coinciden con elinventario validado deHealthchecks antesdeactualizar esta nota;338/338pruebasfocalizadas,TypeScript0 ydiff-check0 conservados. No se repiten pruebas,auditorias,builds nimigraciones. Evidenciashistoricas4736integrales y180audio conservadas porsusrespectivoscandidatos. Lint544errores/186avisosaceptadotemporalmente,NOaprobado.
+
+Preparado SOLOcomandofuturo depushnormalfast-forward aGitHubmain,usandoURLexacta ySHAaprobado,conguardas dearbol limpio,remoto esperadoyascendencia. NOejecutarlo sin autorizacion depublicacion/despliegue:push a main puededisparar Vercel. No se usa originlocal,force,rebase,reset ni checkoutmain.
+
+VercelHobby,main,032-037instaladas,8cron,10voces,72LoRApeso1 yconfiguracionesaprobadasconservados. Promosgratuitas,img2img,ElusarcaOFF;inventariosinactivar. Sinpush,deploy,SQLremoto,inferencias,activaciones ogastos. Fase7ABIERTA,Fase8sininiciar.
+
+## Healthchecks: implementacion autorizada sin activar - 2026-12-02
+
+HEAD oficial c825ed16aa038d9cb45222f6aa78074edfb6d59c conservado. Working tree con parche de monitorizacion pendiente de revision/versionado posterior; NO commit, push, deploy ni activacion en este bloque. Dos helpers y once archivos productivos autorizados: una senal terminal por cron, resultado logico, timeouttotal1s, sinreintentos, POST sinbody ysinredirects, errores aislados tras cerrartransacciones. Calendarios, tablas, dependencias, credenciales, pagos, claims, consumos, reembolsos y recuperaciones conservados.
+
+Pruebas SOLOafectadas:233/233Node y105/105Python (338total),sinfallos/saltos/cancelaciones;TypeScript0 ygitdiff--check0. No integral4736,180audio,build,lint niauditoriasgenerales repetidos. Se conservan intentos ydosfallos iniciales defixturePython corregidos sinreducirassertions. Revisionindependiente focalizada sin nuevosbloqueantes tras resolverclasificacionambigua de mantenimiento;lecturaextra solo conmonitoractivoyrecibosinclaimambiguo.
+
+Entrega externa:Phase7-Test-Repair-2b15ed8-20261201/Healthchecks-20261202/REPORT.txt,FINAL-RESULTS.json,HEALTHCHECKS-DIFF.patch yOWNER-HEALTHCHECKS-SETUP.txt. Los8checks no se hancreado/conectado;flagpor defectoOFF. PrepararCRON_MONITORING_ENABLED=false yHEALTHCHECKS_PING_KEY privada enProduction solo cuando elpropietarioautoriceconfiguracion. HealthchecksHobbyist0USD;Sentryerrores sin cambios,Cronsdepago descartado.
+
+Aislamiento:Production,rutaexactasinquery,GET,CRON_SECRET yUAvercel-cron/1.0. Esto excluyemanualesordinarias yPreview;unoperadorconelsecretopuedeimitarcabeceras,no existeattestacioncriptografica adicional. No se afirmaque elmonitoresteactivo ni que alertasrealesfueronprobadas.
+
+VercelHobby sin cambio;032-037ya instaladas NOrepetidas;8cron,10voces,72LoRApeso1 yflagsaprobadosintactos. Promosgratuitas/img2img/ElusarcaOFF,inventariosinactivar,sinSQLreal/inferencias/gastos. Lint544errores/186avisosaceptadotemporalmente,NOaprobado. Fase7ABIERTA,Fase8sininiciar. Siguiente paso:revisiondelparche yconfiguraciongratuita delpropietario,conactivacion/despliegue sujetosaautorizacion.
+
 ## Consolidacion local aprobada - 2026-12-01
 
 El propietario aprueba el parche de audio comercial v3 y la consolidacion acumulada en un commit LOCAL de work/phase7-test-infrastructure. Se incluyen las reparaciones de pruebas aprobadas, sus ocho archivos nuevos, el unico cambio productivo posterior autorizado en lib/commercial-audio.ts y esta continuidad documental. El SHA definitivo, inventario y confirmacion de arbol limpio quedan registrados fuera del repositorio en Phase7-Test-Repair-2b15ed8-20261201/Local-Consolidation-20261201, para no modificar el commit despues de identificarlo.

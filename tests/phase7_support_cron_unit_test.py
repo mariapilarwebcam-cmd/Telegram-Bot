@@ -9,6 +9,7 @@ from types import ModuleType, SimpleNamespace
 import sys
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
+from api.cron_monitor import cron_result
 
 source = Path(__file__).resolve().parents[1] / 'api/support/webhook.py'
 tree = ast.parse(source.read_text(encoding='utf-8'))
@@ -28,7 +29,7 @@ class CronHandlerTests(unittest.IsolatedAsyncioTestCase):
         isolated.body[0].decorator_list=[]
         self.bot=SimpleNamespace(session=SimpleNamespace(timeout=None,close=AsyncMock()))
         self.factory=MagicMock(return_value=self.bot)
-        self.globals={'Request':object,'os':os,'hmac':hmac,'HTTPException':HTTPError,'JSONResponse':Response,'Bot':self.factory,'SUPPORT_BOT_TOKEN':'synthetic','asyncio':asyncio}
+        self.globals={'Request':object,'os':os,'hmac':hmac,'HTTPException':HTTPError,'JSONResponse':Response,'Bot':self.factory,'SUPPORT_BOT_TOKEN':'synthetic','asyncio':asyncio,'cron_result':cron_result}
         exec(compile(isolated,str(source),'exec'),self.globals)
         self.handler=self.globals['recover_support_batch']
         self.recovery=ModuleType('api.support.recovery')
@@ -39,9 +40,13 @@ class CronHandlerTests(unittest.IsolatedAsyncioTestCase):
 
     def test_actual_decorators_register_both_recovery_gets_before_wildcard(self):
         self.assertLess(functions['recover_support_batch'].lineno,functions['catch_all'].lineno)
-        paths=[d.args[0].value for d in functions['recover_support_batch'].decorator_list]
+        decorators=functions['recover_support_batch'].decorator_list
+        route_decorators=[d for d in decorators if isinstance(d.func,ast.Attribute)]
+        monitors=[d for d in decorators if isinstance(d.func,ast.Name) and d.func.id=='monitor_cron']
+        self.assertEqual([d.args[0].value for d in monitors],['support-recover'])
+        paths=[d.args[0].value for d in route_decorators]
         self.assertEqual(set(paths),{'/recover','/api/support/webhook/recover'})
-        self.assertTrue(all(d.func.attr=='get' for d in functions['recover_support_batch'].decorator_list))
+        self.assertTrue(all(d.func.attr=='get' for d in route_decorators))
 
     async def test_no_auth_never_constructs_bot_or_dispatches(self):
         with patch.dict(os.environ,{'CRON_SECRET':'synthetic'},clear=True):
@@ -56,7 +61,7 @@ class CronHandlerTests(unittest.IsolatedAsyncioTestCase):
         with patch.dict(os.environ,{'CRON_SECRET':'synthetic'},clear=True):
             result=await self.handler(SimpleNamespace(headers={'authorization':'Bearer synthetic'}))
         self.assertEqual(result,{'processed':1})
-        self.recovery.sweep_support.assert_awaited_once_with(self.bot)
+        self.recovery.sweep_support.assert_awaited_once_with(self.bot,on_outcome=cron_result)
         self.bot.session.close.assert_awaited_once()
 
     async def test_error_is_503_and_closes_without_retry(self):

@@ -156,61 +156,71 @@ async def owned(tx, d, margin=0):
     if not await first(tx, "SELECT id FROM telegram_delivery_operations WHERE id=? AND state='claimed' AND lease_token=? AND fence=? AND lease_until>unixepoch()+?", [d['id'], d['lease_token'], d['fence'], margin]):
         raise DeliveryUnavailable('delivery_fence_lost')
 
-async def dispatch(db, d, bot, deadline):
-    if time.monotonic() + 10 >= deadline or str(bot.id) != d['bot_id']:
-        return
-    async with db.transaction() as tx:
-        await owned(tx, d, 10)
-        if not await permitted(tx, d) or time.monotonic() + 10 >= deadline:
-            return
-        start = await tx.query("UPDATE telegram_delivery_attempts SET outcome='started',started_at=unixepoch() WHERE delivery_id=? AND attempt=? AND lease_token=? AND fence=? RETURNING delivery_id", [d['id'], d['attempt_count'], d['lease_token'], d['fence']])
-        if len(start) != 1:
-            raise DeliveryUnavailable('delivery_start_unconfirmed')
-    if time.monotonic() + 8 >= deadline:
-        return
-    result_id = None
-    outcome, http_code, delay = 'uncertain', None, None
+async def dispatch(db, d, bot, deadline, on_outcome=None):
+    observed_ok = False
     try:
-        kwargs = {'chat_id': int(d['target_chat_id']), 'request_timeout': 8}
-        if d['method'] == 'send_message':
-            texts = {'notice': 'Nuevo mensaje de soporte. Caso ' + (d['support_operation_id'] or '')[:8], 'user_ack': 'Tu mensaje ha sido entregado al equipo de soporte.', 'agent_ack': 'Telegram ha aceptado la respuesta para el usuario.', 'commission': 'Se ha acreditado una comision. Consulta tu saldo en privado.'}
-            kwargs.update(text=texts[d['step']], parse_mode=None)
-        else:
-            kwargs.update(from_chat_id=int(d['source_chat_id']), message_id=d['source_message_id'])
-        ack = await asyncio.wait_for(getattr(bot, d['method'])(**kwargs), timeout=8)
-        mid = getattr(ack, 'message_id', None)
-        valid = type(mid) is int and 0 < mid <= MAX_ID
-        if d['method'] != 'copy_message':
-            valid = valid and str(getattr(getattr(ack, 'chat', None), 'id', '')) == d['target_chat_id']
-        if valid:
-            outcome, result_id, http_code = 'accepted', mid, 200
-    except Exception as error:
-        # Classify only explicit Telegram API rejection; never log the exception.
-        from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest, TelegramForbiddenError
-        if isinstance(error, TelegramRetryAfter) and type(error.retry_after) is int and 0 < error.retry_after <= 604800:
-            outcome, http_code, delay = 'retryable', 429, max(error.retry_after, min(3600, 60 * 2 ** (d['attempt_count'] - 1)))
-        elif isinstance(error, (TelegramBadRequest, TelegramForbiddenError)):
-            outcome, http_code = 'rejected', 403 if isinstance(error, TelegramForbiddenError) else 400
-    async with db.transaction() as tx:
-        await owned(tx, d)
-        receipt = await tx.query('UPDATE telegram_delivery_attempts SET outcome=?,finished_at=unixepoch(),result_message_id=?,http_code=?,retry_after=? WHERE delivery_id=? AND attempt=? AND lease_token=? AND fence=? RETURNING delivery_id', [outcome, result_id, http_code, delay, d['id'], d['attempt_count'], d['lease_token'], d['fence']])
-        if len(receipt) != 1:
-            raise DeliveryUnavailable('delivery_ack_unconfirmed')
-        state = 'sent' if outcome == 'accepted' else 'pending' if outcome == 'retryable' and d['attempt_count'] < 5 else 'failed' if outcome in ('retryable', 'rejected') else 'uncertain'
-        code = None if state == 'sent' else 'delivery_uncertain' if state == 'uncertain' else 'retry_after' if state == 'pending' else 'attempts_exhausted' if outcome == 'retryable' else 'rejected'
-        await tx.query('UPDATE telegram_delivery_operations SET state=?,result_message_id=?,error_code=?,next_attempt_at=unixepoch()+?,lease_token=NULL,lease_until=NULL,updated_at=unixepoch() WHERE id=?', [state, result_id, code, delay or 0, d['id']])
-        if state == 'sent' and d['step'] == 'forward':
-            op = await first(tx, 'SELECT * FROM support_message_operations WHERE id=?', [d['support_operation_id']])
-            notice = await first(tx, "SELECT result_message_id FROM telegram_delivery_operations WHERE support_operation_id=? AND step='notice' AND state='sent'", [op['id']])
-            if not notice:
-                raise DeliveryUnavailable('support_association_unconfirmed')
-            await tx.query('INSERT INTO support_conversations(admin_message_id,user_id,user_message_id) VALUES(?,?,?) ON CONFLICT(admin_message_id) DO NOTHING', [notice['result_message_id'], int(op['target_user_id']), result_id])
-            link = await first(tx, 'SELECT id FROM support_conversations WHERE admin_message_id=? AND user_id=? AND user_message_id=?', [notice['result_message_id'], int(op['target_user_id']), result_id])
-            if not link:
-                raise DeliveryUnavailable('support_association_unconfirmed')
-            await tx.query('UPDATE support_message_operations SET legacy_conversation_id=? WHERE id=?', [link['id'], op['id']])
-        if d['notification_id'] is not None and state in ('sent', 'failed'):
-            await tx.query("UPDATE referral_commission_notifications SET status=?,sent_at=CASE WHEN ?='sent' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE sent_at END,claim_token=NULL,lease_until=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),last_error=? WHERE id=?", [state, state, code, d['notification_id']])
+        if time.monotonic() + 10 >= deadline or str(bot.id) != d['bot_id']:
+            return
+        async with db.transaction() as tx:
+            await owned(tx, d, 10)
+            if not await permitted(tx, d) or time.monotonic() + 10 >= deadline:
+                return
+            start = await tx.query("UPDATE telegram_delivery_attempts SET outcome='started',started_at=unixepoch() WHERE delivery_id=? AND attempt=? AND lease_token=? AND fence=? RETURNING delivery_id", [d['id'], d['attempt_count'], d['lease_token'], d['fence']])
+            if len(start) != 1:
+                raise DeliveryUnavailable('delivery_start_unconfirmed')
+        if time.monotonic() + 8 >= deadline:
+            return
+        result_id = None
+        outcome, http_code, delay = 'uncertain', None, None
+        try:
+            kwargs = {'chat_id': int(d['target_chat_id']), 'request_timeout': 8}
+            if d['method'] == 'send_message':
+                texts = {'notice': 'Nuevo mensaje de soporte. Caso ' + (d['support_operation_id'] or '')[:8], 'user_ack': 'Tu mensaje ha sido entregado al equipo de soporte.', 'agent_ack': 'Telegram ha aceptado la respuesta para el usuario.', 'commission': 'Se ha acreditado una comision. Consulta tu saldo en privado.'}
+                kwargs.update(text=texts[d['step']], parse_mode=None)
+            else:
+                kwargs.update(from_chat_id=int(d['source_chat_id']), message_id=d['source_message_id'])
+            ack = await asyncio.wait_for(getattr(bot, d['method'])(**kwargs), timeout=8)
+            mid = getattr(ack, 'message_id', None)
+            valid = type(mid) is int and 0 < mid <= MAX_ID
+            if d['method'] != 'copy_message':
+                valid = valid and str(getattr(getattr(ack, 'chat', None), 'id', '')) == d['target_chat_id']
+            if valid:
+                outcome, result_id, http_code = 'accepted', mid, 200
+        except Exception as error:
+            # Classify only explicit Telegram API rejection; never log the exception.
+            from aiogram.exceptions import TelegramRetryAfter, TelegramBadRequest, TelegramForbiddenError
+            if isinstance(error, TelegramRetryAfter) and type(error.retry_after) is int and 0 < error.retry_after <= 604800:
+                outcome, http_code, delay = 'retryable', 429, max(error.retry_after, min(3600, 60 * 2 ** (d['attempt_count'] - 1)))
+            elif isinstance(error, (TelegramBadRequest, TelegramForbiddenError)):
+                outcome, http_code = 'rejected', 403 if isinstance(error, TelegramForbiddenError) else 400
+        async with db.transaction() as tx:
+            await owned(tx, d)
+            receipt = await tx.query('UPDATE telegram_delivery_attempts SET outcome=?,finished_at=unixepoch(),result_message_id=?,http_code=?,retry_after=? WHERE delivery_id=? AND attempt=? AND lease_token=? AND fence=? RETURNING delivery_id', [outcome, result_id, http_code, delay, d['id'], d['attempt_count'], d['lease_token'], d['fence']])
+            if len(receipt) != 1:
+                raise DeliveryUnavailable('delivery_ack_unconfirmed')
+            state = 'sent' if outcome == 'accepted' else 'pending' if outcome == 'retryable' and d['attempt_count'] < 5 else 'failed' if outcome in ('retryable', 'rejected') else 'uncertain'
+            code = None if state == 'sent' else 'delivery_uncertain' if state == 'uncertain' else 'retry_after' if state == 'pending' else 'attempts_exhausted' if outcome == 'retryable' else 'rejected'
+            await tx.query('UPDATE telegram_delivery_operations SET state=?,result_message_id=?,error_code=?,next_attempt_at=unixepoch()+?,lease_token=NULL,lease_until=NULL,updated_at=unixepoch() WHERE id=?', [state, result_id, code, delay or 0, d['id']])
+            if state == 'sent' and d['step'] == 'forward':
+                op = await first(tx, 'SELECT * FROM support_message_operations WHERE id=?', [d['support_operation_id']])
+                notice = await first(tx, "SELECT result_message_id FROM telegram_delivery_operations WHERE support_operation_id=? AND step='notice' AND state='sent'", [op['id']])
+                if not notice:
+                    raise DeliveryUnavailable('support_association_unconfirmed')
+                await tx.query('INSERT INTO support_conversations(admin_message_id,user_id,user_message_id) VALUES(?,?,?) ON CONFLICT(admin_message_id) DO NOTHING', [notice['result_message_id'], int(op['target_user_id']), result_id])
+                link = await first(tx, 'SELECT id FROM support_conversations WHERE admin_message_id=? AND user_id=? AND user_message_id=?', [notice['result_message_id'], int(op['target_user_id']), result_id])
+                if not link:
+                    raise DeliveryUnavailable('support_association_unconfirmed')
+                await tx.query('UPDATE support_message_operations SET legacy_conversation_id=? WHERE id=?', [link['id'], op['id']])
+            if d['notification_id'] is not None and state in ('sent', 'failed'):
+                await tx.query("UPDATE referral_commission_notifications SET status=?,sent_at=CASE WHEN ?='sent' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE sent_at END,claim_token=NULL,lease_until=NULL,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'),last_error=? WHERE id=?", [state, state, code, d['notification_id']])
+        # Only the committed delivery result can count as accepted.
+        observed_ok = outcome == 'accepted'
+    finally:
+        if on_outcome is not None:
+            try:
+                on_outcome(observed_ok)
+            except BaseException:
+                pass
 
 async def process_support(db, op, bot, deadline=None):
     deadline = deadline or time.monotonic() + 45

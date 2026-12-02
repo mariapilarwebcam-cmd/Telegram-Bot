@@ -1,9 +1,10 @@
+import {withCronMonitoring} from '@/lib/cron-monitor'
 import {authorizedVipWorker} from '@/lib/vip-inbox'
 import {EXPIRE_PHOTO_OFFERS_SQL} from '@/lib/photo-offer-validity'
 import {NextResponse} from 'next/server'
 export const dynamic='force-dynamic'
 export const maxDuration=60
-export async function GET(request:Request){
+export const GET=withCronMonitoring('maintenance',async(request,report)=>{
  const secret=process.env.CRON_SECRET
  if(!secret)return NextResponse.json({error:'cron_auth_unavailable'},{status:503})
  if(!authorizedVipWorker(request.headers.get('authorization'),secret))return NextResponse.json({error:'unauthorized'},{status:401})
@@ -31,6 +32,25 @@ export async function GET(request:Request){
    tags:await runDecay(db,'tags',{deadline}),triggers:Date.now()<deadline?await runDecay(db,'triggers',{deadline}):{deferred:true}
   }:{enabled:false}
   // No authoritative moderation source: never promote, import or mutate pool membership.
+  if(report.enabled){
+   let decayOk=false
+   try{
+    if(!('enabled' in decay)){
+     const jobs:Array<{name:string;result:{processed?:number;claimed?:boolean;completed?:boolean;deferred?:boolean}}>=[
+      {name:'tags',result:decay.tags},{name:'triggers',result:decay.triggers}]
+     const completed=new Set<string>()
+     // Same no-claim result covers an already-completed day and an occupied lease.
+     // Read-only observation after business transactions; never change the HTTP result.
+     if(jobs.some(j=>j.result.claimed===false)){
+      const saved=await db.execute({sql:"SELECT job,status FROM maintenance_runs WHERE period=unixepoch()/86400*86400 AND job IN('tags','triggers')",args:[]})
+      for(const row of saved.rows)if(row.status==='completed')completed.add(String(row.job))
+     }
+     decayOk=jobs.every(j=>!j.result.deferred&&(j.result.completed===true||
+      j.result.claimed===true&&Number(j.result.processed)>0||j.result.claimed===false&&completed.has(j.name)))
+    }
+   }catch{/* An unavailable observation cannot invalidate completed maintenance. */}
+   report(recoveryWatch.state==='healthy'&&decayOk)
+  }
   return NextResponse.json({ok:true,recovery_watch:recoveryWatch,expired_offers:offers.rowsAffected,expired_subscriptions:subscriptions.rowsAffected,decay,promotion:{enabled:false,reason:'moderation_unavailable'}})
  }catch{return NextResponse.json({error:'maintenance_unavailable'},{status:503})}
-}
+})

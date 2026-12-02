@@ -42,7 +42,7 @@ class SupportCronRoutingTests(unittest.IsolatedAsyncioTestCase):
             response = await self.client.get('/api/support/webhook/recover', headers={'authorization':'Bearer synthetic_test_cron'})
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {'processed':1})
-        self.recovery.sweep_support.assert_awaited_once_with(self.bot)
+        self.recovery.sweep_support.assert_awaited_once_with(self.bot,on_outcome=self.module.cron_result)
         self.bot.session.close.assert_awaited_once()
 
     async def test_sweep_failure_is_unconfirmed_not_public_liveness(self):

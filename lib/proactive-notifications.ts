@@ -84,7 +84,8 @@ export async function dispatchNotification(db:AutomationDB,d:any,send:typeof fet
  })
  return outcome
 }
-export async function runProactiveNotifications(db:AutomationDB,config:{token:string;appUrl:string;send?:typeof fetch}){
+export async function runProactiveNotifications(db:AutomationDB,config:{token:string;appUrl:string;send?:typeof fetch;onMonitorResult?:(ok:boolean)=>void}){
+ const observe=(ok:boolean)=>{try{void Promise.resolve(config.onMonitorResult?.(ok)).catch(()=>{})}catch{}}
  const deadline=Date.now()+45000
  await automationSchema(db)
  const app=new URL(config.appUrl);if(app.protocol!=='https:'||app.username||app.password||app.search||app.hash||app.pathname!=='/')throw Error('proactive_origin_invalid')
@@ -92,7 +93,7 @@ export async function runProactiveNotifications(db:AutomationDB,config:{token:st
  await recoverProactive(db)
  // Keyset through opted-in accounts prevents archived/ambiguous candidates starving others.
  const job=await recoveryInstalled(db)?await claimJob(db,'proactive_cursor',60):null
- if(await recoveryInstalled(db)&&!job)return summary
+ if(await recoveryInstalled(db)&&!job){observe(false);return summary}
  let cursor=job?.cursor??''
  for(let batch=0;batch<5&&Date.now()+10000<deadline;batch++){
   const rows=await query(db,'SELECT user_id FROM notification_preferences WHERE enabled=1 AND user_id>? ORDER BY user_id LIMIT 20',[cursor])
@@ -102,6 +103,7 @@ export async function runProactiveNotifications(db:AutomationDB,config:{token:st
   }
  }
  if(job)await finishJob(db,job,cursor,summary.errors===0,{processed:summary.processed,errors:summary.errors})
+ observe(summary.errors===0&&summary.uncertain===0&&summary.deferred===0)
  return summary
 }
 
