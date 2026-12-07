@@ -81,7 +81,7 @@ test('off frontend effect does not request D state and panel is gated',()=>{
  const source=fs.readFileSync(path.join(root,'app/chat/[id]/page.tsx'),'utf8'),start=source.indexOf('  useEffect(()=>{if(!NARRATIVE_MEMORY_ENABLED)'),end=source.indexOf('  const [character,',start)
  assert(start>=0&&end>start);let requests=0
  vm.runInNewContext(ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,{NARRATIVE_MEMORY_ENABLED:false,useEffect:fn=>fn(),narrativeScope:'u',tgFetch:()=>{requests++},setNarrative(){throw Error('off effect ran')}})
- assert.equal(requests,0);assert(source.includes('{NARRATIVE_MEMORY_ENABLED&&<NarrativeMemoryPanel'))
+ assert.equal(requests,0);assert.match(source,/\{NARRATIVE_MEMORY_ENABLED && \([\s\S]*?setChatTool\(\{ kind: 'memory', scope: narrativeScope \}\)/)
 })
 
 test('shared event variants and fragments use one suppression concept',async t=>{

@@ -70,14 +70,18 @@ function chatTools(lang, overrides = {}) {
   const dialog = element('dialog', 'aria-labelledby="chat-tool-title"')
   const menu = element('button', "setChatTool({ kind: 'preferences', scope: imageScope })")
   const prefs = Symbol('CommercialPreferences')
-  const source = handlers.join('\n') + '\nexports.camera=()=>(' + camera + ')\nexports.dialog=()=>(' + dialog + ')\nexports.menu=()=>(' + menu + ')'
+  const memory = Symbol('NarrativeMemoryPanel')
+  const memoryItem = element('button', "setChatTool({ kind: 'memory', scope: narrativeScope })")
+  const source = handlers.join('\n') + '\nexports.camera=()=>(' + camera + ')\nexports.dialog=()=>(' + dialog + ')\nexports.menu=()=>(' + menu + ')\nexports.memoryItem=()=>(' + memoryItem + ')'
   const { exports, context } = load(source, {
     lang, imageScope: '["123",7]', characterId: 7, character: {},
     hasFantasyPass: true, generatingImage: false, usingFantasyPass: false,
     photoPending: () => false, isFirstImage: false, isVip: false, isPremium: true, purchasedGems: 0,
     currentImageCost: 10, photoOfferActive: false, t: { imageTooltip: 'Selfie (Premium)' },
     activeChatTool: 'images', fantasyPassReady: true, chatToolDialog: {},
-    chatMenuTrigger: {}, cameraTrigger: {}, CommercialPreferences: prefs,
+    chatMenuTrigger: { current: { focus: () => events.push('menu-focused') } },
+    cameraTrigger: {}, CommercialPreferences: prefs,
+    NARRATIVE_MEMORY_ENABLED: true, narrativeScope: 'session', NarrativeMemoryPanel: memory, updateNarrativeGeneration() {},
     setChatTool: value => events.push(value ? value.kind : 'closed'),
     setMenuOpen: value => events.push(value),
     handleCameraTap: () => events.push('regular'),
@@ -91,7 +95,7 @@ function chatTools(lang, overrides = {}) {
     refresh: async () => {}, alert: message => assert.fail(message),
     ...overrides,
   })
-  return { ...exports, context, events, prefs }
+  return { ...exports, context, events, prefs, memory }
 }
 
 for (const lang of ['es', 'en']) {
@@ -117,6 +121,21 @@ for (const lang of ['es', 'en']) {
     const settings = nodes(h.dialog()).find(node => node.type === h.prefs)
     assert.equal(settings.props.characterId, 7)
     assert.equal(settings.props.language, lang)
+    assert.equal(nodes(h.dialog()).find(node => node.type === h.memory).props.open, false)
+    const memoryItem = h.memoryItem()
+    assert.equal(text(memoryItem), es ? 'Memoria' : 'Memory')
+    memoryItem.props.onClick()
+    assert.deepEqual(h.events.slice(-2), [false, 'memory'])
+    h.context.activeChatTool = 'memory'
+    const memoryDialog = h.dialog()
+    assert.equal(nodes(memoryDialog).find(node => node.type === 'h2').props.children, es ? 'Memoria' : 'Memory')
+    assert.equal(nodes(memoryDialog).find(node => node.type === h.memory).props.open, true)
+    memoryDialog.props.onCancel({ preventDefault() {} })
+    assert.deepEqual(h.events.slice(-2), ['closed', 'menu-focused'])
+    h.context.NARRATIVE_MEMORY_ENABLED = false
+    assert.equal(nodes(h.dialog()).some(node => node.type === h.memory), false)
+    const beforeHeader = chat.slice(chat.indexOf('<div className="chat-page">'), chat.indexOf('<header className="chat-header">'))
+    assert.doesNotMatch(beforeHeader, /NarrativeMemoryPanel|Memoria|Memory/)
     const composer = findSource(node => ts.isJsxElement(node) && node.openingElement.getText(ast).includes('className="chat-input-bar"'))
     assert.doesNotMatch(composer, /<CommercialPreferences|onClick=\{useFantasyPass\}/)
   })
@@ -149,30 +168,45 @@ test('no usable pass preserves normal camera admission and pending recovery', ()
   }
 })
 
-function preferences(server) {
-  const source = readFileSync(resolve(root, 'components/CommercialPreferences.tsx'), 'utf8')
-  let cursor = 0, dependencies, cleanup
-  const states = []
-  const { exports } = load(source, {}, {
+function settingsPanel(server, component, globals = {}) {
+  const source = readFileSync(resolve(root, 'components/' + component + '.tsx'), 'utf8')
+  let cursor = 0, effectIndex = 0
+  const states = [], effects = []
+  const { exports } = load(source, globals, {
     react: {
       useState(initial) {
         const index = cursor++
         if (!(index in states)) states[index] = initial
         return [states[index], value => { states[index] = typeof value === 'function' ? value(states[index]) : value }]
       },
+      useRef(initial) {
+        const index = cursor++
+        return states[index] ??= { current: initial }
+      },
+      useCallback(fn, next) {
+        const index = cursor++
+        const previous = states[index]
+        if (!previous || next.some((value, i) => value !== previous.next[i])) states[index] = { fn, next }
+        return states[index].fn
+      },
       useEffect(effect, next) {
-        if (!dependencies || next.some((value, index) => value !== dependencies[index])) {
-          cleanup?.()
-          dependencies = next
-          cleanup = effect()
+        const index = effectIndex++
+        const previous = effects[index]
+        if (!previous || next.some((value, i) => value !== previous.next[i])) {
+          previous?.cleanup?.()
+          effects[index] = { next, cleanup: effect() }
         }
       },
     },
     '@/lib/telegram-fetch': { tgFetch: server },
   })
   return {
-    draw(language = 'en') { cursor = 0; return exports.default({ characterId: 7, language }) },
-    close() { cleanup?.() },
+    draw(language = 'en', props = {}) {
+      cursor = 0
+      effectIndex = 0
+      return exports.default({ characterId: 7, language, ...props })
+    },
+    close() { effects.forEach(effect => effect.cleanup?.()) },
   }
 }
 
@@ -186,7 +220,7 @@ test('multimedia settings retain scoped reads, revisioned consent and every save
     if (init.method === 'POST') data = { ...data, revision: data.revision + 1 }
     return Response.json(data)
   }
-  const h = preferences(server)
+  const h = settingsPanel(server, 'CommercialPreferences')
   assert.match(text(h.draw()), /Loading preferences/)
   await settle()
   assert.deepEqual(calls.shift(), { url: '/api/commercial/preferences?character_id=7', method: 'GET', body: undefined })
@@ -208,7 +242,7 @@ test('multimedia settings retain scoped reads, revisioned consent and every save
   }
   h.close()
   data = { revision: 20, enabled: false, state: { blocked: [], preferences: [{ tag: 'scene:garden', choice: 'avoid' }] } }
-  const reopened = preferences(server)
+  const reopened = settingsPanel(server, 'CommercialPreferences')
   reopened.draw('es')
   await settle()
   const spanish = reopened.draw('es')
@@ -219,4 +253,77 @@ test('multimedia settings retain scoped reads, revisioned consent and every save
   assert.deepEqual(calls[1].body, { character_id: 7, revision: 20, change: { type: 'enabled', value: true } })
   assert.deepEqual(calls[2].body, { character_id: 7, revision: 21, change: { type: 'prefer', tag: 'scene:garden' } })
   reopened.close()
+})
+
+
+test('memory opens on demand and keeps the existing actions and generation refresh after closing', async () => {
+  const calls = [], generations = []
+  let revision = 4, release
+  const h = settingsPanel(async (url, init) => {
+    calls.push([url, init.method, init.body && JSON.parse(init.body)])
+    if (init.method === 'PUT') {
+      revision++
+      if (revision === 10) await new Promise(resolve => { release = resolve })
+      return Response.json({})
+    }
+    return Response.json({ available: true, generation: 'g' + revision,
+      state: { epoch: 'epoch', revision, enabled: true, paused: true, items: [{ id: 8, text: 'Fact', confirmed: false }] } })
+  }, 'NarrativeMemoryPanel', { window: { prompt: () => 'Updated' } })
+  const onGeneration = value => generations.push(value)
+  const draw = (open, lang = 'en') => h.draw(lang, { open, onGeneration })
+  draw(false)
+  assert.deepEqual(calls, [])
+  draw(true)
+  await settle()
+  assert.deepEqual(calls.shift(), ['/api/narrative-memory?character_id=7', undefined, undefined])
+  assert.match(text(draw(true, 'es')), /Aprendizaje pausado/)
+  for (const [label, change] of [
+    ['Disable', { type: 'enabled', value: false }],
+    ['Remember', { type: 'add', text: 'Updated' }],
+    ['Confirm', { type: 'confirm', id: 8 }],
+    ['Correct', { type: 'correct', id: 8, text: 'Updated' }],
+    ['Forget', { type: 'forget', id: 8 }],
+    ['Clear all memory', { type: 'clear' }],
+  ]) {
+    const previous = revision
+    button(draw(true), label).onClick()
+    if (release) {
+      draw(false)
+      draw(true)
+      assert.equal(calls.length, 1)
+      draw(false)
+      release()
+    }
+    await settle()
+    assert.deepEqual(calls.shift(), ['/api/narrative-memory', 'PUT', { character_id: 7, epoch: 'epoch', revision: previous, ...change }])
+    assert.deepEqual(calls.shift(), ['/api/narrative-memory?character_id=7', undefined, undefined])
+    assert.equal(generations.at(-1), 'g' + revision)
+  }
+  h.close()
+})
+
+
+test('an unconfirmed memory update stays visible on reopening and can be reloaded', async () => {
+  const methods = []
+  const h = settingsPanel(async (_url, init) => {
+    methods.push(init.method ?? 'GET')
+    return init.method === 'PUT'
+      ? Response.json({}, { status: 409 })
+      : Response.json({ available: true, state: { epoch: 'e', revision: 1, enabled: true, items: [] } })
+  }, 'NarrativeMemoryPanel')
+  const onGeneration = () => {}
+  const draw = open => h.draw('en', { open, onGeneration })
+  draw(true)
+  await settle()
+  button(draw(true), 'Disable').onClick()
+  draw(false)
+  await settle()
+  const reopened = draw(true)
+  assert.ok(nodes(reopened).find(node => node.props.role === 'alert'))
+  assert.deepEqual(methods, ['GET', 'PUT'])
+  button(reopened, 'Reload memory').onClick()
+  await settle()
+  assert.deepEqual(methods, ['GET', 'PUT', 'GET'])
+  assert.equal(nodes(draw(true)).some(node => node.props.role === 'alert'), false)
+  h.close()
 })

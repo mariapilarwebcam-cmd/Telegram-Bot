@@ -9,7 +9,7 @@ import {trustedImageReference} from '@/lib/trusted-image-reference'
 import {requestGemExchange,hasPendingExchange,pendingExchangeAmount} from '@/lib/gem-exchange-client'
 import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-request-client'
 
-import { useEffect, useState, useRef } from 'react'
+import { useCallback, useEffect, useState, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,changeIndividualFeedbackClient,type PendingReport} from '@/lib/feedback-client'
@@ -129,6 +129,9 @@ export default function ChatPage() {
   const [narrative,setNarrative]=useState<{scope:string;generation:string|null}>({scope:'',generation:null})
   const narrativeScope=JSON.stringify([user?.telegram_id,characterId,sessionVersion])
   const narrativeGeneration=narrative.scope===narrativeScope?narrative.generation:null
+  const updateNarrativeGeneration = useCallback((generation: string | null) => {
+    setNarrative({ scope: narrativeScope, generation })
+  }, [narrativeScope])
   useEffect(()=>{if(!NARRATIVE_MEMORY_ENABLED)return;let live=true;setNarrative({scope:narrativeScope,generation:null})
     if(user?.telegram_id&&Number.isSafeInteger(characterId))void tgFetch('/api/narrative-memory?character_id='+characterId,{cache:'no-store'}).then(async r=>r.ok?r.json():null).then(b=>{if(live)setNarrative({scope:narrativeScope,generation:b?.available&&/^[a-f0-9]{32}$/.test(b.generation)?b.generation:null})}).catch(()=>{})
     return()=>{live=false}
@@ -272,7 +275,7 @@ export default function ChatPage() {
   const [menuDirection, setMenuDirection] = useState<'top' | 'bottom'>('top')
 
   const [menuOpen, setMenuOpen] = useState(false)
-  const [chatTool, setChatTool] = useState<{ kind: 'preferences' | 'images'; scope: string } | null>(null)
+  const [chatTool, setChatTool] = useState<{ kind: 'preferences' | 'images' | 'memory'; scope: string } | null>(null)
   const chatToolDialog = useRef<HTMLDialogElement>(null)
   const chatMenuTrigger = useRef<HTMLButtonElement>(null)
   const cameraTrigger = useRef<HTMLButtonElement>(null)
@@ -760,10 +763,12 @@ export default function ChatPage() {
   const imageScope = JSON.stringify([String(user?.telegram_id ?? ''), characterId])
   const imageScopeRef = useRef(imageScope)
   imageScopeRef.current = imageScope
-  const activeChatTool = chatTool?.scope === imageScope ? chatTool.kind : null
+  const toolScope = chatTool?.kind === 'memory' ? narrativeScope : imageScope
+  const activeChatTool = chatTool?.scope === toolScope ? chatTool.kind : null
   useEffect(() => {
     const dialog = chatToolDialog.current
     if (activeChatTool && dialog && !dialog.open) dialog.showModal()
+    if (!activeChatTool && dialog?.open) dialog.close()
   }, [activeChatTool])
   useEffect(() => {
     try { setLastAudio(JSON.parse(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:last-audio:'+imageScope)||'null')) }
@@ -1301,7 +1306,7 @@ export default function ChatPage() {
   const closeChatTool = () => {
     chatToolDialog.current?.close()
     setChatTool(null)
-    const trigger = activeChatTool === 'preferences' ? chatMenuTrigger : cameraTrigger
+    const trigger = activeChatTool === 'images' ? cameraTrigger : chatMenuTrigger
     trigger.current?.focus()
   }
 
@@ -1662,7 +1667,6 @@ export default function ChatPage() {
 
   return (
     <div className="chat-page">
-      {NARRATIVE_MEMORY_ENABLED&&<NarrativeMemoryPanel key={narrativeScope} characterId={characterId} onGeneration={generation=>setNarrative({scope:narrativeScope,generation})} />}
       <header className="chat-header">
         <button
           onClick={() => router.push('/chats')}
@@ -1848,6 +1852,23 @@ export default function ChatPage() {
                 </svg>
                 {lang === 'es' ? 'Preferencias multimedia' : 'Multimedia preferences'}
               </button>
+
+              {NARRATIVE_MEMORY_ENABLED && (
+                <button
+                  type="button"
+                  className="menu-item"
+                  aria-haspopup="dialog"
+                  onClick={() => {
+                    setMenuOpen(false)
+                    setChatTool({ kind: 'memory', scope: narrativeScope })
+                  }}
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M5 4h13v16H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm3 5h6m-6 4h6M4 18a2 2 0 0 1 2-2h12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  {lang === 'es' ? 'Memoria' : 'Memory'}
+                </button>
+              )}
 
               <div style={{ height: 1, background: 'rgba(168, 85, 247, 0.15)', margin: '4px 8px' }} />
 
@@ -2839,35 +2860,40 @@ export default function ChatPage() {
         </div>
       )}
 
-      {activeChatTool && (
-        <dialog
-          ref={chatToolDialog}
-          className="modal-box chat-tool-dialog"
-          aria-labelledby="chat-tool-title"
-          onCancel={event => { event.preventDefault(); closeChatTool() }}
-        >
-          <h2 id="chat-tool-title" className="modal-title">
-            {activeChatTool === 'preferences'
-              ? (lang === 'es' ? 'Preferencias multimedia' : 'Multimedia preferences')
+      <dialog
+        ref={chatToolDialog}
+        className="modal-box chat-tool-dialog"
+        aria-labelledby="chat-tool-title"
+        onCancel={event => { event.preventDefault(); closeChatTool() }}
+      >
+        <h2 id="chat-tool-title" className="modal-title">
+          {activeChatTool === 'preferences'
+            ? (lang === 'es' ? 'Preferencias multimedia' : 'Multimedia preferences')
+            : activeChatTool === 'memory'
+              ? (lang === 'es' ? 'Memoria' : 'Memory')
               : (lang === 'es' ? 'Solicitar imagen' : 'Request an image')}
-          </h2>
-          {activeChatTool === 'preferences' ? (
-            <CommercialPreferences key={imageScope} characterId={characterId} language={lang} />
-          ) : (
-            <div className="chat-tool-actions">
-              <button type="button" className="modal-btn secondary" onClick={() => chooseImage(false)}>
-                {lang === 'es' ? 'Solicitar imagen normal' : 'Request a regular image'}
-              </button>
-              <button type="button" className="modal-btn primary" disabled={!fantasyPassReady} onClick={() => chooseImage(true)}>
-                {lang === 'es' ? 'Usar Pase de Fantasía (Nivel 5)' : 'Use Fantasy Pass (Level 5)'}
-              </button>
-            </div>
-          )}
-          <button type="button" className="modal-btn secondary chat-tool-close" onClick={closeChatTool}>
-            {lang === 'es' ? 'Cerrar' : 'Close'}
-          </button>
-        </dialog>
-      )}
+        </h2>
+        {activeChatTool === 'preferences' ? (
+          <CommercialPreferences key={imageScope} characterId={characterId} language={lang} />
+        ) : activeChatTool === 'images' && (
+          <div className="chat-tool-actions">
+            <button type="button" className="modal-btn secondary" onClick={() => chooseImage(false)}>
+              {lang === 'es' ? 'Solicitar imagen normal' : 'Request a regular image'}
+            </button>
+            <button type="button" className="modal-btn primary" disabled={!fantasyPassReady} onClick={() => chooseImage(true)}>
+              {lang === 'es' ? 'Usar Pase de Fantasía (Nivel 5)' : 'Use Fantasy Pass (Level 5)'}
+            </button>
+          </div>
+        )}
+        {NARRATIVE_MEMORY_ENABLED && (
+          <div hidden={activeChatTool !== 'memory'}>
+            <NarrativeMemoryPanel key={narrativeScope} characterId={characterId} language={lang} open={activeChatTool === 'memory'} onGeneration={updateNarrativeGeneration} />
+          </div>
+        )}
+        <button type="button" className="modal-btn secondary chat-tool-close" onClick={closeChatTool}>
+          {lang === 'es' ? 'Cerrar' : 'Close'}
+        </button>
+      </dialog>
 
       {generatingImage && !usingFantasyPass && (
         <div 

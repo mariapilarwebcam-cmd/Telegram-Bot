@@ -1,3 +1,9 @@
+## Memoria en el menu del chat - 2026-12-07
+
+Parche visual sobre `0ce9183f046ff280dfd64608592e707b9cedf53f`. Los controles de memoria se abren desde el menu de tres puntos en el dialogo del chat. Conservan las acciones, el transporte y la actualizacion de generacion. Los avisos de recuperacion y consentimiento y el selector de imagen y Pase de Fantasia siguen disponibles.
+
+Siete pruebas focalizadas cubren la interfaz bilingue, apertura y cierre, acciones de memoria, errores y el selector de imagen. Publicacion autorizada por fast-forward a main, condicionada a la verificacion local y del SHA remoto.
+
 ## Ajustes visuales del chat - 2026-12-07
 
 Parche sobre `411c9106abbbc559ed2242dac4e596f607664c01`. Preferencias multimedia accesibles desde el menu de tres puntos. El icono de imagen ofrece una eleccion explicita cuando el Pase de Fantasia esta disponible y el flujo de imagen admite una nueva solicitud. La peticion normal, los contratos de preferencias y la reconciliacion conservan sus rutas originales.
