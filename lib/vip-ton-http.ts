@@ -1,3 +1,4 @@
+import { TON_DIGITAL_PURCHASES_ENABLED } from './digital-purchase-policy'
 import { authenticateTelegramRequest } from './telegram-auth'
 import { db } from './turso'
 import { VIP_PLANS,usdtToUnits } from './constants'
@@ -10,6 +11,9 @@ export async function vipTonHttp(request:Request,action:'invoice'|'status'|'conf
  try{
   const auth=await authenticateTelegramRequest(request)
   if(auth.ok===false)return Response.json({error:auth.error},{status:auth.status})
+  if (!TON_DIGITAL_PURCHASES_ENABLED && (action === 'invoice' || action === 'transfer')) {
+   return Response.json({ error: 'stars_required' }, { status: 403 })
+  }
   const body=await request.json().catch(()=>null),owner=auth.telegramId,requestId=body?.request_id
   const previous=await readVipTonIntent(db,owner,requestId)
   if(action==='invoice'){

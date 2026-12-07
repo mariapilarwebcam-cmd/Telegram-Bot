@@ -65,6 +65,8 @@ async function fixture(t,options={}){
  const turso={db,query:async(sql,args=[])=>(await db.execute({sql,args})).rows,queryOne:async(sql,args=[])=>(await db.execute({sql,args})).rows[0]??null,execute:(sql,args=[])=>db.execute({sql,args}),transaction:async()=>{throw Error('Unexpected batch API')}}
  overrides.set('lib/turso.ts',turso)
  overrides.set('lib/request-limits.ts',{limitPrivateRequest:async()=>({ok:true})})
+ // Simulate historical invoice issuance to build TON receipts for reconciliation.
+ overrides.set('lib/digital-purchase-policy.ts',{TON_DIGITAL_PURCHASES_ENABLED:true})
  overrides.set('lib/private-route.ts',require('./private-route-fixture.cjs'))
  overrides.set('lib/telegram-auth.ts',{authenticateTelegramRequest:async request=>({ok:true,telegramId:request.headers.get('x-synthetic-owner')||OWNER})})
  const put=async(key,b,signal)=>{signal?.throwIfAborted();calls.put++;if(options.effect)await effects('put',{key,bytes:Buffer.from(b)});else objects.set(key,Buffer.from(b))},get=async(key,signal)=>{signal?.throwIfAborted();calls.get++;return options.effect?await effects('get',{key}):objects.get(key)??null}

@@ -1,3 +1,4 @@
+import { TON_DIGITAL_PURCHASES_ENABLED } from '@/lib/digital-purchase-policy'
 import { withPrivateRoute } from '@/lib/private-route'
 import { vipHistoricalCancellationExists } from '@/lib/vip-payments'
 // app/api/subscription/route.ts
@@ -86,6 +87,10 @@ async function bl12_POST(request: Request) {
 
     const body = await request.json().catch(() => ({}))
     const action = String(body?.action || '')
+
+    if (action === 'create_crypto_invoice' && !TON_DIGITAL_PURCHASES_ENABLED) {
+      return NextResponse.json({ error: 'stars_required' }, { status: 403 })
+    }
 
     if (!VIP_PURCHASES_ENABLED && (action === 'create_invoice' || action === 'create_crypto_invoice')) {
       return NextResponse.json({

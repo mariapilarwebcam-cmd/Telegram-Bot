@@ -181,13 +181,25 @@ class VipIntegration(unittest.IsolatedAsyncioTestCase):
         # BL05 intentionally changes TON checking and subscription orchestration.
         # Preserve exact comparison of the other backend routes; their economic
         # branch protection above remains independent of those authorized changes.
+        def without_stars_boundary(source):
+            return source.replace(
+                b"import { TON_DIGITAL_PURCHASES_ENABLED } from '@/lib/digital-purchase-policy'\n", b'', 1,
+            ).replace(
+                b"    if (!TON_DIGITAL_PURCHASES_ENABLED) {\n"
+                b"      return NextResponse.json({ error: 'stars_required' }, { status: 403 })\n"
+                b"    }\n", b'', 1,
+            )
+
         for file in ['app/api/create-crypto-invoice/route.ts',
                      'app/api/bot/vip-payments/route.ts']:
             with self.subTest(file=file):
                 original = subprocess.check_output(['git', 'show', f'HEAD:{file}'], cwd=ROOT)
                 # Normalize checkout line endings only (Windows vs Git blobs).
-                self.assertEqual(original.replace(b'\r\n', b'\n'),
-                                 (ROOT / file).read_bytes().replace(b'\r\n', b'\n'))
+                original = original.replace(b'\r\n', b'\n')
+                current = (ROOT / file).read_bytes().replace(b'\r\n', b'\n')
+                if file == 'app/api/create-crypto-invoice/route.ts':
+                    original, current = map(without_stars_boundary, (original, current))
+                self.assertEqual(original, current)
 
     def test_http_turso_adapter_insert_returning_and_errors(self):
         # Exercise the real adapter's decoding and error propagation, not only

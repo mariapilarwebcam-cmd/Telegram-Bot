@@ -1,6 +1,7 @@
 // app/shop/page.tsx
 "use client"
 
+import { TON_DIGITAL_PURCHASES_ENABLED } from '@/lib/digital-purchase-policy'
 import {createViewScope} from '@/lib/frontend-operation-scope'
 import {startPaymentPoll} from '@/lib/payment-poll-client'
 import {requestGemExchange,hasPendingExchange,pendingExchangeAmount} from '@/lib/gem-exchange-client'
@@ -163,6 +164,7 @@ export default function ShopPage() {
     finally{if(!openingStarted&&createdReference){const key='taboo:stars:pending:'+user.telegram_id;try{const latest=localStorage.getItem(key);if(latest&&JSON.parse(latest).reference===createdReference)localStorage.removeItem(key)}catch{}}if(current()){paymentBusy.current=false;setVipPurchasing(null)}}
   }
   const buyVipWithCrypto=async(planId:VipPlanId)=>{
+    if (!TON_DIGITAL_PURCHASES_ENABLED) return
     if(!user||paymentBusy.current)return
     paymentBusy.current=true;setVipPurchasing(planId);const current=view.current.capture()
     try{
@@ -188,7 +190,7 @@ export default function ShopPage() {
       if(p.version!==2||!['weekly','monthly','quarterly','annual'].includes(p.plan)||typeof p.request_id!=='string')throw Error('invalid_pointer')
       if(p.attempted){startVipPolling(p.plan,p.request_id);return}
       setVipPendingRef(null);setVipPollActive(false)
-      setVipPendingStatus(lang==='es'?`Factura preparada (${p.plan}). Continua el mismo plan; no se ha reenviado ningun pago.`:`Invoice prepared (${p.plan}). Continue the same plan; no payment was resent.`)
+      setVipPendingStatus(lang==='es'?'No hay un envío confirmado para esta solicitud VIP histórica.':'There is no confirmed transfer for this historical VIP request.')
       const r=await tgFetch('/api/vip-ton/v2/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:p.request_id})}),data=await r.json()
       if(!current()||JSON.parse(localStorage.getItem(key)||'null')?.request_id!==p.request_id)return
       if(!r.ok||data.protocol!=='vip_ton_v2'||data.request_id!==p.request_id)throw Error('status_unavailable')
@@ -357,6 +359,7 @@ export default function ShopPage() {
   }
 
   const buyWithCrypto = async (idx:number, category:'gems'|'messages'|'hybrid'=premiumCategory) => {
+    if (!TON_DIGITAL_PURCHASES_ENABLED) return
     if(!user || cryptoSubmitting.current)return
     cryptoSubmitting.current=true
     setPurchasing(idx)
@@ -697,7 +700,6 @@ export default function ShopPage() {
                 {VIP_PLANS.map((plan) => {
                   const isPurchasing = vipPurchasing === plan.id
                   const planLabel = plan.label[lang === 'es' ? 'es' : 'en']
-                  const planPrice = plan.price[lang === 'es' ? 'es' : 'en']
                   const cryptoPrice = `$${plan.crypto_price.toFixed(2)}`
                   const planSavings = plan.savings ? plan.savings[lang === 'es' ? 'es' : 'en'] : null
                   const cryptoSavings = plan.crypto_savings[lang === 'es' ? 'es' : 'en']
@@ -740,15 +742,14 @@ export default function ShopPage() {
                           </p>
                         </div>
                       </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, padding: '0 16px 16px 16px' }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: TON_DIGITAL_PURCHASES_ENABLED ? '1fr 1fr' : '1fr', gap: 8, padding: '0 16px 16px 16px' }}>
                         <button onClick={() => buyVipWithStars(plan.id)} disabled={!!vipPurchasing || !!vipPendingRef} style={{ padding: '12px 10px', borderRadius: 12, background: plan.popular || plan.bestValue ? '#fff' : 'rgba(255, 255, 255, 0.1)', border: 'none', color: plan.popular || plan.bestValue ? (plan.bestValue ? '#d97706' : '#a855f7') : '#fff', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, opacity: vipPurchasing && !isPurchasing ? 0.5 : 1 }}>
-                          <span>⭐ {planPrice}</span>
-                          <span style={{ fontSize: 9, opacity: 0.75, fontWeight: 600 }}>{plan.stars} Stars</span>
+                          <span>⭐ {plan.stars} Stars</span>
                         </button>
-                        <button onClick={() => buyVipWithCrypto(plan.id)} disabled={!!vipPurchasing || !!vipPendingRef} style={{ padding: '12px 10px', borderRadius: 12, background: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.6)', color: '#4ade80', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, opacity: vipPurchasing && !isPurchasing ? 0.5 : 1 }}>
+                        {TON_DIGITAL_PURCHASES_ENABLED && <button onClick={() => buyVipWithCrypto(plan.id)} disabled={!!vipPurchasing || !!vipPendingRef} style={{ padding: '12px 10px', borderRadius: 12, background: 'rgba(34, 197, 94, 0.15)', border: '1px solid rgba(34, 197, 94, 0.6)', color: '#4ade80', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, opacity: vipPurchasing && !isPurchasing ? 0.5 : 1 }}>
                           <span>💎 {cryptoPrice}</span>
                           <span style={{ fontSize: 9, opacity: 0.9, fontWeight: 700 }}>{cryptoSavings}</span>
-                        </button>
+                        </button>}
                       </div>
                     </div>
                   )
@@ -854,7 +855,7 @@ export default function ShopPage() {
                 : (lang === 'es' ? 'Paquetes de Mensajes' : 'Message Packages')}
           </h2>
 
-          <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
+          {TON_DIGITAL_PURCHASES_ENABLED && <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
             <button
               onClick={() => setPaymentMethod('stars')}
               style={{
@@ -902,19 +903,20 @@ export default function ShopPage() {
               </svg>
               Crypto +20%
             </button>
-          </div>
+          </div>}
 
           {cryptoRecovery && user && <div style={{marginBottom:12}}>
             <button onClick={()=>{
               try{const pending=readCryptoIntent(localStorage,user.telegram_id)
                 if(pending?.reference)startPolling(pending.reference,pending.index)
-                else if(pending)void buyWithCrypto(pending.index,pending.type)
+                else if(pending && TON_DIGITAL_PURCHASES_ENABLED)void buyWithCrypto(pending.index,pending.type)
+                else alert(lang==='es'?'La solicitud guardada no tiene una referencia de pago.':'The saved request has no payment reference.')
               }catch{alert('No se pudo recuperar la solicitud guardada')}
             }}>{lang==='es'?'Revisar solicitud TON':'Check TON request'}</button>
-            <button disabled={purchasing!==null} onClick={()=>{
+            {TON_DIGITAL_PURCHASES_ENABLED && <button disabled={purchasing!==null} onClick={()=>{
               if(!confirm(lang==='es'?'Crear una compra distinta no cancela ni reembolsa la anterior. Continuar?':'A new purchase does not cancel or refund the previous one. Continue?'))return
               archiveCryptoIntent(localStorage,user.telegram_id);setCryptoRecovery(false);stopPolling()
-            }}>{lang==='es'?'Preparar otra compra':'Prepare a different purchase'}</button>
+            }}>{lang==='es'?'Preparar otra compra':'Prepare a different purchase'}</button>}
           </div>}
           {pendingReference && (
             <div
@@ -937,7 +939,7 @@ export default function ShopPage() {
           )}
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {paymentMethod === 'stars'
+            {!TON_DIGITAL_PURCHASES_ENABLED || paymentMethod === 'stars'
               ? visibleStarsPackages.map((pkg) => {
                   const idx = pkg.originalIndex
                   const isFirstTime = pkg.first_time_only

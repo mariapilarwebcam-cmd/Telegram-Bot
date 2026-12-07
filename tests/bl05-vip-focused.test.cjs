@@ -99,7 +99,7 @@ test('precheckout database failure is never permission and private endpoint auth
 test('historical cancellation blocks issuing new payment instructions without DB writes/provider calls',async t=>{
  const h=fixture(t)
  h.native.exec("INSERT INTO subscriptions(id,telegram_id,expires_at,status)VALUES(1,'123456789','2099-01-01 00:00:00','cancelled')")
- const endpoint=compile('app/api/subscription/route.ts',{'crypto':require('crypto'),'@/lib/vip-payments':h.core,'@/lib/vip-subscription':{},'@/lib/db-queries':{ensureUser:async()=>({})},'@/lib/turso':{db:h.db},'@/lib/constants':{VIP_PLANS:[],usdtToUnits:()=>{throw Error('should not prepare')}},'@/lib/vip-availability':{VIP_PURCHASES_ENABLED:true},'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}})
+ const endpoint=compile('app/api/subscription/route.ts',{'@/lib/digital-purchase-policy':{TON_DIGITAL_PURCHASES_ENABLED:true},'crypto':require('crypto'),'@/lib/vip-payments':h.core,'@/lib/vip-subscription':{},'@/lib/db-queries':{ensureUser:async()=>({})},'@/lib/turso':{db:h.db},'@/lib/constants':{VIP_PLANS:[],usdtToUnits:()=>{throw Error('should not prepare')}},'@/lib/vip-availability':{VIP_PURCHASES_ENABLED:true},'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}})
  for(const action of ['create_invoice','create_crypto_invoice']){
   const r=await endpoint.POST(new Request('https://local.invalid/sub',{method:'POST',headers:{'x-telegram-id-validated':OWNER},body:JSON.stringify({action,plan:'weekly'})}))
   assert.equal(r.status,409);assert.equal((await r.json()).review_required,true)

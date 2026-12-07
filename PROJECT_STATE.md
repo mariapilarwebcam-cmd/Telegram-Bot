@@ -1,3 +1,13 @@
+## Compras de bienes digitales solo con Stars - 2026-12-07
+
+Parche local sobre `44773f66b5f0f63b9e235f8a24384b4878fe8374`, rama `work/phase7-test-infrastructure`. La tienda muestra los 11 paquetes y 4 planes VIP en Stars a sus precios vigentes. Se retiran el selector de pago, los controles comerciales TON/USDT y el espacio reservado para ellos. Los avisos de recuperacion historica siguen disponibles.
+
+La politica fija bloquea las cinco entradas de emision o preparacion TON con `403 stars_required` tras autenticar y antes de las operaciones de compra. No requiere configuracion. Se preservan el codigo de emision anterior y los flujos de confirmacion, conciliacion y recuperacion.
+
+Evidencia local: 136 casos Node focalizados aprobados entre las regresiones y las repeticiones de la suite afectada, 5 casos Python aprobados, TypeScript y diff-check correctos. El render se verifica con un arbol simulado en ambos idiomas. El caso A02 usa proveedores simulados y SQLite descartable. No se repiten la integral, el build ni las migraciones. Lint pendiente segun la aceptacion vigente.
+
+Siguiente paso: revision del parche antes de autorizar su versionado y publicacion. El cambio permanece local. Fase 7 abierta, Fase 8 sin iniciar.
+
 ## Healthchecks: configurado por propietario y commit local autorizado - 2026-12-02
 
 El propietario confirma ocho checks gratuitos, calendarios, filtrosPOST, integraciones y las dos variablesProduction. CRON_MONITORING_ENABLED=false confirmado: envio sinactivar. Evidencia deconfiguracion aportada por elpropietario;no se leyeron secretos ni sehicieron cambios remotos.

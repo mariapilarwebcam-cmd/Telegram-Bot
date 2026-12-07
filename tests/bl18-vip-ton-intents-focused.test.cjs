@@ -1,6 +1,7 @@
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),crypto=require('node:crypto')
 const {room,compile}=require('./helpers/photo-rights-harness.cjs')
+const legacyTonPolicy={TON_DIGITAL_PURCHASES_ENABLED:true}
 const OWNER='123456789',OTHER='987',MASTER='EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs'
 function compileService(deps){
  const exports={},vm=require('node:vm'),ts=require('typescript')
@@ -95,7 +96,7 @@ test('legacy confirmation of new VIP invoice uses original snapshot after config
 })
 test('legacy transfer cannot bypass versioned dispatch of a new VIP invoice',async t=>{
  const h=fixture(t),r=await h.issue();let calls=0
- const endpoint=compile('app/api/ton-pay/create-transfer/route.ts',{'@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:OWNER})},'@/lib/db-queries':{},'@/lib/crypto-invoices':{},'@/lib/turso':{db:h.db},'@ton/core':require('@ton/core'),'@ton/ton':{TonClient:class{open(){calls++;throw Error('RPC forbidden')}},JettonMaster:{}},'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}})
+ const endpoint=compile('app/api/ton-pay/create-transfer/route.ts',{'@/lib/digital-purchase-policy':legacyTonPolicy,'@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:OWNER})},'@/lib/db-queries':{},'@/lib/crypto-invoices':{},'@/lib/turso':{db:h.db},'@ton/core':require('@ton/core'),'@ton/ton':{TonClient:class{open(){calls++;throw Error('RPC forbidden')}},JettonMaster:{}},'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}})
  const response=await endpoint.POST(new Request('https://local.invalid/api/ton-pay/create-transfer',{method:'POST',headers:{'x-telegram-id-validated':OWNER},body:JSON.stringify({reference:r.reference,amount:2,recipientAddr:address,senderAddr:sender})}))
  assert.equal(response.status,409);assert.equal(calls,0)
 })
@@ -120,7 +121,7 @@ test('two physical workers emit one invoice and exclusively claim dispatch; rest
 
 test('versioned VIP boundaries reject absent identity and foreign ownership before provider work',async t=>{
  const h=fixture(t),r=await h.issue();let rpc=0,authenticated=false,owner=OWNER
- const http=compile('lib/vip-ton-http.ts',{'./telegram-auth':{authenticateTelegramRequest:async()=>authenticated?{ok:true,telegramId:owner}:{ok:false,status:401,error:'unauthorized'}},'./turso':{db:h.db},'./constants':{VIP_PLANS:[],usdtToUnits:()=>{throw Error('catalog forbidden')}},'./vip-availability':{VIP_PURCHASES_ENABLED:false},'./vip-ton-intents':h.lib,'@ton/core':require('@ton/core'),'@ton/ton':{TonClient:class{open(){rpc++;throw Error('external forbidden')}},JettonMaster:{}}})
+ const http=compile('lib/vip-ton-http.ts',{'./digital-purchase-policy':legacyTonPolicy,'./telegram-auth':{authenticateTelegramRequest:async()=>authenticated?{ok:true,telegramId:owner}:{ok:false,status:401,error:'unauthorized'}},'./turso':{db:h.db},'./constants':{VIP_PLANS:[],usdtToUnits:()=>{throw Error('catalog forbidden')}},'./vip-availability':{VIP_PURCHASES_ENABLED:false},'./vip-ton-intents':h.lib,'@ton/core':require('@ton/core'),'@ton/ton':{TonClient:class{open(){rpc++;throw Error('external forbidden')}},JettonMaster:{}}})
  const request=()=>new Request('https://local.invalid/vip',{method:'POST',body:JSON.stringify({request_id:r.request_id})})
  assert.equal((await http.vipTonHttp(request(),'transfer')).status,401)
  authenticated=true;owner=OTHER
@@ -132,7 +133,7 @@ test('versioned VIP boundaries reject absent identity and foreign ownership befo
 })
 test('versioned VIP transfer derives amount and recipient from snapshot and returns payload only once',async t=>{
  const h=fixture(t),r=await h.issue(),ton=require('@ton/core')
- const http=compile('lib/vip-ton-http.ts',{'./telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:OWNER})},'./turso':{db:h.db},'./constants':{VIP_PLANS:[],usdtToUnits:()=>1},'./vip-availability':{VIP_PURCHASES_ENABLED:false},'./vip-ton-intents':h.lib,'@ton/core':ton,'@ton/ton':{TonClient:class{open(){return {getWalletAddress:async()=>ton.Address.parse(sender)}}},JettonMaster:{create:()=>({})}}})
+ const http=compile('lib/vip-ton-http.ts',{'./digital-purchase-policy':legacyTonPolicy,'./telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:OWNER})},'./turso':{db:h.db},'./constants':{VIP_PLANS:[],usdtToUnits:()=>1},'./vip-availability':{VIP_PURCHASES_ENABLED:false},'./vip-ton-intents':h.lib,'@ton/core':ton,'@ton/ton':{TonClient:class{open(){return {getWalletAddress:async()=>ton.Address.parse(sender)}}},JettonMaster:{create:()=>({})}}})
  const request=()=>new Request('https://local.invalid/vip',{method:'POST',body:JSON.stringify({request_id:r.request_id,sender_address:sender,recipientAddr:sender,amount:1})})
  const response=await http.vipTonHttp(request(),'transfer'),body=await response.json()
  assert.equal(response.status,200);assert.equal(body.reference,r.reference)

@@ -1,0 +1,1 @@
+export const TON_DIGITAL_PURCHASES_ENABLED = false

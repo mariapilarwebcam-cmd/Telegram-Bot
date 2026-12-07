@@ -5,7 +5,7 @@ const {economicFixture}=require('../ton-gem-integration.test.cjs')
 const {createStarsSqliteScope}=require('./stars-local-sqlite.cjs')
 const chain=require('./ton-usdt-fixture.cjs')
 const ROOT=path.resolve(__dirname,'../..'),OWNER='123456789'
-function loader(overrides={},env={}) {
+function loader(overrides={},env={},globals={}) {
   const cache=new Map()
   function load(file){
     if(cache.has(file))return cache.get(file)
@@ -15,6 +15,7 @@ function loader(overrides={},env={}) {
     }).outputText
     vm.runInNewContext(code,{exports,TextEncoder,structuredClone,Buffer,AbortController,AbortSignal,setTimeout,clearTimeout,process:{env},
       crypto:require('node:crypto').webcrypto,console:{log(){},warn(){},error(){}},fetch:overrides.fetch||(()=>{throw Error('Network forbidden')}),
+      Response,Request,Headers,...globals,
       require(id){if(id==='@/lib/private-route')return require('./private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
         if(id in overrides)return overrides[id]
         if(id==='crypto')return require('node:crypto')
@@ -31,6 +32,8 @@ function loader(overrides={},env={}) {
 function routes(lib,options={}) {
   const owner=options.owner||OWNER
   const overrides={
+    // These fixtures synthesize invoices under the historical TON policy.
+    '@/lib/digital-purchase-policy':{TON_DIGITAL_PURCHASES_ENABLED:true},
     '@/lib/db-queries':lib,
     '@/lib/telegram-auth':{authenticateTelegramRequest:async()=>options.unauthenticated
       ?{ok:false,status:401,error:'No autorizado'}:{ok:true,telegramId:owner}},

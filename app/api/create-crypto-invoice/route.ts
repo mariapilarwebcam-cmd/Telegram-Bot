@@ -1,3 +1,4 @@
+import { TON_DIGITAL_PURCHASES_ENABLED } from '@/lib/digital-purchase-policy'
 import { withPrivateRoute } from '@/lib/private-route'
 import { NextResponse } from 'next/server'
 import { randomBytes } from 'crypto'
@@ -12,6 +13,9 @@ async function bl12_POST(request:Request) {
   try {
     const auth=await authenticateTelegramRequest(request)
     if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
+    if (!TON_DIGITAL_PURCHASES_ENABLED) {
+      return NextResponse.json({ error: 'stars_required' }, { status: 403 })
+    }
     const owner=auth.telegramId,body=await request.json().catch(()=>({}))
     const type=body.package_type??'gems',index=body.package_id,requestId=body.request_id
     if(!['gems','messages','hybrid'].includes(type)||!Number.isSafeInteger(index)||index<0 ||

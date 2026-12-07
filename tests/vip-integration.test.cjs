@@ -16,6 +16,8 @@ function load(file, mocks = {}) {
     fetch: (...args) => global.fetch(...args), require: name => {if(name==='@/lib/request-body')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/private-route')return require('./helpers/private-route-fixture.cjs');if(name==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
       if (name in mocks) return mocks[name]
       if (name === '@/lib/vip-payments') return load('lib/vip-payments.ts', mocks)
+      if (name === '@/lib/cron-monitor') return load('lib/cron-monitor.ts', mocks)
+      if (name === '@/lib/digital-purchase-policy') return load('lib/digital-purchase-policy.ts', mocks)
       if (name === '@/lib/vip-availability') return load('lib/vip-availability.ts', mocks)
       if (name.startsWith('.')) return load(path.join(path.dirname(file), name + '.ts'), mocks)
       return require(name)

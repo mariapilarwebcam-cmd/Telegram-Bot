@@ -1,3 +1,4 @@
+import { TON_DIGITAL_PURCHASES_ENABLED } from '@/lib/digital-purchase-policy'
 import { withPrivateRoute } from '@/lib/private-route'
 // app/api/ton-pay/create-transfer/route.ts
 
@@ -15,6 +16,9 @@ async function bl12_POST(request: Request) {
   try {
     const auth=await authenticateTelegramRequest(request)
     if(auth.ok===false)return NextResponse.json({error:auth.error},{status:auth.status})
+    if (!TON_DIGITAL_PURCHASES_ENABLED) {
+      return NextResponse.json({ error: 'stars_required' }, { status: 403 })
+    }
     const tid=auth.telegramId
 
     const body = await request.json().catch(() => ({}))
