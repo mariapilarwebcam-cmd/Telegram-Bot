@@ -1,18 +1,142 @@
-'use client'
-import {useState} from 'react'
-import {tgFetch} from '@/lib/telegram-fetch'
-export default function CommercialPreferences({characterId,language}:{characterId:number;language:'es'|'en'}){
- const [state,setState]=useState<any>(null),[open,setOpen]=useState(false),[error,setError]=useState(false),[busy,setBusy]=useState(false)
- const es=language==='es'
- const label=(tag:string)=>({photo:es?'Fotografias':'Photos',audio:es?'Audios':'Audio',garden:es?'Jardin':'Garden',bedroom:es?'Habitacion':'Bedroom',bathroom:es?'Bano':'Bathroom',sunset_beach:es?'Playa':'Beach',kitchen_intimacy:es?'Cocina':'Kitchen',post_workout:es?'Despues de entrenar':'After workout'}[tag.split(':').at(-1) as 'photo']??'')
- async function load(){setOpen(!open);if(open)return;try{const r=await tgFetch('/api/commercial/preferences?character_id='+characterId,{method:'GET'});if(!r.ok)throw Error();setState(await r.json());setError(false)}catch{setError(true)}}
- async function change(value:any){if(busy||!state||state.revision===undefined)return;setBusy(true);try{const r=await tgFetch('/api/commercial/preferences',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({character_id:characterId,revision:state.revision,change:value})});if(!r.ok)throw Error();setState(await r.json());setError(false)}catch{setError(true)}finally{setBusy(false)}}
- return <div><button type="button" onClick={load}>{es?'Preferencias multimedia':'Multimedia preferences'}</button>{open&&<div>
- {error&&<span role="alert">{es?'No se pudo actualizar. Abre de nuevo para consultar el estado.':'Update unavailable. Reopen to refresh.'}</span>}
- {state?.revision!==undefined&&<><button disabled={busy} onClick={()=>change({type:'enabled',value:!state.enabled})}>{state.enabled?(es?'Desactivar aprendizaje y ofertas':'Disable learning and offers'):(es?'Activar aprendizaje y ofertas':'Enable learning and offers')}</button>
- {(['photo','audio'] as const).map(media=><div key={media}><span>{label(media)}</span><button disabled={busy} onClick={()=>change({type:state.state.blocked.includes(media)?'resume':'block',media})}>{state.state.blocked.includes(media)?(es?'Permitir propuestas':'Allow offers'):(es?'No ofrecer':'Do not offer')}</button>
- <button disabled={busy} onClick={()=>change({type:'prefer',tag:'medium:'+media})}>{es?'Prefiero':'Prefer'}</button></div>)}
- {state.state.preferences.map((p:any)=><div key={p.tag}>{label(p.tag)}: {p.choice==='prefer'?(es?'Preferido':'Preferred'):(es?'Evitar':'Avoid')}<button disabled={busy} onClick={()=>change({type:p.choice==='prefer'?'avoid':'prefer',tag:p.tag})}>{es?'Corregir':'Correct'}</button><button disabled={busy} onClick={()=>change({type:'forget',tag:p.tag})}>{es?'Olvidar':'Forget'}</button></div>)}
- <button disabled={busy} onClick={()=>change({type:'clear'})}>{es?'Borrar preferencias comerciales':'Clear commercial preferences'}</button></>}
- </div>}</div>
+﻿'use client'
+
+import { useEffect, useState } from 'react'
+import { tgFetch } from '@/lib/telegram-fetch'
+
+type Media = 'photo' | 'audio'
+type Preference = { tag: string; choice: 'prefer' | 'avoid' }
+type Settings = {
+  enabled: boolean
+  revision?: number
+  state: { blocked: Media[]; preferences: Preference[] }
+}
+type Change =
+  | { type: 'enabled'; value: boolean }
+  | { type: 'block' | 'resume'; media: Media }
+  | { type: 'prefer' | 'avoid' | 'forget'; tag: string }
+  | { type: 'clear' }
+
+const mediaKinds: Media[] = ['photo', 'audio']
+
+export default function CommercialPreferences({ characterId, language }: { characterId: number; language: 'es' | 'en' }) {
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [reload, setReload] = useState(0)
+  const es = language === 'es'
+  const labels: Record<string, string> = {
+    photo: es ? 'Fotografías' : 'Photos',
+    audio: es ? 'Audios' : 'Audio',
+    garden: es ? 'Jardín' : 'Garden',
+    bedroom: es ? 'Habitación' : 'Bedroom',
+    bathroom: es ? 'Baño' : 'Bathroom',
+    sunset_beach: es ? 'Playa' : 'Beach',
+    kitchen_intimacy: es ? 'Cocina' : 'Kitchen',
+    post_workout: es ? 'Después de entrenar' : 'After workout',
+  }
+
+  useEffect(() => {
+    let current = true
+    async function load() {
+      try {
+        const response = await tgFetch('/api/commercial/preferences?character_id=' + characterId, { method: 'GET' })
+        if (!response.ok) throw Error('preferences_unavailable')
+        const data = await response.json()
+        if (current) {
+          setSettings(data)
+          setError(false)
+        }
+      } catch {
+        if (current) setError(true)
+      }
+    }
+    void load()
+    return () => { current = false }
+  }, [characterId, reload])
+
+  async function change(value: Change) {
+    if (busy || settings?.revision === undefined) return
+    setBusy(true)
+    try {
+      const response = await tgFetch('/api/commercial/preferences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ character_id: characterId, revision: settings.revision, change: value }),
+      })
+      if (!response.ok) throw Error('preferences_update_failed')
+      setSettings(await response.json())
+      setError(false)
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="chat-media-preferences" aria-busy={busy || (!settings && !error)}>
+      {error && (
+        <>
+          <p className="modal-desc" role="alert">
+            {es ? 'No se pudieron actualizar las preferencias.' : 'Could not refresh your preferences.'}
+          </p>
+          <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => {
+            setSettings(null)
+            setError(false)
+            setReload(previous => previous + 1)
+          }}>
+            {es ? 'Volver a consultar' : 'Refresh preferences'}
+          </button>
+        </>
+      )}
+      {!settings && !error && (
+        <p className="modal-desc" role="status">{es ? 'Cargando preferencias…' : 'Loading preferences…'}</p>
+      )}
+      {settings && settings.revision === undefined && (
+        <p className="modal-desc">{es ? 'Preferencias no disponibles.' : 'Preferences unavailable.'}</p>
+      )}
+      {settings?.revision !== undefined && (
+        <>
+          <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'enabled', value: !settings.enabled })}>
+            {settings.enabled
+              ? (es ? 'Desactivar aprendizaje y ofertas' : 'Disable learning and offers')
+              : (es ? 'Activar aprendizaje y ofertas' : 'Enable learning and offers')}
+          </button>
+          {mediaKinds.map(media => {
+            const blocked = settings.state.blocked.includes(media)
+            return (
+              <section key={media} className="chat-media-group">
+                <h3>{labels[media]}</h3>
+                <div className="chat-media-actions">
+                  <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: blocked ? 'resume' : 'block', media })}>
+                    {blocked ? (es ? 'Permitir propuestas' : 'Allow offers') : (es ? 'No ofrecer' : 'Do not offer')}
+                  </button>
+                  <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'prefer', tag: 'medium:' + media })}>
+                    {es ? 'Prefiero' : 'Prefer'}
+                  </button>
+                </div>
+              </section>
+            )
+          })}
+          {settings.state.preferences.map(preference => (
+            <section key={preference.tag} className="chat-media-group">
+              <h3>{labels[preference.tag.split(':').at(-1) ?? ''] ?? preference.tag}</h3>
+              <p>{preference.choice === 'prefer' ? (es ? 'Preferido' : 'Preferred') : (es ? 'Evitar' : 'Avoid')}</p>
+              <div className="chat-media-actions">
+                <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: preference.choice === 'prefer' ? 'avoid' : 'prefer', tag: preference.tag })}>
+                  {es ? 'Corregir' : 'Correct'}
+                </button>
+                <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'forget', tag: preference.tag })}>
+                  {es ? 'Olvidar' : 'Forget'}
+                </button>
+              </div>
+            </section>
+          ))}
+          <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'clear' })}>
+            {es ? 'Borrar preferencias comerciales' : 'Clear commercial preferences'}
+          </button>
+        </>
+      )}
+    </div>
+  )
 }

@@ -1,3 +1,9 @@
+## Ajustes visuales del chat - 2026-12-07
+
+Parche sobre `411c9106abbbc559ed2242dac4e596f607664c01`. Preferencias multimedia accesibles desde el menu de tres puntos. El icono de imagen ofrece una eleccion explicita cuando el Pase de Fantasia esta disponible y el flujo de imagen admite una nueva solicitud. La peticion normal, los contratos de preferencias y la reconciliacion conservan sus rutas originales.
+
+Verificacion local: 33 pruebas focalizadas, TypeScript y git diff --check correctos. Revision independiente limitada al diff visual. El inventario y las promociones continuan pendientes de activacion. Publicacion autorizada mediante fast-forward a main, condicionada a que GitHub conserve el SHA base.
+
 ## Compras de bienes digitales solo con Stars - 2026-12-07
 
 Parche local sobre `44773f66b5f0f63b9e235f8a24384b4878fe8374`, rama `work/phase7-test-infrastructure`. La tienda muestra los 11 paquetes y 4 planes VIP en Stars a sus precios vigentes. Se retiran el selector de pago, los controles comerciales TON/USDT y el espacio reservado para ellos. Los avisos de recuperacion historica siguen disponibles.

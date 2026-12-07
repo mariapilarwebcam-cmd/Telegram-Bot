@@ -272,6 +272,10 @@ export default function ChatPage() {
   const [menuDirection, setMenuDirection] = useState<'top' | 'bottom'>('top')
 
   const [menuOpen, setMenuOpen] = useState(false)
+  const [chatTool, setChatTool] = useState<{ kind: 'preferences' | 'images'; scope: string } | null>(null)
+  const chatToolDialog = useRef<HTMLDialogElement>(null)
+  const chatMenuTrigger = useRef<HTMLButtonElement>(null)
+  const cameraTrigger = useRef<HTMLButtonElement>(null)
   const [showRename, setShowRename] = useState(false)
   const [newName, setNewName] = useState('')
   const [renaming, setRenaming] = useState(false)
@@ -756,6 +760,11 @@ export default function ChatPage() {
   const imageScope = JSON.stringify([String(user?.telegram_id ?? ''), characterId])
   const imageScopeRef = useRef(imageScope)
   imageScopeRef.current = imageScope
+  const activeChatTool = chatTool?.scope === imageScope ? chatTool.kind : null
+  useEffect(() => {
+    const dialog = chatToolDialog.current
+    if (activeChatTool && dialog && !dialog.open) dialog.showModal()
+  }, [activeChatTool])
   useEffect(() => {
     try { setLastAudio(JSON.parse(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:last-audio:'+imageScope)||'null')) }
     catch { setLastAudio(null) }
@@ -1279,6 +1288,32 @@ export default function ChatPage() {
     generateImage(true)
   }
 
+  const canUseFantasyPass = () => hasFantasyPass && !generatingImage && !usingFantasyPass && !photoPending()
+
+  const openImageTool = () => {
+    if (canUseFantasyPass()) {
+      setChatTool({ kind: 'images', scope: imageScope })
+    } else {
+      handleCameraTap()
+    }
+  }
+
+  const closeChatTool = () => {
+    chatToolDialog.current?.close()
+    setChatTool(null)
+    const trigger = activeChatTool === 'preferences' ? chatMenuTrigger : cameraTrigger
+    trigger.current?.focus()
+  }
+
+  const chooseImage = (withFantasyPass: boolean) => {
+    closeChatTool()
+    if (!withFantasyPass) {
+      handleCameraTap()
+    } else if (canUseFantasyPass()) {
+      void useFantasyPass()
+    }
+  }
+
   const handleLevelUpCTA = () => {
     setLevelUpModal(null)
     setTimeout(() => handleCameraTap(), 200)
@@ -1592,6 +1627,7 @@ export default function ChatPage() {
   const characterDescription = getCharacterDescription(character.archetype, character.gender, lang)
 
   const isFirstImage = seenImageCount === 0
+  const fantasyPassReady = canUseFantasyPass()
   const canAfford = photoPending() || hasPhotoToken || isVip || purchasedGems >= currentImageCost || isFirstImage
 
   let headerBadgeText = ''
@@ -1742,8 +1778,8 @@ export default function ChatPage() {
           </div>
         </div>
 
-        <div className="menu-wrap" ref={menuRef}>
-          <button className="menu-trigger" onClick={() => setMenuOpen(!menuOpen)} aria-label="Menu">
+        <div className="menu-wrap chat-menu-wrap" ref={menuRef}>
+          <button ref={chatMenuTrigger} className="menu-trigger" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen} aria-label={lang === 'es' ? 'Menú' : 'Menu'}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <circle cx="12" cy="5" r="1.6" fill="currentColor" />
               <circle cx="12" cy="12" r="1.6" fill="currentColor" />
@@ -1752,7 +1788,7 @@ export default function ChatPage() {
           </button>
 
           {menuOpen && (
-            <div className="menu-dropdown" style={{ minWidth: 220 }}>
+            <div className="menu-dropdown chat-menu-dropdown">
               <button
                 className="menu-item"
                 onClick={() => {
@@ -1796,6 +1832,21 @@ export default function ChatPage() {
               >
                 <span style={{ fontSize: 16 }}>👗</span>
                 {lang === 'es' ? 'Armario / Regalos' : 'Wardrobe / Gifts'}
+              </button>
+
+              <button
+                type="button"
+                className="menu-item"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  setMenuOpen(false)
+                  setChatTool({ kind: 'preferences', scope: imageScope })
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M4 6h16M4 12h16M4 18h16M8 3v6M16 9v6M9 15v6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+                {lang === 'es' ? 'Preferencias multimedia' : 'Multimedia preferences'}
               </button>
 
               <div style={{ height: 1, background: 'rgba(168, 85, 247, 0.15)', margin: '4px 8px' }} />
@@ -2080,37 +2131,6 @@ export default function ChatPage() {
       </div>
 
       <div className="chat-input-bar">
-        {hasFantasyPass && (
-          <div style={{ marginBottom: 12 }}>
-            <button
-              onClick={useFantasyPass}
-              disabled={usingFantasyPass || generatingImage}
-              style={{
-                width: '100%',
-                padding: '14px 20px',
-                borderRadius: 16,
-                background: 'linear-gradient(135deg, #fbbf24 0%, #ec4899 100%)',
-                border: '2px solid #fbbf24',
-                color: '#fff',
-                fontSize: 14,
-                fontWeight: 900,
-                cursor: usingFantasyPass ? 'wait' : 'pointer',
-                boxShadow: '0 0 30px rgba(251, 191, 36, 0.6)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 10,
-                animation: 'pulseGlow 2s infinite',
-                textShadow: '0 2px 4px rgba(0,0,0,0.4)'
-              }}
-            >
-              <span style={{ fontSize: 20 }}>🎟️</span>
-              {usingFantasyPass ? (lang === 'es' ? 'Invocando fantasía...' : 'Summoning fantasy...') : (lang === 'es' ? 'Usar Pase de Fantasía (Nivel 5)' : 'Use Fantasy Pass (Level 5)')}
-            </button>
-          </div>
-        )}
-
-        <CommercialPreferences key={imageScope} characterId={characterId} language={lang} />
         {photoOfferActive && (!hasFantasyPass||commercialOffer?.mode.startsWith('audio')) && (
           <div
             onClick={handleBannerTap} data-commercial-audio-reference={commercialOffer?.mode.startsWith('audio')?commercialOffer.id:undefined} data-commercial-character-id={characterId} data-commercial-opportunity-message-id={commercialEnabled&&!commercialOffer?.mode.startsWith('audio')?commercialOpportunity:undefined}
@@ -2238,7 +2258,25 @@ export default function ChatPage() {
             onClick={()=>{if(window.confirm(lang==='es'?'Generar otro audio puede consumir un token, cuota VIP o gemas. Continuar?':'Generate another audio using a token, VIP quota or gems?'))void playAudio(true)}}>
             {lang==='es'?'Nuevo audio':'New audio'}
           </button>}
-          <button onClick={handleCameraTap} disabled={generatingImage} className="chat-icon-btn" title={`${t.imageTooltip} (${currentImageCost} gemas)`} style={{ opacity: !isFirstImage && !isVip && isPremium && purchasedGems < currentImageCost ? 0.4 : 1, boxShadow: photoOfferActive ? '0 0 20px rgba(236,72,153,0.9), 0 0 30px rgba(168,85,247,0.6)' : undefined, borderColor: photoOfferActive ? '#ec4899' : undefined }}>
+          <button
+            type="button"
+            ref={cameraTrigger}
+            onClick={openImageTool}
+            disabled={generatingImage || usingFantasyPass}
+            aria-busy={usingFantasyPass || undefined}
+            aria-haspopup={fantasyPassReady ? 'dialog' : undefined}
+            className={fantasyPassReady ? 'chat-icon-btn chat-fantasy-ready' : 'chat-icon-btn'}
+            title={usingFantasyPass
+              ? (lang === 'es' ? 'Usando Pase de Fantasía…' : 'Using Fantasy Pass…')
+              : fantasyPassReady
+                ? (lang === 'es' ? 'Imagen o Pase de Fantasía' : 'Image or Fantasy Pass')
+                : lang === 'es' ? t.imageTooltip + ' (' + currentImageCost + ' gemas)' : t.imageTooltip + ' (' + currentImageCost + ' gems)'}
+            style={fantasyPassReady ? undefined : {
+              opacity: usingFantasyPass ? undefined : !isFirstImage && !isVip && isPremium && purchasedGems < currentImageCost ? 0.4 : 1,
+              boxShadow: photoOfferActive ? '0 0 20px rgba(236,72,153,0.9), 0 0 30px rgba(168,85,247,0.6)' : undefined,
+              borderColor: photoOfferActive ? '#ec4899' : undefined,
+            }}
+          >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
               <rect x="3" y="4" width="18" height="16" rx="2" stroke="currentColor" strokeWidth="2" />
               <circle cx="9" cy="10" r="2" stroke="currentColor" strokeWidth="2" />
@@ -2799,6 +2837,36 @@ export default function ChatPage() {
             }} />
           </div>
         </div>
+      )}
+
+      {activeChatTool && (
+        <dialog
+          ref={chatToolDialog}
+          className="modal-box chat-tool-dialog"
+          aria-labelledby="chat-tool-title"
+          onCancel={event => { event.preventDefault(); closeChatTool() }}
+        >
+          <h2 id="chat-tool-title" className="modal-title">
+            {activeChatTool === 'preferences'
+              ? (lang === 'es' ? 'Preferencias multimedia' : 'Multimedia preferences')
+              : (lang === 'es' ? 'Solicitar imagen' : 'Request an image')}
+          </h2>
+          {activeChatTool === 'preferences' ? (
+            <CommercialPreferences key={imageScope} characterId={characterId} language={lang} />
+          ) : (
+            <div className="chat-tool-actions">
+              <button type="button" className="modal-btn secondary" onClick={() => chooseImage(false)}>
+                {lang === 'es' ? 'Solicitar imagen normal' : 'Request a regular image'}
+              </button>
+              <button type="button" className="modal-btn primary" disabled={!fantasyPassReady} onClick={() => chooseImage(true)}>
+                {lang === 'es' ? 'Usar Pase de Fantasía (Nivel 5)' : 'Use Fantasy Pass (Level 5)'}
+              </button>
+            </div>
+          )}
+          <button type="button" className="modal-btn secondary chat-tool-close" onClick={closeChatTool}>
+            {lang === 'es' ? 'Cerrar' : 'Close'}
+          </button>
+        </dialog>
       )}
 
       {generatingImage && !usingFantasyPass && (

@@ -783,6 +783,68 @@ body:has(.chat-page) {
   box-shadow: none;
 }
 
+.chat-fantasy-ready:not(:disabled) {
+  border-color: #fbbf24;
+  color: #fde68a;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.36), inset 0 0 8px rgba(251, 191, 36, 0.12);
+}
+
+.chat-tool-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(400px, calc(100% - 32px));
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.chat-tool-dialog::backdrop {
+  background: rgba(5, 2, 10, 0.86);
+  backdrop-filter: blur(8px);
+}
+
+.chat-tool-actions,
+.chat-media-preferences {
+  display: grid;
+  gap: 10px;
+}
+
+.chat-media-group {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(168, 85, 247, 0.25);
+  border-radius: 14px;
+}
+
+.chat-media-group h3 {
+  font-size: 14px;
+  margin: 0;
+}
+
+.chat-media-group p {
+  font-size: 13px;
+  color: #a395c9;
+  margin: 0;
+}
+
+.chat-media-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 8px;
+}
+
+.chat-tool-close {
+  width: 100%;
+  margin-top: 12px;
+}
+
 /* ============ DROPDOWN MENU ============ */
 .menu-wrap {
   position: relative;
@@ -843,6 +905,19 @@ body:has(.chat-page) {
 .menu-item:hover {
   background: rgba(168, 85, 247, 0.15);
   color: #f0abfc;
+}
+
+.chat-menu-wrap {
+  position: static;
+}
+
+.chat-menu-dropdown {
+  right: 12px;
+  min-width: min(220px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 90px);
+  max-height: calc(100dvh - 90px);
+  overflow-y: auto;
 }
 
 /* ============ TABS (RESPONSIVE) ============ */
