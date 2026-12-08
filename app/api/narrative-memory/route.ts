@@ -1,3 +1,4 @@
+import {advancedMemoryAllowed} from '@/lib/acquired-messages'
 import {economicProfile,policyFor,RESOURCE_LIMITS} from '@/lib/chat-resource-policy'
 import {withPrivateRoute} from '@/lib/private-route'
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
@@ -7,8 +8,10 @@ async function read(request:Request){
  if(!NARRATIVE_MEMORY_ENABLED)return Response.json({available:false,generation:null})
  const character=Number(new URL(request.url).searchParams.get('character_id')),owner=request.headers.get('x-telegram-id-validated')!
  if(!Number.isSafeInteger(character)||character<1)return Response.json({error:'invalid_character'}, {status:400})
- const s=await readMemory(db,owner,character)
- return Response.json({available:true,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items:s.memory.items,paused:s.memory.paused}:null,generation:s?.enabled?s.epoch:null})
+ const eligible=await advancedMemoryAllowed(db,owner)
+ const generationOnly=new URL(request.url).searchParams.get('generation_only')==='1'
+ const s=eligible||!generationOnly?await readMemory(db,owner,character):null
+ return Response.json({available:true,eligible,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items:s.memory.items,paused:s.memory.paused}:null,generation:eligible&&s?.enabled?s.epoch:null})
 }
 async function write(request:Request){
  if(!NARRATIVE_MEMORY_ENABLED)return Response.json({error:'memory_disabled'}, {status:409})
@@ -17,6 +20,11 @@ async function write(request:Request){
   if(!Number.isSafeInteger(b.character_id)||b.character_id<1)return Response.json({error:'invalid_character'},{status:400})
   const tx=await db.transaction('write')
   try{
+   const reducing=b.type==='forget'||b.type==='clear'||b.type==='enabled'&&b.value===false
+   if(!reducing&&!await advancedMemoryAllowed(tx,owner)){
+    await tx.rollback()
+    return Response.json({error:'memory_entitlement_required'},{status:403})
+   }
    let s=await readMemory(tx,owner,b.character_id)
    if(!s){if(b.type!=='enabled'||b.value!==true||b.revision!==null)throw Error('memory_conflict');s=await createMemory(tx,owner,b.character_id)}
    else if(b.epoch!==s.epoch||b.revision!==s.revision)throw Error('memory_conflict')

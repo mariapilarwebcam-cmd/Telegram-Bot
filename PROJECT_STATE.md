@@ -1,3 +1,23 @@
+## Instalacion de 038 informada y consolidacion local - 2026-12-08
+
+El propietario informa instalacion en Turso Production, preflight 1, cero operaciones de chat pendientes antes del corte, dos tablas, dos disparadores y ambas tablas nuevas vacias. Pendiente verificar definiciones exactas, integridad y conteos en una sesion autenticada de solo lectura. El archivo de respaldo verificado por hash necesita evidencia de vigencia al corte y queda pendiente acreditar la contencion efectiva de escritores anteriores. La publicacion sigue condicionada a esas comprobaciones. Support-recover pendiente por separado.
+
+## Revision previa a publicar 038 - 2026-12-08
+
+La memoria avanzada en chat exige VIP vigente o debito adquirido en ese turno. Pase, hook y recursos gratuitos no habilitan memoria con saldo adquirido intacto. Audio e imagen no debitan mensajes adquiridos y mantienen memoria avanzada solo con VIP; conservan el filtrado de privacidad.
+
+038 protege debitos de versiones anteriores y restituye asignaciones adquiridas y hook en la transicion a reembolsado. Las reservas anteriores al registro se reembolsan en el saldo total sin inferir su origen. Mantener la version publicada durante la instalacion es compatible; el registro de nuevos creditos empieza con los escritores actualizados.
+
+16 pruebas focalizadas aprobadas, TypeScript y diff-check correctos. Preflight, instalacion y verificacion probados en SQLite descartable y disponibles en Commercial-Entitlements-20261208/Turso-038. 038 no ejecutada en Turso; sin commit, push ni despliegue.
+
+## Elegibilidad comercial y contexto avanzado - 2026-12-08
+
+Cambios locales sobre `cae06a30cb4b6ba19106535c0ea37efe5263abeb`, pendientes de aprobacion. El control de personalizacion se conserva en Ajustes y la pausa de ofertas ordinarias de fotos se valida para VIP en servidor. Los rechazos, preferencias de contenido y limites existentes siguen aplicando. Al vencer VIP se conserva un enfriamiento de 24 horas; renovar vuelve a aplicar una pausa previamente guardada.
+
+La migracion local 038 registra el origen de nuevas compras y conversiones en su transaccion original. Los saldos historicos sin procedencia restante demostrable se conservan como contexto basico. La admision se determina bajo el bloqueo de reserva, antes del consumo. El debito y el reembolso conservan la asignacion de unidades, y la privacidad sigue aplicandose al contexto basico.
+
+Evidencia local: 114 pruebas focalizadas, TypeScript y diff-check correctos. La migracion 038 queda preparada para revision y debera instalarse antes de una publicacion posterior autorizada. Sin commit, push, despliegue ni migracion remota. Fase 7 abierta, Fase 8 sin iniciar.
+
 ## Memoria en el menu del chat - 2026-12-07
 
 Parche visual sobre `0ce9183f046ff280dfd64608592e707b9cedf53f`. Los controles de memoria se abren desde el menu de tres puntos en el dialogo del chat. Conservan las acciones, el transporte y la actualizacion de generacion. Los avisos de recuperacion y consentimiento y el selector de imagen y Pase de Fantasia siguen disponibles.

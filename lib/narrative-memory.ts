@@ -6,7 +6,8 @@ import {verifyDelta,type Source,type Delta} from './narrative-memory-protocol'
 export interface SQL {execute(input:any):Promise<any>}
 export type State={user_id:string;character_id:number;epoch:string;revision:number;enabled:number;cursor:number;next_check_count:number;salt:string;memory_json:string;work_json:string|null;memory:Memory}
 const one=async(db:SQL,sql:string,args:any[]=[])=> (await db.execute({sql,args})).rows[0]
-export const digest=(s:State,key:string)=>createHmac('sha256',s.salt).update(normalize(key)).digest('hex')
+type MemoryPrivacy=Pick<State,'salt'>&{memory:Pick<Memory,'suppressed'|'forgotten'>}
+export const digest=(s:Pick<State,'salt'>,key:string)=>createHmac('sha256',s.salt).update(normalize(key)).digest('hex')
 export async function readMemory(db:SQL,owner:string,character:number):Promise<State|null>{
  await narrativeSchema(db)
  const s=await one(db,'SELECT n.* FROM narrative_memories n JOIN user_characters c ON c.id=n.character_id AND c.telegram_id=n.user_id WHERE n.user_id=? AND n.character_id=?',[owner,character])
@@ -15,6 +16,14 @@ export async function readMemory(db:SQL,owner:string,character:number):Promise<S
  if(!validMemory(memory)||!Number.isSafeInteger(s.cursor)||!Number.isSafeInteger(s.revision)||!/^[a-f0-9]{32}$/.test(s.epoch)||!/^[a-f0-9]{64}$/.test(s.salt)||![0,1].includes(s.enabled)||!Number.isSafeInteger(s.next_check_count)||s.next_check_count<0)throw Error('memory_corrupt')
  if(s.work_json){const w=JSON.parse(s.work_json);if(!w||typeof w.nonce!=='string'||!/^[a-f0-9]{32}$/.test(w.nonce)||!Number.isSafeInteger(w.until))throw Error('memory_corrupt')}
  return {...s,memory}
+}
+export async function readMemoryPrivacy(db:SQL,owner:string,character:number):Promise<MemoryPrivacy|null>{
+ await narrativeSchema(db)
+ const s=await one(db,"SELECT n.salt,json_extract(n.memory_json,'$.suppressed') AS suppressed,json_extract(n.memory_json,'$.forgotten') AS forgotten FROM narrative_memories n JOIN user_characters c ON c.id=n.character_id AND c.telegram_id=n.user_id WHERE n.user_id=? AND n.character_id=?",[owner,character])
+ if(!s)return null
+ const memory={...emptyMemory(),suppressed:JSON.parse(s.suppressed),forgotten:JSON.parse(s.forgotten??'[]')}
+ if(!validMemory(memory)||!/^[a-f0-9]{64}$/.test(s.salt))throw Error('memory_corrupt')
+ return {salt:s.salt,memory:{suppressed:memory.suppressed,forgotten:memory.forgotten}}
 }
 export async function checkHistory(db:SQL){
  const row=await one(db,"SELECT sql FROM sqlite_schema WHERE type='table' AND name='conversation_history'")
@@ -152,7 +161,7 @@ export function suppressed(s:State,text:string,key?:string,source?:number){
  return conceptDigests(s,text,key).some(h=>s.memory.suppressed.includes(h))
  ||!!source&&s.memory.suppressed.includes(digest(s,'source:'+source))
 }
-export function redactSource(s:State,source:number,text:string):{text:string;redacted:Array<[number,number]>;excluded:boolean}{
+export function redactSource(s:MemoryPrivacy,source:number,text:string):{text:string;redacted:Array<[number,number]>;excluded:boolean}{
  if(s.memory.suppressed.includes(digest(s,'source:'+source)))return {text:'',redacted:[],excluded:true}
  const redacted:Array<[number,number]>=[]
  const chars=text.split('')
@@ -165,7 +174,7 @@ export function redactSource(s:State,source:number,text:string):{text:string;red
  }
  return {text:chars.join(''),redacted,excluded:false}
 }
-export function filterRecentMemory(s:State,history:readonly any[]){
+export function filterRecentMemory(s:MemoryPrivacy,history:readonly any[]){
  return history.flatMap(turn=>{const masked=redactSource(s,turn.id,turn.content);return masked.excluded?[]:[{...turn,content:masked.text}]})
 }
 export function sourceGeneration(row:{metadata_json?:string|null;request_id:string}){

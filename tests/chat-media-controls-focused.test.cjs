@@ -214,7 +214,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve))
 
 test('multimedia settings retain scoped reads, revisioned consent and every saved preference action', async () => {
   const calls = []
-  let data = { revision: 4, enabled: true, state: { blocked: ['audio'], preferences: [{ tag: 'scene:garden', choice: 'prefer' }] } }
+  let data = { revision: 4, enabled: true, can_pause_photo_offers: true, state: { blocked: ['audio'], preferences: [{ tag: 'scene:garden', choice: 'prefer' }] } }
   const server = async (url, init) => {
     calls.push({ url, method: init.method, body: init.body && JSON.parse(init.body) })
     if (init.method === 'POST') data = { ...data, revision: data.revision + 1 }
@@ -225,8 +225,7 @@ test('multimedia settings retain scoped reads, revisioned consent and every save
   await settle()
   assert.deepEqual(calls.shift(), { url: '/api/commercial/preferences?character_id=7', method: 'GET', body: undefined })
   for (const [label, change, group] of [
-    ['Disable learning and offers', { type: 'enabled', value: false }],
-    ['Do not offer', { type: 'block', media: 'photo' }],
+    ['Pause photo offers', { type: 'vip_photo_offers', value: false }],
     ['Allow offers', { type: 'resume', media: 'audio' }],
     ['Prefer', { type: 'prefer', tag: 'medium:photo' }, 'Photos'],
     ['Prefer', { type: 'prefer', tag: 'medium:audio' }, 'Audio'],
@@ -247,7 +246,9 @@ test('multimedia settings retain scoped reads, revisioned consent and every save
   await settle()
   const spanish = reopened.draw('es')
   assert.match(text(spanish), /Jardín.*Evitar/)
-  await button(spanish, 'Activar aprendizaje y ofertas').onClick()
+  assert.doesNotMatch(text(spanish), /Pausar ofertas de fotos/)
+  assert.doesNotMatch(text(spanish), /personalización/)
+  await button(reopened.draw('es', { privacy: true }), 'Activar personalización multimedia').onClick()
   await button(reopened.draw('es'), 'Corregir').onClick()
   assert.equal(calls[0].method, 'GET')
   assert.deepEqual(calls[1].body, { character_id: 7, revision: 20, change: { type: 'enabled', value: true } })
@@ -266,7 +267,7 @@ test('memory opens on demand and keeps the existing actions and generation refre
       if (revision === 10) await new Promise(resolve => { release = resolve })
       return Response.json({})
     }
-    return Response.json({ available: true, generation: 'g' + revision,
+    return Response.json({ available: true, eligible: true, generation: 'g' + revision,
       state: { epoch: 'epoch', revision, enabled: true, paused: true, items: [{ id: 8, text: 'Fact', confirmed: false }] } })
   }, 'NarrativeMemoryPanel', { window: { prompt: () => 'Updated' } })
   const onGeneration = value => generations.push(value)
@@ -276,7 +277,7 @@ test('memory opens on demand and keeps the existing actions and generation refre
   draw(true)
   await settle()
   assert.deepEqual(calls.shift(), ['/api/narrative-memory?character_id=7', undefined, undefined])
-  assert.match(text(draw(true, 'es')), /Aprendizaje pausado/)
+  assert.match(text(draw(true, 'en')), /Memory has reached its privacy limit/)
   for (const [label, change] of [
     ['Disable', { type: 'enabled', value: false }],
     ['Remember', { type: 'add', text: 'Updated' }],
@@ -309,7 +310,7 @@ test('an unconfirmed memory update stays visible on reopening and can be reloade
     methods.push(init.method ?? 'GET')
     return init.method === 'PUT'
       ? Response.json({}, { status: 409 })
-      : Response.json({ available: true, state: { epoch: 'e', revision: 1, enabled: true, items: [] } })
+      : Response.json({ available: true, eligible: true, state: { epoch: 'e', revision: 1, enabled: true, items: [] } })
   }, 'NarrativeMemoryPanel')
   const onGeneration = () => {}
   const draw = open => h.draw('en', { open, onGeneration })

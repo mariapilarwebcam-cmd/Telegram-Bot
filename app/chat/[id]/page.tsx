@@ -133,7 +133,7 @@ export default function ChatPage() {
     setNarrative({ scope: narrativeScope, generation })
   }, [narrativeScope])
   useEffect(()=>{if(!NARRATIVE_MEMORY_ENABLED)return;let live=true;setNarrative({scope:narrativeScope,generation:null})
-    if(user?.telegram_id&&Number.isSafeInteger(characterId))void tgFetch('/api/narrative-memory?character_id='+characterId,{cache:'no-store'}).then(async r=>r.ok?r.json():null).then(b=>{if(live)setNarrative({scope:narrativeScope,generation:b?.available&&/^[a-f0-9]{32}$/.test(b.generation)?b.generation:null})}).catch(()=>{})
+    if(user?.telegram_id&&Number.isSafeInteger(characterId))void tgFetch('/api/narrative-memory?character_id='+characterId+'&generation_only=1',{cache:'no-store'}).then(async r=>r.ok?r.json():null).then(b=>{if(live)setNarrative({scope:narrativeScope,generation:b?.available&&/^[a-f0-9]{32}$/.test(b.generation)?b.generation:null})}).catch(()=>{})
     return()=>{live=false}
   },[narrativeScope])
   const [character, setCharacter] = useState<any>(null)

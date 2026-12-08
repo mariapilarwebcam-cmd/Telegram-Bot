@@ -14,6 +14,7 @@ export default function NarrativeMemoryPanel({ characterId, language, open, onGe
   const needsReload = useRef(false)
   const [state, setState] = useState<any>(null)
   const [available, setAvailable] = useState(false)
+  const [eligible, setEligible] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(false)
@@ -30,6 +31,7 @@ export default function NarrativeMemoryPanel({ characterId, language, open, onGe
       if (!live.current) return
       onGeneration(b.generation ?? null)
       setAvailable(b.available === true)
+      setEligible(b.eligible === true)
       setState(b.state)
       setLoaded(true)
       needsReload.current = false
@@ -82,22 +84,23 @@ export default function NarrativeMemoryPanel({ characterId, language, open, onGe
       {loaded && available && (
         <>
           <p className="modal-desc">{es ? 'Borrar la memoria no elimina el historial del chat. Desactivarla conserva los recuerdos.' : 'Clearing memory does not delete your chat history. Disabling it retains memories.'}</p>
+          {!eligible && <p className="modal-desc">{es ? 'Tus recuerdos se conservan. El contexto avanzado requiere VIP activo o mensajes adquiridos disponibles.' : 'Your memories are kept. Advanced context requires active VIP or remaining acquired messages.'}</p>}
           <div className="chat-media-actions">
-            <button className="modal-btn secondary" type="button" disabled={busy} onClick={() => void act('enabled', { value: !state?.enabled })}>
+            <button className="modal-btn secondary" type="button" disabled={busy || !eligible && !state?.enabled} onClick={() => void act('enabled', { value: !state?.enabled })}>
               {state?.enabled ? (es ? 'Desactivar' : 'Disable') : (es ? 'Activar' : 'Enable')}
             </button>
-            <button className="modal-btn secondary" type="button" disabled={busy || !state} onClick={() => {
+            <button className="modal-btn secondary" type="button" disabled={busy || !state || !eligible} onClick={() => {
               const text = window.prompt(es ? 'Recordar' : 'Remember')
               if (text) void act('add', { text })
             }}>{es ? 'Recordar' : 'Remember'}</button>
           </div>
-          {state?.paused && <p className="modal-desc">{es ? 'Aprendizaje pausado por cuota de privacidad.' : 'Learning paused by the privacy quota.'}</p>}
+          {state?.paused && <p className="modal-desc">{es ? 'Se alcanzó el límite de privacidad de la memoria.' : 'Memory has reached its privacy limit.'}</p>}
           {(state?.items ?? []).map((fact: any) => (
             <div key={fact.id} className="chat-media-group">
               <p>{fact.text} {!fact.confirmed && (es ? '(pendiente)' : '(pending)')}</p>
               <div className="chat-media-actions">
-                {!fact.confirmed && <button className="modal-btn secondary" type="button" disabled={busy} onClick={() => void act('confirm', { id: fact.id })}>{es ? 'Confirmar' : 'Confirm'}</button>}
-                <button className="modal-btn secondary" type="button" disabled={busy} onClick={() => {
+                {!fact.confirmed && <button className="modal-btn secondary" type="button" disabled={busy || !eligible} onClick={() => void act('confirm', { id: fact.id })}>{es ? 'Confirmar' : 'Confirm'}</button>}
+                <button className="modal-btn secondary" type="button" disabled={busy || !eligible} onClick={() => {
                   const text = window.prompt(es ? 'Corregir' : 'Correct', fact.text)
                   if (text) void act('correct', { id: fact.id, text })
                 }}>{es ? 'Corregir' : 'Correct'}</button>

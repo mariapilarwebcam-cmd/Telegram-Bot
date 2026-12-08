@@ -1,3 +1,4 @@
+import { creditAcquiredMessages } from './acquired-messages'
 import { createRegisteredUser } from './registration-referrals'
 // lib/db-queries.ts
 // Todas las queries a Turso centralizadas por dominio
@@ -1681,6 +1682,8 @@ async function runGemPurchaseTransaction(
       await rollback()
       return { status: 'user_missing' }
     }
+
+    await creditAcquiredMessages(tx, data.telegram_id, plan.credit_messages)
 
     stage = 'ledger'
     if (plan.ledger) {

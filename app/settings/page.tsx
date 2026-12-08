@@ -1,6 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState } from 'react'
+import CommercialPreferences from '@/components/CommercialPreferences'
 import LanguageVoicePreferences from '@/components/LanguageVoicePreferences'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
@@ -41,6 +42,53 @@ function ProactiveNotificationSettings({lang}:{lang:string}){
  <button type="button" disabled={busy||version===null||enabled&&!confirmed} onClick={()=>void save()}>{lang==='es'?'Guardar avisos':'Save notices'}</button>
  {error&&<p role="alert">{lang==='es'?'No se confirmo el cambio. Recupera el estado con el boton de notificaciones; no se repetira automaticamente.':'Change not confirmed. Reload using the notifications button; it will not be retried automatically.'}</p>}</div>}
  </section>
+}
+
+function MultimediaPrivacySettings({ lang }: { lang: 'es' | 'en' }) {
+  const [characters, setCharacters] = useState<{ id: number; character_name: string }[] | null>(null)
+  const [character, setCharacter] = useState<number | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(false)
+  const es = lang === 'es'
+
+  async function open() {
+    setBusy(true)
+    setError(false)
+    try {
+      const response = await tgFetch('/api/chat-list', { cache: 'no-store' })
+      if (!response.ok) throw Error('character_list_unavailable')
+      const data = await response.json()
+      if (!Array.isArray(data.chats)) throw Error('character_list_unconfirmed')
+      setCharacters(data.chats)
+    } catch {
+      setError(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return <div className="chat-media-group">
+    <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => {
+      if (characters) {
+        setCharacters(null)
+        setCharacter(null)
+      } else void open()
+    }}>
+      {es ? 'Privacidad multimedia' : 'Multimedia privacy'}
+    </button>
+    {error && <p role="alert">{es ? 'No se pudieron cargar los personajes.' : 'Could not load characters.'}</p>}
+    {characters && (characters.length === 0
+      ? <p>{es ? 'Aún no tienes personajes.' : 'You have no characters yet.'}</p>
+      : <label>
+        {es ? 'Personaje' : 'Character'}
+        <select className="modal-input" value={character ?? ''} onChange={event => setCharacter(Number(event.target.value) || null)}>
+          <option value="">{es ? 'Elige un personaje' : 'Choose a character'}</option>
+          {characters.map(item => <option key={item.id} value={item.id}>{item.character_name}</option>)}
+        </select>
+      </label>
+    )}
+    {character !== null && <CommercialPreferences key={character} characterId={character} language={lang} privacy />}
+  </div>
 }
 
 export default function SettingsPage() {
@@ -180,6 +228,7 @@ export default function SettingsPage() {
           setAnalyticsError(!ok); setAnalyticsEnabled(optionalAnalyticsEnabled())
         }} /> {lang === 'es' ? 'Permitir analítica opcional de uso' : 'Allow optional usage analytics'}</label>
         <p>{lang === 'es' ? 'Desactivada por defecto. Este dispositivo envía solo eventos limitados, sin tu identidad Telegram ni conversaciones. No afecta pagos, derechos ni registros de seguridad.' : 'Off by default. This device sends limited events, without your Telegram identity or conversations. Payments, rights and security records are unaffected.'}</p>
+        <MultimediaPrivacySettings key={JSON.stringify([user.telegram_id, sessionVersion])} lang={lang} />
         {analyticsError && <p role="alert">{lang === 'es' ? 'No se pudo guardar la preferencia. La analítica permanece desactivada si no hay permiso guardado.' : 'Could not save preference. Analytics stays off without saved permission.'}</p>}
       </section>
 

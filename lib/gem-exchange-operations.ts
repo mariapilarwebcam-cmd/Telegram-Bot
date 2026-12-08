@@ -1,4 +1,5 @@
 // Durable identities project the existing gem_transactions ledger; never a second ledger.
+import {creditAcquiredMessages} from './acquired-messages'
 import type {Client,Transaction} from '@libsql/client'
 export const validExchangeId=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)
 export const validExchangeAmount=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=2&&v%2===0&&Number.isSafeInteger(v/2*3)
@@ -31,6 +32,7 @@ export async function convertGems(db:Pick<Client,'execute'|'transaction'>,owner:
   if(!Number.isSafeInteger(ledgerId)||ledgerId<=0)throw Error('exchange_ledger_unconfirmed')
   const result={success:true,protocol:'exchange_v2',request_id:requestId,remaining_gems:Number(changed.rows[0].gems),remaining_bonus_gems:Number(changed.rows[0].bonus_gems),exchanged:{gems,messages}}
   await tx.execute({sql:'INSERT INTO gem_exchange_operations(user_id,request_id,gems,messages,ledger_id,result_json) VALUES(?,?,?,?,?,?)',args:[owner,requestId,gems,messages,ledgerId,JSON.stringify(result)]})
+  await creditAcquiredMessages(tx,owner,messages)
   committing=true;await tx.commit();return result
  }catch(error){
   await tx?.rollback().catch(()=>{})

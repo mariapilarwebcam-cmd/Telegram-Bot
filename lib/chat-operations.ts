@@ -1,3 +1,4 @@
+import {acquiredMessageUnits,reserveAcquiredMessages} from './acquired-messages'
 import {recoveryInstalled,one as recoveryOne} from './operational-recovery-schema'
 import {onboardingState} from './onboarding-state'
 import { isVipArchetype } from './constants'
@@ -55,19 +56,18 @@ export async function chatVipUsage(db:ChatSQL,owner:string):Promise<number>{
  return used
 }
 export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:string;characterId:number;message:string;penalty:number;
- isVip:boolean;vipLimit:number;hookGrant:number;validateNew?:(tx:ChatSQL)=>Promise<void>}){
+ isVip:boolean;vipLimit:number;hookGrant:number;validateNew?:(tx:ChatSQL,advancedMemory:boolean)=>Promise<void>}){
  await chatSchemaReady(db)
  return write(db,async tx=>{
   const intent=chatIntent(input.characterId,input.message,input.penalty)
   const old=await getChatOperation(tx,input.owner,input.requestId)
   if(old){if(old.intent_hash!==intent)throw Error('chat_intent_conflict');return {operation:old,replay:true}}
-  if(input.validateNew)await input.validateNew(tx)
   const user=await one(tx,'SELECT bonus_gems,hook_messages_remaining,hook_used,age_verified,gender,interested_in,onboarding_complete FROM users WHERE telegram_id=?',[input.owner])
   if(!user)throw Error('chat_user_missing')
   const history=await one(tx,'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',[input.owner,input.characterId])
   if(!history&&!onboardingState(user).complete)throw Object.assign(new Error('onboarding_required'),{onboarding:onboardingState(user)})
   const cost=1+input.penalty
-  let mode='',units=0,passId:number|null=null
+  let mode='',units=0,hookUnits=0,passId:number|null=null
   const pass=await one(tx,`SELECT id FROM message_passes WHERE user_id=?
    AND typeof(expires_at)='integer' AND expires_at BETWEEN 1 AND 9007199254740991
    AND expires_at>CAST(strftime('%s','now') AS INTEGER) AND messages_used<messages_limit ORDER BY created_at DESC LIMIT 1`,[input.owner])
@@ -75,9 +75,10 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   if(!character)throw Error('chat_character_missing')
   const requiresVip=isVipArchetype(String(character.archetype))
   // Pass funding is independent; access to a VIP character still requires current VIP.
+  const vip=await one(tx,"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at)>datetime('now') LIMIT 1",[input.owner])
+  const acquired=Math.min(Number(user.bonus_gems??0),await acquiredMessageUnits(tx,input.owner))
   if(!pass||requiresVip){
   if(await one(tx,"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at) IS NULL LIMIT 1",[input.owner]))throw Error('vip_subscription_unavailable')
-  const vip=await one(tx,"SELECT id FROM subscriptions WHERE telegram_id=? AND status='active' AND datetime(expires_at)>datetime('now') LIMIT 1",[input.owner])
   if((requiresVip&&!vip)||(!pass&&Boolean(vip)!==input.isVip))throw Error('chat_vip_eligibility_changed')
   }
   if(pass){
@@ -90,7 +91,12 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   }else{
    const bonus=await tx.execute({sql:'UPDATE users SET bonus_gems=COALESCE(bonus_gems,0)-? WHERE telegram_id=? AND COALESCE(bonus_gems,0)>=? RETURNING bonus_gems',args:[cost,input.owner,cost]})
    if(bonus.rows.length){mode=input.isVip?'vip_bonus':'bonus';units=cost}
-   else if(!input.isVip && Number(user.hook_messages_remaining)>0){
+   else if(!input.isVip&&acquired>0&&Number(user.hook_messages_remaining)>=cost-acquired){
+    units=acquired;hookUnits=cost-units
+    const split=await tx.execute({sql:'UPDATE users SET bonus_gems=bonus_gems-?,hook_messages_remaining=hook_messages_remaining-? WHERE telegram_id=? AND bonus_gems>=? AND hook_messages_remaining>=? RETURNING telegram_id',args:[units,hookUnits,input.owner,units,hookUnits]})
+    if(!split.rows.length)throw Error('chat_resource_unavailable')
+    mode='bonus'
+   }else if(!input.isVip && Number(user.hook_messages_remaining)>0){
     // Preserve existing clamp with a long message and one remaining hook unit.
     units=Math.min(Number(user.hook_messages_remaining),cost)
     const hook=await tx.execute({sql:'UPDATE users SET hook_messages_remaining=hook_messages_remaining-? WHERE telegram_id=? AND hook_messages_remaining>=? RETURNING hook_messages_remaining',args:[units,input.owner,units]})
@@ -103,13 +109,18 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
     mode='hook_initial'
    }else throw Error('chat_resource_unavailable')
   }
+  const acquiredDebit=mode==='bonus'||mode==='vip_bonus'?Math.min(acquired,units):0
+  // Paid access follows this reservation's funding. A pass or hook never borrows a balance it leaves unused.
+  const advancedMemory=Boolean(vip)||acquiredDebit>0
+  if(input.validateNew)await input.validateNew(tx,advancedMemory)
   const id=randomUUID(),slots=Number((await one(tx,'SELECT CASE WHEN LENGTH(?)>600 THEN 2 ELSE 1 END AS slots',[input.message])).slots)
   await tx.execute({sql:`INSERT INTO chat_operations(id,user_id,request_id,character_id,intent_hash,message,penalty,history_slots,mode,units,pass_id,hook_grant)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,args:[id,input.owner,input.requestId,input.characterId,intent,input.message,input.penalty,slots,mode,units,passId,mode==='hook_initial'?input.hookGrant:0]})
   if(mode==='bonus'||mode==='vip_bonus')await tx.execute({sql:`INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description,charge_id)
    VALUES(?,?,?,?,?)`,args:[input.owner,-units,mode==='vip_bonus'?'message_vip_overflow':'message',
     input.penalty?'Mensaje + recargo por longitud':'Mensaje de chat','chat:'+id+':debit']})
-  return {operation:(await getChatOperation(tx,input.owner,input.requestId))!,replay:false}
+  await reserveAcquiredMessages(tx,id,acquiredDebit,hookUnits)
+  return {operation:(await getChatOperation(tx,input.owner,input.requestId))!,replay:false,advancedMemory}
  })
 }
 export async function beginChatProvider(db:ChatSQL,op:ChatOperation){

@@ -2,7 +2,7 @@ import {composeWardrobePhoto} from './image-presentation-selection'
 import type {PoolMatchDescriptor} from './photo-pool-matching'
 import type {WardrobeResolution} from './visual-wardrobe'
 import {mediaAffinity} from './commercial-media-learning'
-import {mediaPreflight,recordAction,mediaSchema,commercialState} from './commercial-media'
+import {mediaPreflight,recordAction,mediaSchema,commercialState,vipPhotoOfferAccess} from './commercial-media'
 import {prepareCommercialAudio} from './commercial-audio'
 import type {EconomicProfile} from './chat-resource-policy'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,readCommercialContext,commercialVisualLevel,revalidateCommercialTerms,commercialAcceptanceReady} from './commercial-context'
@@ -93,6 +93,12 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
   const mediaFrame=input.profile?await mediaPreflight(tx,userId,characterId,input.profile,sequence,input.explicit===true):null
   if(input.profile&&!mediaFrame?.eligible){await tx.rollback();return {enabled:true} as const}
   if(mediaFrame?.state.blocked.includes('photo')){await tx.rollback();return {enabled:true} as const}
+  if(!input.explicit&&await mediaSchema(tx)){
+   const preference=await commercialState(tx,userId,characterId)
+   if(preference.state.vip_photo_pause&&(await vipPhotoOfferAccess(tx,userId,true,now)).ordinaryPhotosPaused){
+    await tx.rollback();return {enabled:true} as const
+   }
+  }
   const intent=photoIntent(input.text)
   if(!input.f&&(intent.negative||intent.positive))await tx.execute({sql:'UPDATE commercial_controls SET blocked=? WHERE user_id=? AND character_id=?',args:[intent.negative?1:0,userId,characterId]})
   const control=(await tx.execute({sql:'SELECT * FROM commercial_controls WHERE user_id=? AND character_id=?',args:[userId,characterId]})).rows[0]

@@ -8,17 +8,18 @@ type Preference = { tag: string; choice: 'prefer' | 'avoid' }
 type Settings = {
   enabled: boolean
   revision?: number
-  state: { blocked: Media[]; preferences: Preference[] }
+  can_pause_photo_offers?: boolean
+  state: { blocked: Media[]; preferences: Preference[]; vip_photo_pause?: true }
 }
 type Change =
-  | { type: 'enabled'; value: boolean }
+  | { type: 'enabled' | 'vip_photo_offers'; value: boolean }
   | { type: 'block' | 'resume'; media: Media }
   | { type: 'prefer' | 'avoid' | 'forget'; tag: string }
   | { type: 'clear' }
 
 const mediaKinds: Media[] = ['photo', 'audio']
 
-export default function CommercialPreferences({ characterId, language }: { characterId: number; language: 'es' | 'en' }) {
+export default function CommercialPreferences({ characterId, language, privacy = false }: { characterId: number; language: 'es' | 'en'; privacy?: boolean }) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -97,20 +98,31 @@ export default function CommercialPreferences({ characterId, language }: { chara
       )}
       {settings?.revision !== undefined && (
         <>
-          <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'enabled', value: !settings.enabled })}>
-            {settings.enabled
-              ? (es ? 'Desactivar aprendizaje y ofertas' : 'Disable learning and offers')
-              : (es ? 'Activar aprendizaje y ofertas' : 'Enable learning and offers')}
-          </button>
-          {mediaKinds.map(media => {
+          {privacy && (
+            <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'enabled', value: !settings.enabled })}>
+              {settings.enabled
+                ? (es ? 'Desactivar personalización multimedia' : 'Turn off multimedia personalization')
+                : (es ? 'Activar personalización multimedia' : 'Turn on multimedia personalization')}
+            </button>
+          )}
+          {!privacy && mediaKinds.map(media => {
             const blocked = settings.state.blocked.includes(media)
             return (
               <section key={media} className="chat-media-group">
                 <h3>{labels[media]}</h3>
                 <div className="chat-media-actions">
-                  <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: blocked ? 'resume' : 'block', media })}>
-                    {blocked ? (es ? 'Permitir propuestas' : 'Allow offers') : (es ? 'No ofrecer' : 'Do not offer')}
-                  </button>
+                  {media === 'audio' && (
+                    <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: blocked ? 'resume' : 'block', media })}>
+                      {blocked ? (es ? 'Permitir propuestas' : 'Allow offers') : (es ? 'No ofrecer' : 'Do not offer')}
+                    </button>
+                  )}
+                  {media === 'photo' && settings.can_pause_photo_offers && (
+                    <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'vip_photo_offers', value: !!settings.state.vip_photo_pause })}>
+                      {settings.state.vip_photo_pause
+                        ? (es ? 'Reanudar ofertas de fotos' : 'Resume photo offers')
+                        : (es ? 'Pausar ofertas de fotos' : 'Pause photo offers')}
+                    </button>
+                  )}
                   <button type="button" className="modal-btn secondary" disabled={busy} onClick={() => change({ type: 'prefer', tag: 'medium:' + media })}>
                     {es ? 'Prefiero' : 'Prefer'}
                   </button>
@@ -118,7 +130,7 @@ export default function CommercialPreferences({ characterId, language }: { chara
               </section>
             )
           })}
-          {settings.state.preferences.map(preference => (
+          {!privacy && settings.state.preferences.map(preference => (
             <section key={preference.tag} className="chat-media-group">
               <h3>{labels[preference.tag.split(':').at(-1) ?? ''] ?? preference.tag}</h3>
               <p>{preference.choice === 'prefer' ? (es ? 'Preferido' : 'Preferred') : (es ? 'Evitar' : 'Avoid')}</p>

@@ -16,7 +16,7 @@ import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
 import {sensitiveCommercialContext,fInstruction,type CommercialSignal} from '@/lib/commercial-signals'
 import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
-import {readMemory,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
+import {readMemory,readMemoryPrivacy,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
 import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
 import { withPrivateRoute } from '@/lib/private-route'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
@@ -229,6 +229,7 @@ async function bl12_POST(request: Request) {
 
     let memoryUnavailable=false
     let memory:State|null=null
+    let memoryPrivacy:Awaited<ReturnType<typeof readMemoryPrivacy>>=null
     let sourceEpoch:string|null=null
     let batch:Batch|null=null
     let learningFrame:LearningFrame|null=null,learningDelta:LearningDelta|undefined,usage:TextUsage|undefined
@@ -238,10 +239,12 @@ async function bl12_POST(request: Request) {
       reservation=await reserveChat(db,{owner:tid,requestId:request_id,characterId:character_id,message,
 
         penalty:penaltyGems,isVip,vipLimit:VIP_DAILY_MESSAGE_LIMIT,hookGrant:HOOK_MODE_MESSAGES,
-        validateNew:NARRATIVE_MEMORY_ENABLED||request_id.startsWith('m1_')?async tx=>{
-          if(NARRATIVE_MEMORY_ENABLED){
+        validateNew:NARRATIVE_MEMORY_ENABLED||request_id.startsWith('m1_')?async (tx,advancedMemory)=>{
+          if(NARRATIVE_MEMORY_ENABLED&&advancedMemory){
             try{memory=await readMemory(tx,tid,character_id);sourceEpoch=memory?.enabled?memory.epoch:null}
             catch{memoryUnavailable=true;if(request_id.startsWith('m1_'))throw Error('memory_admission_unavailable')}
+          }else if(NARRATIVE_MEMORY_ENABLED&&!request_id.startsWith('m1_')){
+            try{memoryPrivacy=await readMemoryPrivacy(tx,tid,character_id)}catch{memoryUnavailable=true}
           }
           if(request_id.startsWith('m1_')&&(!NARRATIVE_MEMORY_ENABLED||!memory?.enabled||generationOf(request_id)!==memory.epoch))
             throw Object.assign(Error('memory_generation_stale'),{generation:NARRATIVE_MEMORY_ENABLED&&memory?.enabled?memory.epoch:null})
@@ -266,6 +269,7 @@ async function bl12_POST(request: Request) {
       saved=await recoverChatPresentation(db,saved)
       return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved)})
     }
+    const advancedMemory=NARRATIVE_MEMORY_ENABLED&&reservation.advancedMemory===true
     const balances=await queryOne<{gems:number;bonus_gems:number;hook_messages_remaining:number}>(
       'SELECT gems,bonus_gems,hook_messages_remaining FROM users WHERE telegram_id=?',[tid])
     let newGems=balances?.gems||0
@@ -276,7 +280,8 @@ async function bl12_POST(request: Request) {
 
     const isHookModeAfter = operation.mode === 'hook_initial' || operation.mode === 'hook'
     const resource=await economicProfile(db,tid,isVip),profile=resource.profile
-    const rawHistory = memoryUnavailable?[]:await getRecentMessages(tid, character_id, Math.max(8,policyFor(profile).historyRows))
+    const historyProfile=advancedMemory||profile==='recurring_free'?profile:'new_free'
+    const rawHistory = memoryUnavailable?[]:await getRecentMessages(tid, character_id, policyFor(historyProfile).historyRows)
     const userMsgCount = await countUserMessages(tid, character_id)
 
     const currentUserMsgCount = userMsgCount || 0
@@ -306,20 +311,21 @@ async function bl12_POST(request: Request) {
     const spend7d=verifiedRecommendationSpend??spend7dRow?.total??0
     const shouldUpsellVip = !isVip && spend7d >= 150 && !usedPass
 
-    let sortedHistory = [...(memory?filterRecentMemory(memory,rawHistory):rawHistory)].sort((a: any, b: any) => {
+    const privacy=memory??memoryPrivacy
+    let sortedHistory = [...(privacy?filterRecentMemory(privacy,rawHistory):rawHistory)].sort((a: any, b: any) => {
       const cmp = String(a.created_at || '').localeCompare(String(b.created_at || ''))
       if (cmp !== 0) return cmp
       return (a.id || 0) - (b.id || 0)
     })
 
-    sortedHistory=selectRecentContext(sortedHistory,profile)
+    sortedHistory=selectRecentContext(sortedHistory,historyProfile)
     const messages = sortedHistory.map((m: any) => ({
       role: m.role,
       content: m.content,
     }))
     messages.push({ role: 'user', content: message })
 
-    const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: memory?.enabled?sortedHistory.filter((m:any)=>m.id>memory!.memory.pace_source):sortedHistory, maximumLevel:memoryUnavailable?1:undefined, rememberedPreference:memory?.enabled?memory.memory.pace:undefined })
+    const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: memory?.enabled?sortedHistory.filter((m:any)=>m.id>memory!.memory.pace_source):sortedHistory, maximumLevel:advancedMemory&&memoryUnavailable?1:undefined, rememberedPreference:memory?.enabled?memory.memory.pace:undefined })
     const personality = composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:narrativePolicy.effectiveLevel,language:lang,name:character.character_name})
     const lowMessages =
       !isVip &&
@@ -383,7 +389,7 @@ async function bl12_POST(request: Request) {
     let started=false
     try{
 
-      if(NARRATIVE_MEMORY_ENABLED){
+      if(advancedMemory){
         const admitted=await admitMemoryProvider(db,memory,async (tx,current)=>{try{relationship=await readRelationship(tx,tid,character_id,currentUserMsgCount,current)}catch{relationship=null}return beginChatProvider(tx,operation!)},{user_id:tid,character_id})
         started=admitted.started
         if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==memory.revision):!!admitted.current)){
@@ -404,6 +410,15 @@ async function bl12_POST(request: Request) {
             systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)
           }
         }
+      }else if(NARRATIVE_MEMORY_ENABLED&&rawHistory.length){
+        const tx=await db.transaction('write')
+        try{
+          const currentPrivacy=await readMemoryPrivacy(tx,tid,character_id)
+          if(JSON.stringify(currentPrivacy)!==JSON.stringify(memoryPrivacy))throw Error('memory_privacy_changed')
+          started=await beginChatProvider(tx,operation)
+          await tx.commit()
+        }catch(error){await tx.rollback().catch(()=>{});throw error}
+        finally{tx.close?.()}
       }else started=await beginChatProvider(db,operation)
       if(!started){
         const saved=await getChatOperation(db,tid,request_id)
@@ -411,8 +426,8 @@ async function bl12_POST(request: Request) {
       }
 
       if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
-      try{learningFrame=await prepareLearning(db,memory,message,sortedHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
-      try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
+      if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,sortedHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
+      if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
       if(sensitiveCommercialContext(messages)){fNonce=undefined;if(fFrame)fFrame={...fFrame,eligible:false}}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
@@ -420,7 +435,7 @@ async function bl12_POST(request: Request) {
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
        const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
        responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
-      }else if(NARRATIVE_MEMORY_ENABLED){
+      }else if(advancedMemory){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
        responseText=generated.reply;delta=generated.delta
       }else responseText=await generateChatResponse(messages,systemPrompt,intensity,resources)
@@ -451,8 +466,8 @@ async function bl12_POST(request: Request) {
     })
     if(relationship)await afterPublishedMemory(()=>applyRelationship(db,relationship!,operation!.id,relationshipDelta,messages,responseText))
     let learnedState:State|undefined
-    if(NARRATIVE_MEMORY_ENABLED)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message);if(r.changed&&'state' in r)learnedState=r.state})
-    if(NARRATIVE_MEMORY_ENABLED)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
+    if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message);if(r.changed&&'state' in r)learnedState=r.state})
+    if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
     if(memory&&learnedState&&visualSnapshot)await afterPublishedMemory(()=>preserveVisualAfterAdditiveLearning(db,memory!,learnedState!))
     await afterPublishedMemory(async()=>{
       const pace=preference(message)

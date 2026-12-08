@@ -143,7 +143,7 @@ function loadDbQueries(db, overrides = {}) {
     exports: module.exports,
     require: (id) => {
       if (id === './turso') return turso
-      if (id === './registration-referrals' || id === './gem-payments' || id === './stars-review-confirmations') {
+      if (id === './acquired-messages' || id === './registration-referrals' || id === './gem-payments' || id === './stars-review-confirmations') {
         const dependency = { exports: {} }
         const code = ts.transpileModule(readFileSync(path.join(ROOT, 'lib', id.slice(2) + '.ts'), 'utf8'), {
           compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS },
@@ -294,7 +294,7 @@ test('reintento del mismo cargo: duplicate sin doble acreditación', async () =>
   })
 })
 
-test('mensajes: solo bonus_gems, sin movimiento contable, idempotente', async () => {
+test('mensajes: bonus_gems y procedencia adquirida, sin otro movimiento contable, idempotente', async () => {
   await withDb(async ({ db, lib }) => {
     const input = {
       telegram_id: 'u1',
@@ -303,6 +303,8 @@ test('mensajes: solo bonus_gems, sin movimiento contable, idempotente', async ()
       plan: MESSAGES_PLAN,
     }
 
+    await db.executeMultiple(readFileSync(path.join(ROOT, 'migrations/018_chat_operations.sql'), 'utf8'))
+    await db.executeMultiple(readFileSync(path.join(ROOT, 'migrations/038_acquired_message_entitlements.sql'), 'utf8'))
     const result = await lib.applyGemPurchaseAtomic(input)
     assert.equal(result.status, 'applied')
     assert.equal(result.gems, 10)
@@ -314,6 +316,7 @@ test('mensajes: solo bonus_gems, sin movimiento contable, idempotente', async ()
 
     // La prueba de duplicado no depende del asiento: usa status = 'applied'.
     assert.equal((await lib.applyGemPurchaseAtomic(input)).status, 'duplicate')
+    assert.equal((await db.execute('SELECT units FROM acquired_message_balances')).rows[0].units, MESSAGES_PLAN.credit_messages)
     assert.equal((await userRow(db)).bonus_gems, 322)
     assert.equal(await count(db, 'star_purchases'), 1)
   })

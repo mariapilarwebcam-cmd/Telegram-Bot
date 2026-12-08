@@ -5,7 +5,8 @@ import {CHARACTER_PERSONALITIES} from '@/lib/character-personalities'
 import {validatedPresentation} from '@/lib/character-image-composition'
 import {resolveContentPolicy} from '@/lib/content-policy'
 import {NARRATIVE_MEMORY_ENABLED,sensitive} from '@/lib/narrative-memory-policy'
-import {readMemory,filterRecentMemory,type SQL} from '@/lib/narrative-memory'
+import {hasActiveMemoryVip} from './acquired-messages'
+import {readMemory,readMemoryPrivacy,filterRecentMemory,type SQL} from '@/lib/narrative-memory'
 export type VisualFields=Partial<Record<'scene'|'pose'|'expression'|'clothing'|'hairstyle'|'lighting'|'camera',string>>
 const tables:Record<keyof VisualFields,readonly (readonly [string,string])[]>={
  scene:[['sunset_beach','sunset beach with the sea in the background'],['kitchen_intimacy|cocina|kitchen|cooking','kitchen interior'],['post_workout|gym|gimnasio|workout','gym interior'],['garden|jardin','green garden with flowers'],['park|parque','green park with trees'],['bedroom|habitacion|dormitorio','bedroom interior'],['bathroom|bano','bathroom interior'],['tropical beach|playa tropical','tropical beach beside the sea'],['beach|playa','beach beside the sea'],['forest|bosque|hiking|senderismo','forest trail'],['library|biblioteca|reading|leer','library with bookshelves'],['observatory|observatorio','observatory terrace'],['waterfall|cascada','waterfall in a natural landscape'],['museum|museo','museum gallery'],['cafe|cafeteria','cafe interior'],['music studio|jazz|rock','music studio'],['studio|estudio','portrait studio'],['rooftop|azotea','rooftop terrace'],['city|ciudad|street|calle','city street'],['mountain|montana','mountain landscape'],['lake|lago','lakeside'],['office|oficina','office interior'],['restaurant|restaurante','restaurant interior'],['balcony|balcon','balcony'],['castle|castillo','castle courtyard']],
@@ -118,8 +119,10 @@ export function resolveVisualPresentation(input:{characterKey:string;level:numbe
 export async function loadTurboVisualContext(db:SQL,owner:string,characterId:number,level:number,latestText?:string,gender='female'){
 
  const rows=(await db.execute({sql:"SELECT h.id,h.role,h.content,c.gender,c.archetype FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
- const state=NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,characterId):null
- const allowed=state?filterRecentMemory(state,rows):rows
+ const advanced=NARRATIVE_MEMORY_ENABLED&&await hasActiveMemoryVip(db,owner)
+ const state=advanced?await readMemory(db,owner,characterId):null
+ const privacy=advanced?state:NARRATIVE_MEMORY_ENABLED?await readMemoryPrivacy(db,owner,characterId):null
+ const allowed=privacy?filterRecentMemory(privacy,rows):rows
  const policy=resolveContentPolicy(level,{latestText,history:allowed,rememberedPreference:state?.enabled?state.memory.pace:undefined})
  const messages:Array<{role:string;content:string}>=allowed.filter((r:any)=>typeof r.content==='string').map((r:any)=>({role:r.role,content:r.content.replace(/https?:\/\/\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g,'').slice(0,600)}))
  const memoryPresentation:VisualFields={},memoryExclusions:VisualFields={}

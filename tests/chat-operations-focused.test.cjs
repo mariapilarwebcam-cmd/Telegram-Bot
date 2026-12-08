@@ -320,3 +320,101 @@ test('versioned send authenticates directly and overwrites forged ownership head
  assert.equal((await endpoint.POST(req(false))).status,401);assert.equal(calls,0)
  assert.equal((await endpoint.POST(req(true))).status,200);assert.equal(calls,1)
 })
+
+
+test('the last proven acquired unit wins under concurrent reservations and refunds once', { timeout: 20000 }, async t => {
+ const h=await setup(t,{bonus:3,hook:2})
+ await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/038_acquired_message_entitlements.sql'),'utf8'))
+ const acquired=loader()('lib/acquired-messages.ts')
+ await acquired.creditAcquiredMessages(h.db,OWNER,1)
+ const reservations=await pair(t,h,[{},{}])
+ assert.equal(reservations.filter(r=>r.operation).length,2,JSON.stringify(reservations))
+ const debits=(await h.db.execute('SELECT operation_id,units FROM acquired_message_debits')).rows
+ assert.equal(debits.length,1)
+ assert.equal(debits[0].units,1)
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),0)
+ assert.equal((await h.balance()).bonus_gems,1)
+ const paid=reservations.find(r=>r.operation.id===debits[0].operation_id).operation
+ await h.chat.refundChat(h.db,paid,'test')
+ await h.chat.refundChat(h.db,paid,'replay')
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),1)
+ assert.equal((await h.balance()).bonus_gems,2)
+ const next=await h.reserve({})
+ assert.equal(next.advancedMemory,true)
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),0)
+ const replay=await h.reserve({requestId:next.operation.request_id})
+ assert.equal(replay.replay,true)
+ assert.equal((await h.reserve({})).advancedMemory,false)
+})
+
+test('a long message consumes the last acquired unit before a hook unit and restores both on refund',async t=>{
+ const h=await setup(t,{bonus:1,hook:2})
+ await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/038_acquired_message_entitlements.sql'),'utf8'))
+ const acquired=loader()('lib/acquired-messages.ts')
+ await acquired.creditAcquiredMessages(h.db,OWNER,1)
+ const saved=await h.reserve({message:'a'.repeat(650),penalty:1})
+ assert.equal(saved.advancedMemory,true)
+ assert.equal((await h.balance()).bonus_gems,0)
+ assert.equal((await h.db.execute('SELECT hook_messages_remaining n FROM users')).rows[0].n,1)
+ await h.chat.refundChat(h.db,saved.operation,'definite')
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),1)
+ assert.equal((await h.balance()).bonus_gems,1)
+ assert.equal((await h.db.execute('SELECT hook_messages_remaining n FROM users')).rows[0].n,2)
+})
+
+
+test('free pass and long hook fallback cannot use context backed by an untouched acquired balance',async t=>{
+ const h=await setup(t,{bonus:1,hook:2})
+ await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/038_acquired_message_entitlements.sql'),'utf8'))
+ const acquired=loader()('lib/acquired-messages.ts')
+ await acquired.creditAcquiredMessages(h.db,OWNER,1)
+ await h.db.execute("INSERT INTO message_passes(user_id,expires_at,messages_limit) VALUES('123456789',unixepoch()+3600,2)")
+ const pass=await h.reserve({validateNew:async(_,advanced)=>assert.equal(advanced,false)})
+ assert.equal(pass.operation.mode,'pass')
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),1)
+ await h.db.execute("UPDATE message_passes SET expires_at=1")
+ await h.db.execute("UPDATE users SET hook_messages_remaining=0")
+ // When a fresh user's initial response is free, the acquired unit cannot fund a two-unit request.
+ await h.db.execute("UPDATE users SET hook_used=0")
+ const hook=await h.reserve({message:'a'.repeat(650),penalty:1,validateNew:async(_,advanced)=>assert.equal(advanced,false)})
+ assert.equal(hook.operation.mode,'hook_initial')
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),1)
+ const paid=await h.reserve({validateNew:async(_,advanced)=>assert.equal(advanced,true)})
+ assert.equal(paid.operation.mode,'bonus')
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),0)
+})
+
+test('038 preserves pre-existing pending reservations and restores traced units through the published refund code',async t=>{
+ const h=await setup(t,{bonus:2,hook:2})
+ const old=(await h.reserve({})).operation
+ const version=require('node:child_process').execFileSync('git',['show','cae06a30cb4b6ba19106535c0ea37efe5263abeb:lib/chat-operations.ts'],{cwd:root,encoding:'utf8'})
+ const ts=require('typescript'),vm=require('node:vm'),exports={}
+ const imports={
+  './operational-recovery-schema':loader({'node:crypto':require('node:crypto')})('lib/operational-recovery-schema.ts'),
+  './onboarding-state':loader()('lib/onboarding-state.ts'),
+  './constants':require('./helpers/character-catalog.cjs').constants,
+  'node:crypto':require('node:crypto'),
+ }
+ vm.runInNewContext(ts.transpileModule(version,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+  {exports,require:name=>{assert.ok(Object.hasOwn(imports,name),name);return imports[name]},Error,JSON,Number})
+ const migration=fs.readFileSync(path.join(root,'migrations/038_acquired_message_entitlements.sql'),'utf8')
+ await h.db.executeMultiple(migration)
+ const acquired=loader()('lib/acquired-messages.ts')
+ await h.chat.refundChat(h.db,old,'predeployment')
+ assert.equal((await h.balance()).bonus_gems,2)
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),0)
+ // The published code can still reserve and refund on the expanded schema.
+ const legacy=await exports.reserveChat(h.db,{owner:OWNER,requestId:require('node:crypto').randomUUID(),characterId:1,message:'legacy',penalty:0,isVip:false,vipLimit:200,hookGrant:5})
+ await exports.refundChat(h.db,legacy.operation,'legacy')
+ assert.equal((await h.balance()).bonus_gems,2)
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),0)
+ // Simulate a previous version recovering a reservation created by the new version.
+ await h.db.execute("UPDATE users SET bonus_gems=1")
+ await acquired.creditAcquiredMessages(h.db,OWNER,1)
+ const mixed=(await h.reserve({message:'b'.repeat(650),penalty:1})).operation
+ await exports.refundChat(h.db,mixed,'fallback')
+ await exports.refundChat(h.db,mixed,'replay')
+ assert.equal(await acquired.acquiredMessageUnits(h.db,OWNER),1)
+ assert.equal((await h.balance()).bonus_gems,1)
+ assert.equal((await h.db.execute('SELECT hook_messages_remaining n FROM users')).rows[0].n,2)
+})

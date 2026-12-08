@@ -25,7 +25,7 @@ function route(db,options={}){
   '@/lib/commercial-context':{...require('./narrative-memory-harness.cjs').loader()('lib/commercial-context.ts'),...options.fContext},
   '@/lib/chat-operations':options.beforeReserve?{...chat,reserveChat:async(...args)=>{await options.beforeReserve();return chat.reserveChat(...args)}}:chat,
   '@/lib/narrative-memory-policy':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-policy.ts'),...options.narrativePolicy},
-  '@/lib/narrative-memory':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory.ts'),...(options.historyError?{readMemory:async()=>null}:{}),...options.narrativeMemory},
+  '@/lib/narrative-memory':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory.ts'),...(options.historyError?{readMemory:async()=>null,readMemoryPrivacy:async()=>null}:{}),...options.narrativeMemory},
   '@/lib/content-policy':require('./content-policy.cjs'),
   '@/lib/character-personalities':{...require('./character-personalities.cjs'),composeCharacterPersonality:input=>{counts.personalityLevels.push(input.level);return require('./character-personalities.cjs').composeCharacterPersonality(input)}},
   '@/lib/character-catalog':catalog,

@@ -1,3 +1,4 @@
+import { creditAcquiredMessages } from '@/lib/acquired-messages'
 import { withPrivateRoute } from '@/lib/private-route'
 // app/api/exchange-gems/route.ts
 
@@ -92,6 +93,7 @@ async function bl12_POST(request: Request) {
         ],
       })
 
+      await creditAcquiredMessages(tx, tid, messagesToAdd)
       await tx.commit()
 
       const row = finalUser.rows[0]

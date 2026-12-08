@@ -5,11 +5,11 @@ for(const D of [false,true])for(const F of [false,true])test('real POST D/F '+D+
  const s={user_id:'123456789',character_id:1,epoch:'a'.repeat(32),revision:1,enabled:1,salt:'0'.repeat(64),memory:policy.emptyMemory()};s.memory.suppressed.push(mem.digest(s,'likes:coffee'))
  let memoryReads=0,contextWrites=0
  const r=h.route({narrativePolicy:{NARRATIVE_MEMORY_ENABLED:D},fContext:{COMMERCIAL_INTELLIGENCE_ENABLED:F,updateCommercialContext:async()=>{contextWrites++}},
- narrativeMemory:{readMemory:async()=>{memoryReads++;if(!D)throw Error('F must not read D');return s},prepareBatch:async()=>null,admitMemoryProvider:async(db,snapshot,start)=>({started:await start(db),useMemory:true,current:snapshot})},
+ narrativeMemory:{readMemory:async()=>{memoryReads++;throw Error('A free turn must not read advanced memory')},readMemoryPrivacy:async()=>({salt:s.salt,memory:{suppressed:s.memory.suppressed,forgotten:[]}}),prepareBatch:async()=>null,admitMemoryProvider:async(db,snapshot,start)=>({started:await start(db),useMemory:true,current:snapshot})},
  provider:async prompt=>{const nonce=/<F:([^>]+)>/.exec(prompt)?.[1];return 'Dialogue'+(nonce?'<F:'+nonce+'>'+JSON.stringify({v:1,fit:'yes',scene:'garden',source:{turn:1,start:15,end:21}}):'')}
  })
  const id=crypto.randomUUID();assert.equal((await r.post({request_id:id,message:'quiero foto en jardin'})).status,200);assert.equal(r.counts.provider,1);assert.equal(contextWrites,F?1:0)
- if(!D)assert.equal(memoryReads,0)
+ assert.equal(memoryReads,0)
  if(F&&D){assert(!r.counts.messages.some(m=>m.content.includes('cafe')));assert(r.counts.messages.some(m=>m.content.includes('jardin')))}
  assert.equal((await r.post({request_id:id,message:'quiero foto en jardin'})).status,200);assert.equal(r.counts.provider,1)
  assert.equal((await h.db.execute("SELECT bonus_gems FROM users WHERE telegram_id='123456789'")).rows[0].bonus_gems,9)

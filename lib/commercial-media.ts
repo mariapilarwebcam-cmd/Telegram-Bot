@@ -5,12 +5,20 @@ import {mediaSchema,mediaOwner,mediaOne,type MediaSQL} from './commercial-media-
 export {mediaSchema,mediaOne,mediaOwner}
 export type MediaDB=MediaSQL&{transaction:(mode:'write'|'read')=>Promise<any>}
 export type Preference={tag:string;choice:'prefer'|'avoid';source:number;at:number}
-export type CommercialState={v:1;preferences:Preference[];blocked:MediaKind[];barriers?:{operation:number;photoEvent:number;message?:number}}
+export type CommercialState={v:1;preferences:Preference[];blocked:MediaKind[];vip_photo_pause?:true;barriers?:{operation:number;photoEvent:number;message?:number}}
 export async function commercialState(tx:MediaSQL,user:string,character:number){
  const row=await mediaOne(tx,'SELECT * FROM commercial_learning_states WHERE user_id=? AND character_id=?',[user,character])
  const state:CommercialState=row?JSON.parse(row.state_json):{v:1,preferences:[],blocked:[]}
- if(state.v!==1||Object.keys(state).some(k=>!['v','preferences','blocked','barriers'].includes(k))||!Array.isArray(state.preferences)||state.preferences.length>P.maxPreferences||!Array.isArray(state.blocked)||state.blocked.some(x=>!['photo','audio'].includes(x))||new Set(state.preferences.map(x=>x.tag)).size!==state.preferences.length||state.barriers&&(!Number.isSafeInteger(state.barriers.operation)||state.barriers.operation<0||!Number.isSafeInteger(state.barriers.photoEvent)||state.barriers.photoEvent<0)||state.preferences.some(x=>!commercialTag(x.tag)||!['prefer','avoid'].includes(x.choice)||!Number.isSafeInteger(x.source)||x.source<0||!Number.isSafeInteger(x.at)||x.at<0))throw Error('commercial_state_invalid')
+ if(state.v!==1||Object.keys(state).some(k=>!['v','preferences','blocked','vip_photo_pause','barriers'].includes(k))||!Array.isArray(state.preferences)||state.preferences.length>P.maxPreferences||!Array.isArray(state.blocked)||state.blocked.some(x=>!['photo','audio'].includes(x))||state.vip_photo_pause!==undefined&&state.vip_photo_pause!==true||new Set(state.preferences.map(x=>x.tag)).size!==state.preferences.length||state.barriers&&(!Number.isSafeInteger(state.barriers.operation)||state.barriers.operation<0||!Number.isSafeInteger(state.barriers.photoEvent)||state.barriers.photoEvent<0)||state.preferences.some(x=>!commercialTag(x.tag)||!['prefer','avoid'].includes(x.choice)||!Number.isSafeInteger(x.source)||x.source<0||!Number.isSafeInteger(x.at)||x.at<0))throw Error('commercial_state_invalid')
  return {state,revision:Number(row?.revision??0),floor:Number(row?.floor_id??0),enabled:row?!!row.enabled:true,pausedUntil:Number(row?.paused_until??0),exists:!!row}
+}
+export async function vipPhotoOfferAccess(tx:MediaSQL,user:string,pause=false,now=Math.floor(Date.now()/1000)){
+ const subscription=await mediaOne(tx,`SELECT
+  EXISTS(SELECT 1 FROM subscriptions WHERE telegram_id=? AND status='active' AND unixepoch(expires_at)>?) AS active,
+  (SELECT MAX(CASE WHEN status='cancelled' THEN unixepoch(cancelled_at) ELSE unixepoch(expires_at) END)
+   FROM subscriptions WHERE telegram_id=? AND status IN('active','expired','cancelled')) AS ended`,[user,now,user])
+ const active=Boolean(subscription?.active),ended=Number(subscription?.ended??0)
+ return {can_pause_photo_offers:active,ordinaryPhotosPaused:pause&&(active||ended>0&&now-ended<P.rejectionSeconds)}
 }
 export async function mediaEvent(tx:MediaSQL,e:{user:string;character:number;media:MediaKind;reference:string;kind:string;key:string;source:'server'|'client'|'explicit';message?:number;operation?:number;sequence?:number;payload?:Record<string,unknown>;now?:number}){
  await mediaOwner(tx,e.user,e.character)
@@ -24,12 +32,13 @@ export async function mediaEvent(tx:MediaSQL,e:{user:string;character:number;med
  if(JSON.stringify(saved)!==JSON.stringify(args.slice(0,11)))throw Error('commercial_event_conflict')
  return Number(row.id)
 }
-export async function mutateCommercial(db:MediaDB,user:string,character:number,expected:number,change:{type:'prefer'|'avoid'|'forget'|'clear'|'enabled'|'block'|'resume';tag?:string;media?:MediaKind;value?:boolean}){
+export async function mutateCommercial(db:MediaDB,user:string,character:number,expected:number,change:{type:'prefer'|'avoid'|'forget'|'clear'|'enabled'|'block'|'resume'|'vip_photo_offers';tag?:string;media?:MediaKind;value?:boolean},includePhotoAccess=false){
  const tx=await db.transaction('write');try{
  if(!await mediaSchema(tx))throw Error('commercial_media_unavailable')
  await mediaOwner(tx,user,character);const r=await commercialState(tx,user,character)
  if(r.revision!==expected)throw Error('commercial_revision_conflict')
  const s=structuredClone(r.state),now=Math.floor(Date.now()/1000)
+ const access=includePhotoAccess||change.type==='vip_photo_offers'?await vipPhotoOfferAccess(tx,user,false,now):undefined
  let enabled=r.enabled,floor=r.floor
  if(change.type==='clear'||change.type==='forget'||change.type==='enabled'&&change.value===false){
   // A monotonic source barrier excludes prior events from future inference, without retaining deleted text.
@@ -37,7 +46,12 @@ export async function mutateCommercial(db:MediaDB,user:string,character:number,e
   floor=Number((await mediaOne(tx,'SELECT COALESCE(MAX(id),0) n FROM commercial_media_events WHERE user_id=? AND character_id=?',[user,character])).n)
  }
  if(change.type==='clear'||change.type==='forget'||change.type==='enabled'&&change.value===false)await tx.execute({sql:"DELETE FROM commercial_media_events WHERE user_id=? AND character_id=? AND kind='preference' AND (? IS NULL OR json_extract(payload_json,'$.tag')=?)",args:[user,character,change.type==='forget'?change.tag:null,change.type==='forget'?change.tag:null]})
- if(change.type==='clear'){s.preferences=[]}
+ if(change.type==='vip_photo_offers'){
+  if(typeof change.value!=='boolean')throw Error('commercial_change_invalid')
+  if(!access?.can_pause_photo_offers)throw Error('commercial_photo_vip_required')
+  if(change.value)delete s.vip_photo_pause
+  else s.vip_photo_pause=true
+ }else if(change.type==='clear'){s.preferences=[]}
  else if(change.type==='enabled'){if(typeof change.value!=='boolean')throw Error('commercial_change_invalid');enabled=change.value;if(!enabled)s.preferences=[]}
  else if(['prefer','avoid','forget'].includes(change.type)){
   if(!commercialTag(change.tag))throw Error('commercial_change_invalid')
@@ -66,7 +80,7 @@ export async function mutateCommercial(db:MediaDB,user:string,character:number,e
  if(!r.exists)await tx.execute({sql:'INSERT INTO commercial_learning_states(user_id,character_id) VALUES(?,?)',args:[user,character]})
  const saved=await tx.execute({sql:'UPDATE commercial_learning_states SET state_json=?,enabled=?,floor_id=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[json,enabled?1:0,floor,user,character,expected]})
  if(saved.rowsAffected!==1)throw Error('commercial_revision_conflict')
- await tx.commit();return {...r,state:s,enabled,floor,revision:expected+1}
+ await tx.commit();return {...r,state:s,enabled,floor,revision:expected+1,...(access?{can_pause_photo_offers:access.can_pause_photo_offers}:{})}
  }catch(e){await tx.rollback().catch(()=>{});throw e}finally{tx.close?.()}
 }
 export async function windowState(tx:MediaSQL,user:string,character:number,sequence:number,now=Math.floor(Date.now()/1000)){
