@@ -1,3 +1,13 @@
+## Prioridad de modelos de chat - 08/12/2026
+
+Configuración aprobada por el propietario. Tras revisar la comparación real, el propietario eligió `deepseek/deepseek-v4-flash-0731` como modelo principal para chat básico, narrativo y comercial. `deepseek/deepseek-v4.1-flash-1017` se intenta una sola vez ante un HTTP 404 de OpenRouter que confirma que no se seleccionó un endpoint, dentro del mismo límite total de 25 segundos. Un resultado incierto conserva el flujo de revisión existente. Las aperturas de chat se construyen mediante plantillas locales.
+
+Los endpoints públicos de OpenRouter anunciaban compatibilidad con temperatura, `max_tokens` y `reasoning`. Se conservan la temperatura por nivel, el límite de salida por perfil y el procesamiento de la respuesta y sus apéndices. El chat solicita reasoning desactivado y orden por precio, exige parámetros compatibles y desactiva el fallback interno de proveedores. Las tarifas efectivas, la latencia y las restricciones de contenido dependen del endpoint y de la cuenta. Se conservan las métricas de modelo, tokens y coste y se registra la latencia HTTP en la telemetría de chat.
+
+Pruebas de proveedores simulados: 10 de prioridad, fallback y clasificación, más 11 de telemetría y apéndices. TypeScript y git diff --check completados. En la primera ejecución, 20 casos SQLite ajenos al cambio quedaron bloqueados por permisos de escritura del entorno. La selección focalizada posterior aprobó los 11 casos directamente afectados de esa suite.
+
+La primera comparación real se completó con seis escenarios sintéticos por modelo y un coste reportado de US$0.000344372. La segunda comparación queda cancelada antes de ejecutarse. La validación D/F/V con los prompts completos de Production queda pendiente para las pruebas finales previstas. La inversión del orden se verificó con cuatro pruebas focalizadas de transporte simulado. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Instalacion de 038 informada y consolidacion local - 2026-12-08
 
 El propietario informa instalacion en Turso Production, preflight 1, cero operaciones de chat pendientes antes del corte, dos tablas, dos disparadores y ambas tablas nuevas vacias. Pendiente verificar definiciones exactas, integridad y conteos en una sesion autenticada de solo lectura. El archivo de respaldo verificado por hash necesita evidencia de vigencia al corte y queda pendiente acreditar la contencion efectiva de escritores anteriores. La publicacion sigue condicionada a esas comprobaciones. Support-recover pendiente por separado.

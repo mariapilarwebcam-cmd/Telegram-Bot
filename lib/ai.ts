@@ -50,6 +50,8 @@ const MODEL_CHAIN = [
 ]
 
 const MAX_TOKENS = RESOURCE_LIMITS.output
+const CHAT_PRIMARY_MODEL = 'deepseek/deepseek-v4-flash-0731'
+const CHAT_SECONDARY_MODEL = 'deepseek/deepseek-v4.1-flash-1017'
 
 interface ModelResult {
   ok: boolean
@@ -57,6 +59,7 @@ interface ModelResult {
   model?: string
   error?: any
   status?: number
+  noEndpoint?: boolean
   finishReason?: string | null
   hadReasoning?: boolean
 }
@@ -67,8 +70,10 @@ async function tryGenerateWithModel(
   systemPrompt: string,
   temperature: number,
   signal?: AbortSignal,
-  options?:ChatResourceOptions
+  options?:ChatResourceOptions,
+  durableChat = false
 ): Promise<ModelResult> {
+  const startedAt = Date.now()
   try {
     const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       ...(signal ? {signal} : {}),
@@ -84,7 +89,10 @@ async function tryGenerateWithModel(
         messages: [{ role: 'system', content: systemPrompt }, ...messages],
         temperature,
         max_tokens: options?.maxTokens??MAX_TOKENS,
-        provider: { sort: 'throughput' },
+        ...(durableChat ? {
+          reasoning: { enabled: false },
+          provider: { sort: 'price', require_parameters: true, allow_fallbacks: false },
+        } : { provider: { sort: 'throughput' } }),
       }),
     })
 
@@ -97,13 +105,20 @@ async function tryGenerateWithModel(
     }
 
     const reason=['stop','length','tool_calls','content_filter','error'].includes(data?.choices?.[0]?.finish_reason)?data.choices[0].finish_reason:null
-    try{const metrics=textUsage(data,model,messages,systemPrompt,reason,options);options?.onUsage?.(metrics);if(options)console.info('[chat-usage]',metrics)}catch{/* Optional metrics cannot change generation outcome. */}
+    try{const metrics=textUsage(data,model,messages,systemPrompt,reason,options);options?.onUsage?.(metrics);if(options)console.info('[chat-usage]',{...metrics,latency_ms:Date.now()-startedAt})}catch{/* Optional metrics cannot change generation outcome. */}
     if (!response.ok) {
       console.error('[ai]', { model, code:'provider_http_error', status:response.status })
-      return { ok: false, error: { message:'ai_provider_http_error' }, status: response.status }
+      // OpenRouter's routing rejection confirms that no endpoint was selected.
+      const noEndpoint = durableChat && response.status === 404 && data?.error?.code === 404 &&
+        typeof data.error.message === 'string' && /^No endpoints found\b/i.test(data.error.message) &&
+        data.error.metadata?.provider_name == null && data.error.metadata?.raw == null &&
+        data.usage == null && data.choices == null
+      const status = durableChat && (data?.usage != null || data?.choices != null) ? undefined : response.status
+      return { ok: false, error: { message:'ai_provider_http_error' }, status, noEndpoint }
     }
 
     const choice = data?.choices?.[0]
+    if (durableChat && (data?.error || choice?.error || choice?.finish_reason === 'error')) return { ok: false }
     const message = choice?.message
     const finishReason = ['stop','length','tool_calls','content_filter','error'].includes(choice?.finish_reason) ? choice.finish_reason : null
 
@@ -539,31 +554,44 @@ function cleanShortAudioLine(text: string, level: number): { text: string; emoti
   return { text: cleanText, emotion, exaggeration }
 }
 
-/** Durable chat uses ONE provider attempt. A lost/invalid response is uncertain. */
+/** A lost or invalid provider response leaves the existing chat operation in review. */
 export class ChatGenerationError extends Error {
   constructor(message:string,readonly definiteNoResult:boolean){super(message)}
 }
+
+async function generateDurableChat(
+  messages: Array<{role:string;content:string}>, systemPrompt: string, intensity: Intensity, options?: ChatResourceOptions
+) {
+  const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
+  const signal = AbortSignal.timeout(25000)
+  let result = await tryGenerateWithModel(CHAT_PRIMARY_MODEL, messages, systemPrompt, temperature, signal, options, true)
+  if (result.noEndpoint && !signal.aborted) {
+    result = await tryGenerateWithModel(CHAT_SECONDARY_MODEL, messages, systemPrompt, temperature, signal, options, true)
+  }
+  if (!result.ok || !result.text) {
+    const definite = typeof result.status === 'number' && [400,401,402,403,404,422,429].includes(result.status)
+    throw new ChatGenerationError('chat_provider_failed', definite)
+  }
+  return { text: result.text, finishReason: result.finishReason }
+}
+
 export async function generateChatResponse(
   messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity='NORMAL',options?:ChatResourceOptions
 ):Promise<string>{
-  const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
-  const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
-  if(result.ok&&result.text)return sanitizeAsterisks(result.text)
-  const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
-  throw new ChatGenerationError('chat_provider_failed',definite)
+  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
+  return sanitizeAsterisks(result.text)
 }
 
 export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string,options?:ChatResourceOptions){
- const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
- const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
- if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
- const definite=typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status)
- throw new ChatGenerationError('chat_provider_failed',definite)
+ const result=await generateDurableChat(messages,systemPrompt,intensity,options)
+ const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined)
+ if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
+ throw new ChatGenerationError('chat_provider_failed',false)
 }
 
 export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
- const temperature=intensity==='NORMAL'?0.85:intensity==='HIGH'?0.9:intensity==='VERY_HIGH'?0.93:intensity==='MAXIMUM'?0.96:0.98
- const result=await tryGenerateWithModel(MODEL_CHAIN[0],messages,systemPrompt,temperature,AbortSignal.timeout(25000),options)
- if(result.ok&&result.text){const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce);if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}}
- throw new ChatGenerationError('chat_provider_failed',typeof result.status==='number'&&[400,401,402,403,404,422,429].includes(result.status))
+ const result=await generateDurableChat(messages,systemPrompt,intensity,options)
+ const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce)
+ if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
+ throw new ChatGenerationError('chat_provider_failed',false)
 }
