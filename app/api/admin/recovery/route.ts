@@ -29,5 +29,5 @@ async function handle(request:Request){
   return Response.json({error:'invalid_resolution_input'},{status:400})
  }catch{return Response.json({error:'resolution_not_confirmed',retry_safe:false},{status:409})}
 }
-export const GET=withPrivateRoute('recovery',handle)
-export const POST=withPrivateRoute('recovery',handle)
+export const GET=withPrivateRoute('recovery',handle,'operator')
+export const POST=withPrivateRoute('recovery',handle,'operator')

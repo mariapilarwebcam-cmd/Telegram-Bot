@@ -1,3 +1,13 @@
+## Registro de Telegram y acceso a la Mini App - 08/12/2026
+
+Corrección aprobada para publicar. Se reprodujo la escritura confirmada en Turso con pérdida de la respuesta de COMMIT. Antes, el bot mostraba error aunque el siguiente /start encontrara la transición persistida. Ahora se recupera el estado en el mismo callback mediante una lectura independiente si sus campos coinciden con la transición esperada. Una lectura ausente o discrepante conserva el fallo y jamás repite la escritura. Género e interés ejecutan la transición fuera del bucle asíncrono, igual que edad. El router conserva sus guardas de mayoría de edad y su flujo de referidos.
+
+La copia Turso con 038 contiene todas las columnas requeridas. Aprobaron 19 pruebas focalizadas en WSL, incluidas la secuencia nueva hasta la Mini App, los perfiles parciales, la idempotencia, la pérdida de confirmaciones y el rollback. git diff --check aprobado. La causa exacta de la respuesta perdida en Production queda sin confirmar en ausencia de logs del incidente. Fase 7 abierta. Fase 8 sin iniciar.
+
+El propietario reprodujo el acceso anticipado mediante «Abrir App». La redirección anterior se ejecutaba solo en la portada y las API privadas autenticaban Telegram sin exigir el perfil completo de forma uniforme. Ahora las páginas privadas esperan la confirmación del perfil y llevan al usuario al paso pendiente sin montar la navegación ni las funciones de la app. La capa de API valida en Turso edad, género, interés y finalización, incluso en rutas directas y alias. El botón permanente conserva su destino. Durante el registro solo se admite guardar una invitación pendiente desde referidos, sin atribuirla ni liquidar recompensas en esa ruta.
+
+Validación local del parche acumulado: 67 pruebas de interfaz y límites de API, ocho casos focalizados con SQLite sobre registro y referidos, y las 19 pruebas Python del bloque de callbacks. TypeScript y git diff --check aprobados. Pendiente validar ambos recorridos en Telegram tras la aprobación y publicación autorizadas.
+
 ## Orden y fechas de la pantalla Chats - 08/12/2026
 
 Corrección aprobada para publicar. La consulta ordenaba por la creación del personaje y comparaba las fechas de los mensajes como texto. La pantalla usaba intervalos de 24 horas para las etiquetas. La consulta ahora elige un único mensaje publicado por personaje con fecha normalizada a UTC, desempata por ID y deja los personajes sin mensajes al final. La pantalla calcula la antigüedad con el calendario local.

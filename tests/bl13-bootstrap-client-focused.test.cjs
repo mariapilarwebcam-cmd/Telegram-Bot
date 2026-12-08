@@ -16,7 +16,17 @@ function harness(options={}){
  const transport=async(url,init)=>{requests.push({url,init});return options.fetch?options.fetch(url,init,requests):Response.json({user:profile(options.user)})}
  function load(file){if(modules.has(file))return modules.get(file);const exports={};modules.set(file,exports);const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText;vm.runInNewContext(source,{exports,Date:Clock,URL,URLSearchParams,Headers,Request,Response,AbortSignal,AbortController,Uint8Array,Buffer,Promise,window,document,sessionStorage,setTimeout:timer,clearTimeout:id=>timers.delete(id),fetch:transport,console:{log(){},warn(){},error(){}},require(id){if(id==='react')return React;if(id==='react/jsx-runtime')return {jsx,jsxs:jsx};if(id==='next/navigation')return navigation;if(id==='@/lib/i18n')return {getLanguage:x=>x==='en'?'en':'es',getTranslations:()=>({})};if(id==='@/lib/posthog')return {identifyUser(){},optionalAnalyticsEnabled:()=>false,setOptionalAnalyticsEnabled:()=>false,ANALYTICS_PREFERENCE_EVENT:'test:analytics',Analytics:{onboardingCompleted(){}}};if(id==='@/lib/UserContext')return load('lib/UserContext.tsx');if(id.startsWith('@/')){const base=id.slice(2);return load(base+(fs.existsSync(path.join(root,base+'.tsx'))?'.tsx':'.ts'))};throw Error('Forbidden import '+id)}},{filename:file});return exports}
  const api=load('lib/UserContext.tsx')
- function render(){cursor=0;dirty=false;lastTree=target?target():api.UserProvider({children:null});return context.value}
+ const chrome=()=>null
+ modules.set('app/TonProviderClient.tsx',{TonProviderClient:chrome})
+ modules.set('components/BottomNav.tsx',{default:()=>null})
+ modules.set('components/SwipeBack.tsx',{default:()=>null})
+ const {AppAccess}=load('app/AppAccess.tsx')
+ function render(){
+  cursor=0;dirty=false
+  if(target)lastTree=target()
+  else{api.UserProvider({children:null});lastTree=AppAccess({children:{type:'private-page',props:{}}})}
+  return context.value
+ }
  function flushEffects(){while(pending.length){const i=pending.shift(),e=effects.get(i);e.cleanup?.();e.cleanup=e.create()}}
  async function settle(){for(let i=0;i<35;i++){await Promise.resolve();if(dirty){render();flushEffects()}}}
  async function mount(){render();flushEffects();await settle()}
@@ -24,7 +34,7 @@ function harness(options={}){
  function event(name){for(const f of [...events.get(name)||[]])f()}
  function replayEffects(){for(const e of effects.values()){e.cleanup?.();e.cleanup=e.create()}}
  function cleanup(){for(const e of effects.values())e.cleanup?.()}
- return {api,load,window,document,storage,requests,redirects,mount,advance,settle,event,replayEffects,cleanup,get value(){return context.value},get tree(){return lastTree},async page(file,value){slots.length=0;effects.clear();pending.length=0;context.value={...context.value,...value};target=()=>load(file).default();render();flushEffects();await settle()},setPath(p){currentPath=p;render();flushEffects()}}
+ return {api,load,window,document,storage,requests,redirects,mount,advance,settle,event,replayEffects,cleanup,chrome,get value(){return context.value},get tree(){return lastTree},async page(file,value){slots.length=0;effects.clear();pending.length=0;context.value={...context.value,...value};target=()=>load(file).default();render();flushEffects();await settle()},setPath(p){currentPath=p;render();flushEffects()}}
 }
 test('initial bootstrap uses one verified GET and never falls back to an init-user write',async()=>{const h=harness();await h.mount();assert.equal(h.value.status,'ready');assert.equal(h.value.isTelegram,true);assert.equal(h.value.loading,false);assert.equal(h.value.user.telegram_id,'123');assert.deepEqual(h.requests.map(x=>x.url),['/api/me']);h.cleanup()})
 test('401 differs from outside Telegram and does not trigger init-user fallback',async()=>{const h=harness({fetch:async()=>Response.json({error:'No autorizado'},{status:401})});await h.mount();assert.equal(h.value.status,'auth_error');assert.equal(h.value.isTelegram,true);assert.equal(h.value.loading,false);assert.deepEqual(h.requests.map(x=>x.url),['/api/me']);h.cleanup()})
@@ -34,7 +44,27 @@ test('malformed HTTP200 cannot authenticate or install a partial user snapshot',
 test('SDK absent reaches an explicit finite state and a later focus can recover',async()=>{const h=harness({sdk:false});await h.mount();for(let i=0;i<40;i++)await h.advance(250);assert.equal(h.value.status,'sdk_unavailable');assert.equal(h.value.loading,false);assert.equal(h.requests.length,0);h.window.Telegram={WebApp:{initData:'synthetic-raw-123',initDataUnsafe:{user:{id:123}}}};h.event('focus');await h.settle();assert.equal(h.value.status,'ready');h.cleanup()})
 test('StrictMode setup-cleanup-setup does not strand bootstrap loading',async()=>{const h=harness({sdk:false});await h.mount();h.replayEffects();h.window.Telegram={WebApp:{initData:'synthetic-raw-123',initDataUnsafe:{user:{id:123}}}};await h.advance(250);assert.equal(h.value.status,'ready');assert.equal(h.value.loading,false);assert.equal(h.value.isTelegram,true);h.cleanup()})
 test('focus and refresh during one active load share the existing flight',async()=>{let release;const gate=new Promise(r=>{release=r});const h=harness({fetch:async()=>{await gate;return Response.json({user:profile()})}});await h.mount();h.event('focus');h.event('online');const refresh=h.value.refresh();await h.settle();assert.equal(h.requests.length,1);release();await refresh;await h.settle();assert.equal(h.value.status,'ready');h.cleanup()})
-test('path gate re-evaluates entry but never redirects existing chat history',async()=>{const h=harness({path:'/chat/7'});await h.mount();assert.deepEqual(h.redirects,[]);h.setPath('/');await h.settle();assert(h.redirects.includes('/onboarding'));h.cleanup()})
+test('path gate withholds the app shell for new and partially registered direct entries',async()=>{
+ for(const user of [{},{age_verified:true},{age_verified:true,gender:'female'}]){
+  for(const url of ['/','/chat/7','/shop']){
+   const h=harness({path:url,user});await h.mount()
+   assert.equal(h.tree.props.className,'spinner-full')
+   assert.deepEqual(h.redirects,['/onboarding'])
+   assert.deepEqual(h.requests.map(r=>r.url),['/api/me'])
+   h.cleanup()
+  }
+ }
+})
+test('verified older and newly completed accounts can mount a private URL',async()=>{
+ const complete={age_verified:true,gender:'female',interested_in:'both',onboarding_complete:true}
+ const old=harness({path:'/chat/7',user:complete});await old.mount()
+ assert.equal(old.tree.type,old.chrome);assert.deepEqual(old.redirects,[]);old.cleanup()
+ const fresh=harness({path:'/onboarding',user:{age_verified:true,gender:'female'}});await fresh.mount()
+ assert.equal(fresh.tree.props.className,'app-shell')
+ fresh.value.setUser(profile(complete));await fresh.settle()
+ fresh.setPath('/chat/7');await fresh.settle()
+ assert.equal(fresh.tree.type,fresh.chrome);assert.deepEqual(fresh.redirects,[]);fresh.cleanup()
+})
 test('complete marker alone never presents incomplete historical profile as finished',async()=>{const h=harness({user:{onboarding_complete:true},path:'/'});await h.mount();assert(h.redirects.includes('/onboarding'));h.cleanup()})
 test('snapshots require durable acknowledgement, signed owner and internally consistent state',async()=>{const h=harness(),state=h.load('lib/onboarding-state.ts'),user=profile(),onboarding=state.onboardingState(user),valid={ok:true,user,onboarding,next:onboarding.next};assert.equal(h.api.validatedOnboardingUser(valid,'123').telegram_id,'123');for(const bad of [{...valid,ok:false},{...valid,user:{...user,telegram_id:'999'}},{...valid,onboarding:{complete:true,next:'done'}},{...valid,next:'done'},{ok:true,user:{telegram_id:'123'}}])assert.throws(()=>h.api.validatedOnboardingUser(bad,'123'),/invalid_onboarding_snapshot/);assert.equal(h.api.validatedOnboardingUser({...valid,ok:false,error:'onboarding_out_of_order'},'123',true).telegram_id,'123')})
 test('transport combines caller cancellation with a bounded deadline and never retries',async()=>{const h=harness(),api=h.load('lib/telegram-fetch.ts'),controller=new AbortController();api.setInitDataRaw('synthetic-signature');await api.tgFetch('/api/me',{signal:controller.signal});assert.equal(h.requests.length,1);assert.equal(h.requests[0].init.headers.get('Authorization'),'tma synthetic-signature');assert.notEqual(h.requests[0].init.signal,controller.signal);controller.abort();assert.equal(h.requests[0].init.signal.aborted,true)})
@@ -42,6 +72,13 @@ test('pending referral survives a transient response and retries the same code a
 
 function buttons(tree){const result=[];function visit(n){if(!n)return;if(Array.isArray(n)){for(const x of n)visit(x);return}if(typeof n==='object'){if(n.type==='button'&&typeof n.props?.onClick==='function')result.push(n);visit(n.props?.children)}}visit(tree);return result}
 const ack=(h,user,extra={})=>{const onboarding=h.load('lib/onboarding-state.ts').onboardingState(user);return {ok:true,user,onboarding,next:onboarding.next,...extra}}
+test('declining age closes the app without granting access or sending an age confirmation',async()=>{
+ const h=harness();let closes=0;h.window.Telegram.WebApp.close=()=>{closes++}
+ await h.page('app/onboarding/page.tsx',{user:profile(),loading:false,lang:'es'})
+ await buttons(h.tree)[1].props.onClick();await h.settle()
+ assert.equal(closes,1);assert.equal(buttons(h.tree).length,0)
+ assert.equal(h.requests.length,0);assert.equal(h.value.user.age_verified,false)
+})
 test('onboarding page rejects malformed HTTP200 without optimistic age completion',async()=>{let updates=0,refresh=0;const h=harness({fetch:async()=>Response.json({ok:true})});await h.page('app/onboarding/page.tsx',{user:profile(),loading:false,lang:'es',setUser(){updates++},refresh:async()=>{refresh++}});await buttons(h.tree)[0].props.onClick();await h.settle();assert.equal(updates,0);assert.equal(refresh,1);assert.equal(h.value.user.age_verified,false);assert.equal(h.requests.length,1)})
 test('onboarding page applies exact committed snapshot and uses its persisted next step',async()=>{const next=profile({age_verified:true});let installed;const h=harness({fetch:async()=>Response.json(ack(h,next))});await h.page('app/onboarding/page.tsx',{user:profile(),loading:false,lang:'es',setUser(value){installed=value;h.value.user=value},refresh:async()=>{}});await buttons(h.tree)[0].props.onClick();await h.settle();assert.deepEqual(JSON.parse(JSON.stringify(installed)),next);assert.equal(h.value.user.gender,null);assert.equal(h.requests.length,1)})
 test('onboarding response lost after commit recovers by reading state without resending the mutation',async()=>{let refresh=0;const next=profile({age_verified:true});const h=harness({fetch:async()=>{throw Error('synthetic response lost')}});await h.page('app/onboarding/page.tsx',{user:profile(),loading:false,lang:'es',setUser(value){h.value.user=value},refresh:async()=>{refresh++;h.value.user=next}});await buttons(h.tree)[0].props.onClick();await h.settle();assert.equal(refresh,1);assert.equal(h.value.user.age_verified,true);assert.equal(h.requests.length,1)})

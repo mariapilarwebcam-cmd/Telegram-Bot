@@ -48,4 +48,4 @@ async function bl12_GET(request: Request) {
     )
   }
 }
-export const GET=withPrivateRoute('read',bl12_GET)
+export const GET=withPrivateRoute('read',bl12_GET,'registration')

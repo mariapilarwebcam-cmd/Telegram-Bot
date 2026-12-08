@@ -1,7 +1,6 @@
 "use client"
 
 import { useEffect, useState } from 'react'
-import LanguageVoicePreferences from '@/components/LanguageVoicePreferences'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
@@ -18,7 +17,6 @@ export default function OnboardingPage() {
 
   const [step, setStep] = useState<Step>('loading')
   const [saving, setSaving] = useState(false)
-  const [linguisticPending, setLinguisticPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [retrySeconds, setRetrySeconds] = useState(0)
   useEffect(() => { if(retrySeconds<=0)return; const timer=setTimeout(()=>setRetrySeconds(n=>Math.max(0,n-1)),1000); return()=>clearTimeout(timer) },[retrySeconds])
@@ -320,21 +318,21 @@ export default function OnboardingPage() {
             <div className="onb-buttons">
               <button
                 className="onb-btn primary icon"
-                disabled={saving || retrySeconds > 0 || linguisticPending}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('interest', 'male')}
               >
                 👨 {lang === 'es' ? 'Hombres' : 'Men'}
               </button>
               <button
                 className="onb-btn primary icon"
-                disabled={saving || retrySeconds > 0 || linguisticPending}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('interest', 'female')}
               >
                 👩 {lang === 'es' ? 'Mujeres' : 'Women'}
               </button>
               <button
                 className="onb-btn primary icon"
-                disabled={saving || retrySeconds > 0 || linguisticPending}
+                disabled={saving || retrySeconds > 0}
                 onClick={() => submit('interest', 'both')}
               >
                 👥 {lang === 'es' ? 'Ambos' : 'Both'}
@@ -343,7 +341,6 @@ export default function OnboardingPage() {
           </>
         )}
 
-        {step === 'interest' && <LanguageVoicePreferences onPendingChange={setLinguisticPending} />}
         {step === 'declined' && (
           <>
             <div className="onb-icon">👋</div>

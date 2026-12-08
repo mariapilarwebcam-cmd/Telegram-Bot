@@ -1,6 +1,5 @@
 "use client"
 import {createContext,useContext,useEffect,useState,useRef,ReactNode} from 'react'
-import {useRouter,usePathname} from 'next/navigation'
 import {getLanguage,Language} from '@/lib/i18n'
 import {setInitDataRaw,tgFetch} from '@/lib/telegram-fetch'
 import {submitReferral,pendingReferralCode} from '@/lib/referral-request-client'
@@ -43,7 +42,7 @@ export function UserProvider({children}:{children:ReactNode}){
  const [sessionVersion,setSessionVersion]=useState(0)
  const [user,setUserState]=useState<UserData|null>(null),[loading,setLoading]=useState(true),[lang,setLang]=useState<Language>('es')
  const [isTelegram,setIsTelegram]=useState(false),[status,setStatus]=useState<BootstrapStatus>('loading'),[error,setError]=useState<string|null>(null),[retryAfter,setRetryAfter]=useState(0)
- const router=useRouter(),pathname=usePathname(),live=useRef(false),lifecycle=useRef<AbortController|null>(null)
+ const live=useRef(false),lifecycle=useRef<AbortController|null>(null)
  const session=useRef<{owner:string;raw:string;start:string|null}|null>(null),userRef=useRef<UserData|null>(null)
  const flight=useRef<{raw:string;signal:AbortSignal;promise:Promise<void>}|null>(null),retryAt=useRef(0)
  const referralRetryAt=useRef(0)
@@ -116,7 +115,6 @@ export function UserProvider({children}:{children:ReactNode}){
   return()=>{live.current=false;controller.abort();if(referralTimer.current)clearTimeout(referralTimer.current);referralTimer.current=null;if(lifecycle.current===controller){lifecycle.current=null;setInitDataRaw(null)}}
  },[])
  useEffect(()=>{if(retryAfter<=0)return;const timer=setTimeout(()=>setRetryAfter(n=>Math.max(0,n-1)),1000);return()=>clearTimeout(timer)},[retryAfter])
- useEffect(()=>{if(loading||!user)return;if(pathname==='/'&&!onboardingState(user).complete)router.replace('/onboarding')},[pathname,user,loading,router])
  const setUser=(value:UserData)=>{if(value.telegram_id===session.current?.owner){const before=onboardingState(userRef.current);applyUser(value);if(!before.complete&&onboardingState(value).complete)void recoverReferral()}}
  const renderSession=session.current
  const setGems=(n:number)=>{if(renderSession===session.current&&user?.telegram_id===userRef.current?.telegram_id&&userRef.current&&Number.isFinite(n))setUser({...userRef.current,gems:n})}

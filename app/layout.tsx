@@ -1,11 +1,9 @@
 import { Metadata, Viewport } from 'next'
 import Script from 'next/script'
 import './globals.css'
-import BottomNav from '@/components/BottomNav'
-import SwipeBack from '@/components/SwipeBack'
 import { UserProvider } from '@/lib/UserContext'
 import { PostHogProvider } from './providers'
-import { TonProviderClient } from './TonProviderClient'
+import { AppAccess } from './AppAccess'
 
 export const metadata: Metadata = {
   title: 'Taboo Realm',
@@ -32,13 +30,7 @@ export default function RootLayout({
       <body className="antialiased">
         <PostHogProvider>
           <UserProvider>
-            <TonProviderClient>
-              <SwipeBack />
-              <div className="app-shell">
-                <div className="app-content">{children}</div>
-                <BottomNav />
-              </div>
-            </TonProviderClient>
+            <AppAccess>{children}</AppAccess>
           </UserProvider>
         </PostHogProvider>
       </body>

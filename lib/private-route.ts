@@ -2,8 +2,10 @@ import {authenticateTelegramRequest} from './telegram-auth'
 import {readBoundedBody,HttpBodyError} from './request-body'
 import {limitPrivateRequest,type RequestClass} from './request-limits'
 import {recoveryRequest} from './request-recovery'
+import {onboardingState,type OnboardingProfile} from './onboarding-state'
 type Handler=(request:Request,...args:any[])=>Promise<any>
-type Context={identity:string;kind:RequestClass}
+type OnboardingAccess='complete'|'registration'|'operator'
+type Context={identity:string;kind:RequestClass;onboarding:OnboardingAccess}
 const contexts=new WeakMap<Request,Context>()
 const privateHeaders={'Cache-Control':'private, no-store, max-age=0',Vary:'Authorization','X-Content-Type-Options':'nosniff'}
 function reject(error:string,status:number,retry?:number){return Response.json({error},{status,headers:{...privateHeaders,...(retry?{'Retry-After':String(retry)}:{})}})}
@@ -12,9 +14,10 @@ export function forwardPrivateRequest(request:Request,init:RequestInit={}):Reque
  if(context)contexts.set(next,context)
  return next
 }
-export function withPrivateRoute<T extends Handler>(kind:RequestClass,handler:T):T{
+export function withPrivateRoute<T extends Handler>(kind:RequestClass,handler:T,onboarding:OnboardingAccess='complete'):T{
  return (async(request:Request,...args:any[])=>{
-  if(contexts.get(request)?.kind===kind)return handler(request,...args)
+  const context=contexts.get(request)
+  if(context?.kind===kind&&context.onboarding===onboarding)return handler(request,...args)
   try{
    const auth=await authenticateTelegramRequest(request)
    if(auth.ok===false)return reject(auth.error,auth.status)
@@ -31,8 +34,13 @@ export function withPrivateRoute<T extends Handler>(kind:RequestClass,handler:T)
    headers.delete('content-length')
    let budget=kind
    const path=new URL(request.url).pathname.replace(/\/$/,'')
-   // These legacy readers also bootstrap accounts. Degraded reads must not grant an initial credit.
-   if(path==='/api/me'||path==='/api/subscription'){
+   if(onboarding==='complete'){
+    const {db}=await import('./turso')
+    const existing=await db.execute({sql:'SELECT age_verified,gender,interested_in,onboarding_complete FROM users WHERE telegram_id=?',args:[auth.telegramId]})
+    const state=onboardingState(existing.rows[0] as OnboardingProfile|undefined)
+    if(!state.complete)return Response.json({error:'onboarding_required',onboarding:state},{status:403,headers:privateHeaders})
+   }else if(path==='/api/me'){
+    // Degraded reads can load an existing account but must not create one.
     const {db}=await import('./turso')
     const existing=await db.execute({sql:'SELECT telegram_id FROM users WHERE telegram_id=?',args:[auth.telegramId]})
     if(!existing.rows.length)budget='auth'
@@ -43,7 +51,7 @@ export function withPrivateRoute<T extends Handler>(kind:RequestClass,handler:T)
    if(admitted.ok===false)return reject(admitted.code,admitted.status,admitted.retryAfter)
    const bounded=new Request(request.url,{method:request.method,headers,signal:request.signal,
     ...(bytes?.length?{body:new Blob([new Uint8Array(bytes)])}:{})})
-   contexts.set(bounded,{identity:auth.telegramId,kind})
+   contexts.set(bounded,{identity:auth.telegramId,kind,onboarding})
    const response=await handler(bounded,...args)
    if(response?.headers?.set){for(const [k,v]of Object.entries(privateHeaders))response.headers.set(k,v);if(admitted.degraded)response.headers.set('X-Request-Control','degraded')}
    return response

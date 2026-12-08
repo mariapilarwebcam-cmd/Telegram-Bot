@@ -15,11 +15,12 @@ async function onboarding(request:Request){
   if(!await ensureUser(owner))throw new OnboardingError(503,'onboarding_user_unavailable')
   const result=await advanceOnboarding(db,owner,body.step,body.value)
   // Existing recovery stays outside the transition and cannot undo its durable state.
-  if(body.step==='age'&&body.value==='confirm')await recoverReferralBenefits(db,owner)
+  if((body.step==='age'&&body.value==='confirm')||
+    (body.step==='interest'&&result.onboarding.complete&&result.user.pending_referral_code))await recoverReferralBenefits(db,owner)
   return NextResponse.json(result)
  }catch(error){
   if(error instanceof OnboardingError)return NextResponse.json({error:error.code,user:error.user,onboarding:error.onboarding,next:error.onboarding.next},{status:error.status})
   return NextResponse.json({error:'onboarding_unavailable'},{status:503})
  }
 }
-export const POST=withPrivateRoute('write',onboarding)
+export const POST=withPrivateRoute('write',onboarding,'registration')

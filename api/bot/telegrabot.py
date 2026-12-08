@@ -1185,7 +1185,8 @@ async def on_age_decline(callback: CallbackQuery):
 async def on_gender_select(callback: CallbackQuery):
     telegram_id = callback.from_user.id
     try:
-        result = advance_onboarding(telegram_id, 'gender', {'gender_male': 'male', 'gender_female': 'female'}.get(callback.data))
+        value = {'gender_male': 'male', 'gender_female': 'female'}.get(callback.data)
+        result = await asyncio.to_thread(advance_onboarding, telegram_id, 'gender', value)
     except Exception:
         logger.warning('onboarding_transition_unavailable')
         await callback.answer("\u26a0 Completa el paso anterior o vuelve a /start", show_alert=True)
@@ -1205,7 +1206,8 @@ async def on_gender_select(callback: CallbackQuery):
 async def on_interest_select(callback: CallbackQuery):
     telegram_id = callback.from_user.id
     try:
-        result = advance_onboarding(telegram_id, 'interest', {'interest_male': 'male', 'interest_female': 'female', 'interest_both': 'both'}.get(callback.data))
+        value = {'interest_male': 'male', 'interest_female': 'female', 'interest_both': 'both'}.get(callback.data)
+        result = await asyncio.to_thread(advance_onboarding, telegram_id, 'interest', value)
     except Exception:
         logger.warning('onboarding_transition_unavailable')
         await callback.answer("\u26a0 Completa el paso anterior o vuelve a /start", show_alert=True)

@@ -179,12 +179,41 @@ test('init/onboarding recover stored attribution and do not activate inventory e
 
 function referralEndpoint(h){
  const endpoint=compile('app/api/referral/route.ts',{'@/lib/turso':{db:h.db},'@/lib/registration-referrals':h.api,
+  '@/lib/db-queries':{
+   getUser:async owner=>h.native.prepare('SELECT * FROM users WHERE telegram_id=?').get(owner),
+   getUserByUsernameOrCode:async code=>h.native.prepare('SELECT telegram_id FROM users WHERE LOWER(username)=LOWER(?) OR referral_code=?').get(code,code)
+  },
+  '@/lib/onboarding-state':compile('lib/onboarding-state.ts'),
   '@/lib/constants':constants,'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}})
  return (owner,code)=>endpoint.POST(new Request('https://local.invalid/referral',{method:'POST',
   headers:owner?{'x-telegram-id-validated':owner}:{},body:JSON.stringify({referral_code:code})}))
 }
+function completeRegistration(h,owner){
+ h.native.prepare("UPDATE users SET age_verified=1,gender='female',interested_in='both',onboarding_complete=1 WHERE telegram_id=?").run(owner)
+}
+test('pending referral survives partial registration without creating a link or new initial benefits',async t=>{
+ const h=fixture(t);await h.create('100','ALICE');await h.create('200','NEW')
+ const post=referralEndpoint(h)
+ assert.equal((await post('200','MISSING')).status,404)
+ assert.equal((await post('200','NEW')).status,400)
+ for(let i=0;i<2;i++){
+  assert.deepEqual(await (await post('200','ALICE')).json(),{ok:true,durable:true,pending:true})
+  const user=await h.create('200','NEW')
+  assert.equal(user.pending_referral_code,'ALICE')
+  assert.equal(user.gems,10)
+  assert.equal(user.photo_tokens,1)
+  assert.equal(h.native.prepare("SELECT COUNT(*) n FROM telegram_ids_seen WHERE telegram_id='200'").get().n,1)
+  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM referrals').get().n,0)
+ }
+ completeRegistration(h,'200')
+ assert.equal((await h.api.recoverReferralBenefits(h.db,'200')).status,'not_eligible')
+ assert.equal((await h.api.recoverReferralBenefits(h.db,'200')).status,'not_eligible')
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM referrals').get().n,1)
+ assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,0)
+})
 test('referral API acknowledges only durable linkage and preserves the first winner',async t=>{
  const h=fixture(t);await h.create('100','ALICE');await h.create('101','BOB');await h.create('200','NEW')
+ completeRegistration(h,'200')
  const post=referralEndpoint(h),first=await post('200','ALICE'),body=await first.json()
  assert.equal(first.status,200);assert.equal(body.durable,true);assert.equal(body.paid,false);assert.match(body.message,/10 mensajes/)
  const replay=await (await post('200','BOB')).json()
@@ -194,6 +223,7 @@ test('referral API acknowledges only durable linkage and preserves the first win
 })
 test('referral API rejects unauthenticated, self, absent user and historical conflict without writes',async t=>{
  const h=fixture(t);await h.create('100','ALICE');await h.create('200','NEW')
+ completeRegistration(h,'100');completeRegistration(h,'200')
  const post=referralEndpoint(h)
  assert.equal((await post(null,'ALICE')).status,401)
  assert.equal((await post('100','ALICE')).status,400)
@@ -205,6 +235,7 @@ test('referral API rejects unauthenticated, self, absent user and historical con
 })
 test('client lost acknowledgement retries real referral API without duplicate attribution or reward',async t=>{
  const h=fixture(t);await h.create('100','ALICE');await h.create('200','NEW')
+ completeRegistration(h,'200')
  const {submitReferral}=require('./helpers/crypto-invoice-harness.cjs').loader()('lib/referral-request-client.ts')
  const data=new Map(),storage={getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}
  const post=referralEndpoint(h);let lost=true

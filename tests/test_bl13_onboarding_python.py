@@ -43,17 +43,17 @@ class Fixture:
                 return {'affected_row_count':self.db.execute(sql,args or []).rowcount}
             def __exit__(self,kind,error,tb):
                 try:
-                    self.db.execute('ROLLBACK' if kind else 'COMMIT')
+                    self.db.execute('ROLLBACK' if kind or fixture.lose_commit == 'rollback' else 'COMMIT')
                     if kind is None and fixture.lose_commit:
                         fixture.lose_commit=False
-                        raise RuntimeError('commit_uncertain')
+                        raise RuntimeError('registration_commit_uncertain')
                 finally:
                     self.db.close()
                 return False
         self.Tx=Tx
         spec=importlib.util.spec_from_file_location('bl13_python_onboarding',ROOT/'api/bot/onboarding_state.py')
         self.module=importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules,{'turso_client':SimpleNamespace(turso_write_transaction=Tx)}):
+        with patch.dict(sys.modules,{'turso_client':SimpleNamespace(turso_write_transaction=Tx, turso_query_one=self.read_one)}):
             spec.loader.exec_module(self.module)
     def open(self):
         db=sqlite3.connect(self.file,isolation_level=None,timeout=10)
@@ -62,6 +62,10 @@ class Fixture:
     def row(self):
         with closing(self.open()) as db:
             return dict(db.execute("SELECT * FROM users WHERE telegram_id='1'").fetchone())
+    def read_one(self, sql, args):
+        with closing(self.open()) as db:
+            row = db.execute(sql, args).fetchone()
+            return dict(row) if row is not None else None
     def seed(self,**values):
         with closing(self.open()) as db:
             db.execute('UPDATE users SET '+','.join(k+'=?' for k in values)+" WHERE telegram_id='1'",list(values.values()))
@@ -81,7 +85,7 @@ class StateAndTransactions(unittest.TestCase):
         for flag in (True,1,'1'):
             self.assertEqual(self.api.onboarding_state(dict(age_verified=flag,gender='female',interested_in='both',onboarding_complete=flag)),{'complete':True,'next':None})
     def test_out_of_order_and_invalid_actions_never_update(self):
-        for step,value in [('gender','female'),('interest','both'),('gender',' MALE'),('interest','female '),('interest',True),('other','male')]:
+        for step,value in [('age',False),('gender','female'),('interest','both'),('gender',' MALE'),('interest','female '),('interest',True),('other','male')]:
             with self.subTest(step=step,value=value):
                 with self.assertRaises((RuntimeError,ValueError)):
                     self.api.advance_onboarding('1',step,value)
@@ -131,12 +135,18 @@ class StateAndTransactions(unittest.TestCase):
                 self.api.advance_onboarding('1','interest','both')
             self.assertEqual((self.h.row()['age_verified'],self.h.row()['gender']),(1,'male'))
             self.assertEqual(self.h.row()['onboarding_complete'],0)
-    def test_uncertain_commit_is_not_reported_success_but_retry_recovers_durable_snapshot(self):
+    def test_lost_commit_acknowledgement_recovers_the_persisted_transition_without_rewriting(self):
         self.h.seed(age_verified=1,gender='male');self.h.lose_commit=True
-        with self.assertRaisesRegex(RuntimeError,'commit_uncertain'):
-            self.api.advance_onboarding('1','interest','both')
         result=self.api.advance_onboarding('1','interest','both')
-        self.assertTrue(result['state']['complete']);self.assertFalse(result['changed'])
+        self.assertTrue(result['state']['complete'])
+        self.assertFalse(result['was_complete'])
+        self.assertFalse(self.api.advance_onboarding('1','interest','both')['changed'])
+        self.assertEqual(len(self.h.updates()),1)
+    def test_uncertain_commit_without_matching_persisted_state_does_not_advance(self):
+        self.h.seed(age_verified=1,gender='male');self.h.lose_commit='rollback'
+        with self.assertRaisesRegex(RuntimeError,'registration_commit_uncertain'):
+            self.api.advance_onboarding('1','interest','both')
+        self.assertEqual(self.api.onboarding_state(self.h.row())['next'],'interest')
         self.assertEqual(len(self.h.updates()),1)
     def test_two_physical_connections_confirm_once_and_recover_identical_snapshot(self):
         self.h.seed(age_verified=1,gender='male');barrier=threading.Barrier(2)
@@ -210,6 +220,36 @@ class BotCallbacks(unittest.IsolatedAsyncioTestCase):
         self.ns['apply_pending_referral'].assert_awaited_once_with(1,'existing-code',bot=self.message.bot)
         self.ns['send_gender_question'].assert_awaited_once()
         self.assertEqual(self.h.row()['gems'],10)
+    async def test_new_user_reaches_mini_app_when_acknowledgements_are_lost(self):
+        self.h.seed(pending_referral_code='existing-code')
+        event_loop_thread = threading.get_ident()
+        transitions = []
+        def advance(owner, step, value):
+            transitions.append((step, threading.get_ident()))
+            return self.h.module.advance_onboarding(owner, step, value)
+        self.ns['advance_onboarding'] = advance
+        def attribute(*args, **kwargs):
+            self.h.seed(pending_referral_code=None)
+            return True
+        self.ns['apply_pending_referral'].side_effect = attribute
+        for step, value, prompt in [
+            ('age_confirm', 'age_confirm', 'send_gender_question'),
+            ('gender_select', 'gender_female', 'send_interest_question'),
+            ('interest_select', 'interest_both', 'send_mini_app_message'),
+        ]:
+            self.h.lose_commit=True
+            self.callback.data=value
+            await self.ns['on_'+step](self.callback)
+            self.callback.answer.assert_awaited_with('\u2705')
+            self.ns[prompt].assert_awaited_once()
+        self.assertEqual([step for step, _ in transitions], ['age', 'gender', 'interest'])
+        self.assertTrue(all(thread != event_loop_thread for _, thread in transitions))
+        self.ns['apply_pending_referral'].assert_awaited_once_with(1,'existing-code',bot=self.message.bot)
+        self.assertTrue(self.ns['send_mini_app_message'].await_args.kwargs['is_new_user'])
+        user = self.h.row()
+        self.assertEqual((user['age_verified'],user['gender'],user['interested_in'],user['onboarding_complete']), (1,'female','both',1))
+        self.assertEqual((user['gems'],user['bonus_gems']), (10,0))
+        self.assertEqual(len(self.h.updates()),3)
 class TursoTransactionCompatibility(unittest.TestCase):
     def test_real_bl04_stream_confirms_snapshot_and_replay_after_lost_commit(self):
         spec=importlib.util.spec_from_file_location('bl04_wire_reused',ROOT/'tests/registration-referrals-python.test.py')
@@ -219,20 +259,28 @@ class TursoTransactionCompatibility(unittest.TestCase):
           age_verified_at TEXT,gender TEXT,interested_in TEXT,onboarding_complete INTEGER,updated_at TEXT,
           language TEXT,pending_referral_code TEXT,gems INTEGER);
           INSERT INTO users VALUES('1',1,'original-age','male',NULL,0,'original','es',NULL,10);""")
-        def client(**kwargs):
-            wire.baton=None;return wire
-        with patch.dict(__import__('os').environ,{'TURSO_DATABASE_URL':'libsql://local.invalid','TURSO_AUTH_TOKEN':'synthetic'},clear=True),patch.dict(sys.modules,{'httpx':SimpleNamespace(Client=client)}):
+        class Client:
+            def __init__(self, **kwargs):
+                wire.baton=None
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.close()
+            def post(self, *args, **kwargs):
+                return wire.post(*args, **kwargs)
+            def close(self):
+                wire.close()
+        with patch.dict(__import__('os').environ,{'TURSO_DATABASE_URL':'libsql://local.invalid','TURSO_AUTH_TOKEN':'synthetic'},clear=True),patch.dict(sys.modules,{'httpx':SimpleNamespace(Client=Client)}):
             spec=importlib.util.spec_from_file_location('real_bl04_turso',ROOT/'api/bot/turso_client.py')
             turso=importlib.util.module_from_spec(spec);spec.loader.exec_module(turso)
             spec=importlib.util.spec_from_file_location('onboarding_with_real_bl04',ROOT/'api/bot/onboarding_state.py')
             api=importlib.util.module_from_spec(spec)
             with patch.dict(sys.modules,{'turso_client':turso}):spec.loader.exec_module(api)
             wire.lost_commit=True
-            with self.assertRaisesRegex(RuntimeError,'registration_commit_uncertain'):
-                api.advance_onboarding('1','interest','both')
             result=api.advance_onboarding('1','interest','both')
             self.assertTrue(result['state']['complete'])
-            self.assertFalse(result['changed'])
+            self.assertTrue(result['changed'])
+            self.assertFalse(api.advance_onboarding('1','interest','both')['changed'])
             self.assertEqual(result['user']['age_verified_at'],'original-age')
             self.assertEqual(wire.db.execute('SELECT gems FROM users').fetchone()[0],10)
             self.assertEqual(sum(sql.startswith('UPDATE users SET interested_in') for sql in wire.calls),1)
