@@ -43,6 +43,19 @@
       "maxDuration": 30
     }
   },
+  "rewrites": [
+    {
+      "source": "/api/support/webhook/recover",
+      "destination": "/api/support/webhook",
+      "transforms": [
+        {
+          "type": "request.path",
+          "op": "set",
+          "args": "/api/support/webhook/recover"
+        }
+      ]
+    }
+  ],
   "crons": [
     {
       "path": "/api/cron/payment-reconciliation",
