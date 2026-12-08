@@ -2018,45 +2018,35 @@ export async function reconcileCommissionByCharge(
 // ═══════════════════════════════════════════════════════════════
 
 export async function getChatListData(telegram_id: string) {
-  const chars = await getAllUserCharacters(telegram_id)
-
-  const historySummary = await query<{
-    character_id: number
-    lastMessage: string
-    lastAt: string
-    count: number
+  return query<{
+    id: number
+    character_name: string
+    archetype: string
+    gender: string
+    lastMessage: string | null
+    lastAt: string | null
+    messageCount: number
   }>(
-    `SELECT
-       c.character_id,
-       (SELECT content FROM conversation_history
-        WHERE character_id = c.character_id AND telegram_id = c.telegram_id
-        ORDER BY created_at DESC, id DESC LIMIT 1) AS lastMessage,
-       MAX(c.created_at) AS lastAt,
-       SUM(CASE WHEN c.role = 'user' THEN 1 ELSE 0 END) AS count
-     FROM conversation_history c
+    `WITH messages AS (
+       SELECT id, character_id, role, content,
+              CASE WHEN substr(created_at, 11, 1) IN (' ', 'T')
+                   THEN strftime('%Y-%m-%dT%H:%M:%fZ', created_at) END AS lastAt
+       FROM conversation_history
+       WHERE telegram_id = ? AND role IN ('user', 'assistant')
+     ), ranked AS (
+       SELECT id, character_id, content, lastAt,
+              ROW_NUMBER() OVER (PARTITION BY character_id ORDER BY lastAt DESC, id DESC) AS position,
+              COUNT(CASE WHEN role = 'user' THEN 1 END) OVER (PARTITION BY character_id) AS messageCount
+       FROM messages
+     )
+     SELECT c.id, c.character_name, c.archetype, c.gender,
+            m.content AS lastMessage, m.lastAt, COALESCE(m.messageCount, 0) AS messageCount
+     FROM user_characters c
+     LEFT JOIN ranked m ON m.character_id = c.id AND m.position = 1
      WHERE c.telegram_id = ?
-     GROUP BY c.character_id`,
-    [telegram_id]
+     ORDER BY m.lastAt DESC, m.id DESC, c.id DESC`,
+    [telegram_id, telegram_id]
   )
-
-  const byChar: Record<number, { lastMessage: string; lastAt: string; count: number }> = {}
-  for (const h of historySummary) {
-    byChar[h.character_id] = {
-      lastMessage: h.lastMessage,
-      lastAt: h.lastAt,
-      count: h.count,
-    }
-  }
-
-  return chars.map((c: any) => ({
-    id: c.id,
-    character_name: c.character_name,
-    archetype: c.archetype,
-    gender: c.gender,
-    lastMessage: byChar[c.id]?.lastMessage,
-    lastAt: byChar[c.id]?.lastAt,
-    messageCount: byChar[c.id]?.count || 0,
-  }))
 }
 
 // ═══════════════════════════════════════════════════════════════

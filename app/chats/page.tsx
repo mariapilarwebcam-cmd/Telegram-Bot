@@ -12,8 +12,8 @@ interface ChatRow {
   character_name: string
   archetype: string
   gender: string
-  lastMessage?: string
-  lastAt?: string
+  lastMessage: string | null
+  lastAt: string | null
   messageCount: number
 }
 
@@ -31,6 +31,20 @@ function getGradient(key: string) {
   let h = 0
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0
   return GRADIENTS[Math.abs(h) % GRADIENTS.length]
+}
+
+function formatChatTime(lastAt: string | null, now: Date, labels: { yesterday: string; daysAgo: string }) {
+  if (!lastAt) return ''
+  const messageDate = new Date(lastAt)
+  if (!Number.isFinite(messageDate.getTime())) return ''
+
+  // UTC represents each local calendar date as a day of equal length across DST changes.
+  const localDay = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  const daysAgo = (localDay(now) - localDay(messageDate)) / 86_400_000
+  if (daysAgo === 0) return messageDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  if (daysAgo === 1) return labels.yesterday
+  if (daysAgo > 1) return `${daysAgo} ${labels.daysAgo}`
+  return messageDate.toLocaleDateString()
 }
 
 export default function ChatsPage() {
@@ -69,21 +83,7 @@ export default function ChatsPage() {
 
   const t = getTranslations(lang)
 
-  const formatTime = (iso?: string) => {
-    if (!iso) return ''
-    // ✅ FIX: Parseo seguro para Safari (SQLite usa "YYYY-MM-DD HH:MM:SS")
-    const safeIso = iso.includes('T') ? iso : iso.replace(' ', 'T') + 'Z'
-    const d = new Date(safeIso)
-    if (isNaN(d.getTime())) return ''
-    
-    const now = new Date()
-    const diff = (now.getTime() - d.getTime()) / 3600000
-    if (diff < 24) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    if (diff < 48) return t.yesterday
-    return `${Math.floor(diff / 24)} ${t.daysAgo}`
-  }
-
-  const cleanPreview = (txt?: string) => {
+  const cleanPreview = (txt: string | null) => {
     if (!txt) return ''
     return txt
       .replace(/\*[^*]*\*/g, '')
@@ -95,6 +95,7 @@ export default function ChatsPage() {
 
   if (!user) return <BootstrapNotice />
 
+  const now = new Date()
   return (
     <div className="page">
       <header className="page-header">
@@ -121,6 +122,7 @@ export default function ChatsPage() {
           {chats.map((c) => {
             const level = getRelationshipLevel(c.messageCount)
             const avatar = getCharacterImageUrl(c.archetype, c.gender)
+            const time = formatChatTime(c.lastAt, now, t)
             const displayName = getDisplayName({
               character_name: c.character_name,
               archetype: c.archetype,
@@ -161,7 +163,7 @@ export default function ChatsPage() {
                 <div className="chat-row-body">
                   <div className="chat-row-top">
                     <p className="chat-row-name">{displayName}</p>
-                    <span className="chat-row-time">{formatTime(c.lastAt)}</span>
+                    {time && <span className="chat-row-time">{time}</span>}
                   </div>
                   <div className="chat-row-bottom">
                     <span
@@ -171,7 +173,7 @@ export default function ChatsPage() {
                       {t[level.key as keyof typeof t]}
                     </span>
                     <p className="chat-row-preview">
-                      {c.lastMessage ? cleanPreview(c.lastMessage) : t.startChat}
+                      {c.lastMessage == null ? t.startChat : cleanPreview(c.lastMessage)}
                     </p>
                   </div>
                 </div>

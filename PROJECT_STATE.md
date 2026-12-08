@@ -1,3 +1,9 @@
+## Orden y fechas de la pantalla Chats - 08/12/2026
+
+Corrección aprobada para publicar. La consulta ordenaba por la creación del personaje y comparaba las fechas de los mensajes como texto. La pantalla usaba intervalos de 24 horas para las etiquetas. La consulta ahora elige un único mensaje publicado por personaje con fecha normalizada a UTC, desempata por ID y deja los personajes sin mensajes al final. La pantalla calcula la antigüedad con el calendario local.
+
+En la copia Turso `taboo-realm (11).db`, los 120 mensajes eran fechas ISO UTC válidas. El orden cambió en 10 de 18 posiciones de la lista y las 17 vistas previas con fecha coincidieron con su mensaje. Tres pruebas focalizadas, TypeScript y git diff --check aprobados. La comprobación fue de solo lectura. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Prioridad de modelos de chat - 08/12/2026
 
 Configuración aprobada por el propietario. Tras revisar la comparación real, el propietario eligió `deepseek/deepseek-v4-flash-0731` como modelo principal para chat básico, narrativo y comercial. `deepseek/deepseek-v4.1-flash-1017` se intenta una sola vez ante un HTTP 404 de OpenRouter que confirma que no se seleccionó un endpoint, dentro del mismo límite total de 25 segundos. Un resultado incierto conserva el flujo de revisión existente. Las aperturas de chat se construyen mediante plantillas locales.
