@@ -2,16 +2,57 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('fs'),crypto=require('crypto');
 const load=require('./helpers/narrative-memory-harness.cjs').loader(),identities=load('lib/character-visual-identity.ts'),profiles=load('lib/character-image-profiles.ts').CHARACTER_IMAGE_PROFILES,compose=load('lib/runware-turbo-compositor.ts').composeTurboPrompt;
 const key='female_best_friends_gf',base={characterKey:key,profile:profiles[key],gender:'female',level:4,faceLevel:4};
-test('pilot descriptors are literal historical evidence tied to the same original reference',()=>{
+test('Elena retains the exact historical identity block and revision',()=>{
  const identity=identities.characterVisualIdentity(key),historical=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'fixtures/visual/historical-pilot-request.json'),'utf8'))[0];
- for(const descriptor of identity.descriptors)assert.ok(historical.positivePrompt.includes(descriptor));
+ const physical='long voluminous wavy dark brown hair, warm brown eyes, soft feminine facial features, curvy natural body proportions';
+ assert(historical.positivePrompt.includes(physical));assert.equal(identity.descriptors.join(', '),physical);
+ assert(compose(base).prompt.includes(physical));
  assert.equal(crypto.createHash('sha256').update(fs.readFileSync(require('node:path').join(__dirname,'../public',identity.referenceFile))).digest('hex'),identity.referenceSHA256);
- assert.ok(identity.descriptors.includes('curvy natural body proportions'));assert.ok(identity.descriptors.includes('soft feminine facial features'));assert.equal(identity.version,3);
+ assert.equal(identity.version,3);
 });
-test('individual descriptor mechanism preserves all other71 records byte-equivalent as data, without a repeated reference audit',()=>{
+test('the 71 updated revisions keep the bound reference and separate the previous identity in both pool paths',()=>{
  const source=fs.readFileSync(require('node:path').join(__dirname,'fixtures/visual/identities-before-pilot.ts.txt'),'utf8'),before=JSON.parse(source.slice(source.indexOf('const entries=')+14,source.indexOf(' as const'))),after=JSON.parse(JSON.stringify(identities.CHARACTER_VISUAL_IDENTITIES));
- delete before[key];delete after[key];assert.deepEqual(after,before);assert.equal(Object.keys(after).length,71);
+ assert.deepEqual(Object.keys(after),Object.keys(before));assert.equal(Object.keys(after).length,72);
+ const matching=load('lib/photo-pool-matching.ts'),keyFor=load('lib/runware-turbo-pool.ts').buildTurboPoolKey;
+ for(const [characterKey,identity] of Object.entries(after)){
+  const historical=before[characterKey],priorRevision=characterKey===key?3:1;
+  assert.equal(identity.referenceFile,historical.referenceFile,characterKey);
+  assert.equal(identity.referenceSHA256,historical.referenceSHA256,characterKey);
+  assert.equal(identity.style,historical.style,characterKey);
+  if(characterKey===key){assert.equal(identity.version,priorRevision);continue}
+  assert.equal(identity.version,priorRevision+1,characterKey);
+  const input={characterKey,profile:profiles[characterKey],gender:characterKey.split('_')[0],level:1};
+  const current=compose(input),signature=JSON.parse(current.presentationSignature);
+  const previous=matching.poolMatchDescriptor({character:characterKey,profile:input.profile,
+    compositorVersion:10,level:1,face:1,identity:[identities.VISUAL_IDENTITY_VERSION,priorRevision,identity.referenceSHA256],
+    fields:current.poolMatch.fields,hard:current.poolMatch.hard,private:false});
+  assert.equal(current.compositorVersion,10);
+  assert.equal(matching.poolMatchCompatible(current.poolMatch,previous),false,characterKey);
+  assert.notEqual(keyFor({...input,...current}),keyFor({...input,...current,
+    presentationSignature:JSON.stringify({...signature,identityRevision:priorRevision})}),characterKey);
+ }
  for(const characterKey of ['male_stepdad','female_cyborg_assassin']){const p=compose({...base,characterKey,profile:profiles[characterKey],gender:characterKey.split('_')[0]}).prompt;assert.doesNotMatch(p,/curvy natural body proportions|soft feminine facial features/)}
+});
+test('Maya uses the original skin tone, facial traits and hair while excluding older matches from both pool paths',()=>{
+ const characterKey='female_nurse',profile=profiles[characterKey],identity=identities.characterVisualIdentity(characterKey);
+ const input={characterKey,profile,gender:'female',level:1,hint:'cafe, seated, navy blouse and trousers, smiling, daylight, waist up'};
+ const composed=compose(input),signature=JSON.parse(composed.presentationSignature);
+ assert.equal(composed.compositorVersion,10);assert.equal(identity.version,2);
+ assert.equal(crypto.createHash('sha256').update(fs.readFileSync(require('node:path').join(__dirname,'../public',identity.referenceFile))).digest('hex'),identity.referenceSHA256);
+ assert.match(composed.prompt,/^female_nurse, .*deep warm brown skin, soft oval face with curved dark eyebrows, almond-shaped brown eyes, fine freckles across the nose and upper cheeks, tightly curled black hair with fine braided sections/);
+ assert.match(composed.prompt,/natural, well-defined facial features/);
+ assert.match(composed.prompt,/fully dressed in conventional opaque clothing/);
+ assert.deepEqual([profile.identity.model,profile.identity.weight,profile.model,profile.steps,profile.CFGScale,profile.width,profile.height],
+   ['taboorealm:915005@1',1,'runware:z-image@turbo',8,1,768,1024]);
+ const oldIdentity=[identities.VISUAL_IDENTITY_VERSION,1,identity.referenceSHA256];
+ const matching=load('lib/photo-pool-matching.ts'),previous=matching.poolMatchDescriptor({
+   character:characterKey,profile,compositorVersion:10,level:1,face:1,
+   identity:oldIdentity,fields:composed.poolMatch.fields,hard:composed.poolMatch.hard,private:false,
+ });
+ assert.equal(matching.poolMatchCompatible(composed.poolMatch,previous),false);
+ const keyFor=load('lib/runware-turbo-pool.ts').buildTurboPoolKey;
+ assert.notEqual(keyFor({...input,...composed}),keyFor({...input,...composed,
+   presentationSignature:JSON.stringify({...signature,identityRevision:1})}));
 });
 test('requested beach presentation specifies separate garments, secured ponytail and head-to-feet framing',()=>{
  const c=compose({...base,hint:'tropical beach, sunny afternoon, blue two-piece swimsuit, ponytail, standing, smile, full-body'});
