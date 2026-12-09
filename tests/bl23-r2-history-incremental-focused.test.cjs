@@ -3,12 +3,12 @@ const {test}=require('node:test'),assert=require('node:assert/strict'),fs=requir
 const {memoryRoom,barrier,hash,record}=require('./helpers/bl23-r2-cost-fixture.cjs')
 const baseline=require('./helpers/bl23-b1-photo-effect-baseline.cjs')
 function historyView(t,h,{strict=false,offerReference}={}){
- const {JSDOM}=require('./tooling/node_modules/jsdom'),dom=new JSDOM('<div id="root"></div>',{url:'https://local.invalid',pretendToBeVisual:true})
+ const {JSDOM}=require(require.resolve('jsdom',{paths:[path.join(__dirname,'tooling')]})),dom=new JSDOM('<div id="root"></div>',{url:'https://local.invalid',pretendToBeVisual:true})
  const globals=['window','document','navigator','HTMLElement','IS_REACT_ACT_ENVIRONMENT'],saved=new Map(globals.map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]))
  for(const [k,value] of Object.entries({window:dom.window,document:dom.window.document,navigator:dom.window.navigator,HTMLElement:dom.window.HTMLElement,IS_REACT_ACT_ENVIRONMENT:true}))Object.defineProperty(globalThis,k,{value,writable:true,configurable:true})
  const React=require('react'),{createRoot}=require('react-dom/client'),{act}=React
  assert.equal(React.version,'19.3.1')
- const source=fs.readFileSync('app/chat/[id]/page.tsx','utf8'),start=source.indexOf('const [photoState,'),end=source.indexOf('  useEffect(()=>{\n    if(!commercialEnabled',start)
+ const source=fs.readFileSync('app/chat/[id]/page.tsx','utf8').replace(/\r\n/g,'\n'),start=source.indexOf('const [photoState,'),end=source.indexOf('  useEffect(()=>{\n    if(!commercialEnabled',start)
  assert(start>=0&&end>start,'Exact production photo hook fragment must be present')
  const fragment=source.slice(start,end),jobs=new Set(),managers=[],resources=new Set(),exposed={}
  const native=h.load('lib/photo-memory-cache.ts').createPhotoMemoryCache
@@ -18,7 +18,7 @@ function historyView(t,h,{strict=false,offerReference}={}){
   manager.consumer=notify=>{const c=original(notify),reconcile=c.reconcile.bind(c);c.reconcile=refs=>{const p=reconcile(refs);jobs.add(p);p.then(()=>jobs.delete(p),()=>jobs.delete(p));return p};return c}
   return manager
  }
- const code='exports.View=function View({owner,character,session=0,status="ready",messages}){const lang="es",user=owner?{telegram_id:owner}:null,characterId=character,sessionVersion=session,userLoading=false,userStatus=status;const commercialReminders={},commercialReminderExpires={},commercialOffer=null;const setCommercialReminders=()=>{},setCommercialReminderExpires=()=>{},setCommercialOffer=()=>{},setPhotoOfferActive=()=>{};const tgFetch=(url,init)=>send(owner,url,init);'+fragment+';expose.current={photoBlobs,offerMetadata,reload:()=>setPhotoReload(n=>n+1),recover:requestPhotoRecovery,recoveryButton:photoRecoveryButton,recoveryReference:photoRecoveryReference,limited:photoLimitKey===photoContextKey};return React.createElement("div",null,...Object.entries(photoBlobs).map(([ref,url])=>React.createElement("img",{key:ref,"data-ref":ref,src:url})));}'
+ const code='exports.View=function View({owner,character,session=0,status="ready",messages}){const lang="es",user=owner?{telegram_id:owner}:null,characterId=character,sessionVersion=session,userLoading=false,userStatus=status;const commercialReminders={},commercialReminderExpires={},commercialOffer=null;const setCommercialReminders=()=>{},setCommercialReminderExpires=()=>{},setCommercialOffer=()=>{},setPhotoOfferActive=()=>{};const tgFetch=(url,init)=>send(owner,url,init);'+fragment+';expose.current={photoBlobs,offerMetadata,reload:()=>setPhotoReload(n=>n+1),recover:requestPhotoRecovery,retry:retryPrivatePhoto,recoveryButton:photoRecoveryButton,recoveryReference:photoRecoveryReference,photoIssue};return React.createElement("div",null,...Object.entries(photoBlobs).map(([ref,url])=>React.createElement("img",{key:ref,"data-ref":ref,src:url})));}'
  const context={exports:{},React,useState:React.useState,useRef:React.useRef,useEffect:React.useEffect,document:dom.window.document,AbortController,Map,Set,Promise,setTimeout,clearTimeout,createPhotoMemoryCache,parsePhotoReference:h.contracts.parsePhotoReference,expose:exposed,send:(owner,url,init)=>url.startsWith('/api/photos/offers')?Promise.resolve(Response.json({price_gems:3,state:'locked',image_url:offerReference})):h.send(owner,url,init)}
  vm.runInNewContext(ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,context,{filename:'chat-production-photo-hooks.tsx'})
  const root=createRoot(dom.window.document.getElementById('root'));let mounted=true
@@ -69,10 +69,10 @@ test('actual React StrictMode cleanup/remount and visibility invalidation leave 
 
 test('explicit UI action recovers photo33 after the object limit, and returning to history requires another action',{timeout:30000},async t=>{
  const h=memoryRoom(t),p=Array.from({length:33},(_,i)=>h.seed('u','female_model',i+1)),view=historyView(t,h),props={owner:'u',character:1,messages:messages(p.map(x=>x.ref))},economy=h.economy()
- await view.render(props);await view.settle();assert.equal(view.photos().length,32);assert.equal(h.r2.counters.GET,32);assert.equal(view.exposed.current.limited,true);assert(!view.photos().includes(p[32].ref));const old=[...view.resources]
- const button=view.dom.window.document.createElement('div');button.innerHTML=view.exposed.current.recoveryButton(p[32].ref);const target=button.querySelector('button');assert(target.textContent.includes('libera las otras'));assert.equal(decodeURIComponent(target.getAttribute('data-photo-retry-ref')),p[32].ref)
- const source=fs.readFileSync('app/chat/[id]/page.tsx','utf8'),start=source.indexOf("const photoRetry=target.closest('[data-photo-retry]')"),end=source.indexOf('          const interested=',start);assert(start>=0&&end>start)
- const ctx={exports:{},requestPhotoRecovery:reference=>view.exposed.current.recover(reference)};vm.runInNewContext('exports.retry=(target)=>{'+source.slice(start,end)+'}',ctx)
+ await view.render(props);await view.settle();assert.equal(view.photos().length,32);assert.equal(h.r2.counters.GET,32);assert.equal(view.exposed.current.photoIssue(p[32].ref),'limit');assert(!view.photos().includes(p[32].ref));const old=[...view.resources]
+ const button=view.dom.window.document.createElement('div');button.innerHTML=view.exposed.current.recoveryButton(p[32].ref);const target=button.querySelector('button');assert.equal(target.textContent,'Volver a cargar foto');assert.equal(decodeURIComponent(target.getAttribute('data-photo-retry-ref')),p[32].ref)
+ const source=fs.readFileSync('app/chat/[id]/page.tsx','utf8'),start=source.indexOf("const photoRetry=target.closest('[data-photo-retry]')"),end=source.indexOf('          if (longPressFired.current)',start);assert(start>=0&&end>start)
+ const ctx={exports:{},retryPrivatePhoto:reference=>view.exposed.current.retry(reference),requestPhotoRecovery:()=>view.exposed.current.recover()};vm.runInNewContext('exports.retry=(target)=>{'+source.slice(start,end)+'}',ctx)
  await view.act(async()=>ctx.exports.retry(target));await view.settle();assert.deepEqual(view.photos(),[p[32].ref]);assert.equal(h.r2.counters.GET,33);assert.equal(view.exposed.current.recoveryReference,p[32].ref);assert.equal(view.resources.size,1);assert(old.every(u=>!view.resources.has(u)));await view.settle();assert.equal(h.r2.counters.GET,33,'No automatic return/refetch loop')
  await view.act(async()=>view.exposed.current.recover());await view.settle();assert.equal(view.exposed.current.recoveryReference,null);assert.equal(view.photos().length,32);assert.equal(h.r2.counters.GET,65);assert.equal(h.economy(),economy)
  record(t,'B2-C2-UI',{explicitSingleRecoveryGET:1,automaticRetries:0,counts:h.r2.snapshot()})

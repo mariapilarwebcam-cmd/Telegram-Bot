@@ -4,6 +4,10 @@ const {test} = require('node:test')
 const fs = require('node:fs')
 const vm = require('node:vm')
 const ts = require('typescript')
+const path = require('node:path')
+const React = require('react')
+const {createRoot} = require('react-dom/client')
+const {renderToStaticMarkup} = require('react-dom/server')
 const {fixture} = require('./helpers/image-operation-adapter-fixture.cjs')
 const {namespace} = require('./helpers/multimedia-existing-fixture.cjs')
 const {loader} = require('./helpers/bl23-r2-cost-fixture.cjs')
@@ -26,20 +30,30 @@ function definition(file, name, effect = false) {
 const page = 'app/chat/[id]/page.tsx'
 function extract(name, globals, effect = false, file = page) {
   const source = 'exports.run = ' + definition(file, name, effect).replace(/^export /,'')
-  const code = ts.transpileModule(source, {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
+  const code = ts.transpileModule(source, {fileName:file,compilerOptions:{target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS}}).outputText
   const exports = {}
-  vm.runInNewContext(code, {...globals, exports}, {filename: file + ':' + name})
+  vm.runInNewContext(code, {require,...globals, exports}, {filename: file + ':' + name})
   return exports.run
 }
 
-function renderPhoto(content, {blobs = {}, offers = {}, lang = 'es'} = {}) {
+const component = {exports:{}}
+const componentFile = 'components/PrivateChatPhoto.tsx'
+vm.runInNewContext(ts.transpileModule(fs.readFileSync(componentFile,'utf8'), {
+  fileName:componentFile,
+  compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+}).outputText,{exports:component.exports,require})
+
+function photoBubble(content, {blobs = {}, issues = {}, offers = {}, lang = 'es', retry = () => {},
+  imageFailed = () => {}} = {}) {
   const load = loader()
   const globals = {
     lang, photoBlobs:blobs, offerMetadata:offers, recentlyUnlocked:null, commercialEnabled:false,
+    PrivateChatPhoto:component.exports.default,photoIssue:ref=>issues[ref],retryPrivatePhoto:retry,
+    photoCache:{current:{key:'view',consumer:{imageFailed}}},photoContextKey:'view',
     ...load('lib/photo-contracts.ts'), ...load('lib/trusted-image-reference.ts'),
   }
-  globals.photoRecoveryButton = extract('photoRecoveryButton', globals)
-  return extract('formatMessage', globals)(content)
+  globals.formatMessage = extract('formatMessage', globals)
+  return React.createElement('div',extract('renderChatMessage', globals)(content))
 }
 
 function view(storage, send, id, history = []) {
@@ -72,20 +86,76 @@ function view(storage, send, id, history = []) {
 }
 
 const sampleRef = '/api/photos/content?photo_id=11111111-1111-4111-8111-111111111111&variant=original'
-test('pending private photo and unlocked private offer render a real recovery control', () => {
+function webViewTransport(fetch) {
+  const exports={}
+  vm.runInNewContext(ts.transpileModule(fs.readFileSync('lib/telegram-fetch.ts','utf8'),{
+    compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS},
+  }).outputText,{
+    exports,fetch,Headers,AbortController,AbortSignal:{},
+    setTimeout:callback=>setTimeout(callback,45000).unref(),clearTimeout,
+  })
+  exports.setInitDataRaw('synthetic_init_data')
+  return exports.tgFetch
+}
+
+test('Telegram WebView without AbortSignal.any or timeout sends authorization and preserves cancellation', async () => {
+  const parent=new AbortController()
+  let signal
+  const send=webViewTransport(async(url,init)=>{
+    assert.equal(url,sampleRef)
+    assert.equal(init.headers.get('Authorization'),'tma synthetic_init_data')
+    signal=init.signal
+    return new Response(null,{status:204})
+  })
+  await send(sampleRef,{signal:parent.signal})
+  assert.equal(signal.aborted,false)
+  parent.abort()
+  assert.equal(signal.aborted,true)
+})
+
+test('signed R2 transport blocked by WebView falls back to the authorized same-origin photo', async () => {
+  const playback=loader()('lib/photo-playback.ts')
+  const calls=[]
+  const signedUrl='https://'+'a'.repeat(32)+'.r2.cloudflarestorage.com/private-photos/private-photos/v1/original/11111111-1111-4111-8111-111111111111.webp?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=120&X-Amz-Signature='+'a'.repeat(64)
+  const webp=Buffer.from('RIFF1234WEBPpayload')
+  const send=webViewTransport(async(url,init)=>{
+    calls.push([url,init.method])
+    assert.equal(init.headers.get('Authorization'),'tma synthetic_init_data')
+    if(url==='/api/photos/delivery')return Response.json({kind:'signed',url:signedUrl,expires_at:1})
+    assert.equal(url,sampleRef)
+    assert.equal(init.redirect,'error')
+    return {ok:true,body:null,headers:new Headers({'Content-Type':'image/webp','Content-Length':String(webp.length)}),
+      arrayBuffer:async()=>Uint8Array.from(webp).buffer}
+  })
+  const direct=async(url,init)=>{
+    calls.push(['signed',init.method])
+    assert.equal(url,signedUrl)
+    assert.equal(init.headers,undefined)
+    assert.equal(init.credentials,'omit')
+    throw new TypeError('CORS')
+  }
+  const controller=new AbortController()
+  const blob=await playback.loadAuthorizedPhoto(sampleRef,send,controller.signal,direct)
+  controller.abort()
+  assert.deepEqual(Buffer.from(await blob.arrayBuffer()),webp)
+  assert.deepEqual(calls,[['/api/photos/delivery','POST'],['signed','GET'],
+    ['/api/photos/delivery','POST'],['signed','GET'],[sampleRef,'GET']])
+})
+
+test('first download is a loading status, and only failed private photos show the localized retry', () => {
   for (const lang of ['es','en']) {
     const content = '<b>chat text</b>\n![Selfie]('+sampleRef+')'
-    const waiting = renderPhoto(content,{lang})
+    const waiting = renderToStaticMarkup(photoBubble(content,{lang}))
     assert(waiting.includes('&lt;b&gt;chat text&lt;/b&gt;'))
-    assert.match(waiting, /<button type="button" data-photo-retry="1"/)
-    assert(waiting.includes(encodeURIComponent(sampleRef)))
-    assert.doesNotMatch(waiting, /&lt;button|@@IMG/)
-    const unlocked = renderPhoto('![Selfie](locked:42@'+sampleRef.replace('original','preview')+')',
-      {lang,offers:{42:{state:'unlocked',image_url:sampleRef}}})
-    assert.match(unlocked, /<button type="button" data-photo-retry="1"/)
-    assert.doesNotMatch(unlocked, /&lt;button|@@IMG/)
-    const invalid = renderPhoto('![Selfie](<html>)',{lang})
-    assert.equal(invalid, lang === 'es' ? 'Foto no disponible' : 'Photo unavailable')
+    assert.match(waiting, /role="status"/)
+    assert.doesNotMatch(waiting, /<button|@@IMG|libera/)
+    const unlocked = renderToStaticMarkup(photoBubble('![Selfie](locked:42@'+sampleRef.replace('original','preview')+')',
+      {lang,issues:{[sampleRef]:'download'},offers:{42:{state:'unlocked',image_url:sampleRef}}}))
+    assert.match(unlocked, /<button type="button"/)
+    assert(unlocked.includes(lang === 'es' ? 'Volver a cargar foto' : 'Reload photo'))
+    assert.doesNotMatch(unlocked, /&lt;button|@@IMG|libera/)
+    const invalid = renderToStaticMarkup(photoBubble('![Selfie](<html>)',{lang}))
+    assert.equal(invalid, '<div>'+(lang === 'es' ? 'Foto no disponible' : 'Photo unavailable')+'</div>')
   }
 })
 
@@ -152,24 +222,72 @@ test('first free photo survives lost HTML response, history limit and failed pri
   const content = load('app/api/photos/content/route.ts').GET
   const ref = published.body.image_url
   let badDownload = true
+  const reads=[]
   const sendPrivate = (owner, url, init) => {
-    const request = new Request('https://local.invalid'+url,{...init,headers:{...init.headers,Authorization:owner}})
+    const headers=new Headers(init.headers)
+    headers.set('Authorization',owner)
+    const request = new Request('https://local.invalid'+url,{...init,headers})
     if (url === '/api/photos/delivery') return delivery(request)
     assert.equal(url,ref)
+    assert.equal(init.method,'GET')
+    reads.push(owner)
     if (badDownload) return Promise.resolve(new Response('<html>R2 transport error</html>',{headers:{'Content-Type':'text/html'}}))
     return content(request)
   }
-  const cache = load('lib/photo-memory-cache.ts').createPhotoMemoryCache({send:(url,init)=>sendPrivate('u',url,init)})
-  t.after(()=>cache.dispose())
-  let blobs
-  const consumer = cache.consumer(next=>{blobs=next})
-  await consumer.reconcile([ref])
-  const fallback = renderPhoto(persisted.content,{blobs})
-  assert.match(fallback, /<button type="button" data-photo-retry="1"/)
-  assert.doesNotMatch(fallback,/&lt;button|R2 transport error/)
-  badDownload = false
-  await consumer.reconcile([ref])
-  assert.match(renderPhoto(persisted.content,{blobs}), /data-image-url="blob:/)
+  const sendOwner=webViewTransport((url,init)=>{
+    assert.equal(init.headers.get('Authorization'),'tma synthetic_init_data')
+    return sendPrivate('u',url,init)
+  })
+  const cache = load('lib/photo-memory-cache.ts').createPhotoMemoryCache({send:sendOwner})
+  const {JSDOM}=require(require.resolve('jsdom',{paths:[path.join(__dirname,'tooling')]}))
+  const dom=new JSDOM('<div id="root"></div>',{url:'https://local.invalid',pretendToBeVisual:true})
+  const globals={window:dom.window,document:dom.window.document,IS_REACT_ACT_ENVIRONMENT:true}
+  const previous=Object.fromEntries(Object.keys(globals).map(key=>[key,Object.getOwnPropertyDescriptor(globalThis,key)]))
+  for(const [key,value] of Object.entries(globals))Object.defineProperty(globalThis,key,{value,configurable:true})
+  const container=dom.window.document.getElementById('root'),root=createRoot(container)
+  t.after(async()=>{
+    await React.act(async()=>{cache.dispose();root.unmount()})
+    dom.window.close()
+    for(const [key,descriptor] of Object.entries(previous)){
+      if(descriptor)Object.defineProperty(globalThis,key,descriptor)
+      else delete globalThis[key]
+    }
+  })
+  let retry, intercepted=0
+  const render=(blobs,issues,consumer)=>root.render(React.createElement('div',{
+    onPointerDown:()=>{intercepted++},onClick:()=>{intercepted++},
+  },photoBubble(persisted.content,{
+    blobs,issues,retry:reference=>{retry=consumer.retry(reference)},
+    imageFailed:(reference,url)=>consumer.imageFailed(reference,url),
+  })))
+  const consumer=cache.consumer((blobs,issues)=>render(blobs,issues,consumer))
+  await React.act(async()=>consumer.reconcile([ref]))
+  const button=container.querySelector('button')
+  assert.equal(button.textContent,'Volver a cargar foto')
+  assert.doesNotMatch(container.textContent,/&lt;button|R2 transport error|libera/)
+  await React.act(async()=>{
+    badDownload=false
+    button.dispatchEvent(new dom.window.MouseEvent('pointerdown',{bubbles:true}))
+    button.click()
+    await retry
+  })
+  assert.equal(intercepted,0)
+  assert.match(container.querySelector('img').src,/^blob:/)
+  assert.equal(container.querySelector('img').dataset.imageUrl,container.querySelector('img').src)
+  assert.deepEqual(reads,['u','u'])
+  await React.act(async()=>{
+    container.querySelector('img').dispatchEvent(new dom.window.Event('error'))
+  })
+  assert.equal(container.querySelector('img'),null)
+  assert.equal(container.querySelector('button').textContent,'Volver a cargar foto')
+  await React.act(async()=>{
+    consumer.close()
+    const reopened=cache.consumer((blobs,issues)=>render(blobs,issues,reopened))
+    await reopened.reconcile([ref])
+  })
+  assert.match(container.querySelector('img').src,/^blob:/)
+  assert.equal(container.querySelector('button'),null)
+  assert.deepEqual(reads,['u','u','u'])
   assert.equal((await sendPrivate('other',ref,{method:'GET'})).status,404)
   assert.equal(h.calls.generate,1)
   assert.equal(h.calls.store,1)

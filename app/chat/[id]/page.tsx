@@ -21,7 +21,8 @@ import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } fr
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
 import CommercialPreferences from '@/components/CommercialPreferences'
-import { createPhotoMemoryCache, PhotoMemoryCache } from '@/lib/photo-memory-cache'
+import PrivateChatPhoto from '@/components/PrivateChatPhoto'
+import { createPhotoMemoryCache, type PhotoMemoryCache, type PhotoLoadIssue } from '@/lib/photo-memory-cache'
 import { parsePhotoReference } from '@/lib/photo-contracts'
 import {sendMediaObservation,declineCommercialOpportunity, observeCommercialPhotos,sendCommercialObservation } from '@/lib/commercial-client'
 import {
@@ -147,19 +148,17 @@ export default function ChatPage() {
   const [commercialOpportunity,setCommercialOpportunity]=useState<number|undefined>()
   const commercialRoot=useRef<HTMLDivElement>(null),commercialSeen=useRef(new Set<string>())
   const unlockAttempts=useRef<Record<number,string>>({})
-  const [photoState,setPhotoState]=useState<{key:string;photos:Record<string,string>}>({key:'',photos:{}})
+  const [photoState,setPhotoState]=useState<{key:string;photos:Record<string,string>;issues:Record<string,PhotoLoadIssue>}>({key:'',photos:{},issues:{}})
     const [photoVisible,setPhotoVisible]=useState(true)
     const [photoVisibilityEpoch,setPhotoVisibilityEpoch]=useState(0)
   const [photoReload,setPhotoReload]=useState(0)
   const [photoRecovery,setPhotoRecovery]=useState<{scope:string;reference:string}|null>(null)
-  const [photoLimitKey,setPhotoLimitKey]=useState('')
   const photoRecoveryScope=JSON.stringify([user?.telegram_id,characterId,sessionVersion])
   const photoRecoveryReference=photoRecovery?.scope===photoRecoveryScope?photoRecovery.reference:null
   const requestPhotoRecovery=(reference?:string)=>{
     if(reference&&!parsePhotoReference(reference))return
     setPhotoRecovery(reference?{scope:photoRecoveryScope,reference}:null);setPhotoReload(n=>n+1)
   }
-  const photoRecoveryButton=(reference:string)=>'<button type="button" data-photo-retry="1" data-photo-retry-ref="'+encodeURIComponent(reference)+'">'+(lang==='es'?'Cargar solo esta foto (libera las otras)':'Load only this photo (releases others)')+'</button>'
   const photoContextKey=JSON.stringify([user?.telegram_id,characterId,sessionVersion,photoReload,photoVisibilityEpoch,userStatus,userLoading,photoVisible,photoRecoveryReference])
   const photoRequestSignature=messages.flatMap(m=>[...m.content.matchAll(/\/api\/photos\/content\?photo_id=[0-9a-f-]+&variant=(?:original|preview)|locked:[1-9][0-9]*@/g)].map(x=>x[0])).join('|')
   type PhotoOfferMetadata=Record<string,{price_gems:number;state:string;image_url?:string;expires_at?:number}>
@@ -182,18 +181,33 @@ export default function ChatPage() {
     return()=>clearTimeout(timer)
   },[offerMetadata,commercialReminderExpires,commercialOffer])
   // BL23-B2: context lifetime is independent from history reconciliation.
-  const photoBlobs=photoState.key===photoContextKey&&photoVisible&&userStatus==='ready'&&!userLoading?photoState.photos:{}
+  const photoStateCurrent=photoState.key===photoContextKey&&photoVisible&&userStatus==='ready'&&!userLoading
+  const photoBlobs=photoStateCurrent?photoState.photos:{}
+  const photoIssue=(reference:string):PhotoLoadIssue|undefined=>{
+    if(photoRecoveryReference&&reference!==photoRecoveryReference)return 'limit'
+    return photoStateCurrent?photoState.issues[reference]:undefined
+  }
+  const retryPrivatePhoto=(reference:string)=>{
+    const scope=photoCache.current
+    if(scope?.key!==photoContextKey)return
+    const issue=photoIssue(reference)
+    if(issue==='limit')requestPhotoRecovery(reference)
+    else if(issue==='download')void scope.consumer.retry(reference)
+  }
+  const photoRecoveryButton=(reference:string)=>photoIssue(reference)
+    ? '<button type="button" data-photo-retry="1" data-photo-retry-ref="'+encodeURIComponent(reference)+'">'+(lang==='es'?'Volver a cargar foto':'Reload photo')+'</button>'
+    : '<span role="status">'+(lang==='es'?'Cargando foto…':'Loading photo…')+'</span>'
   const photoCache=useRef<{key:string;manager:PhotoMemoryCache;consumer:ReturnType<PhotoMemoryCache['consumer']>}|null>(null)
   useEffect(()=>{
-    const changed=()=>{photoCache.current?.manager.invalidate();setPhotoState({key:'',photos:{}});setOfferMetadata({});setPhotoVisible(document.visibilityState!=='hidden');setPhotoVisibilityEpoch(n=>n+1)}
+    const changed=()=>{photoCache.current?.manager.invalidate();setPhotoState({key:'',photos:{},issues:{}});setOfferMetadata({});setPhotoVisible(document.visibilityState!=='hidden');setPhotoVisibilityEpoch(n=>n+1)}
     document.addEventListener('visibilitychange',changed)
     return()=>document.removeEventListener('visibilitychange',changed)
   },[])
   useEffect(()=>{
     if(!user?.telegram_id||!Number.isSafeInteger(characterId)||!photoVisible||userLoading||userStatus!=='ready')return
     let live=true
-    const manager=createPhotoMemoryCache({send:tgFetch,onLimit:()=>{if(live)setPhotoLimitKey(photoContextKey)}})
-    const consumer=manager.consumer(photos=>{if(live)setPhotoState({key:photoContextKey,photos})})
+    const manager=createPhotoMemoryCache({send:tgFetch})
+    const consumer=manager.consumer((photos,issues)=>{if(live)setPhotoState({key:photoContextKey,photos,issues})})
     const scope={key:photoContextKey,manager,consumer};photoCache.current=scope
     setOfferMetadata({})
     return()=>{live=false;consumer.close();manager.dispose();if(photoCache.current===scope)photoCache.current=null}
@@ -1234,7 +1248,7 @@ export default function ChatPage() {
   }
 
   const startPress = (i: number, e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('[data-reaction-ui]')) return
+    if ((e.target as HTMLElement).closest('[data-reaction-ui], [data-photo-retry]')) return
     cancelPress()
     longPressFired.current = false
     pressOrigin.current = { x: e.clientX, y: e.clientY }
@@ -1414,7 +1428,7 @@ export default function ChatPage() {
     }
   }
 
-  const formatMessage = (content: string) => {
+  const formatMessage = (content: string, privatePhotos?: Map<number,{reference:string;alt:string}>) => {
     const images: string[] = []
     const unavailablePhoto = lang === 'es' ? 'Foto no disponible' : 'Photo unavailable'
     
@@ -1435,8 +1449,12 @@ export default function ChatPage() {
           const [, offerId, rawBlurUrl] = match
           const metadata=offerMetadata[offerId]
           if(metadata?.state==='unlocked' && metadata.image_url){
-            const recovered=parsePhotoReference(metadata.image_url)?photoBlobs[metadata.image_url]
-              : trustedImageReference(metadata.image_url)
+            if (privatePhotos && parsePhotoReference(metadata.image_url)) {
+              privatePhotos.set(idx,{reference:metadata.image_url,alt})
+              images.push('')
+              return `@@IMG${idx}@@`
+            }
+            const recovered=parsePhotoReference(metadata.image_url)?photoBlobs[metadata.image_url]:trustedImageReference(metadata.image_url)
             if (!recovered) {
               const label = lang === 'es' ? 'Recuperar foto' : 'Recover photo'
               images.push(parsePhotoReference(metadata.image_url) ? photoRecoveryButton(metadata.image_url)
@@ -1503,6 +1521,11 @@ export default function ChatPage() {
         } else {
           const privateReference=parsePhotoReference(url)
           if (!privateReference && !trustedImageReference(url)) return unavailablePhoto
+          if (privateReference && privatePhotos) {
+            privatePhotos.set(idx,{reference:url,alt})
+            images.push('')
+            return `@@IMG${idx}@@`
+          }
           if (privateReference && !photoBlobs[url]) {
             images.push(photoRecoveryButton(url))
             return `@@IMG${idx}@@`
@@ -1550,9 +1573,35 @@ export default function ChatPage() {
     text = text.replace(/\*([^*\n]+)\*/g, '<span class="chat-action">*$1*</span>')
     text = text.replace(/_([^_\n]+)_/g, '<em style="color:#c4b5fd;">$1</em>')
 
-    text = text.replace(/@@IMG(\d+)@@/g, (_, idx) => images[parseInt(idx)] || '')
+    text = text.replace(/@@IMG(\d+)@@/g, (marker, idx) => privatePhotos?.has(Number(idx))?marker:images[Number(idx)]||'')
 
     return text
+  }
+
+  const renderChatMessage = (content: string) => {
+    const privatePhotos=new Map<number,{reference:string;alt:string}>()
+    const html=formatMessage(content,privatePhotos)
+    if(!privatePhotos.size)return {dangerouslySetInnerHTML:{__html:html}}
+    const children=html.split(/@@IMG(\d+)@@/).map((part,index)=>{
+      if(index%2===0)return part?<span key={index} style={{display:'contents'}} dangerouslySetInnerHTML={{__html:part}} />:null
+      const photo=privatePhotos.get(Number(part))
+      if(!photo)return null
+      const {reference,alt}=photo
+      return <PrivateChatPhoto
+        key={index}
+        alt={alt}
+        lang={lang}
+        url={photoBlobs[reference]}
+        issue={photoIssue(reference)}
+        reveal={reference===recentlyUnlocked}
+        onRetry={()=>retryPrivatePhoto(reference)}
+        onError={url=>{
+          const scope=photoCache.current
+          if(scope?.key===photoContextKey)scope.consumer.imageFailed(reference,url)
+        }}
+      />
+    })
+    return {children}
   }
 
   const handleExchange = async (amount: number | null) => {
@@ -1943,7 +1992,6 @@ export default function ChatPage() {
         </div>
       </header>
 
-      {photoLimitKey===photoContextKey&&<p role="status">{lang==='es'?'Limite de memoria. Puedes cargar una foto individual con su boton.':'Memory limit. Use a photo button to load it individually.'}</p>}
       {historyLoaded && photoPending() && <div role="status">
         {lang === 'es' ? 'Hay una foto pendiente.' : 'A photo is pending.'}
         <button type="button" disabled={generatingImage || usingFantasyPass} onClick={() => void generateImage(true, undefined, 'manual')}>
@@ -1951,23 +1999,23 @@ export default function ChatPage() {
         </button>
       </div>}
       {photoRecoveryReference&&<div role="status">
-        {lang==='es'?'Vista de una sola foto; las otras se han liberado.':'Single photo view; other photos have been released.'}
+        {lang==='es'?'Mostrando una foto.':'Showing one photo.'}
         <button type="button" onClick={()=>requestPhotoRecovery()}>{lang==='es'?'Volver al historial':'Return to history'}</button>
       </div>}
       <div 
         className="chat-messages" ref={commercialRoot}
         onClick={(e) => {
-          if (longPressFired.current) { 
-            longPressFired.current = false; 
-            return 
-          }
           const target = e.target as HTMLElement
           
           const photoRetry=target.closest('[data-photo-retry]')
           if(photoRetry){
             const encoded=photoRetry.getAttribute('data-photo-retry-ref')
-            if(encoded){try{requestPhotoRecovery(decodeURIComponent(encoded))}catch{/* Invalid UI reference: no request. */}}
+            if(encoded){try{retryPrivatePhoto(decodeURIComponent(encoded))}catch{/* Invalid UI reference: no request. */}}
             else requestPhotoRecovery()
+            return
+          }
+          if (longPressFired.current) {
+            longPressFired.current = false
             return
           }
           const interested=target.closest('[data-commercial-interest]')
@@ -2066,7 +2114,7 @@ export default function ChatPage() {
                   className={isUser ? 'bubble-user' : 'bubble-ai'}
                   style={{ maxWidth: '100%' }}
                   onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
-                  dangerouslySetInnerHTML={{ __html: formatMessage(m.content.replace(/\[\[audio:[^\]]*\]\]/g,'')) }}
+                  {...renderChatMessage(m.content.replace(/\[\[audio:[^\]]*\]\]/g,''))}
                 />
 
                 {m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1] &&

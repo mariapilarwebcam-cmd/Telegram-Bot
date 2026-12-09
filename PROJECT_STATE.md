@@ -1,3 +1,9 @@
+## Fase 7 · Fotografías privadas del chat - 09/12/2026
+
+Corrección local sobre `805e0c7bc750d358a08f8d59eb8c9efcb2ed3a04`. El chat descarga automáticamente la referencia guardada y muestra el WebP mediante una URL Blob. Ante un fallo de descarga o renderizado, el botón «Volver a cargar foto» usa el endpoint privado autorizado para leer el mismo objeto. El modo de una sola foto se reserva para un límite efectivo del caché. La compatibilidad del transporte cubre WebViews sin `AbortSignal.any` y el bloqueo de la descarga firmada por el navegador.
+
+Validación local focalizada: 27 pruebas aprobadas, incluido el clic en React con R2 simulado, reapertura del historial, aislamiento entre cuentas, revocación de URLs Blob y verificación de cero débitos en la entrega gratuita. TypeScript y `git diff --check` correctos. La causa exacta de la solicitud original de Chloe en Production no se pudo determinar con la evidencia disponible. Pendiente aprobación del diff y comprobación en Telegram real con la foto existente. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Consolidación local de los bloques A, B y C - 09/12/2026
 
 El propietario aprobó localmente las siete correcciones sobre `c6de4f7930982b24d8490325ac44a3e0c77a5308` en `work/phase7-test-infrastructure`. La reconstrucción del diff a partir de los tres parches aprobados coincide con los 29 archivos de código y pruebas del candidato. La revisión focalizada confirmó que el alta gratuita, los saldos del bot, el canje, la primera foto privada, el aviso de ruleta, las acciones de recarga y el banner de referidos conservan los contratos económicos y de acceso vigentes. Los modelos de IA, reglas lingüísticas y precios se mantienen.
