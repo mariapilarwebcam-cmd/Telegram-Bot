@@ -117,6 +117,67 @@ test('S32-05 malformed or incomplete success remains unresolved', async () => {
   }
 })
 
+test('HTML errors on generation and reconciliation retain the original identity', async () => {
+  const html = '<html><title>Gateway detail</title><p>internal failure</p></html>'
+  const h = setup(async (_body, attempt) => attempt < 3
+    ? new Response(html, {status: attempt === 1 ? 504 : 200, headers: {'Content-Type': 'text/html'}})
+    : result())
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await h.api.requestImage(h.input)
+    assert.equal(response.status, 409)
+    const data = await response.json()
+    assert.equal(data.error, 'image_request_unresolved')
+    assert.match(h.api.photoRequestError(data, 'es'), /misma solicitud/)
+    assert.doesNotMatch(JSON.stringify(data), /Gateway|<html>/)
+  }
+  assert.equal((await h.api.requestImage({...h.input, reconcileOnly:true})).status, 200)
+  assert.deepEqual(h.calls.map(call => call.url), [
+    '/api/generate-image', '/api/image-operations/reconcile', '/api/image-operations/reconcile',
+  ])
+  assert(h.calls.every(call => call.body.request_id === 'request-1'))
+})
+
+test('unrenderable success references do not clear the pending operation', async () => {
+  const ref = '/api/photos/content?photo_id=11111111-1111-4111-8111-111111111111&variant=original'
+  const h = setup(async (_body, attempt) => Response.json({
+    message_id: 42, image_url: attempt === 1 ? '<html>upstream response</html>' : ref,
+  }))
+  const input = {...h.input, acceptsImageReference: value => value === ref}
+  assert.equal((await h.api.requestImage(input)).status, 409)
+  assert.equal(h.storage.values.size, 1)
+  assert.equal((await h.api.requestImage({...input, reconcileOnly:true})).status, 200)
+  assert.equal(h.storage.values.size, 0)
+  assert.equal(h.calls[1].url, '/api/image-operations/reconcile')
+})
+
+test('a reopen with a missing or concurrently cleared pointer cannot submit generation', async () => {
+  const h = setup(async () => assert.fail('unexpected HTTP request'))
+  const reply = await h.api.requestImage({...h.input,reconcileOnly:true,uuid:()=>assert.fail('new identity')})
+  assert.equal((await reply.json()).error, 'operation_unknown')
+  assert.equal(h.calls.length, 0)
+  assert.equal(h.storage.values.size, 0)
+})
+
+for (const code of ['commercial_photo_services_unavailable','commercial_photos_disabled','photo_private_configuration_required']) {
+  test('pre-reservation rejection leaves no pending intent: '+code, async () => {
+    const h = setup(async () => Response.json({error:code,message:'<pre>private details</pre>'},{status:503}))
+    const response = await h.api.requestImage(h.input)
+    assert.equal(response.status, 503)
+    assert.equal(h.storage.values.size, 0)
+    assert.doesNotMatch(h.api.photoRequestError(await response.json(),'en'), /<pre>|private details|commercial_/)
+  })
+}
+
+test('confirmed failure displays restitution without forwarding error text', async () => {
+  const h = setup(async () => Response.json({error:'operation_failed',refunded:true,message:'<pre>SQL</pre>'},{status:409}))
+  const response = await h.api.requestImage(h.input)
+  const data = await response.json()
+  assert.match(h.api.photoRequestError(data,'es'), /Se devolvió/)
+  assert.equal(h.storage.values.size, 0)
+  assert.equal(h.calls.length, 1)
+  assert.doesNotMatch(h.api.photoRequestError({error:'<html>secret</html>'},'es'), /secret|<html>/)
+})
+
 test('S32-05 explicit pre-consumption rejection allows next intent without reconciliation', async () => {
   const h = setup(async (_, n) => n === 1
     ? Response.json({ error: 'invalid_inventory_item_key' }, { status: 409 }) : result())

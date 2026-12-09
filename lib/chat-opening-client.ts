@@ -8,7 +8,7 @@ export function openingMode(user:{bonus_gems?:unknown;hook_messages_remaining?:u
 export type OpeningMessage={id?:number;role:'user'|'assistant';content:string;request_id?:string;created_at?:string;reaction?:string|null}
 export type OpeningSnapshot=Record<string,any>&{character:{id:number};messages:OpeningMessage[]}
 export type OpeningResult={kind:'history';snapshot:OpeningSnapshot}|{kind:'opened';data:Record<string,any>}|
- {kind:'blocked';message?:string}|{kind:'onboarding_required'}|{kind:'unavailable';retryAfter:number}
+ {kind:'blocked';message?:string;vipExpired?:true}|{kind:'onboarding_required'}|{kind:'unavailable';retryAfter:number}
 type Send=(url:string,init?:RequestInit)=>Promise<Response>
 function waitFor(response:Response):number{
  const raw=response.headers.get('Retry-After');if(!raw)return 0
@@ -43,7 +43,8 @@ export async function requestChatOpening(input:{characterId:number;send:Send;rec
   const data=await response.json().catch(()=>null)
   if(response.status===409&&data?.error==='onboarding_required')return {kind:'onboarding_required'}
   if(response.ok&&data?.already_started===true){const recovered=await recover();return recovered.snapshot?.messages.length?{kind:'history',snapshot:recovered.snapshot}:{kind:'unavailable',retryAfter:Math.max(retryAfter,recovered.retryAfter)}}
-  if(data?.blocked===true)return {kind:'blocked',message:typeof data.response==='string'?data.response:undefined}
+  if(data?.blocked===true)return {kind:'blocked',message:typeof data.response==='string'?data.response:undefined,
+    ...(data.vip_expired===true?{vipExpired:true}:{})}
   if(response.ok&&typeof data?.response==='string'&&data.response.trim().length>0&&Number.isSafeInteger(data.assistant_message_id)&&data.assistant_message_id>0)return {kind:'opened',data}
  }catch{/* Response loss is not proof that the transaction failed. Read; never repeat the POST here. */}
  const recovered=await recover()

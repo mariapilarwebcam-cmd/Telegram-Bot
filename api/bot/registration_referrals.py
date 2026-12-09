@@ -5,19 +5,19 @@ from turso_client import turso_write_transaction
 def create_registered_user(telegram_id, username, first_name, language, referral_code, pending_code=None):
     owner = str(telegram_id)
     with turso_write_transaction() as tx:
-        existing = tx.query_one("SELECT * FROM users WHERE telegram_id=?", [owner], ("telegram_id", "gems", "referral_code"))
+        existing = tx.query_one("SELECT * FROM users WHERE telegram_id=?", [owner], ("telegram_id", "gems", "bonus_gems", "referral_code"))
         if existing:
             return existing
         seen = tx.query_one("SELECT telegram_id FROM telegram_ids_seen WHERE telegram_id=?", [owner], ("telegram_id",))
         tx.execute("INSERT INTO telegram_ids_seen(telegram_id) VALUES(?) ON CONFLICT(telegram_id) DO NOTHING", [owner])
         tx.execute("""INSERT INTO users
-          (telegram_id,username,first_name,language,gems,purchased_gems,referral_code,referred_by,total_referrals,
+          (telegram_id,username,first_name,language,gems,purchased_gems,bonus_gems,referral_code,referred_by,total_referrals,
            paying_referrals_count,hook_messages_remaining,hook_used,age_verified,pending_referral_code,
            gender,interested_in,onboarding_complete,last_active,photo_tokens,photo_tokens_at)
-          VALUES(?,?,?,?,?,0,?,NULL,0,0,0,0,0,?,NULL,NULL,0,datetime('now'),1,unixepoch())""",
+          VALUES(?,?,?,?,0,0,?,?,NULL,0,0,0,0,0,?,NULL,NULL,0,datetime('now'),1,unixepoch())""",
           [owner, username or None, first_name or "User", language or "es", 0 if seen else 10,
            referral_code, pending_code or None])
-        result = tx.query_one("SELECT * FROM users WHERE telegram_id=?", [owner], ("telegram_id", "gems", "referral_code"))
+        result = tx.query_one("SELECT * FROM users WHERE telegram_id=?", [owner], ("telegram_id", "gems", "bonus_gems", "referral_code"))
         if not result:
             raise RuntimeError("registration_user_not_confirmed")
         return result  # Context COMMIT completes before returning to caller.

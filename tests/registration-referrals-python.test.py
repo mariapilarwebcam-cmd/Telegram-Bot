@@ -148,7 +148,7 @@ class Tests(unittest.TestCase):
 
     def test_actual_python_helper_rolls_back_seen_and_replays_lost_creation(self):
         # Minimal schema retaining all columns used by the real creation helper.
-        columns = "telegram_id TEXT PRIMARY KEY,username TEXT,first_name TEXT,language TEXT,gems INTEGER,purchased_gems INTEGER,referral_code TEXT UNIQUE,referred_by TEXT,total_referrals INTEGER,paying_referrals_count INTEGER,hook_messages_remaining INTEGER,hook_used INTEGER,age_verified INTEGER,pending_referral_code TEXT,gender TEXT,interested_in TEXT,onboarding_complete INTEGER,last_active TEXT,photo_tokens INTEGER,photo_tokens_at INTEGER"
+        columns = "telegram_id TEXT PRIMARY KEY,username TEXT,first_name TEXT,language TEXT,gems INTEGER,purchased_gems INTEGER,bonus_gems INTEGER,referral_code TEXT UNIQUE,referred_by TEXT,total_referrals INTEGER,paying_referrals_count INTEGER,hook_messages_remaining INTEGER,hook_used INTEGER,age_verified INTEGER,pending_referral_code TEXT,gender TEXT,interested_in TEXT,onboarding_complete INTEGER,last_active TEXT,photo_tokens INTEGER,photo_tokens_at INTEGER"
         self.wire.db.executescript("CREATE TABLE users("+columns+");CREATE TABLE telegram_ids_seen(telegram_id TEXT PRIMARY KEY);CREATE TRIGGER fail_user BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT,'failure');END;")
         spec = importlib.util.spec_from_file_location("bl04_registration", ROOT / "api/bot/registration_referrals.py")
         registration = importlib.util.module_from_spec(spec)
@@ -161,10 +161,16 @@ class Tests(unittest.TestCase):
         self.wire.lost_commit = True
         with self.assertRaisesRegex(RuntimeError, "commit_uncertain"):
             registration.create_registered_user("123", None, "Synthetic", "es", "CODE")
-        self.assertEqual(registration.create_registered_user("123", None, "Synthetic", "es", "NEW")["gems"], 10)
+        fields = ("gems", "purchased_gems", "bonus_gems", "photo_tokens", "hook_messages_remaining")
+        user = registration.create_registered_user("123", None, "Synthetic", "es", "NEW")
+        self.assertEqual(tuple(user[field] for field in fields), (0, 0, 10, 1, 0))
         self.assertEqual(self.wire.db.execute("SELECT COUNT(*) FROM users").fetchone()[0], 1)
+        self.wire.db.execute("UPDATE users SET gems=24,purchased_gems=20,bonus_gems=7 WHERE telegram_id='123'")
+        user = registration.create_registered_user("123", None, "Synthetic", "es", "EXISTING")
+        self.assertEqual(tuple(user[field] for field in fields), (24, 20, 7, 1, 0))
         self.wire.db.execute("DELETE FROM users WHERE telegram_id=\'123\'")
-        self.assertEqual(registration.create_registered_user("123", None, "Synthetic", "es", "RECREATED")["gems"], 0)
+        user = registration.create_registered_user("123", None, "Synthetic", "es", "RECREATED")
+        self.assertEqual(tuple(user[field] for field in fields), (0, 0, 0, 1, 0))
         self.wire.error_sql = "SELECT telegram_id FROM telegram_ids_seen WHERE telegram_id=?"
         with self.assertRaises(RuntimeError):
             registration.create_registered_user("456", None, "Synthetic", "es", "FAIL")

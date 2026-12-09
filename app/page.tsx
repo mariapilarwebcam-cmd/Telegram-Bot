@@ -11,6 +11,7 @@ import {
   isVipArchetype,
   VIP_PLANS,
   GACHA_ARCHETYPES,
+  REFERRAL_MESSAGES, REFERRAL_MIN_MESSAGES,
   sortByPopularity,
 } from '@/lib/constants'
 import { getTranslations } from '@/lib/i18n'
@@ -655,7 +656,7 @@ export default function HomePage() {
       {shouldShowInviteBanner && (
         <section style={{ padding: '12px 16px 0', position: 'relative' }}>
           <button
-            onClick={() => router.push('/invite')}
+            onClick={() => router.push('/invite#referrals')}
             style={{
               width: '100%',
               display: 'flex',
@@ -698,12 +699,10 @@ export default function HomePage() {
                   fontSize: 11,
                   color: '#8b8b9e',
                   margin: '2px 0 0 0',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  whiteSpace: 'nowrap',
+                  overflowWrap: 'break-word',
                 }}
               >
-                {t.inviteSubtitle}
+                {t.inviteSubtitle.replace('{reward}', String(REFERRAL_MESSAGES)).replace('{minimum}', String(REFERRAL_MIN_MESSAGES))}
               </p>
             </div>
             <div
@@ -717,14 +716,14 @@ export default function HomePage() {
                 flexShrink: 0,
               }}
             >
-              <span style={{ fontSize: 12 }}>💎</span>
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#22c55e' }}>+10</span>
+              <span aria-hidden="true" style={{ fontSize: 12 }}>💌</span>
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#22c55e' }}>+{REFERRAL_MESSAGES}</span>
             </div>
           </button>
 
           <button
             onClick={dismissInviteBanner}
-            aria-label="Cerrar"
+            aria-label={t.close}
             style={{
               position: 'absolute',
               top: 18,

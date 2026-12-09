@@ -1,3 +1,19 @@
+## Fase 7 · Consolidación local de los bloques A, B y C - 09/12/2026
+
+El propietario aprobó localmente las siete correcciones sobre `c6de4f7930982b24d8490325ac44a3e0c77a5308` en `work/phase7-test-infrastructure`. La reconstrucción del diff a partir de los tres parches aprobados coincide con los 29 archivos de código y pruebas del candidato. La revisión focalizada confirmó que el alta gratuita, los saldos del bot, el canje, la primera foto privada, el aviso de ruleta, las acciones de recarga y el banner de referidos conservan los contratos económicos y de acceso vigentes. Los modelos de IA, reglas lingüísticas y precios se mantienen.
+
+TypeScript, `git diff --check` y cinco comprobaciones de integración aprobados. La comprobación combinada verificó que el aviso de recarga abre el canje existente mientras la foto se recupera por separado, con sus respectivas identidades y sin nuevas solicitudes económicas. Las 200 pruebas aprobadas previamente se conservan como evidencia histórica.
+
+La revisión documental previa de derechos de voz permanece fuera de la consolidación. El propietario autorizó un único commit y la publicación conjunta en GitHub main. El propietario verificará el despliegue automático de Vercel. El reset de usuarios y cualquier modificación de datos en Turso quedan pendientes. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque A · Registro, saldos y canje - 09/12/2026
+
+Implementación local aprobada sobre `c6de4f7930982b24d8490325ac44a3e0c77a5308`. Las altas de Telegram y Mini App asignan 10 mensajes gratuitos, 0 gemas y 0 gemas compradas en la transacción existente con `telegram_ids_seen`. El alta conserva los demás beneficios. Las cuentas existentes conservan su saldo y la recompensa inicial queda fuera de los mensajes adquiridos de 038.
+
+El bot consulta los saldos por el ID de la cuenta registrada. En los callbacks el autor del mensaje puede ser el propio bot, y la lectura anterior por ese ID podía mostrar ceros. El mensaje de bienvenida, `/start` y `/balance` muestran los saldos persistidos. Tienda y chat comparten el modal de canje personalizado, con los cuatro botones existentes, validación de enteros pares según el saldo y equivalencia exacta de 2 gemas por 3 mensajes. La ruta v2 conserva su transacción, su intención persistida y la procedencia de 038.
+
+Pasaron 80 pruebas focalizadas (50 Node y 30 Python), TypeScript y `git diff --check`. Las pruebas de UI utilizaron un renderizado simulado.
+
 ## Registro de Telegram y acceso a la Mini App - 08/12/2026
 
 Corrección aprobada para publicar. Se reprodujo la escritura confirmada en Turso con pérdida de la respuesta de COMMIT. Antes, el bot mostraba error aunque el siguiente /start encontrara la transición persistida. Ahora se recupera el estado en el mismo callback mediante una lectura independiente si sus campos coinciden con la transición esperada. Una lectura ausente o discrepante conserva el fallo y jamás repite la escritura. Género e interés ejecutan la transición fuera del bucle asíncrono, igual que edad. El router conserva sus guardas de mayoría de edad y su flujo de referidos.
@@ -8,11 +24,27 @@ El propietario reprodujo el acceso anticipado mediante «Abrir App». La redirec
 
 Validación local del parche acumulado: 67 pruebas de interfaz y límites de API, ocho casos focalizados con SQLite sobre registro y referidos, y las 19 pruebas Python del bloque de callbacks. TypeScript y git diff --check aprobados. Pendiente validar ambos recorridos en Telegram tras la aprobación y publicación autorizadas.
 
+## Fase 7 · Bloque B · Fotografía gratuita - 09/12/2026
+
+El propietario aprobó el Bloque A y sus cambios locales se conservaron íntegros. El Bloque B corrige el escape del botón de recuperación que mostraba HTML literal mientras se esperaba la descarga privada. La interfaz presenta mensajes de foto en ES/EN definidos localmente. Al reabrir con una solicitud pendiente comprueba el mismo ID y conserva el mensaje publicado, incluso si la primera foto privada autorizada quedó fuera de los primeros 50 mensajes de texto.
+
+Se simuló una foto gratuita publicada con respuesta HTML perdida y una descarga privada HTML, seguidas de reconciliación y lectura autorizada, con una sola invocación del proveedor y cero débitos. La compensación y la revisión por incertidumbre siguen el contrato existente. Sin logs del incidente no se puede atribuir el fallo original de descarga a Vercel, R2 o al proveedor.
+
+Pasaron 71 pruebas focalizadas con transporte simulado, TypeScript y `git diff --check`. Bloque aprobado localmente.
+
 ## Orden y fechas de la pantalla Chats - 08/12/2026
 
 Corrección aprobada para publicar. La consulta ordenaba por la creación del personaje y comparaba las fechas de los mensajes como texto. La pantalla usaba intervalos de 24 horas para las etiquetas. La consulta ahora elige un único mensaje publicado por personaje con fecha normalizada a UTC, desempata por ID y deja los personajes sin mensajes al final. La pantalla calcula la antigüedad con el calendario local.
 
 En la copia Turso `taboo-realm (11).db`, los 120 mensajes eran fechas ISO UTC válidas. El orden cambió en 10 de 18 posiciones de la lista y las 17 vistas previas con fecha coincidieron con su mensaje. Tres pruebas focalizadas, TypeScript y git diff --check aprobados. La comprobación fue de solo lectura. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque C · Ruleta, mensajes y referidos - 09/12/2026
+
+Los bloques A y B están aprobados localmente y se conservaron íntegros. La ruleta avisa cuando faltan gemas de pago y enlaza a la tienda. El resultado confirmado activa la animación, con el coste de 50 gemas, las probabilidades, la tirada semanal VIP y la recuperación vigentes.
+
+El chat muestra acciones de recarga, recompensa diaria disponible, referidos y el canje existente cuando se agotan los mensajes. Conserva el borrador y muestra el mismo aviso en el saludo inicial y al agotar los mensajes VIP. Recompensas y Referidos comparten página con destinos distintos. El banner usa las constantes del servidor y el icono de mensaje. La recompensa vigente es de 15 mensajes después de que el referido envíe 10.
+
+Pasaron 49 pruebas focalizadas, TypeScript y `git diff --check`. Bloque aprobado localmente.
 
 ## Prioridad de modelos de chat - 08/12/2026
 

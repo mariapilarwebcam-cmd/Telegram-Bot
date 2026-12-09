@@ -6,7 +6,8 @@ import NarrativeMemoryPanel from '@/components/NarrativeMemoryPanel'
 import {createViewScope} from '@/lib/frontend-operation-scope'
 import {multimediaPointerStore} from '@/lib/multimedia-pointer-store'
 import {trustedImageReference} from '@/lib/trusted-image-reference'
-import {requestGemExchange,hasPendingExchange,pendingExchangeAmount} from '@/lib/gem-exchange-client'
+import {requestGemExchange,hasPendingExchange} from '@/lib/gem-exchange-client'
+import GemExchangeModal from '@/components/GemExchangeModal'
 import { requestGiftAssignment, recoverGiftList, pendingGift } from '@/lib/gift-request-client'
 
 import { useCallback, useEffect, useState, useRef } from 'react'
@@ -16,7 +17,7 @@ import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clear
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
-import { requestImage, requestAudio, appendUniqueMessage } from '@/lib/image-request-client'
+import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
 import CommercialPreferences from '@/components/CommercialPreferences'
@@ -35,6 +36,7 @@ import { getTranslations } from '@/lib/i18n'
 import { useUser,BootstrapNotice } from '@/lib/UserContext'
 import { Analytics } from '@/lib/posthog'
 import { AnimatedNumber } from '@/components/AnimatedNumber'
+import MessageBalanceActions from '@/components/MessageBalanceActions'
 import { OutfitCard } from '@/components/OutfitCard'
 import { groupOutfitInventory, getOutfitName, getOutfitCompatibilityError, type OutfitUnit, type OutfitCatalogItem } from '@/lib/outfits'
 
@@ -241,7 +243,6 @@ export default function ChatPage() {
   const [activePass, setActivePass] = useState<any>(null)
   const [vipMessagesToday, setVipMessagesToday] = useState(0)
   const [showVipLimitModal, setShowVipLimitModal] = useState(false)
-  const [vipLimitModalMode, setVipLimitModalMode] = useState<'rest' | 'buy'>('rest')
 
   const [lowGemsWarning, setLowGemsWarning] = useState(false)
   const [lowGemsCount, setLowGemsCount] = useState(0)
@@ -319,7 +320,6 @@ export default function ChatPage() {
   }
 
   const [showExchangeModal, setShowExchangeModal] = useState(false)
-  const [exchangeAmount, setExchangeAmount] = useState(2)
   const [exchanging, setExchanging] = useState(false)
 
   const endRef = useRef<HTMLDivElement>(null)
@@ -536,7 +536,7 @@ export default function ChatPage() {
         if(Number.isSafeInteger(data.vip_messages_today))setVipMessagesToday(data.vip_messages_today)
         await refresh().catch(()=>{})
       }else if(result.kind==='blocked'){
-        if(result.message)setBlockedMessage(result.message)
+        setBlockedMessage(result.vipExpired ? result.message ?? '' : '')
         setBlocked(true)
       }else{
         setOpeningNotice(result.kind)
@@ -636,29 +636,16 @@ export default function ChatPage() {
         }
 
         if (data.blocked) {
-          if (data.vip_limit_reached) {
-            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
-            
-            if (data.no_bonus_gems) {
-              setVipLimitModalMode('buy')
-            } else {
-              setVipLimitModalMode('rest')
-            }
+          setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
+          setInput(text)
+          if (data.vip_limit_reached && typeof data.vip_messages_today === 'number') {
+            setVipMessagesToday(data.vip_messages_today)
+          }
+          if (data.vip_limit_reached && !data.no_bonus_gems) {
             setShowVipLimitModal(true)
-            
-            if (typeof data.vip_messages_today === 'number') {
-              setVipMessagesToday(data.vip_messages_today)
-            }
-          } else if (data.vip_expired) {
-            setBlockedMessage(data.response || '')
-            setBlocked(true)
-            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
-            setInput(text)
           } else {
-            setBlockedMessage(data.response || '')
+            setBlockedMessage(data.vip_expired ? data.response || '' : '')
             setBlocked(true)
-            setMessages((p)=>p.filter(m=>!!m.id||m.request_id!==requestIdForView))
-            setInput(text)
           }
         } else {
           setMessages((p)=>{
@@ -793,11 +780,12 @@ export default function ChatPage() {
     } catch { /* Pending remains until it can be reconciled. */ }
     return ()=>{playingAudio.current?.pause();if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current);playingAudioUrl.current=null}
   }, [imageScope])
-  const requestPhoto = async (body: Record<string, unknown>) => {
+  const requestPhoto = async (body: Record<string, unknown>, reconcileOnly = false) => {
     const currentView=viewScope.current.capture()
     const scope = imageScope
     const response = await requestImage({
       scope, body, send: tgFetch, storage: multimediaPointerStore(localStorage,sessionStorage),
+      reconcileOnly, acceptsImageReference: reference => trustedImageReference(reference) !== null,
     })
     if (!currentView()||imageScopeRef.current !== scope) throw new Error('image_scope_changed')
     return response
@@ -823,7 +811,7 @@ export default function ChatPage() {
         if (data.fantasy_pass_used === true) setHasFantasyPass(false)
         await refresh()
       } else {
-        alert(data.error || 'Error al usar el Pase de Fantasía')
+        alert(photoRequestError(data, lang))
       }
     } catch {
       alert('Error de conexión')
@@ -1082,20 +1070,21 @@ export default function ChatPage() {
 
   const [hasPhotoToken,setHasPhotoToken]=useState(false)
   const photoPending=()=>{try{return !!multimediaPointerStore(localStorage,sessionStorage).getItem('s32:pending-image:'+JSON.stringify([String(user?.telegram_id??''),characterId]))}catch{return true}}
-  const generateImage = async (isDirect: boolean = true, opportunityId?:string) => {
-    if (!user || !character || generatingImage) return
+  const generateImage = async (isDirect: boolean = true, opportunityId?:string, recovery?: 'manual' | 'silent') => {
+    if (!user || !character || generatingImage || usingFantasyPass) return
 
     const isCurrent=viewScope.current.capture()
     const isFirstImage = seenImageCount === 0
+    const reconcileOnly = recovery !== undefined || photoPending()
 
-    if (isDirect && !photoPending() && !hasPhotoToken && !isFirstImage && !isPremium && !isVip) {
+    if (isDirect && !reconcileOnly && !hasPhotoToken && !isFirstImage && !isPremium && !isVip) {
       setPremiumModalReason('image')
       setShowPremiumModal(true)
       return
     }
 
     const purchasedGems = user.purchased_gems || 0
-    if (isDirect && !photoPending() && !hasPhotoToken && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
+    if (isDirect && !reconcileOnly && !hasPhotoToken && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
       return alert(`Necesitas ${currentImageCost} gemas compradas`)
     }
 
@@ -1112,33 +1101,29 @@ export default function ChatPage() {
         )
         .filter((t) => t.length > 0)
 
-      const res = await requestPhoto({
+      const res = await requestPhoto(reconcileOnly ? { character_id: characterId } : {
         character_id: characterId, recent_messages: recentMessages, is_direct_request: isDirect, photo_protocol:1, ...(opportunityId?{commercial_opportunity_id:opportunityId}:{}),
-      })
+      }, reconcileOnly)
       const data = await res.json()
       if(!isCurrent())return
       if (res.ok) {
-        if (data.is_locked) {
-          setMessages((p) => appendUniqueMessage(p, {
-              id: data.message_id,
-              role: 'assistant',
-              content: `*${getDisplayName(character)} te envía una foto*\n\n![Selfie](locked:${data.offer_id}@${data.blur_url})`,
-            }))
-        } else {
-          setMessages((p) => appendUniqueMessage(p, {
-              id: data.message_id,
-              role: 'assistant',
-              content: `*${getDisplayName(character)} te envía una foto*\n\n![Selfie](${data.image_url})`,
-            }))
+        const locked = data.is_locked === true
+        const reference = locked ? `locked:${data.offer_id}@${data.blur_url}` : data.image_url
+        setMessages(current => {
+          if (reconcileOnly && current.some(message => message.id === data.message_id)) return current
+          return appendUniqueMessage(current, {
+            id: data.message_id,
+            role: 'assistant',
+            content: `*${getDisplayName(character)} te envía una foto*\n\n![Selfie](${reference})`,
+          })
+        })
+        if (!locked) {
           setRecentlyUnlocked(data.image_url)
           clearRecentlyUnlocked(data.image_url)
         }
 
         if (typeof data.remaining_gems === 'number') setGems(data.remaining_gems)
-        if (data.remaining_purchased_gems !== undefined) {
-           await refresh()
-        if(!isCurrent())return
-        }
+        if (data.remaining_purchased_gems !== undefined) void refresh().catch(() => {})
         
         setPhotoOfferActive(false)
         if (data.source === 'r2_static') {
@@ -1154,21 +1139,29 @@ export default function ChatPage() {
           free: data.free,
           level: currentLevel.level,
         })
+      } else if (recovery === 'silent') {
+        return
       } else if (data.error === 'premium_required') {
         setPremiumModalReason('image')
         setShowPremiumModal(true)
-      } else if (data.error === 'insufficient_gems') {
-        alert(data.message || `Necesitas ${data.required || currentImageCost} gemas compradas`)
       } else {
-        alert(data.message || data.error || 'Error')
+        alert(photoRequestError(data, lang))
       }
     } catch {
-      alert('Error de conexión')
+      if (isCurrent() && recovery !== 'silent') alert(photoRequestError(null, lang))
     } finally {
       if(!isCurrent())return
       setGeneratingImage(false)
     }
   }
+
+  useEffect(() => {
+    if (historyLoaded && user && character?.id === characterId && photoPending()) {
+      void generateImage(true, undefined, 'silent')
+    }
+    // Reopening or reauthenticating can reconcile one retained intent; no polling.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [historyLoaded, viewKey, character?.id])
 
   const handleUnlockPhoto = async (offerId: number, price: number) => {
     if (!user || unlockingPhoto) return
@@ -1423,6 +1416,7 @@ export default function ChatPage() {
 
   const formatMessage = (content: string) => {
     const images: string[] = []
+    const unavailablePhoto = lang === 'es' ? 'Foto no disponible' : 'Photo unavailable'
     
     let text = content.replace(
       /!\[([^\]]*)\]\(((?:[^()]|\([^()]*\))+)\)/g,
@@ -1436,15 +1430,20 @@ export default function ChatPage() {
         
         if (url.startsWith('locked:')) {
           const match = url.match(/^locked:(\d+)@(.+)$/)
-          if (!match) return '@@INVALID@@'
+          if (!match) return unavailablePhoto
           
           const [, offerId, rawBlurUrl] = match
           const metadata=offerMetadata[offerId]
           if(metadata?.state==='unlocked' && metadata.image_url){
             const recovered=parsePhotoReference(metadata.image_url)?photoBlobs[metadata.image_url]
               : trustedImageReference(metadata.image_url)
-            if(!recovered)return parsePhotoReference(metadata.image_url)?photoRecoveryButton(metadata.image_url):'<button type="button" data-photo-retry="1">Recuperar foto</button>'
-            images.push(`<div data-image-url="${recovered}" role="img" aria-label="${safeAlt}" style="width:100%;aspect-ratio:832/1216;background-image:url('${recovered}');background-size:cover;border-radius:16px"></div>`)
+            if (!recovered) {
+              const label = lang === 'es' ? 'Recuperar foto' : 'Recover photo'
+              images.push(parsePhotoReference(metadata.image_url) ? photoRecoveryButton(metadata.image_url)
+                : `<button type="button" data-photo-retry="1">${label}</button>`)
+            } else {
+              images.push(`<div data-image-url="${recovered}" role="img" aria-label="${safeAlt}" style="width:100%;aspect-ratio:832/1216;background-image:url('${recovered}');background-size:cover;border-radius:16px"></div>`)
+            }
             return `@@IMG${idx}@@`
           }
           if(metadata?.state==='expired' || metadata?.state==='locked'&&typeof metadata.expires_at==='number'&&metadata.expires_at<Math.floor(Date.now()/1000)) { images.push('<div role="status">'+(lang==='es'?'Oferta vencida':'Offer expired')+'</div>'); return `@@IMG${idx}@@` }
@@ -1503,8 +1502,11 @@ export default function ChatPage() {
           )
         } else {
           const privateReference=parsePhotoReference(url)
-          if (!privateReference && !trustedImageReference(url)) return '@@INVALID@@'
-          if(privateReference&&!photoBlobs[url])return photoRecoveryButton(url)
+          if (!privateReference && !trustedImageReference(url)) return unavailablePhoto
+          if (privateReference && !photoBlobs[url]) {
+            images.push(photoRecoveryButton(url))
+            return `@@IMG${idx}@@`
+          }
           const safeUrl = privateReference?photoBlobs[url]:trustedImageReference(url)!
 
           const isRecentlyUnlocked = url === recentlyUnlocked
@@ -1553,21 +1555,15 @@ export default function ChatPage() {
     return text
   }
 
-  const handleExchange = async () => {
+  const handleExchange = async (amount: number | null) => {
     if (!user || exchanging) return
-    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0)) {
-      alert(lang === 'es' ? 'Debes cambiar un número par de gemas (mínimo 2).' : 'You must exchange an even number of gems (min 2).')
-      return
-    }
-    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && user.gems < exchangeAmount) {
-      alert(lang === 'es' ? 'No tienes suficientes gemas.' : 'Not enough gems.')
-      return
-    }
+    const owner = String(user.telegram_id)
+    if (!hasPendingExchange(localStorage, owner) && (amount === null || user.gems < amount)) return
 
     const isCurrent=viewScope.current.capture()
     setExchanging(true)
     try {
-      const res = await requestGemExchange({owner:String(user.telegram_id),gems:exchangeAmount,storage:localStorage,send:tgFetch})
+      const res = await requestGemExchange({owner,gems:amount,storage:localStorage,send:tgFetch})
       const data = await res.json()
       if(!isCurrent())return
 
@@ -1575,7 +1571,6 @@ export default function ChatPage() {
         await refresh()
         if(!isCurrent())return
         setShowExchangeModal(false)
-        setExchangeAmount(2)
         setBlocked(false) 
         alert(lang === 'es' 
           ? `✅ ¡Cambio exitoso! Has recibido ${data.exchanged.messages} mensajes.` 
@@ -1628,6 +1623,14 @@ export default function ChatPage() {
 
   const gradient = getGradient(character.archetype)
   const displayName = getDisplayName(character)
+  const messageBalanceActions = (
+    <MessageBalanceActions
+      lang={lang}
+      lastDailyClaim={user?.last_daily_claim ?? null}
+      navigate={href => router.push(href)}
+      onExchange={() => { setBlocked(false); setShowExchangeModal(true) }}
+    />
+  )
   const characterAvatar = getCharacterImageUrl(character.archetype, character.gender)
   const characterDescription = getCharacterDescription(character.archetype, character.gender, lang)
 
@@ -1941,6 +1944,12 @@ export default function ChatPage() {
       </header>
 
       {photoLimitKey===photoContextKey&&<p role="status">{lang==='es'?'Limite de memoria. Puedes cargar una foto individual con su boton.':'Memory limit. Use a photo button to load it individually.'}</p>}
+      {historyLoaded && photoPending() && <div role="status">
+        {lang === 'es' ? 'Hay una foto pendiente.' : 'A photo is pending.'}
+        <button type="button" disabled={generatingImage || usingFantasyPass} onClick={() => void generateImage(true, undefined, 'manual')}>
+          {lang === 'es' ? 'Comprobar foto' : 'Check photo'}
+        </button>
+      </div>}
       {photoRecoveryReference&&<div role="status">
         {lang==='es'?'Vista de una sola foto; las otras se han liberado.':'Single photo view; other photos have been released.'}
         <button type="button" onClick={()=>requestPhotoRecovery()}>{lang==='es'?'Volver al historial':'Return to history'}</button>
@@ -1997,17 +2006,16 @@ export default function ChatPage() {
 
         {openingNotice&&messages.length===0&&(
           <div role="status" aria-live="polite" style={{padding:16,marginBottom:16,borderRadius:12,background:'rgba(124,92,255,0.1)',fontSize:14}}>
-            <p>{openingNotice==='first_reply'
-              ?(lang==='es'?'Tu primera respuesta al escribir es gratuita. El saludo automatico requiere mensajes disponibles o los beneficios de tu pase/VIP.':'Your first reply when you write is free. The automatic greeting requires available messages or your pass/VIP benefits.')
-              :openingNotice==='messages_required'
-              ?(lang==='es'?'El saludo inicial requiere mensajes disponibles, un pase o acceso VIP. Tus gemas no se canjean automaticamente.':'The opening greeting needs available messages, a pass or VIP access. Gems are not exchanged automatically.')
-              :openingNotice==='onboarding_required'
-              ?(lang==='es'?'Completa tu perfil para iniciar una conversacion nueva. Tu historial y contenido adquirido se conservan.':'Complete your profile to open a new conversation. Your history and acquired content are preserved.')
-              :(lang==='es'?'No pudimos confirmar el saludo. Puedes consultar su estado y reintentar de forma segura.':'We could not confirm the greeting. You can check its status and retry safely.')}</p>
-            {openingNotice==='first_reply'&&<button type="button" className="btn-primary" onClick={()=>textareaRef.current?.focus()}>{lang==='es'?'Escribir primer mensaje':'Write first message'}</button>}
-            {openingNotice==='messages_required'&&<button type="button" className="btn-primary" onClick={()=>setShowExchangeModal(true)}>{lang==='es'?'Ver mensajes disponibles':'View available messages'}</button>}
-            {openingNotice==='onboarding_required'&&<button type="button" className="btn-primary" onClick={()=>router.push('/onboarding')}>{lang==='es'?'Completar perfil':'Complete profile'}</button>}
-            {openingNotice==='unavailable'&&<button type="button" className="btn-primary" disabled={loading||openingWaitUntil>Date.now()} onClick={()=>void startOpening(true)}>{openingWaitUntil>Date.now()?(lang==='es'?'Espera para reintentar':'Wait before retrying'):(lang==='es'?'Consultar y reintentar':'Check and retry')}</button>}
+            {openingNotice==='messages_required' ? messageBalanceActions : <>
+              <p>{openingNotice==='first_reply'
+                ?(lang==='es'?'Tu primera respuesta al escribir es gratuita. El saludo automatico requiere mensajes disponibles o los beneficios de tu pase/VIP.':'Your first reply when you write is free. The automatic greeting requires available messages or your pass/VIP benefits.')
+                :openingNotice==='onboarding_required'
+                ?(lang==='es'?'Completa tu perfil para iniciar una conversacion nueva. Tu historial y contenido adquirido se conservan.':'Complete your profile to open a new conversation. Your history and acquired content are preserved.')
+                :(lang==='es'?'No pudimos confirmar el saludo. Puedes consultar su estado y reintentar de forma segura.':'We could not confirm the greeting. You can check its status and retry safely.')}</p>
+              {openingNotice==='first_reply'&&<button type="button" className="btn-primary" onClick={()=>textareaRef.current?.focus()}>{lang==='es'?'Escribir primer mensaje':'Write first message'}</button>}
+              {openingNotice==='onboarding_required'&&<button type="button" className="btn-primary" onClick={()=>router.push('/onboarding')}>{lang==='es'?'Completar perfil':'Complete profile'}</button>}
+              {openingNotice==='unavailable'&&<button type="button" className="btn-primary" disabled={loading||openingWaitUntil>Date.now()} onClick={()=>void startOpening(true)}>{openingWaitUntil>Date.now()?(lang==='es'?'Espera para reintentar':'Wait before retrying'):(lang==='es'?'Consultar y reintentar':'Check and retry')}</button>}
+            </>}
           </div>
         )}
 
@@ -2452,12 +2460,10 @@ export default function ChatPage() {
         <div className="modal-backdrop">
           <div className="modal-box level-up-modal">
             <div style={{ fontSize: 60, textAlign: 'center', marginBottom: 8 }}>
-              {vipLimitModalMode === 'buy' ? '💌' : '🌙'}
+              🌙
             </div>
             <p style={{ fontSize: 10, fontWeight: 900, letterSpacing: '0.18em', color: '#fbbf24', textAlign: 'center', margin: 0 }}>
-              {vipLimitModalMode === 'buy'
-                ? (lang === 'es' ? 'SIN MENSAJES DISPONIBLES' : 'NO MESSAGES LEFT')
-                : (lang === 'es' ? 'DESCANSO NECESARIO' : 'TIME FOR A BREAK')}
+              {lang === 'es' ? 'DESCANSO NECESARIO' : 'TIME FOR A BREAK'}
             </p>
             <h2
               className="modal-title"
@@ -2472,9 +2478,7 @@ export default function ChatPage() {
                 backgroundClip: 'text',
               }}
             >
-              {vipLimitModalMode === 'buy'
-                ? (lang === 'es' ? 'Has agotado tus 200' : 'You used your 200')
-                : (lang === 'es' ? 'Hora de descansar' : 'Time to rest')}
+              {lang === 'es' ? 'Hora de descansar' : 'Time to rest'}
             </h2>
             <div
               style={{
@@ -2495,8 +2499,8 @@ export default function ChatPage() {
                 }}
               >
                 {lang === 'es'
-                  ? `Has usado tus ${VIP_DAILY_MESSAGE_LIMIT} mensajes VIP de hoy. ${vipLimitModalMode === 'buy' ? 'Puedes comprar más mensajes o volver mañana.' : 'Vuelve mañana y seguimos donde lo dejamos.'} ✨`
-                  : `You've used your ${VIP_DAILY_MESSAGE_LIMIT} VIP messages today. ${vipLimitModalMode === 'buy' ? 'You can buy more messages or come back tomorrow.' : 'Come back tomorrow and we\'ll pick up where we left off.'} ✨`}
+                  ? `Has usado tus ${VIP_DAILY_MESSAGE_LIMIT} mensajes VIP de hoy. Vuelve mañana y seguimos donde lo dejamos. ✨`
+                  : `You've used your ${VIP_DAILY_MESSAGE_LIMIT} VIP messages today. Come back tomorrow and we'll pick up where we left off. ✨`}
               </p>
             </div>
 
@@ -2525,15 +2529,6 @@ export default function ChatPage() {
               >
                 {lang === 'es' ? 'Cerrar' : 'Close'}
               </button>
-              {vipLimitModalMode === 'buy' && (
-                <button
-                  onClick={() => { setShowVipLimitModal(false); router.push('/shop') }}
-                  className="modal-btn primary"
-                  style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 20px rgba(34, 197, 94, 0.5)' }}
-                >
-                  {lang === 'es' ? '💌 Comprar Mensajes' : '💌 Buy Messages'}
-                </button>
-              )}
             </div>
           </div>
         </div>
@@ -2714,7 +2709,19 @@ export default function ChatPage() {
         </div>
       )}
 
-      {blocked && (
+      {blocked && !blockedMessage && (
+        <div className="modal-backdrop">
+          <div className="modal-box danger" role="dialog" aria-modal="true"
+            aria-label={lang === 'es' ? 'Recargar mensajes' : 'Top up messages'}
+            style={{ maxHeight: '80dvh', overflowY: 'auto' }}>
+            {messageBalanceActions}
+            <button type="button" onClick={() => setBlocked(false)} className="modal-btn secondary"
+              style={{ width: '100%', marginTop: 12 }}>{t.close}</button>
+          </div>
+        </div>
+      )}
+
+      {blocked && blockedMessage && (
         <div className="modal-backdrop">
           <div className="modal-box danger">
             <h3 className="modal-title">{t.blockedTitle}</h3>
@@ -2740,84 +2747,15 @@ export default function ChatPage() {
         </div>
       )}
 
-      {showExchangeModal && (
-        <div className="modal-backdrop" onClick={() => !exchanging && setShowExchangeModal(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 40, textAlign: 'center', marginBottom: 8 }}>🔄</div>
-            <h3 className="modal-title" style={{ textAlign: 'center', marginBottom: 4 }}>
-              {lang === 'es' ? 'Cambia tus gemas' : 'Exchange your gems'}
-            </h3>
-            <p className="modal-desc" style={{ textAlign: 'center', marginBottom: 16 }}>
-              {lang === 'es' ? 'Convierte tus Gemas de Pago en Mensajes de Chat.' : 'Convert your Paid Gems into Chat Messages.'}
-            </p>
-
-            <div style={{ background: 'rgba(0,0,0,0.2)', padding: 16, borderRadius: 14, marginBottom: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: 13, color: '#a395c9' }}>{lang === 'es' ? 'Tus gemas:' : 'Your gems:'}</span>
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#f5f0ff' }}>💎 {gems}</span>
-              </div>
-              
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
-                <div style={{ textAlign: 'center', flex: 1 }}>
-                  <p style={{ fontSize: 11, color: '#8b8b9e', margin: '0 0 4px 0' }}>{lang === 'es' ? 'Entregas' : 'You give'}</p>
-                  <p style={{ fontSize: 20, fontWeight: 900, color: '#a855f7', margin: 0 }}>💎 {exchangeAmount}</p>
-                </div>
-                <div style={{ fontSize: 20, color: '#6b6b7e' }}>➡️</div>
-                <div style={{ textAlign: 'center', flex: 1 }}>
-                  <p style={{ fontSize: 11, color: '#8b8b9e', margin: '0 0 4px 0' }}>{lang === 'es' ? 'Recibes' : 'You get'}</p>
-                  <p style={{ fontSize: 20, fontWeight: 900, color: '#22c55e', margin: 0 }}>💌 {Math.floor((exchangeAmount / 2) * 3)}</p>
-                </div>
-              </div>
-            </div>
-
-            <p style={{ fontSize: 11, color: '#a395c9', textAlign: 'center', marginBottom: 8, fontWeight: 600 }}>
-              {lang === 'es' ? 'Selecciona cuántas gemas cambiar:' : 'Select how many gems to exchange:'}
-            </p>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 16 }}>
-              {[2, 10, 50, 100].map((amt) => {
-                const isDisabled = gems < amt
-                return (
-                  <button
-                    key={amt}
-                    onClick={() => setExchangeAmount(amt)}
-                    disabled={isDisabled}
-                    style={{
-                      padding: '10px 0',
-                      borderRadius: 10,
-                      background: exchangeAmount === amt ? 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)' : 'rgba(255,255,255,0.05)',
-                      border: exchangeAmount === amt ? 'none' : '1px solid rgba(255,255,255,0.1)',
-                      color: isDisabled ? '#6b6b7e' : '#fff',
-                      fontSize: 14,
-                      fontWeight: 700,
-                      cursor: isDisabled ? 'not-allowed' : 'pointer',
-                      fontFamily: 'inherit',
-                      opacity: isDisabled ? 0.5 : 1,
-                    }}
-                  >
-                    {amt} 💎
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="modal-btn-row">
-              <button onClick={() => setShowExchangeModal(false)} disabled={exchanging} className="modal-btn secondary">
-                {lang === 'es' ? 'Cancelar' : 'Cancel'}
-              </button>
-              <button 
-                onClick={handleExchange} 
-                disabled={exchanging || (!hasPendingExchange(localStorage,String(user?.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0 || gems < exchangeAmount))}
-                className="modal-btn primary"
-                style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 16px rgba(34, 197, 94, 0.4)' }}
-              >
-                {exchanging 
-                  ? (lang === 'es' ? 'Cambiando...' : 'Exchanging...') 
-                  : hasPendingExchange(localStorage,String(user?.telegram_id)) ? (lang==='es'?`Recuperar conversion anterior (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gemas)`:`Recover previous exchange (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gems)`) : (lang === 'es' ? 'Confirmar Cambio' : 'Confirm Exchange')}
-              </button>
-            </div>
-          </div>
-        </div>
+      {showExchangeModal && user && (
+        <GemExchangeModal
+          lang={lang}
+          gems={gems}
+          owner={String(user.telegram_id)}
+          exchanging={exchanging}
+          onExchange={handleExchange}
+          onClose={() => setShowExchangeModal(false)}
+        />
       )}
 
       {selectedImage && (

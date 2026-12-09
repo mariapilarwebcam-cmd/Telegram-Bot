@@ -39,8 +39,8 @@ async function race(t,h,items,py){
 test('initial allocation rolls back user and seen together after failed INSERT',async t=>{
  const h=fixture(t);h.native.exec("CREATE TRIGGER fail_user BEFORE INSERT ON users WHEN NEW.telegram_id='new' BEGIN SELECT RAISE(ABORT,'synthetic user failure');END")
  await assert.rejects(h.create('new'),/synthetic user/);assert.equal(h.native.prepare("SELECT COUNT(*) n FROM telegram_ids_seen").get().n,0)
- h.native.exec('DROP TRIGGER fail_user');const u=await h.create('new');assert.equal(u.gems,10);assert.equal(u.purchased_gems,0);assert.equal(u.bonus_gems,0);assert.equal(u.photo_tokens,1);assert.equal(u.hook_messages_remaining,0)
- assert.equal((await h.create('new')).gems,10)
+ h.native.exec('DROP TRIGGER fail_user');const u=await h.create('new');assert.equal(u.gems,0);assert.equal(u.purchased_gems,0);assert.equal(u.bonus_gems,10);assert.equal(u.photo_tokens,1);assert.equal(u.hook_messages_remaining,0)
+ assert.equal((await h.create('new')).bonus_gems,10)
 })
 test('seen read/write errors propagate, no user or credit is inferred',async t=>{
  const h=fixture(t)
@@ -51,17 +51,61 @@ test('seen read/write errors propagate, no user or credit is inferred',async t=>
  await assert.rejects(h.create('new'),/telegram_ids_seen/)
  assert.equal(h.native.prepare("SELECT COUNT(*) n FROM users WHERE telegram_id='new'").get().n,0)
 })
-test('known recreated account has zero new starting gems; existing account is unchanged',async t=>{
+test('known recreated account has zero new starting messages; existing balances are unchanged',async t=>{
  const h=fixture(t)
- await h.create('new');h.native.exec("UPDATE users SET gems=27 WHERE telegram_id='new'")
- assert.equal((await h.create('new')).gems,27)
+ await h.create('new');h.native.exec("UPDATE users SET gems=27,purchased_gems=14,bonus_gems=4 WHERE telegram_id='new'")
+ const existing=await h.create('new')
+ assert.deepEqual([existing.gems,existing.purchased_gems,existing.bonus_gems],[27,14,4])
  h.native.exec("DELETE FROM users WHERE telegram_id='new'")
- assert.equal((await h.create('new')).gems,0)
+ const recreated=await h.create('new')
+ assert.deepEqual([recreated.gems,recreated.purchased_gems,recreated.bonus_gems],[0,0,0])
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM telegram_ids_seen').get().n,1)
+})
+test('Mini App bootstraps and resumes a new account with ten free messages under migration 038',async t=>{
+ const h=fixture(t)
+ for(const migration of ['018_chat_operations.sql','038_acquired_message_entitlements.sql']){
+  h.native.exec(fs.readFileSync(path.resolve(__dirname,'../migrations',migration),'utf8'))
+ }
+ const entitlements=compile('lib/acquired-messages.ts')
+ const queries=compile('lib/db-queries.ts',{
+  './acquired-messages':entitlements,'./registration-referrals':h.api,'./constants':constants,
+  './turso':{db:h.db,queryOne:async(sql,args)=>(await h.db.execute({sql,args})).rows[0]??null},
+  './gem-payments':{},'./stars-review-confirmations':{},
+ })
+ const deps={
+  '@/lib/private-route':{withPrivateRoute:(_kind,handler)=>handler},
+  '@/lib/db-queries':queries,'@/lib/turso':{db:h.db},'@/lib/registration-referrals':h.api,
+  '@/lib/onboarding':require('./helpers/onboarding-harness.cjs').load(h.db),
+  '@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:'123',data:{user:{first_name:'Synthetic',language_code:'en'}}})},
+  'next/server':{NextResponse:{json:(data,init)=>Response.json(data,init)}},
+ }
+ const {GET:me}=compile('app/api/me/route.ts',deps)
+ const {POST:onboard}=compile('app/api/onboarding/route.ts',deps)
+ const {POST:init}=compile('app/api/init-user/route.ts',deps)
+ const req=(data)=>new Request('https://local.invalid',{headers:{'x-telegram-id-validated':'123'},...(data&&{method:'POST',body:JSON.stringify(data)})})
+ const balances=user=>[user.gems,user.purchased_gems,user.bonus_gems,user.hook_messages_remaining,user.photo_tokens]
+ const initial=await me(req())
+ assert.equal(initial.status,200)
+ assert.deepEqual(balances((await initial.json()).user),[0,0,10,0,1])
+ for(const [step,value,next] of [['age','confirm','gender'],['gender','female','interest'],['interest','both','done']]){
+  const result=await onboard(req({step,value}))
+  assert.equal(result.status,200)
+  const state=await result.json()
+  assert.equal(state.next,next)
+  assert.deepEqual(balances(state.user),[0,0,10,0,1])
+  assert.deepEqual(balances((await (await me(req())).json()).user),[0,0,10,0,1])
+ }
+ assert.equal(await entitlements.acquiredMessageUnits(h.db,'123'),0)
+ assert.equal(await entitlements.advancedMemoryAllowed(h.db,'123'),false)
+ assert.equal(h.native.prepare("SELECT COUNT(*) n FROM telegram_ids_seen WHERE telegram_id='123'").get().n,1)
+ h.native.exec("UPDATE users SET gems=30,purchased_gems=24,bonus_gems=17 WHERE telegram_id='123'")
+ const reopened=await init(req({language:'en'}))
+ assert.equal(reopened.status,200)
+ assert.deepEqual(balances((await reopened.json()).user),[30,24,17,0,1])
 })
 test('actual TS and Python concurrent creation creates one user and one marker',{timeout:30000},async t=>{
  const h=fixture(t),result=await race(t,h,[{owner:'new',code:'TSCODE'}],{owner:'new',code:'PYCODE'})
- assert(result.every(r=>r.gems===10));assert.equal(h.native.prepare("SELECT COUNT(*) n FROM users WHERE telegram_id='new'").get().n,1)
+ assert(result.every(r=>r.gems===0&&r.purchased_gems===0&&r.bonus_gems===10));assert.equal(h.native.prepare("SELECT COUNT(*) n FROM users WHERE telegram_id='new'").get().n,1)
  assert.equal(h.native.prepare("SELECT COUNT(*) n FROM telegram_ids_seen WHERE telegram_id='new'").get().n,1)
 })
 test('concurrent attribution TS and Python uses first committed winner consistently',{timeout:30000},async t=>{
@@ -106,7 +150,7 @@ test('reward is 15 messages after 10 user messages across characters, once incl 
  assert.equal((await h.api.settleReferralReward(h.db,'200')).status,'applied')
  assert.equal((await h.api.settleReferralReward(h.db,'200')).status,'already_paid')
  const u=h.native.prepare("SELECT bonus_gems,total_referrals,gems FROM users WHERE telegram_id='100'").get()
- assert.deepEqual({...u},{bonus_gems:15,total_referrals:1,gems:10})
+ assert.deepEqual({...u},{bonus_gems:25,total_referrals:1,gems:0})
  assert.equal(h.native.prepare("SELECT COUNT(*) n FROM gem_transactions WHERE charge_id LIKE 'referral:%:reward'").get().n,1)
 })
 for(const failure of ['credit','ledger','counter'])test('reward '+failure+' failure rolls back claim/credit/ledger/counter',async t=>{
@@ -114,14 +158,14 @@ for(const failure of ['credit','ledger','counter'])test('reward '+failure+' fail
  const sql=failure==='ledger'?"BEFORE INSERT ON gem_transactions":"BEFORE UPDATE OF "+(failure==='counter'?'total_referrals':'bonus_gems')+" ON users"
  h.native.exec("CREATE TRIGGER fail_reward "+sql+" BEGIN SELECT RAISE(ABORT,'synthetic reward failure');END")
  await assert.rejects(h.api.settleReferralReward(h.db,'200'),/synthetic reward/)
- assert.equal(h.native.prepare("SELECT bonus_gems,total_referrals FROM users WHERE telegram_id='100'").get().bonus_gems,0)
+ assert.equal(h.native.prepare("SELECT bonus_gems,total_referrals FROM users WHERE telegram_id='100'").get().bonus_gems,10)
  assert.equal(h.native.prepare("SELECT reward_paid FROM referrals").get().reward_paid,0)
  h.native.exec('DROP TRIGGER fail_reward');assert.equal((await h.api.settleReferralReward(h.db,'200')).status,'applied')
 })
 test('concurrent reward claims credit and counter exactly once',{timeout:30000},async t=>{
  const h=fixture(t);await eligible(h);const result=await race(t,h,[{kind:'reward',owner:'200'},{kind:'reward',owner:'200'}])
  assert.equal(result.filter(x=>x.status==='applied').length,1)
- assert.equal(h.native.prepare("SELECT bonus_gems,total_referrals FROM users WHERE telegram_id='100'").get().bonus_gems,15)
+ assert.equal(h.native.prepare("SELECT bonus_gems,total_referrals FROM users WHERE telegram_id='100'").get().bonus_gems,25)
  assert.equal(h.native.prepare("SELECT total_referrals FROM users WHERE telegram_id='100'").get().total_referrals,1)
 })
 test('below threshold, assistant rows, failed history queries and legacy paid flags never create rewards',async t=>{
@@ -135,14 +179,14 @@ test('below threshold, assistant rows, failed history queries and legacy paid fl
 test('lost acknowledgement of commit preserves creation, linkage and reward on retry',async t=>{
  const h=fixture(t),db={...h.db,transaction:async(...a)=>{const tx=await h.db.transaction(...a);return {...tx,commit:async()=>{await tx.commit();throw Error('lost acknowledgement')}}}}
  await assert.rejects(h.api.createRegisteredUser(db,{telegram_id:'100',referral_code:'ALICE'}),/commit_uncertain/)
- assert.equal((await h.create('100')).gems,10)
+ assert.equal((await h.create('100')).bonus_gems,10)
  await h.create('200','NEW')
  await assert.rejects(h.api.attributeReferral(db,'200','ALICE'),/commit_uncertain/)
  assert.equal((await h.api.attributeReferral(h.db,'200','ALICE')).status,'existing')
  for(let i=0;i<10;i++)h.native.prepare("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('200',1,'user','x')").run()
  await assert.rejects(h.api.settleReferralReward(db,'200'),/commit_uncertain/)
  assert.equal((await h.api.settleReferralReward(h.db,'200')).status,'already_paid')
- assert.equal(h.native.prepare("SELECT bonus_gems,total_referrals FROM users WHERE telegram_id='100'").get().bonus_gems,15)
+ assert.equal(h.native.prepare("SELECT bonus_gems,total_referrals FROM users WHERE telegram_id='100'").get().bonus_gems,25)
 })
 
 test('published chat recovers deferred referral reward on replay/reconcile without debit/history/AI',async t=>{
@@ -200,7 +244,8 @@ test('pending referral survives partial registration without creating a link or 
   assert.deepEqual(await (await post('200','ALICE')).json(),{ok:true,durable:true,pending:true})
   const user=await h.create('200','NEW')
   assert.equal(user.pending_referral_code,'ALICE')
-  assert.equal(user.gems,10)
+  assert.equal(user.gems,0)
+  assert.equal(user.bonus_gems,10)
   assert.equal(user.photo_tokens,1)
   assert.equal(h.native.prepare("SELECT COUNT(*) n FROM telegram_ids_seen WHERE telegram_id='200'").get().n,1)
   assert.equal(h.native.prepare('SELECT COUNT(*) n FROM referrals').get().n,0)
@@ -250,7 +295,7 @@ test('referral-code collision rolls back the new seen marker, never fabricates a
  const h=fixture(t);await h.create('100','ALICE')
  await assert.rejects(h.create('200','ALICE'),/UNIQUE/)
  assert.equal(h.native.prepare("SELECT COUNT(*) n FROM telegram_ids_seen WHERE telegram_id='200'").get().n,0)
- assert.equal((await h.create('200','NEW')).gems,10)
+ assert.equal((await h.create('200','NEW')).bonus_gems,10)
 })
 
 test('missing user confirmation aborts seen marker rather than committing an incomplete account',async t=>{

@@ -23,7 +23,7 @@ export async function createRegisteredUser(db:RegistrationDB,data:{
   const seen=await row(tx,'SELECT telegram_id FROM telegram_ids_seen WHERE telegram_id=?',[data.telegram_id])
   await tx.execute({sql:'INSERT INTO telegram_ids_seen(telegram_id) VALUES(?) ON CONFLICT(telegram_id) DO NOTHING',args:[data.telegram_id]})
   await tx.execute({sql:
-   'INSERT INTO users(telegram_id,first_name,username,language,gems,purchased_gems,referral_code,referred_by,total_referrals,paying_referrals_count,hook_messages_remaining,hook_used,age_verified,pending_referral_code,gender,interested_in,onboarding_complete,photo_tokens,photo_tokens_at) VALUES(?,?,?,?,?,0,?,NULL,0,0,0,0,0,?,NULL,NULL,0,1,unixepoch())',
+   'INSERT INTO users(telegram_id,first_name,username,language,gems,purchased_gems,bonus_gems,referral_code,referred_by,total_referrals,paying_referrals_count,hook_messages_remaining,hook_used,age_verified,pending_referral_code,gender,interested_in,onboarding_complete,photo_tokens,photo_tokens_at) VALUES(?,?,?,?,0,0,?,?,NULL,0,0,0,0,0,?,NULL,NULL,0,1,unixepoch())',
    args:[data.telegram_id,data.first_name||'User',data.username||null,data.language||'es',seen?0:10,data.referral_code,data.pending_referral_code||null]})
   const created=await row(tx,'SELECT * FROM users WHERE telegram_id=?',[data.telegram_id])
   if(!created)throw Error('registration_user_not_confirmed')

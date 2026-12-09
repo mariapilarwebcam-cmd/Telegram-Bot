@@ -12,14 +12,31 @@ const unavailable = () => Response.json({
   error: 'image_reconciliation_unavailable',
   message: 'No se puede comprobar la foto en esta version. La solicitud sigue pendiente; no se generara otra foto.',
 }, { status: 409 })
-const isResult = (data: any) => Number.isSafeInteger(data?.message_id) && data.message_id > 0 &&
+const isResult = (data: any, accepts: (reference: string) => boolean) => Number.isSafeInteger(data?.message_id) && data.message_id > 0 &&
   (data.is_locked === true
-    ? Number.isSafeInteger(data.offer_id) && typeof data.blur_url === 'string' && data.blur_url.length > 0
-    : typeof data.image_url === 'string' && data.image_url.length > 0)
+    ? Number.isSafeInteger(data.offer_id) && data.offer_id > 0 && typeof data.blur_url === 'string' && accepts(data.blur_url)
+    : typeof data.image_url === 'string' && accepts(data.image_url))
+
+export function photoRequestError(data: {error?: unknown; refunded?: unknown} | null, lang: string): string {
+  const es = lang === 'es'
+  switch (data?.error) {
+    case 'operation_failed':
+      if (data.refunded === true) return es ? 'No se pudo preparar la foto. Se devolvió el recurso utilizado.' : 'The photo could not be prepared. The resource used was returned.'
+      return es ? 'No se pudo preparar la foto. Puedes volver a intentarlo.' : 'The photo could not be prepared. You can try again.'
+    case 'insufficient_gems':
+      return es ? 'No tienes suficientes gemas compradas.' : 'You do not have enough purchased gems.'
+    case 'image_request_unresolved':
+    case 'image_reconciliation_unavailable':
+      return es ? 'La foto sigue pendiente. Puedes comprobar esta misma solicitud en el chat.' : 'The photo is still pending. You can check this same request in the chat.'
+    default:
+      return es ? 'No se pudo solicitar la foto en este momento.' : 'The photo could not be requested right now.'
+  }
+}
 
 export async function requestImage(input: {
   scope: string; body: Record<string, unknown>; send: Send; storage: Store;
   uuid?: () => string; media?: 'audio'; onResult?: (data: any, requestId: string) => void
+  reconcileOnly?: boolean; acceptsImageReference?: (reference: string) => boolean
 }): Promise<Response> {
   const audio=input.media==='audio'
   const key = (audio ? 'a33:pending-audio:' : 's32:pending-image:') + input.scope
@@ -27,7 +44,8 @@ export async function requestImage(input: {
   const validResult = audio ? (data: any) =>
     (Number.isSafeInteger(data?.message_id) && data.message_id>0 &&
       typeof data.audio_url==='string' && /^\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*$/.test(data.audio_url)) ||
-    (typeof data?.audio==='string' && data.audio.length>0) : isResult
+    (typeof data?.audio==='string' && data.audio.length>0)
+    : (data: any) => isResult(data, input.acceptsImageReference ?? (value => value.length > 0))
   const pendingResponse=()=>audio?Response.json({error:'audio_request_unresolved',message:'Audio pendiente de confirmacion; no se iniciara otro.'},{status:409}):unresolved()
   const unavailableResponse=()=>audio?Response.json({error:'audio_reconciliation_unavailable',message:'No se puede comprobar el audio; la solicitud sigue pendiente.'},{status:409}):unavailable()
   if (active.has(key)) return pendingResponse()
@@ -56,6 +74,7 @@ export async function requestImage(input: {
       // Never send an economic POST or invent a new ID to escape uncertainty.
       return pendingResponse()
     }
+    if (!audio && input.reconcileOnly) return Response.json({error:'operation_unknown'}, {status:409})
     // This helper never sends actions to the economic endpoint, even from a future caller.
     if (input.body.action !== undefined) return pendingResponse()
     const pending: Pending = {
@@ -82,7 +101,9 @@ export async function requestImage(input: {
     ])
     if ((response.status >= 400 && response.status < 500 && noConsumption.has(data?.error)) ||
         (audio && response.status===503 && ['audio_storage_unavailable','audio_services_unavailable','audio_operations_disabled','audio_legacy_operations_disabled'].includes(data?.error)) ||
-        (!audio && ((response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable'].includes(data?.error)) ||
+        (!audio && ((response.status===409 && data?.error==='operation_failed' && typeof data.refunded==='boolean') ||
+          (response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable','commercial_photos_disabled',
+            'commercial_photo_services_unavailable','commercial_photo_pool_disabled','photo_private_configuration_required'].includes(data?.error)) ||
           (response.status===409 && data?.error==='photo_client_update_required')))) {
       clearPending(pending.requestId)
       return response

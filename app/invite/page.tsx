@@ -15,6 +15,7 @@ import {
   REFERRAL_MIN_MESSAGES,
 } from '@/lib/constants'
 import { Analytics } from '@/lib/posthog'
+import { localDailyClaimState } from '@/lib/daily-claim-state'
 
 // ✅ NUEVO: Estructura del cooldown devuelto por el backend
 interface ServerCooldown {
@@ -90,31 +91,7 @@ export default function RewardsPage() {
     if (!user) {
       return { canClaim: false, hoursRemaining: 0, minutesRemaining: 0 }
     }
-    if (!user.last_daily_claim) {
-      return { canClaim: true, hoursRemaining: 0, minutesRemaining: 0 }
-    }
-
-    // ✅ Parseo seguro para Safari (SQLite usa "YYYY-MM-DD HH:MM:SS")
-    const safeIso = user.last_daily_claim.includes('T')
-      ? user.last_daily_claim
-      : user.last_daily_claim.replace(' ', 'T') + 'Z'
-    const lastClaimTime = new Date(safeIso).getTime()
-
-    if (isNaN(lastClaimTime)) {
-      return { canClaim: true, hoursRemaining: 0, minutesRemaining: 0 }
-    }
-
-    const hoursSince = (now - lastClaimTime) / 3_600_000
-    if (hoursSince >= 24) {
-      return { canClaim: true, hoursRemaining: 0, minutesRemaining: 0 }
-    }
-
-    const totalMinutes = Math.ceil((24 - hoursSince) * 60)
-    return {
-      canClaim: false,
-      hoursRemaining: Math.floor(totalMinutes / 60),
-      minutesRemaining: totalMinutes % 60,
-    }
+    return localDailyClaimState(user.last_daily_claim, now)
   }, [user, now, serverCooldown])
 
   const previewMessages = DAILY_MESSAGES
@@ -351,7 +328,7 @@ export default function RewardsPage() {
         <h1 className="page-title">{t.dailyClaimRewardsTitle}</h1>
       </header>
 
-      <section style={{ padding: '20px 16px 0' }}>
+      <section id="daily-rewards" style={{ padding: '20px 16px 0', scrollMarginTop: 64 }}>
         <div
           style={{
             position: 'relative',
@@ -518,7 +495,7 @@ export default function RewardsPage() {
         </div>
       </section>
 
-      <section style={{ padding: '24px 16px 0' }}>
+      <section id="referrals" style={{ padding: '24px 16px 0', scrollMarginTop: 64 }}>
         <div
           style={{
             padding: 24,

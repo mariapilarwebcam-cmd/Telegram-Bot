@@ -1,10 +1,17 @@
 'use strict'
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),{randomUUID}=require('node:crypto')
-const file=path.resolve(__dirname,'../lib/gem-exchange-client.ts'),key=owner=>'taboo:exchange:v2:'+owner
-function load(){const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText,{exports,Response,crypto:require('node:crypto').webcrypto,Number,JSON,Set});return exports.requestGemExchange}
+const {test}=require('node:test'),assert=require('node:assert/strict'),{randomUUID}=require('node:crypto')
+const key=owner=>'taboo:exchange:v2:'+owner
+const {loader}=require('./helpers/narrative-memory-harness.cjs')
+function load(){return loader()('lib/gem-exchange-client.ts').requestGemExchange}
 function storage(){const map=new Map();return {map,getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}}
 function ack(id,gems=4){return {success:true,protocol:'exchange_v2',request_id:id,remaining_gems:96,remaining_bonus_gems:13,exchanged:{gems,messages:gems/2*3}}}
 function input(overrides={}){return {owner:'123',gems:4,storage:storage(),...overrides}}
+test('recovery with a cleared pending intent cannot generate a new conversion', async () => {
+  const store=storage()
+  const result=await load()(input({gems:null,storage:store,send:async()=>assert.fail('Unexpected request')}))
+  assert.equal(result.status,409)
+  assert.equal(store.getItem(key('123')),null)
+})
 test('identity is persisted before transport and exact ack closes pending',async()=>{const run=load(),id=randomUUID(),s=storage(),calls=[];const r=await run(input({storage:s,uuid:()=>id,send:async(url,init)=>{const p=JSON.parse(s.getItem(key('123')));assert.equal(p.request_id,id);assert.equal(p.gems,4);calls.push([url,JSON.parse(init.body)]);return Response.json(ack(id))}}));assert.equal(r.status,200);assert.equal(s.getItem(key('123')),null);assert.equal(calls[0][0],'/api/exchange-gems/v2/convert')})
 test('network timeout preserves exact identity through reload and altered visible amount',async()=>{const id=randomUUID(),s=storage();let calls=0;const a=await load()(input({storage:s,uuid:()=>id,send:async()=>{calls++;throw Error('timeout')}}));assert.equal(a.status,409);const pending=s.getItem(key('123'));const b=await load()(input({storage:s,gems:8,uuid:()=>{throw Error('new identity forbidden')},send:async(url,init)=>{assert.equal(url,'/api/exchange-gems/v2/reconcile');assert.deepEqual(JSON.parse(init.body),{request_id:id,gems:4});return Response.json(ack(id))}}));assert.equal(b.status,200);assert.equal(calls,1);assert.ok(pending)})
 test('versioned not-found resubmits the original UUID and original amount only',async()=>{const id=randomUUID(),s=storage();s.setItem(key('123'),JSON.stringify({version:1,request_id:id,gems:4}));const urls=[];const r=await load()(input({storage:s,gems:12,send:async(url,init)=>{urls.push(url);assert.deepEqual(JSON.parse(init.body),{request_id:id,gems:4});return url.endsWith('reconcile')?Response.json({error:'exchange_operation_not_found',protocol:'exchange_v2'},{status:404}):Response.json(ack(id))}}));assert.equal(r.status,200);assert.deepEqual(urls,['/api/exchange-gems/v2/reconcile','/api/exchange-gems/v2/convert'])})

@@ -123,7 +123,8 @@ export default function GachaPage() {
     return ()=>{cancelled=true}
   },[user?.telegram_id,sessionVersion])
   const [result, setResult] = useState<any>(null)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<{message: string; needsGems?: true} | null>(null)
+  const [checkingSpin, setCheckingSpin] = useState(false)
   const [activeTab, setActiveTab] = useState<'characters' | 'outfits'>('characters')
   const [ownedCharacters, setOwnedCharacters] = useState<string[]>([])
   const [showInventory, setShowInventory] = useState(false)
@@ -158,7 +159,7 @@ export default function GachaPage() {
   const hasFinished = useRef(false)
   useEffect(()=>{
     view.current.live=true;setVisibleScope(sessionScope);spinBusy.current=false;hasFinished.current=true
-    setSpinning(false);setShowSkip(false);setIsShaking(false);setResult(null);setPendingSpin(false);setError(null);setIsVip(false);setOwnedCharacters([]);setShowInventory(false)
+    setSpinning(false);setCheckingSpin(false);setShowSkip(false);setIsShaking(false);setResult(null);setPendingSpin(false);setError(null);setIsVip(false);setOwnedCharacters([]);setShowInventory(false)
     currentResultData.current=null;currentPrize.current=null
     return()=>{view.current.live=false;view.current.generation++;spinBusy.current=false;for(const id of timers.current)clearTimeout(id);timers.current.clear();cancelAnimationFrame(rafId.current);cancelAnimationFrame(particleFrame.current)}
   },[owner,sessionVersion])
@@ -360,8 +361,15 @@ export default function GachaPage() {
   const handleSpin = async () => {
     if (!user || spinning || spinBusy.current) return
 
-    if (!pendingSpin && !isVip && (user.purchased_gems || 0) < COST) {
-      setError(lang === 'es' ? 'Necesitas 50 gemas compradas para tirar.' : 'You need 50 purchased gems to spin.')
+    const insufficientGems = () => setError({
+      message: lang === 'es'
+        ? `Necesitas ${COST} gemas de pago para girar. Puedes conseguir más en la tienda.`
+        : `You need ${COST} purchased gems to spin. You can get more in the shop.`,
+      needsGems: true,
+    })
+    const cannotPay = !isVip && (user.purchased_gems || 0) < COST
+    if (!pendingSpin && cannotPay) {
+      insufficientGems()
       return
     }
 
@@ -369,32 +377,30 @@ export default function GachaPage() {
     spinSequence.current++
     const generation=view.current.generation
     const current=()=>view.current.live&&view.current.generation===generation&&view.current.owner===String(user.telegram_id)
-    animationGeneration.current=generation
-    setSpinning(true)
-    setResult(null)
+    setCheckingSpin(true)
     setError(null)
-    setGlowClass('')
-    setTierLabel('· GIRANDO ·')
-    setTierColor('#ec4899')
-    
-    hasFinished.current = false
-    currentResultData.current = null
 
     try {
-      const res = await requestGacha({owner:String(user.telegram_id),intent:{protocol:1,kind:'standard',interested_in:user.interested_in??null},storage:localStorage,send:tgFetch})
+      const res = await requestGacha({owner:String(user.telegram_id),intent:{protocol:1,kind:'standard',interested_in:user.interested_in??null},storage:localStorage,send:tgFetch,recoverOnly:cannotPay})
       const data = await res.json()
       if(!current())return
 
       if (!res.ok) {
-        setSpinning(false)
         if (res.status === 402 || data.error === 'insufficient_gems') {
-          setError(lang === 'es' ? 'Necesitas 50 gemas compradas para tirar.' : 'You need 50 purchased gems to spin.')
+          insufficientGems()
         } else {
-          setError(data.message || (hasPendingGacha(localStorage,String(user.telegram_id)) ? 'Giro pendiente: recupera el resultado antes de iniciar otro.' : 'Error al girar'))
+          setError({message:data.message || (hasPendingGacha(localStorage,String(user.telegram_id)) ? 'Giro pendiente: recupera el resultado antes de iniciar otro.' : 'Error al girar')})
         }
         return
       }
 
+      animationGeneration.current=generation
+      setSpinning(true)
+      setResult(null)
+      setGlowClass('')
+      setTierLabel('· GIRANDO ·')
+      setTierColor('#ec4899')
+      hasFinished.current = false
       currentResultData.current = data
 
       if (typeof data.remaining_purchased_gems === 'number') {
@@ -463,9 +469,10 @@ export default function GachaPage() {
     } catch (e) {
       if(!current())return
       setSpinning(false)
-      setError('Error de conexión')
+      setError({message:'Error de conexión'})
     } finally {
       if(current()){spinBusy.current=false
+      setCheckingSpin(false)
       try {setPendingSpin(hasPendingGacha(localStorage,String(user.telegram_id)))} catch {setPendingSpin(true)}}
     }
   }
@@ -581,7 +588,7 @@ export default function GachaPage() {
             <div className="panel-side right" aria-hidden="true">
               <span className="panel-dot" /><span className="panel-dot" /><span className="panel-dot" />
             </div>
-            <button className="spin-btn" onClick={handleSpin} disabled={spinning}>
+            <button className="spin-btn" onClick={handleSpin} disabled={checkingSpin || spinning}>
               {spinning ? (
                 <>
                   <span className="spin-emoji">✦</span>
@@ -591,7 +598,9 @@ export default function GachaPage() {
               ) : (
                 <>
                   <span className="spin-emoji">⚡</span>
-                  <span className="spin-text">{pendingSpin ? 'RECUPERAR GIRO' : 'GIRAR'}</span>
+                  <span className="spin-text">{checkingSpin
+                    ? (lang === 'es' ? 'COMPROBANDO…' : 'CHECKING…')
+                    : pendingSpin ? 'RECUPERAR GIRO' : 'GIRAR'}</span>
                   <span className="spin-emoji">⚡</span>
                 </>
               )}
@@ -640,7 +649,12 @@ export default function GachaPage() {
 
       {showSkip && !instantSpin && <button className="skip-btn visible" onClick={skipAnim}>⏭ SALTAR</button>}
 
-      {error && <p style={{ color: '#fca5a5', fontSize: 13, textAlign: 'center', marginTop: 12, position: 'relative', zIndex: 10 }}>⚠️ {error}</p>}
+      {error && <div style={{ color: '#fca5a5', fontSize: 13, textAlign: 'center', marginTop: 12, position: 'relative', zIndex: 10 }}>
+        <p role="status">⚠️ {error.message}</p>
+        {error.needsGems && <button type="button" className="modal-btn primary" onClick={() => router.push('/shop')}>
+          {lang === 'es' ? 'Ir a la tienda de gemas' : 'Go to the gem shop'}
+        </button>}
+      </div>}
 
       <div style={{ padding: '40px 24px 0', position: 'relative', zIndex: 10 }}>
         <div style={{ display: 'flex', gap: 8, marginBottom: 16 }}>

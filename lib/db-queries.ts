@@ -328,12 +328,27 @@ export async function getAllMessages(
   character_id: number,
   limit = 50
 ) {
+  // Keep the first authorized private photo available even outside the text history window.
   return query(
-    `SELECT * FROM conversation_history
-     WHERE telegram_id = ? AND character_id = ?
-     ORDER BY created_at ASC, id ASC
-     LIMIT ?`,
-    [telegram_id, character_id, limit]
+    `WITH history AS (
+       SELECT * FROM conversation_history
+       WHERE telegram_id = ? AND character_id = ?
+       ORDER BY created_at ASC, id ASC
+       LIMIT ?
+     ), first_photo AS (
+       SELECT m.* FROM photo_access_grants g
+       JOIN conversation_history m ON m.id = CAST(substr(g.source_ref, 9) AS INTEGER)
+         AND g.source_ref = 'message:' || m.id AND m.telegram_id = g.user_id
+       WHERE g.user_id = ? AND m.character_id = ? AND m.role = 'assistant'
+         AND instr(m.content, '![Selfie](/api/photos/content?photo_id=' || g.photo_id || '&variant=original)') > 0
+       ORDER BY m.created_at ASC, m.id ASC
+       LIMIT 1
+     )
+     SELECT * FROM history
+     UNION ALL
+     SELECT * FROM first_photo WHERE id NOT IN (SELECT id FROM history)
+     ORDER BY created_at ASC, id ASC`,
+    [telegram_id, character_id, limit, telegram_id, character_id]
   )
 }
 

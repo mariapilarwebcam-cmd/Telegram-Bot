@@ -1,6 +1,6 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript')
 const root=path.resolve(__dirname,'..')
-function load(file,extra={},overrides={}){const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,process:{env:{}},URL,Response,Request,Headers,AbortSignal,console,setTimeout,clearTimeout,...extra,require:id=>{if(id in overrides)return overrides[id];if(id.startsWith('.'))return load(path.posix.join(path.posix.dirname(file),id+'.ts'),extra,overrides);throw Error('Unexpected '+id)}});return exports}
+function load(file,extra={},overrides={}){const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,process:{env:{}},URL,Response,Request,Headers,AbortSignal,console,setTimeout,clearTimeout,...extra,require:id=>{if(id in overrides)return overrides[id];if(id.startsWith('.'))return load(path.posix.join(path.posix.dirname(file),id+'.ts'),extra,overrides);throw Error('Unexpected '+id)}});return exports}
 const store=()=>{const data=new Map();return {data,getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}}
 test('view generation rejects A to B to A and unmounted responses',()=>{const s=load('lib/frontend-operation-scope.ts').createViewScope();s.enter('A');const a=s.capture();assert(a());s.enter('B');assert(!a());s.enter('A');assert(!a());const current=s.capture();s.leave();assert(!current())})
 test('persistent multimedia contains pointers only and migrates old session without copying private content',()=>{const local=store(),session=store(),key='s32:pending-image:["123",7]';session.setItem(key,JSON.stringify({version:1,requestId:'original',body:{character_id:7,prompt:'SECRET',recent_messages:['PRIVATE'],commercial_opportunity_id:'op-1'}}));const p=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,session);assert.equal(JSON.parse(p.getItem(key)).requestId,'original');assert(!local.getItem(key).includes('SECRET'));assert(!local.getItem(key).includes('PRIVATE'));assert.equal(session.getItem(key),null);const reopened=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,store());assert.equal(JSON.parse(reopened.getItem(key)).body.character_id,7)})
@@ -52,7 +52,98 @@ test('028 migration rolls back entirely on a disposable representative SQLite sc
 for(const action of ['buyWithStars','buyVipWithStars'])test(action+' session change during SDK loading releases only the invoice never opened',async()=>{let resolve,started,opens=0;const loading=new Promise(r=>resolve=r),ready=new Promise(r=>started=r),h=shopAction(action,()=>{started();return loading}),p=h.run();await ready;h.invalidate();resolve({default:{openInvoice(){opens++}}});await p;assert.equal(opens,0);assert.equal(h.local.data.size,0)})
 test('malformed 429 still respects Retry-After and cannot confirm payment',async()=>{let next;const {startPaymentPoll}=load('lib/payment-poll-client.ts',{setTimeout:(f,ms)=>{next={f,ms};return 1},clearTimeout(){}});const stop=startPaymentPoll({current:()=>true,check:async()=>new Response('not-json',{status:429,headers:{'Retry-After':'30'}}),confirmed:()=>assert.fail('no credit')});for(let i=0;i<20;i++)await Promise.resolve();assert.equal(next.ms,30000);stop()})
 test('VIP confirmation receives recovery allowance only for the exact already credited owner and identity',async()=>{let credited=false;const db={execute:async q=>{if(typeof q==='string')throw Error('unexpected raw SQL');if(q.sql.includes('sqlite_schema'))return {rows:[{name:q.args[0]}]};assert(q.sql.includes('JOIN vip_processed_payments'));assert.deepEqual([...q.args],['123',vipId]);return {rows:credited?[{request_id:vipId}]:[]}}};const api=load('lib/request-recovery.ts',{}, {'./turso':{db}});assert.equal(await api.recoveryRequest('123','purchase',{request_id:vipId},'/api/vip-ton/v2/confirm'),false);credited=true;assert.equal(await api.recoveryRequest('123','purchase',{request_id:vipId},'/api/vip-ton/v2/confirm'),true)})
-for(const file of ['app/chat/[id]/page.tsx','app/shop/page.tsx'])test(file+' pending conversion remains recoverable with zero current gems and a changed visible amount',async()=>{const source=fs.readFileSync(path.join(root,file),'utf8'),ast=ts.createSourceFile('page.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);let init,disabled;function walk(n){if(ts.isVariableDeclaration(n)&&n.name.getText(ast)==='handleExchange')init=n.initializer;if(ts.isJsxAttribute(n)&&n.name.getText(ast)==='disabled'&&n.initializer?.getText(ast).includes('hasPendingExchange'))disabled=n.initializer.expression;ts.forEachChild(n,walk)}walk(ast);const storage=store();storage.setItem('taboo:exchange:v2:123',JSON.stringify({version:1,request_id:vipId,gems:4}));const helper=load('lib/gem-exchange-client.ts'),view=load('lib/frontend-operation-scope.ts').createViewScope();view.enter('123:7');let calls=0,closed=0;const context={exports:{},localStorage:storage,user:{telegram_id:'123',gems:0},gems:0,exchangeAmount:3,exchanging:false,lang:'es',...helper,view:{current:view},viewScope:{current:view},tgFetch:async(url,options)=>{calls++;assert(url.endsWith('/reconcile'));assert.equal(JSON.parse(options.body).request_id,vipId);return Response.json({success:true,protocol:'exchange_v2',request_id:vipId,remaining_gems:0,remaining_bonus_gems:6,exchanged:{gems:4,messages:6}})},setExchanging(){},refresh:async()=>{},setShowExchangeModal:value=>{if(!value)closed++},setExchangeAmount(){},setBlocked(){},alert(){}};vm.runInNewContext(ts.transpileModule('exports.disabled='+disabled.getText(ast)+';exports.action='+init.getText(ast),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,context);assert.equal(context.exports.disabled,false);await context.exports.action();assert.equal(calls,1);assert.equal(closed,1);assert.equal(storage.getItem('taboo:exchange:v2:123'),null)})
+function exchangeModal(storage, props) {
+  let input
+  const jsx=(type, props)=>({type,props})
+  const {default:Modal}=load('components/GemExchangeModal.tsx',{localStorage:storage},{
+    react:{useState:initial=>[input??initial,value=>{input=value}]},
+    'react/jsx-runtime':{jsx,jsxs:jsx},
+    '@/lib/gem-exchange-client':load('lib/gem-exchange-client.ts'),
+    '@/lib/gem-exchange-amount':load('lib/gem-exchange-amount.ts'),
+  })
+  return ()=>Modal(props)
+}
+function modalElement(tree, predicate) {
+  if(Array.isArray(tree))return tree.map(child=>modalElement(child,predicate)).find(Boolean)
+  if(!tree || typeof tree!=='object')return undefined
+  if(predicate(tree))return tree
+  return modalElement(tree.props.children,predicate)
+}
+const exchangeConfirm=tree=>modalElement(tree,node=>node.props.className==='modal-btn primary')
+const exchangeInput=tree=>modalElement(tree,node=>node.type==='input')
+const exchangePreview=tree=>modalElement(tree,node=>node.props['aria-live']==='polite').props.children
+
+for(const lang of ['es','en'])test('custom exchange validates input and previews exact messages in '+lang,()=>{
+  const sent=[]
+  const render=exchangeModal(store(),{owner:'123',gems:100,lang,exchanging:false,onExchange:amount=>sent.push(amount)})
+  for(const preset of [2,10,50,100]){
+    const button=modalElement(render(),node=>node.type==='button'&&node.props.children[0]===preset)
+    assert.equal(button.props.disabled,false)
+    button.props.onClick()
+    assert.equal(exchangeInput(render()).props.value,String(preset))
+    assert.equal(exchangePreview(render())[1],preset/2*3)
+  }
+  for(const invalid of ['','0','3','2.5','2.0','-2','+2',' 2','2\n','2e0','102','6004799503160662','9007199254740992']){
+    exchangeInput(render()).props.onChange({target:{value:invalid}})
+    assert.equal(exchangeInput(render()).props.value,invalid)
+    assert.equal(exchangeConfirm(render()).props.disabled,true)
+    assert.equal(exchangePreview(render())[1],'—')
+    exchangeConfirm(render()).props.onClick()
+  }
+  assert.deepEqual(sent,[])
+  for(const [gems,messages] of [[2,3],[4,6],[6,9],[8,12],[10,15]]){
+    exchangeInput(render()).props.onChange({target:{value:String(gems)}})
+    assert.equal(exchangeConfirm(render()).props.disabled,false)
+    assert.equal(exchangePreview(render())[1],messages)
+    exchangeConfirm(render()).props.onClick()
+  }
+  assert.deepEqual(sent,[2,4,6,8,10])
+})
+
+for(const file of ['app/chat/[id]/page.tsx','app/shop/page.tsx'])test(file+' reconciles the same custom amount with zero current gems',async()=>{
+  const source=fs.readFileSync(path.join(root,file),'utf8')
+  const ast=ts.createSourceFile('page.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX)
+  let handler,modal
+  function walk(node){
+    if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='handleExchange')handler=node.initializer
+    if(ts.isJsxSelfClosingElement(node)&&node.tagName.getText(ast)==='GemExchangeModal')modal=node
+    ts.forEachChild(node,walk)
+  }
+  walk(ast)
+  assert.match(modal.getText(ast),/onExchange=\{handleExchange\}/)
+  const storage=store(),key='taboo:exchange:v2:123'
+  storage.setItem(key,JSON.stringify({version:1,request_id:vipId,gems:6}))
+  const view=load('lib/frontend-operation-scope.ts').createViewScope()
+  view.enter('123:7')
+  let calls=0,closed=0
+  const context={
+    exports:{},localStorage:storage,user:{telegram_id:'123',gems:0},exchanging:false,lang:'es',
+    ...load('lib/gem-exchange-client.ts'),view:{current:view},viewScope:{current:view},
+    tgFetch:async(url,options)=>{
+      calls++
+      assert.match(url,/\/reconcile$/)
+      assert.deepEqual(JSON.parse(options.body),{request_id:vipId,gems:6})
+      return Response.json({success:true,protocol:'exchange_v2',request_id:vipId,
+        remaining_gems:0,remaining_bonus_gems:9,exchanged:{gems:6,messages:9}})
+    },
+    setExchanging(){},refresh:async()=>{},setShowExchangeModal:value=>{if(!value)closed++},
+    setBlocked(){},alert(){},
+  }
+  const action=ts.transpileModule('exports.action='+handler.getText(ast),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText
+  vm.runInNewContext(action,context)
+  let pending
+  const render=exchangeModal(storage,{
+    owner:'123',gems:0,lang:'es',exchanging:false,onExchange:gems=>{pending=context.exports.action(gems)},
+  })
+  assert.equal(exchangeInput(render()).props.disabled,true)
+  assert.equal(exchangePreview(render())[1],9)
+  assert.equal(exchangeConfirm(render()).props.disabled,false)
+  exchangeConfirm(render()).props.onClick()
+  await pending
+  assert.equal(calls,1)
+  assert.equal(closed,1)
+  assert.equal(storage.getItem(key),null)
+})
 
 test('VIP prepared weekly cannot open a wallet when the user selects monthly',async()=>{const h=vipClientHarness();h.storage.setItem('taboo:vip-ton:v2:123',JSON.stringify({version:2,request_id:vipId,plan:'weekly',attempted:false}));await assert.rejects(h.run({...h.options,plan:'monthly'}),/vip_other_intent_pending/);assert.equal(h.calls.length,0);assert.equal(JSON.parse(h.storage.getItem('taboo:vip-ton:v2:123')).plan,'weekly')})
 test('VIP connect resolving after another tab replaced the pointer never overwrites or dispatches it',async()=>{const h=vipClientHarness(),newer='22345678-1234-4234-8234-123456789abc';h.wallet.connect=async()=>{h.storage.setItem('taboo:vip-ton:v2:123',JSON.stringify({version:2,request_id:newer,plan:'monthly',attempted:false}));return 'sender'};await assert.rejects(h.run(h.options),/vip_pending_changed/);assert.equal(JSON.parse(h.storage.getItem('taboo:vip-ton:v2:123')).request_id,newer);assert(!h.calls.some(x=>x==='wallet'||String(x).endsWith('/transfer')))})

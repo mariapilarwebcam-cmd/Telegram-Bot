@@ -4,7 +4,8 @@
 import { TON_DIGITAL_PURCHASES_ENABLED } from '@/lib/digital-purchase-policy'
 import {createViewScope} from '@/lib/frontend-operation-scope'
 import {startPaymentPoll} from '@/lib/payment-poll-client'
-import {requestGemExchange,hasPendingExchange,pendingExchangeAmount} from '@/lib/gem-exchange-client'
+import {requestGemExchange,hasPendingExchange} from '@/lib/gem-exchange-client'
+import GemExchangeModal from '@/components/GemExchangeModal'
 import {requestVipTon,vipTonKey} from '@/lib/vip-ton-client'
 import { useEffect, useState, useRef } from 'react'
 import { tgFetch } from '@/lib/telegram-fetch'
@@ -40,7 +41,6 @@ export default function ShopPage() {
   const [premiumCategory, setPremiumCategory] = useState<'hybrid' | 'gems' | 'messages'>('hybrid')
   
   const [showExchangeModal, setShowExchangeModal] = useState(false)
-  const [exchangeAmount, setExchangeAmount] = useState(2)
   const [exchanging, setExchanging] = useState(false)
 
   const [pendingReference, setPendingReference] = useState<string | null>(null)
@@ -427,21 +427,15 @@ export default function ShopPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[user?.telegram_id,sessionVersion])
 
-  const handleExchange = async () => {
+  const handleExchange = async (amount: number | null) => {
     if (!user || exchanging) return
-    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0)) {
-      alert(lang === 'es' ? 'Debes cambiar un número par de gemas (mínimo 2).' : 'You must exchange an even number of gems (min 2).')
-      return
-    }
-    if (!hasPendingExchange(localStorage,String(user.telegram_id)) && user.gems < exchangeAmount) {
-      alert(lang === 'es' ? 'No tienes suficientes gemas.' : 'Not enough gems.')
-      return
-    }
+    const owner = String(user.telegram_id)
+    if (!hasPendingExchange(localStorage, owner) && (amount === null || user.gems < amount)) return
 
     const isCurrent=view.current.capture()
     setExchanging(true)
     try {
-      const res = await requestGemExchange({owner:String(user.telegram_id),gems:exchangeAmount,storage:localStorage,send:tgFetch})
+      const res = await requestGemExchange({owner,gems:amount,storage:localStorage,send:tgFetch})
       const data = await res.json()
       if(!isCurrent())return
 
@@ -449,7 +443,6 @@ export default function ShopPage() {
         await refresh()
         if(!isCurrent())return
         setShowExchangeModal(false)
-        setExchangeAmount(2)
         alert(lang === 'es' 
           ? `✅ ¡Cambio exitoso! Has recibido ${data.exchanged.messages} mensajes.` 
           : `✅ Success! You received ${data.exchanged.messages} messages.`)
@@ -1134,84 +1127,15 @@ export default function ShopPage() {
         </section>
       )}
 
-      {showExchangeModal && (
-        <div className="modal-backdrop" onClick={() => !exchanging && setShowExchangeModal(false)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <div style={{ fontSize: 40, textAlign: 'center', marginBottom: 8 }}>🔄</div>
-            <h3 className="modal-title" style={{ textAlign: 'center', marginBottom: 4 }}>
-              {lang === 'es' ? 'Cambia tus gemas' : 'Exchange your gems'}
-            </h3>
-            <p className="modal-desc" style={{ textAlign: 'center', marginBottom: 16 }}>
-              {lang === 'es' ? 'Convierte tus Gemas de Pago en Mensajes de Chat.' : 'Convert your Paid Gems into Chat Messages.'}
-            </p>
-
-            <div style={{ background: 'rgba(0,0,0,0.2)', padding: 16, borderRadius: 14, marginBottom: 16 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8 }}>
-                <span style={{ fontSize: 13, color: '#a395c9' }}>{lang === 'es' ? 'Tus gemas:' : 'Your gems:'}</span>
-                <span style={{ fontSize: 14, fontWeight: 700, color: '#f5f0ff' }}>💎 {gems}</span>
-              </div>
-              
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
-                <div style={{ textAlign: 'center', flex: 1 }}>
-                  <p style={{ fontSize: 11, color: '#8b8b9e', margin: '0 0 4px 0' }}>{lang === 'es' ? 'Entregas' : 'You give'}</p>
-                  <p style={{ fontSize: 20, fontWeight: 900, color: '#a855f7', margin: 0 }}>💎 {exchangeAmount}</p>
-                </div>
-                <div style={{ fontSize: 20, color: '#6b6b7e' }}>➡️</div>
-                <div style={{ textAlign: 'center', flex: 1 }}>
-                  <p style={{ fontSize: 11, color: '#8b8b9e', margin: '0 0 4px 0' }}>{lang === 'es' ? 'Recibes' : 'You get'}</p>
-                  <p style={{ fontSize: 20, fontWeight: 900, color: '#22c55e', margin: 0 }}>💌 {Math.floor((exchangeAmount / 2) * 3)}</p>
-                </div>
-              </div>
-            </div>
-
-            <p style={{ fontSize: 11, color: '#a395c9', textAlign: 'center', marginBottom: 8, fontWeight: 600 }}>
-              {lang === 'es' ? 'Selecciona cuántas gemas cambiar:' : 'Select how many gems to exchange:'}
-            </p>
-
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8, marginBottom: 16 }}>
-              {[2, 10, 50, 100].map((amt) => {
-                const isDisabled = gems < amt
-                return (
-                  <button
-                    key={amt}
-                    onClick={() => setExchangeAmount(amt)}
-                    disabled={isDisabled}
-                    style={{
-                      padding: '10px 0',
-                      borderRadius: 10,
-                      background: exchangeAmount === amt ? 'linear-gradient(135deg, #a855f7 0%, #ec4899 100%)' : 'rgba(255,255,255,0.05)',
-                      border: exchangeAmount === amt ? 'none' : '1px solid rgba(255,255,255,0.1)',
-                      color: isDisabled ? '#6b6b7e' : '#fff',
-                      fontSize: 14,
-                      fontWeight: 700,
-                      cursor: isDisabled ? 'not-allowed' : 'pointer',
-                      fontFamily: 'inherit',
-                      opacity: isDisabled ? 0.5 : 1,
-                    }}
-                  >
-                    {amt} 💎
-                  </button>
-                )
-              })}
-            </div>
-
-            <div className="modal-btn-row">
-              <button onClick={() => setShowExchangeModal(false)} disabled={exchanging} className="modal-btn secondary">
-                {lang === 'es' ? 'Cancelar' : 'Cancel'}
-              </button>
-              <button 
-                onClick={handleExchange} 
-                disabled={exchanging || (!hasPendingExchange(localStorage,String(user?.telegram_id)) && (exchangeAmount < 2 || exchangeAmount % 2 !== 0 || gems < exchangeAmount))}
-                className="modal-btn primary"
-                style={{ background: 'linear-gradient(135deg, #22c55e 0%, #16a34a 100%)', boxShadow: '0 4px 16px rgba(34, 197, 94, 0.4)' }}
-              >
-                {exchanging 
-                  ? (lang === 'es' ? 'Cambiando...' : 'Exchanging...') 
-                  : hasPendingExchange(localStorage,String(user?.telegram_id)) ? (lang==='es'?`Recuperar conversion anterior (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gemas)`:`Recover previous exchange (${pendingExchangeAmount(localStorage,String(user?.telegram_id))??'?'} gems)`) : (lang === 'es' ? 'Confirmar Cambio' : 'Confirm Exchange')}
-              </button>
-            </div>
-          </div>
-        </div>
+      {showExchangeModal && user && (
+        <GemExchangeModal
+          lang={lang}
+          gems={gems}
+          owner={String(user.telegram_id)}
+          exchanging={exchanging}
+          onExchange={handleExchange}
+          onClose={() => setShowExchangeModal(false)}
+        />
       )}
 
       {showVipSuccess && (

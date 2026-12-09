@@ -1,8 +1,8 @@
 // Durable identities project the existing gem_transactions ledger; never a second ledger.
 import {creditAcquiredMessages} from './acquired-messages'
+import {validExchangeAmount} from './gem-exchange-amount'
 import type {Client,Transaction} from '@libsql/client'
 export const validExchangeId=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v)
-export const validExchangeAmount=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=2&&v%2===0&&Number.isSafeInteger(v/2*3)
 type SQL=Pick<Client,'execute'>
 export async function exchangeSchemaReady(db:SQL){
  const names=['gem_exchange_operations','exchange_identity_immutable','exchange_no_replace','exchange_no_delete','exchange_ledger_immutable','exchange_ledger_no_delete','exchange_receipt_valid','exchange_ledger_no_replace']

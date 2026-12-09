@@ -34,7 +34,6 @@ if not TELEGRAM_BOT_TOKEN:
     raise RuntimeError("❌ Falta TELEGRAM_BOT_TOKEN")
 
 # ==================== ECONOMÍA ====================
-STARTING_GEMS = 10
 DAILY_MESSAGES = 3
 REFERRAL_MESSAGES = 15
 REFERRAL_MIN_MESSAGES = 10
@@ -989,7 +988,7 @@ async def route_onboarding_state(message: Message, user: dict, language: str, is
     elif state['next'] == 'interest':
         await send_interest_question(message, lang)
     else:
-        await send_mini_app_message(message, lang, is_new_user=is_new_user)
+        await send_mini_app_message(message, int(user['telegram_id']), lang, is_new_user=is_new_user)
 
 
 # ==================== REFERRAL APPLICATION ====================
@@ -1036,24 +1035,36 @@ def get_main_keyboard(language: str) -> ReplyKeyboardMarkup:
     return builder.as_markup(resize_keyboard=True, one_time_keyboard=False, is_persistent=True)
 
 
-async def send_mini_app_message(message: Message, lang: str, is_new_user: bool = False):
+def balance_lines(user: dict, lang: str) -> str:
+    gems = user['gems']
+    messages = user['bonus_gems'] or 0
+    if lang == 'es':
+        return f"💎 Gemas de Pago: *{gems}*\n💌 Mensajes de Chat: *{messages}*"
+    return f"💎 Paid Gems: *{gems}*\n💌 Chat Messages: *{messages}*"
+
+
+async def send_mini_app_message(message: Message, telegram_id: int, lang: str, is_new_user: bool = False):
+    user = await get_user(telegram_id)
+    if user is None:
+        await message.answer(
+            "No pudimos consultar tu saldo. Vuelve a intentar con /start."
+            if lang == 'es' else "We couldn't load your balance. Try /start again."
+        )
+        return
+
+    balance = balance_lines(user, lang)
     if lang == 'es':
         if is_new_user:
             text = (
                 "🎭 *¡Bienvenido a Taboo Realm!*\n\n"
                 "Aquí podrás chatear con personajes únicos de IA.\n\n"
-                f"💎 Te regalamos *{STARTING_GEMS} gemas* para empezar.\n"
+                f"{balance}\n\n"
                 f"🎁 Invita amigos y gana *{REFERRAL_MESSAGES} mensajes* + *5% de sus compras*.\n\n"
                 "👇 Toca el botón para comenzar:"
             )
         else:
-            user = await get_user(message.from_user.id)
-            gems = user['gems'] if user else 0
-            bonus = user.get('bonus_gems', 0) if user else 0
             text = (
-                f"👋 *¡Hola de nuevo!*\n\n"
-                f"💎 Gemas de Pago: *{gems}*\n"
-                f"💌 Mensajes de Chat: *{bonus}*\n\n"
+                f"👋 *¡Hola de nuevo!*\n\n{balance}\n\n"
                 "👇 Toca el botón para continuar:"
             )
     else:
@@ -1061,18 +1072,13 @@ async def send_mini_app_message(message: Message, lang: str, is_new_user: bool =
             text = (
                 "🎭 *Welcome to Taboo Realm!*\n\n"
                 "Here you can chat with unique AI characters.\n\n"
-                f"💎 We gift you *{STARTING_GEMS} gems* to start.\n"
+                f"{balance}\n\n"
                 f"🎁 Invite friends and earn *{REFERRAL_MESSAGES} messages* + *5% of their purchases*.\n\n"
                 "👇 Tap the button to begin:"
             )
         else:
-            user = await get_user(message.from_user.id)
-            gems = user['gems'] if user else 0
-            bonus = user.get('bonus_gems', 0) if user else 0
             text = (
-                f"👋 *Welcome back!*\n\n"
-                f"💎 Paid Gems: *{gems}*\n"
-                f"💌 Chat Messages: *{bonus}*\n\n"
+                f"👋 *Welcome back!*\n\n{balance}\n\n"
                 "👇 Tap the button to continue:"
             )
     await message.answer(text, reply_markup=get_main_keyboard(lang), parse_mode="Markdown")
@@ -1232,10 +1238,11 @@ async def cmd_balance(message: Message):
     if not user:
         return await message.answer("⚠️ Usa /start primero")
     lang = user.get('language', 'es')
+    balance = balance_lines(user, lang)
     if lang == 'es':
-        text = f"💎 *Tu Balance*\n\nGemas de Pago: *{user['gems']}*\n💌 Mensajes de Chat: *{user.get('bonus_gems', 0)}*\n\n💡 Abre la Mini App para más detalles."
+        text = f"💎 *Tu Balance*\n\n{balance}\n\n💡 Abre la Mini App para más detalles."
     else:
-        text = f"💎 *Your Balance*\n\nPaid Gems: *{user['gems']}*\n💌 Chat Messages: *{user.get('bonus_gems', 0)}*\n\n💡 Open the Mini App for more details."
+        text = f"💎 *Your Balance*\n\n{balance}\n\n💡 Open the Mini App for more details."
     await message.answer(text, parse_mode="Markdown")
 
 
