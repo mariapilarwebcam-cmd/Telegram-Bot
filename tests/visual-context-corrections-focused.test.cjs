@@ -40,7 +40,7 @@ for(const gender of ['male','female'])test('default clothing '+gender+' respects
   if(level>=4)assert.match(sensual.prompt,gender==='male'?/silk shirt|opaque briefs|lounge shorts/:/evening dress|lingerie|lace top/);
   else assert.match(sensual.prompt,/Maximum content: SFW/);
   if(gender==='male')assert.doesNotMatch(sensual.prompt,/evening dress|lingerie|skirt|lace top/);
-  assert.match(sensual.prompt,/face completely hidden/);
+  assert.match(sensual.prompt,/natural, well-defined facial features/);
   assert.match(compose({...base,level,hint:'loose sweater'}).prompt,/loose-fitting opaque sweater/);
  }
  const gift=compose({...base,level:1,isGiftPhoto:true,outfitKey:gender==='male'?'outfit_male_firefighter':'outfit_maid_sexy',outfitPrompt:gender==='male'?'opaque firefighter outfit':'opaque maid outfit'});
@@ -51,7 +51,7 @@ function context(){
  let memory={user_id:'u',character_id:1,epoch:'a'.repeat(32),revision:1,enabled:1,memory:{...policy.emptyMemory(),items:[{kind:'preference',text:'Me gusta el jazz',source:1,confirmed:true}]}};
  let semantic={fields:{scene:'gym interior'},semantic:true,privateScope:'scope'};
  const overrides={'readMemory':async()=>memory,filterRecentMemory:(_state,rows)=>rows};
- const local=loader({'@/lib/narrative-memory':overrides,'@/lib/narrative-memory-policy':{...policy,NARRATIVE_MEMORY_ENABLED:true},'./visual-context-state':{loadVisualPresentation:async()=>semantic}});
+ const local=loader({'@/lib/narrative-memory':overrides,'@/lib/narrative-memory-policy':{...policy,NARRATIVE_MEMORY_ENABLED:true},'./acquired-messages':{hasActiveMemoryVip:async()=>true},'./visual-context-state':{loadVisualPresentation:async()=>semantic}});
  const lib=local('lib/turbo-visual-context.ts'),db={execute:async()=>({rows:[{id:1,role:'user',content:'hello'}]})};
  return {lib,db,get memory(){return memory},set memory(m){memory=m},get semantic(){return semantic},set semantic(s){semantic=s},read:()=>lib.loadTurboVisualContext(db,'u',1,4,undefined,'female')};
 }

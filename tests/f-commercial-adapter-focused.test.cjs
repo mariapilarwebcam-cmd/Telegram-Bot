@@ -9,7 +9,7 @@ test('F accepted generation preserves economic5 and visible face with visual1; r
  assert.equal(prepared.opportunity?.mode,'generate',JSON.stringify(prepared));assert.equal(h.calls.generate,0)
  const i=h.input({body:{photo_protocol:1,is_direct_request:false,commercial_opportunity_id:prepared.opportunity.id}}),r=await h.api.dispatchProtectedImage(i)
  assert.equal(r.status,200,JSON.stringify({r,...h.diagnostic()}));const terms=JSON.parse(h.native.prepare('SELECT snapshot_json FROM multimedia_operation_details').get().snapshot_json).terms
- assert.equal(terms.economicSelection.level,5);assert.equal(terms.plan.level,5);assert.equal(terms.plan.renderLevel,1);assert.equal(terms.plan.faceLevel,5);assert.equal(terms.plan.providerRequest.level,1);assert.match(terms.plan.prompt,/face may be fully visible/);assert.doesNotMatch(terms.plan.prompt,/lingerie/)
+ assert.equal(terms.economicSelection.level,5);assert.equal(terms.plan.level,5);assert.equal(terms.plan.renderLevel,1);assert.equal(terms.plan.faceLevel,5);assert.equal(terms.plan.providerRequest.level,1);assert.match(terms.plan.prompt,/natural, well-defined facial features/);assert.doesNotMatch(terms.plan.prompt,/lingerie/)
  assert.equal(h.calls.usedInput.level,1);assert.equal(r.body.level,5);assert.equal(r.body.cost,0);assert.equal(r.body.is_locked,true);assert.equal(h.calls.generate,1)
  assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,100)
  const replay=await h.api.dispatchProtectedImage(i);assert.equal(replay.body.message_id,r.body.message_id);assert.equal(h.calls.generate,1)

@@ -17,18 +17,19 @@ test('requested beach presentation specifies separate garments, secured ponytail
  const c=compose({...base,hint:'tropical beach, sunny afternoon, blue two-piece swimsuit, ponytail, standing, smile, full-body'});
  assert.match(c.prompt,/curvy natural body proportions/);assert.match(c.prompt,/warm brown eyes, soft feminine facial features/);
  assert.match(c.prompt,/blue opaque two-piece bikini set with a separate top and bottom, visible midriff between the two pieces, exactly two separate garments/);
- assert.match(c.prompt,/hair gathered and secured in a single ponytail/);assert.match(c.prompt,/preserving original hair color, volume and texture/);assert.match(c.prompt,/entire body from head to feet visible within frame, both feet included, no cropped legs/);
- assert.match(c.prompt,/no visible nipples, no explicit sexual acts/);assert.match(c.prompt,/face may be fully visible/);
- assert.equal(JSON.parse(c.presentationSignature).identityRevision,3);assert.equal(JSON.parse(c.presentationSignature).descriptionPolicy,5);assert.equal(c.compositorVersion,9);
+ assert.match(c.prompt,/hair gathered and secured in a single ponytail/);assert.match(c.prompt,/preserving original hair color, volume and texture/);assert.match(c.prompt,/full-length portrait from head to feet, both feet in frame/);
+ assert.match(c.prompt,/no visible nipples, no explicit sexual acts/);assert.match(c.prompt,/natural, well-defined facial features/);
+ assert.equal(JSON.parse(c.presentationSignature).identityRevision,3);assert.equal(JSON.parse(c.presentationSignature).descriptionPolicy,5);assert.equal(c.compositorVersion,10);
  const old=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'fixtures/visual/beach-composition-before.json'),'utf8'));
  const pool=load('lib/runware-turbo-pool.ts').buildTurboPoolKey;assert.notEqual(pool({...base,...c}),pool({...base,...old}));
 });
-test('facial rights and all five content ceilings remain authoritative with approved body identity',()=>{
+test('all five content ceilings preserve the approved facial and body identity',()=>{
  for(let level=1;level<=5;level++){
   const c=compose({...base,level,faceLevel:level,hint:'blue two-piece swimsuit, ponytail, full-body'});
   assert.match(c.prompt,/curvy natural body proportions/);
-  if(level<=3){assert.doesNotMatch(c.prompt,/wearing .*two-piece bikini/);assert.match(c.prompt,/Maximum content: SFW/);assert.doesNotMatch(c.prompt,/warm brown eyes|soft feminine facial features/)}
-  if(level<=2)assert.match(c.prompt,/face completely hidden/);
+  if(level<=3){assert.doesNotMatch(c.prompt,/wearing .*two-piece bikini/);assert.match(c.prompt,/Maximum content: SFW/)}
+  assert.match(c.prompt,/warm brown eyes, soft feminine facial features/);
+  assert.match(c.prompt,/natural, well-defined facial features/);
   assert.match(c.prompt,/no directly visible genitals, no visible nipples/);
  }
 });

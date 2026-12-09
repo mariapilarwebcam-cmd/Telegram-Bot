@@ -17,7 +17,7 @@ test('72 source-bound identities and five levels: no unverified morphology, one 
   const identity=identities.characterVisualIdentity(k),source=fs.readFileSync(path.join(__dirname,'../public',identity.referenceFile));assert.equal(crypto.createHash('sha256').update(source).digest('hex'),manifest[k].sha256);assert.equal(identity.referenceSHA256,manifest[k].sha256);
   for(let level=1;level<=5;level++){
    const p=catalog.CHARACTER_IMAGE_PROFILES[k],r=compose({characterKey:k,profile:p,gender:k.split('_')[0],level});
-   assert.equal(r.compositorVersion,9);assert.equal(r.prompt.split(p.identity.trigger).length-1,1);assert.doesNotMatch(k===key?r.prompt.replace('curvy natural body proportions',''):r.prompt,forbidden,k);assert.match(r.prompt,/wearing/);assert.match(r.prompt,/illustration/);assert.match(r.prompt,/framing|shot|portrait/);assert.match(r.prompt,/face completely hidden|face only partially visible|face may be fully visible/);
+   assert.equal(r.compositorVersion,10);assert.equal(r.prompt.split(p.identity.trigger).length-1,1);assert.doesNotMatch(k===key?r.prompt.replace('curvy natural body proportions',''):r.prompt,forbidden,k);assert.match(r.prompt,/wearing/);assert.match(r.prompt,/illustration/);assert.match(r.prompt,/framing|shot|portrait/);assert.match(r.prompt,/natural, well-defined facial features/);
    assert.equal(p.identity.weight,1);assert.equal(p.steps,8);assert.equal(p.CFGScale,1);assert.equal(p.width,768);assert.equal(p.height,1024);assert(r.prompt.length<3000);
   }
  }
@@ -39,7 +39,7 @@ test('emotion and existing personality become visible expressions, without raw b
  const sad=compose({...base,mood:'emotional_vulnerable'}),happy=compose({...base,mood:'playful_laughing'});
  assert.match(sad.prompt,/subdued reflective expression/);assert.match(happy.prompt,/lighthearted smile/);assert.notEqual(sad.presentationSignature,happy.presentationSignature);assert.doesNotMatch(sad.prompt,/Best friend|conflicted loyalties|betrayal/i);
  assert.match(compose({...base,hint:'serious',mood:'playful_laughing'}).prompt,/composed serious expression/);
- assert.doesNotMatch(compose({...base,faceLevel:1,mood:'playful_laughing'}).prompt,/smile|expression|brown eyes/);
+ assert.equal(compose({...base,faceLevel:1,mood:'playful_laughing'}).prompt,happy.prompt);
 });
 test('all six F scene keys stay canonical and deterministically reproducible',()=>{
  for(const scene of ['garden','bedroom','bathroom','sunset_beach','kitchen_intimacy','post_workout'])assert.equal(compose({...base,hint:scene,contextTurns:[]}).sceneKey,scene);
@@ -59,7 +59,7 @@ test('scoped learned preferences retain precedence and reject tags belonging to 
  assert.equal(compose({...base,preferences:['turbo:male_actor:bedroom','turbo:'+key+':garden']}).sceneKey,'garden');
  assert.equal(compose({...base,hint:'forest',preferences:['turbo:'+key+':garden']}).sceneKey,'forest trail');
 });
-test('v8 pool fingerprint includes visual identity/context and excludes experimental flag-dependent reference loading',()=>{
+test('v10 pool fingerprint includes visual identity/context and excludes experimental flag-dependent reference loading',()=>{
  const pool=load('lib/runware-turbo-pool.ts').buildTurboPoolKey,a=compose({...base,hint:'garden'}),b=compose({...base,hint:'forest'});
  assert.notEqual(pool({...base,...a}),pool({...base,...b}));assert.notEqual(pool({...base,...a}),pool({...base,...a,compositorVersion:7}));
  const privateA=compose({...base,memoryPresentation:{scene:'library with bookshelves'},privacyScope:'ownerA'}),privateB=compose({...base,memoryPresentation:{scene:'library with bookshelves'},privacyScope:'ownerB'});
@@ -78,10 +78,10 @@ test('forgotten preferences and source fragments stay out of recent visual conte
  const h=memory(t);let s=await h.state();s.memory.items=[{id:'read',kind:'preference',text:'I like reading.',key:'likes:reading',source:0,start:0,end:15,confirmed:true}];s=await h.lib.saveMemory(h.db,s,s.memory);
  await h.lib.mutateMemory(h.db,s,{type:'forget',id:'read'});const r=await visual.loadTurboVisualContext(h.db,'u',1,3);assert.equal(Object.keys(r.memoryPresentation).length,0);
 });
-test('memory controls lower intensity without revoking face rights; current explicit tone reset wins',async t=>{
+test('memory controls lower intensity while preserving facial identity; current explicit tone reset wins',async t=>{
  const h=memory(t);let s=await h.state();s.memory.pace='sfw';await h.lib.saveMemory(h.db,s,s.memory);
  const r=await visual.loadTurboVisualContext(h.db,'u',1,5),c=compose({...base,level:5,faceLevel:5,maximumLevel:r.policy.effectiveLevel});
- assert.match(c.prompt,/Maximum content: SFW/);assert.match(c.prompt,/face may be fully visible/);
+ assert.match(c.prompt,/Maximum content: SFW/);assert.match(c.prompt,/natural, well-defined facial features/);
  assert.equal((await visual.loadTurboVisualContext(h.db,'u',1,5,'back to the usual tone')).policy.effectiveLevel,5);
 });
 test('Turbo adapter rejects enabling img2img and historical combined requests before HTTP; text LoRA payload is unchanged technically',async()=>{

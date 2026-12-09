@@ -52,7 +52,7 @@ test('lower preference, history, explicit reset and assistant isolation',()=>{
 test('softened images do not use higher defaults and get distinct versioned keys',()=>{
  const key='female_best_friends_gf',profile=registry.CHARACTER_IMAGE_PROFILES[key],base={characterKey:key,profile,gender:'female',level:4}
  const normal=composeTurboPrompt({...base,hint:'garden'}),soft=composeTurboPrompt({...base,hint:'garden, menos intensidad'})
- assert.equal(normal.compositorVersion,9);assert.equal(soft.sceneKey,'garden')
+ assert.equal(normal.compositorVersion,10);assert.equal(soft.sceneKey,'garden')
  assert.doesNotMatch(soft.prompt,/lingerie|boudoir/)
  assert.notEqual(buildTurboPoolKey({...normal,...base}),buildTurboPoolKey({...soft,...base}))
  const historical={...normal,...base,compositorVersion:1,outfitSignature:'default:1:historical'}
@@ -107,7 +107,7 @@ test('Corrective Turbo effective level controls expression and default scene',()
  for(const level of [2,3,4,5]){
   const result=composeTurboPrompt({characterKey:key,profile,gender:'female',level,hint:'solo amistad'})
   assert(['uncluttered portrait background','quiet terrace','green park with trees'].includes(JSON.parse(result.presentationSignature).fields.scene));assert.match(result.prompt,/Maximum content: SFW/)
-  assert.match(result.prompt,level<=2?/face completely hidden/:level===3?/face only partially visible/:/face may be fully visible/)
+  assert.match(result.prompt,/natural, well-defined facial features/)
   assert.doesNotMatch(result.prompt,/seductive playful expression|intimate bedroom|boudoir/)
  }
 })

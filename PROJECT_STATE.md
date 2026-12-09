@@ -1,3 +1,9 @@
+## Fase 7 · Identidad visual Turbo v10 - 09/12/2026
+
+El propietario confirmó una foto correcta de Elena en v8 y una foto frontal sin rasgos de Natalia generada en v9 con nivel facial 1 y un prompt que pedía una toma desde atrás. Turbo v10 conserva todos los descriptores de identidad del catálogo y pide rasgos naturales cuando el rostro está en cuadro, en los 72 personajes y cinco niveles. La pose, la perspectiva y la expresión siguen su contexto habitual. El nivel facial se conserva en las operaciones y en la selección del catálogo, sin imponer el encuadre en v10. El nivel de presentación mantiene los límites de contenido y las prendas opacas iniciales. El catálogo distingue v10 de v8 y v9 por clave exacta y coincidencia flexible.
+
+Validación local de 206 pruebas focalizadas, TypeScript y `git diff --check`. SQL de exclusión para la foto `8cbb0aff-715a-4de7-b690-df709685e591` comprobado contra el esquema del respaldo y mediante ejecución sintética en SQLite. El propietario conserva el control de la ejecución remota. Pendientes de aprobación del diff y validación visual real. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Composición visual Turbo v9 - 09/12/2026
 
 El propietario confirmó que la foto de Camila `c53451a6-9cd6-47ca-b912-78acdfca9176`, operación 6, mensaje 188 e imagen 18, se produjo con nivel facial 1 y un prompt que combinaba encuadre a tres cuartos con rostro oculto. El compositor v9 usa una toma desde atrás en niveles faciales 1 y 2, perfil parcial en nivel 3 y la identidad facial completa en niveles 4 y 5. Refuerza la descripción de prendas opacas en los niveles de presentación iniciales. Las dos rutas de selección del catálogo distinguen v8 de v9. Se conservan los parámetros de Runware, los 72 LoRA y la lógica económica.

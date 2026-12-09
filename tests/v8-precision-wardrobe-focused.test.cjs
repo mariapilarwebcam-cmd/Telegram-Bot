@@ -4,7 +4,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const {loader}=require('./helpers/narrative-memory-harness.cjs'),load=loader(),registry=load('lib/character-image-profiles.ts'),compose=load('lib/runware-turbo-compositor.ts').composeTurboPrompt,visual=load('lib/turbo-visual-context.ts');
 const key='female_best_friends_gf',profile=registry.CHARACTER_IMAGE_PROFILES[key],base={characterKey:key,profile,gender:'female',level:3,faceLevel:4};
 test('pilot keeps the accredited precise hair description and permanent identity without body redesign',()=>{
- const c=compose(base);assert.equal(c.compositorVersion,9);assert.match(c.prompt,/long voluminous wavy dark brown hair/);assert.match(c.prompt,/original eye color and shape/);assert.match(c.prompt,/original hair color, texture and type/);assert.match(c.prompt,/body structure and proportions/);assert.match(c.prompt,/curvy natural body proportions/);assert.equal(c.prompt.match(/curvy/g)?.length,1);assert.doesNotMatch(c.prompt.replace('curvy natural body proportions',''),/curvy|muscular|slim|busty|hourglass/);
+ const c=compose(base);assert.equal(c.compositorVersion,10);assert.match(c.prompt,/long voluminous wavy dark brown hair/);assert.match(c.prompt,/original eye color and shape/);assert.match(c.prompt,/original hair color, texture and type/);assert.match(c.prompt,/body structure and proportions/);assert.match(c.prompt,/curvy natural body proportions/);assert.equal(c.prompt.match(/curvy/g)?.length,1);assert.doesNotMatch(c.prompt.replace('curvy natural body proportions',''),/curvy|muscular|slim|busty|hourglass/);
 });
 test('white t-shirt and blue jeans do not append a shirt or another pair of jeans',()=>{
  const c=compose({...base,hint:'park, white t-shirt, blue jeans, standing, smiling, daylight, waist up'});
@@ -42,12 +42,13 @@ test('loose clothing is preserved on request and in conversation, including a re
  assert.match(compose({...base,hint:'ropa holgada'}).prompt,/loose-fitting opaque casual top and trousers/);
 });
 test('acquired outfits and gift ceiling stay authoritative over preferences and free clothing hints',()=>{
- const gift=compose({...base,level:1,faceLevel:1,outfitKey:'outfit_maid_sexy',outfitPrompt:'opaque maid outfit',isGiftPhoto:true,hint:'loose sweater'});assert.match(gift.prompt,/wearing opaque maid outfit/);assert.doesNotMatch(gift.prompt,/wearing .*sweater/);assert.match(gift.prompt,/face completely hidden/);
+ const gift=compose({...base,level:1,faceLevel:1,outfitKey:'outfit_maid_sexy',outfitPrompt:'opaque maid outfit',isGiftPhoto:true,hint:'loose sweater'});assert.match(gift.prompt,/wearing opaque maid outfit/);assert.doesNotMatch(gift.prompt,/wearing .*sweater/);assert.match(gift.prompt,/natural, well-defined facial features/);
  const high=compose({...base,level:4,outfitKey:'outfit_sheer_white',outfitPrompt:'white transparent dress, opaque lining',hint:'lingerie'});assert.match(high.prompt,/wearing white transparent dress, opaque lining/);
  assert.throws(()=>compose({...base,level:1,outfitKey:'outfit_sheer_white',outfitPrompt:'white transparent dress, opaque lining'}),/incompatible/);
 });
-test('higher visual aesthetics cannot unlock the face and changed descriptions have distinct compatibility fingerprints',()=>{
- const pool=load('lib/runware-turbo-pool.ts').buildTurboPoolKey,a=compose({...base,level:5,faceLevel:1,hint:'lingerie'});assert.match(a.prompt,/face completely hidden/);assert.doesNotMatch(a.prompt,/face may be fully visible/);
+test('facial identity is independent of the level and changed descriptions have distinct compatibility fingerprints',()=>{
+ const pool=load('lib/runware-turbo-pool.ts').buildTurboPoolKey,a=compose({...base,level:5,faceLevel:1,hint:'lingerie'});
+ assert.match(a.prompt,/natural, well-defined facial features/);assert.equal(a.prompt,compose({...base,level:5,faceLevel:5,hint:'lingerie'}).prompt);
  const b=compose({...base,hint:'fitted white t-shirt and high-waisted blue jeans'}),c=compose({...base,hint:'loose white t-shirt and blue jeans'});assert.notEqual(pool({...base,...b}),pool({...base,...c}));assert.equal(JSON.parse(b.presentationSignature).descriptionPolicy,5);
 });
 test('untrusted physical qualifiers and explicit-content requests remain excluded',()=>{

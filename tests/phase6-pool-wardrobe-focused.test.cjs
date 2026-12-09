@@ -14,20 +14,25 @@ test('flexible lookup accepts compatible unseen photo while exact lookup misses;
  assert.equal((await h.delivery.listReusablePhotos(h.db,{...h.query(d),match:undefined})).length,0);
  assert.equal(h.n.prepare('SELECT count(*) n FROM photo_access_grants').get().n,0);
 });
-test('version 8 membership cannot match version 9 through the index or the exact key',async t=>{
- const h=fixture(t),current=h.descriptor(),historical=h.descriptor({compositorVersion:8});
- assert.notEqual(historical.contract,current.contract);assert.equal(h.matching.poolMatchCompatible(current,historical),false);
- await h.save(historical,1);await h.save(current,2);
- const flexible=await h.delivery.listReusablePhotos(h.db,h.query(current));assert.deepEqual(flexible.map(row=>Number(row.id)),[2]);
+test('versions 8 and 9 cannot match version 10 through the index or the exact key',async t=>{
+ const h=fixture(t),current=h.descriptor();
+ for(const version of [8,9]){
+  const historical=h.descriptor({compositorVersion:version});
+  assert.notEqual(historical.contract,current.contract);assert.equal(h.matching.poolMatchCompatible(current,historical),false);
+  await h.save(historical,version);
+ }
+ await h.save(current,10);
+ const flexible=await h.delivery.listReusablePhotos(h.db,h.query(current));assert.deepEqual(flexible.map(row=>Number(row.id)),[10]);
  const key=h.load('lib/runware-turbo-pool.ts').buildTurboPoolKey,profile={model:'synthetic-z-turbo',version:1,identity:{model:'synthetic-lora',trigger:'synthetic',weight:1},steps:8,CFGScale:1,width:768,height:1024};
  const input={characterKey:current.character,profile,level:2,sceneKey:'garden',outfitSignature:'unselected',presentationSignature:'same'};
- const previousKey=key({...input,compositorVersion:8}),currentKey=key({...input,compositorVersion:9});
- assert.notEqual(previousKey,currentKey);
- for(const [id,tag] of [[1,previousKey],[2,currentKey]]){
+ const currentKey=key({...input,compositorVersion:10});
+ for(const id of [8,9,10]){
+  const tag=key({...input,compositorVersion:id});
+  if(id!==10)assert.notEqual(tag,currentKey);
   h.n.prepare('UPDATE generated_images SET tag_key=? WHERE id=?').run(tag,id);
   h.n.prepare("UPDATE photo_assets SET metadata_json=json_set(metadata_json,'$.poolKey',?) WHERE id=(SELECT photo_id FROM photo_asset_aliases WHERE image_id=?)").run(tag,id);
  }
- const exact=await h.delivery.listReusablePhotos(h.db,{...h.query(current),match:undefined,tagKey:currentKey});assert.deepEqual(exact.map(row=>Number(row.id)),[2]);
+ const exact=await h.delivery.listReusablePhotos(h.db,{...h.query(current),match:undefined,tagKey:currentKey});assert.deepEqual(exact.map(row=>Number(row.id)),[10]);
 });
 test('mandatory filters apply before candidate LIMIT',async t=>{
  const h=fixture(t),d=h.descriptor();await h.save(d,1);

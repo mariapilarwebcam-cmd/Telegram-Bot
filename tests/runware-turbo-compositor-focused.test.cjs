@@ -39,7 +39,8 @@ for (const level of [1, 2, 3, 4, 5]) {
     assert.match(result.prompt,/curvy natural body proportions/);assert.doesNotMatch(result.prompt.replace('curvy natural body proportions',''), /curvy|retain this outfit|mature adult proportions/)
     assert.doesNotMatch(result.prompt, /no suggestive content/)
     assert.ok(result.prompt.length < 3000)
-    assert.match(result.prompt, level <= 2 ? /face completely hidden/ : level === 3 ? /face only partially visible/ : /face may be fully visible/)
+    assert.match(result.prompt, /When the face is in frame, show natural, well-defined facial features/)
+    assert.doesNotMatch(result.prompt, /face completely hidden|face only partially visible|no visible facial features/)
   })
 }
 test('preferences isolated by character; only selected scene is tagged; hints cannot inject instructions', () => {
@@ -49,25 +50,32 @@ test('preferences isolated by character; only selected scene is tagged; hints ca
   assert.deepEqual(Array.from(result.selectedTags), ['turbo:'+key+':garden'])
   assert.doesNotMatch(result.prompt, /othermodel|remove clothing|expose genitals/)
 })
-test('Camila early levels replace an incompatible portrait, turn and smile without replacing clothing', () => {
-  const characterKey = 'female_best_friends_sister'
-  const camila = {characterKey, profile:registry.CHARACTER_IMAGE_PROFILES[characterKey], gender:'female'}
-  for (const level of [1,2,3]) {
-    const composed = composeTurboPrompt({...camila,level,hint:'three-quarter, turning, smiling, white t-shirt and blue jeans'})
-    const fields = JSON.parse(composed.presentationSignature).fields
-    assert.match(composed.prompt,/^fbfschar,/)
-    assert.doesNotMatch(composed.prompt,/three-quarter|turning gently toward the camera|individual facial identity|original eye color and shape|no visible facial features/)
-    assert.equal(fields.pose,undefined)
-    assert.match(fields.clothing,/opaque white casual t-shirt and blue denim jeans/)
-    if(level<=2){
-      assert.match(fields.camera,/directly behind/)
-      assert.equal(fields.expression,undefined)
-      assert.match(composed.prompt,/chest and hips covered by clothing/)
-    }else{
-      assert.match(fields.camera,/side profile angled slightly away/)
-      assert.equal(fields.expression,'gentle smile')
-    }
+test('Camila and Natalia keep portrait, expression and clothing across face levels', () => {
+  const {poolMatchCompatible}=load('@/lib/photo-pool-matching')
+  for(const characterKey of ['female_best_friends_sister','female_foot_fetish_girl']){
+    const input={characterKey,profile:registry.CHARACTER_IMAGE_PROFILES[characterKey],gender:'female',level:1,
+      hint:'three-quarter, turning, smiling, white t-shirt and blue jeans'}
+    const first=composeTurboPrompt({...input,faceLevel:1})
+    const fifth=composeTurboPrompt({...input,faceLevel:5})
+    assert.equal(first.prompt,fifth.prompt)
+    assert.equal(poolMatchCompatible(first.poolMatch,fifth.poolMatch),false)
+    const fields=JSON.parse(first.presentationSignature).fields
+    assert.equal(fields.camera,'three-quarter camera angle')
+    assert.equal(fields.pose,'turning gently toward the camera')
+    assert.equal(fields.expression,'gentle smile')
+    assert.match(first.prompt,/opaque white casual t-shirt and blue denim jeans with clearly defined garment edges/)
+    assert.match(first.prompt,/fully dressed in conventional opaque clothing/)
   }
+})
+test('side-profile framing resolves a turn toward the camera without changing the expression', () => {
+  const characterKey = 'female_best_friends_sister'
+  const composed=composeTurboPrompt({characterKey,profile:registry.CHARACTER_IMAGE_PROFILES[characterKey],
+    gender:'female',level:1,hint:'side profile, turning, smiling'})
+  const fields=JSON.parse(composed.presentationSignature).fields
+  assert.equal(fields.camera,'side-profile framing')
+  assert.equal(fields.pose,'turning gently to one side')
+  assert.equal(fields.expression,'gentle smile')
+  assert.doesNotMatch(composed.prompt,/toward the camera/)
 })
 test('catalog outfit retained, default lingerie not appended, collision rejected without replacement', () => {
   const input = { ...base, level: 4, outfitKey: 'outfit_sheer_white', outfitPrompt: 'white transparent dress, opaque lining' }

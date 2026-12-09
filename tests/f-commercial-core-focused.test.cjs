@@ -28,14 +28,12 @@ test('030 preserves strict source ownership and ordering',async t=>{
  assert.throws(()=>db.exec("UPDATE commercial_controls SET context_json='invalid'"),/CHECK/)
  assert.throws(()=>db.exec("UPDATE commercial_controls SET context_revision=-1"),/CHECK/)
 })
-test('reduced intensity preserves earned face rights and separates pool keys',()=>{
- const {compile}=require('./helpers/photo-rights-harness.cjs'),policy=require('./helpers/content-policy.cjs')
- const outfits=compile('lib/runware-turbo-outfits.ts',{'@/lib/outfits':compile('lib/outfits.ts'),'@/lib/content-policy':policy})
- const compositor=compile('lib/runware-turbo-compositor.ts',{'@/lib/runware-turbo-outfits':outfits,'@/lib/content-policy':policy})
+test('reduced intensity keeps the same facial identity while keeping pool keys separate',()=>{
+ const compositor=load('lib/runware-turbo-compositor.ts')
  const profile={model:'x',version:1,identity:{model:'x',trigger:'adult_trigger',weight:1},steps:4,CFGScale:1,width:512,height:768}
- const full=compositor.composeTurboPrompt({characterKey:'female_model',gender:'female',profile,level:1,faceLevel:5}),hidden=compositor.composeTurboPrompt({characterKey:'female_model',gender:'female',profile,level:1,faceLevel:1})
- assert(full.prompt.includes('face may be fully visible'));assert(!full.prompt.includes('lingerie'));assert(hidden.prompt.includes('face completely hidden'))
- const pool=load('lib/runware-turbo-pool.ts');assert.notEqual(pool.buildTurboPoolKey({...full,characterKey:'female_model',profile,level:1}),pool.buildTurboPoolKey({...hidden,characterKey:'female_model',profile,level:1}))
+ const full=compositor.composeTurboPrompt({characterKey:'female_model',gender:'female',profile,level:1,faceLevel:5}),initial=compositor.composeTurboPrompt({characterKey:'female_model',gender:'female',profile,level:1,faceLevel:1})
+ assert.match(full.prompt,/natural, well-defined facial features/);assert.doesNotMatch(full.prompt,/lingerie/);assert.equal(initial.prompt,full.prompt)
+ const pool=load('lib/runware-turbo-pool.ts');assert.notEqual(pool.buildTurboPoolKey({...full,characterKey:'female_model',profile,level:1}),pool.buildTurboPoolKey({...initial,characterKey:'female_model',profile,level:1}))
 })
 test('copy covers72 identities and5levels without claims of generation',()=>{
  const copy=load('lib/commercial-copy.ts'),personalities=load('lib/character-personalities.ts')

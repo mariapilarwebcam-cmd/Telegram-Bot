@@ -72,7 +72,7 @@ test('all72 characters, five levels, genders and face ceilings use validated com
  for(const [characterKey,profile] of Object.entries(profiles))for(let level=1;level<=5;level++){
   const gender=characterKey.startsWith('male_')?'male':'female',clothing=p.renderVisual('clothing',{base:gender==='male'?'athletic shirt and shorts':'athletic top and leggings',mod:['blue','sporty']},level,gender);
   const r=compose({characterKey,profile,gender,level,faceLevel:1,semantic:true,semanticFields:{scene:'gym interior',clothing,expression:'calm attentive expression',pose:'resting after exercise'},semanticScope:'relation-synthetic'});
-  assert.match(r.prompt,/gym interior/);assert.match(r.prompt,/athletic/);assert.match(r.prompt,/face completely hidden/);assert.equal(r.privateVisual,true);assert.equal(r.selectedTags.length,0);count++;
+  assert.match(r.prompt,/gym interior/);assert.match(r.prompt,/athletic/);assert.match(r.prompt,/natural, well-defined facial features/);assert.equal(r.privateVisual,true);assert.equal(r.selectedTags.length,0);count++;
  }
  assert.equal(count,360);
  for(const level of [1,2,3])assert.equal(p.renderVisual('clothing',{base:'two-piece swimsuit'},level,'female'),undefined);
