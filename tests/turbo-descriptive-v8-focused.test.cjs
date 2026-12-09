@@ -1,7 +1,12 @@
 
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),vm=require('node:vm'),ts=require('typescript');
-const {loader,fixture:memory}=require('./helpers/narrative-memory-harness.cjs'),load=loader();
+const {loader,fixture:memoryFixture}=require('./helpers/narrative-memory-harness.cjs'),load=loader();
+function memory(t){
+ const h=memoryFixture(t)
+ h.native.exec("CREATE TABLE subscriptions(telegram_id TEXT, status TEXT, expires_at TEXT); INSERT INTO subscriptions VALUES('u','active','2099-01-01')")
+ return h
+}
 const catalog=load('lib/character-image-profiles.ts'),compose=load('lib/runware-turbo-compositor.ts').composeTurboPrompt,visual=load('lib/turbo-visual-context.ts');
 const key='female_best_friends_gf',profile=catalog.CHARACTER_IMAGE_PROFILES[key],base={characterKey:key,profile,gender:'female',level:3,faceLevel:4};
 const forbidden=/curvy|voluptuous|busty|muscular|slender|petite|bodybuilder|hourglass|larger breasts|Character temperament context|Identity sources? supplied|Optional learned preference|Narrative facts/i;
@@ -12,7 +17,7 @@ test('72 source-bound identities and five levels: no unverified morphology, one 
   const identity=identities.characterVisualIdentity(k),source=fs.readFileSync(path.join(__dirname,'../public',identity.referenceFile));assert.equal(crypto.createHash('sha256').update(source).digest('hex'),manifest[k].sha256);assert.equal(identity.referenceSHA256,manifest[k].sha256);
   for(let level=1;level<=5;level++){
    const p=catalog.CHARACTER_IMAGE_PROFILES[k],r=compose({characterKey:k,profile:p,gender:k.split('_')[0],level});
-   assert.equal(r.compositorVersion,8);assert.equal(r.prompt.split(p.identity.trigger).length-1,1);assert.doesNotMatch(k===key?r.prompt.replace('curvy natural body proportions',''):r.prompt,forbidden,k);assert.match(r.prompt,/wearing/);assert.match(r.prompt,/illustration/);assert.match(r.prompt,/framing|shot|portrait/);assert.match(r.prompt,/face completely hidden|face only partially visible|face may be fully visible/);
+   assert.equal(r.compositorVersion,9);assert.equal(r.prompt.split(p.identity.trigger).length-1,1);assert.doesNotMatch(k===key?r.prompt.replace('curvy natural body proportions',''):r.prompt,forbidden,k);assert.match(r.prompt,/wearing/);assert.match(r.prompt,/illustration/);assert.match(r.prompt,/framing|shot|portrait/);assert.match(r.prompt,/face completely hidden|face only partially visible|face may be fully visible/);
    assert.equal(p.identity.weight,1);assert.equal(p.steps,8);assert.equal(p.CFGScale,1);assert.equal(p.width,768);assert.equal(p.height,1024);assert(r.prompt.length<3000);
   }
  }

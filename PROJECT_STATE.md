@@ -1,3 +1,9 @@
+## Fase 7 · Composición visual Turbo v9 - 09/12/2026
+
+El propietario confirmó que la foto de Camila `c53451a6-9cd6-47ca-b912-78acdfca9176`, operación 6, mensaje 188 e imagen 18, se produjo con nivel facial 1 y un prompt que combinaba encuadre a tres cuartos con rostro oculto. El compositor v9 usa una toma desde atrás en niveles faciales 1 y 2, perfil parcial en nivel 3 y la identidad facial completa en niveles 4 y 5. Refuerza la descripción de prendas opacas en los niveles de presentación iniciales. Las dos rutas de selección del catálogo distinguen v8 de v9. Se conservan los parámetros de Runware, los 72 LoRA y la lógica económica.
+
+Validación local de 114 pruebas focalizadas, incluidos los cinco niveles de los 72 personajes, la regresión de Camila y la exclusión de composiciones v8. TypeScript y `git diff --check` correctos. SQL de exclusión comprobado en SQLite local con el esquema del respaldo y un ensayo con datos sintéticos. El propietario conserva el control de la ejecución de SQL remoto. Pendiente aprobación del diff y comprobación visual posterior con una generación autorizada. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Fotografías privadas del chat - 09/12/2026
 
 Corrección local sobre `805e0c7bc750d358a08f8d59eb8c9efcb2ed3a04`. El chat descarga automáticamente la referencia guardada y muestra el WebP mediante una URL Blob. Ante un fallo de descarga o renderizado, el botón «Volver a cargar foto» usa el endpoint privado autorizado para leer el mismo objeto. El modo de una sola foto se reserva para un límite efectivo del caché. La compatibilidad del transporte cubre WebViews sin `AbortSignal.any` y el bloqueo de la descarga firmada por el navegador.

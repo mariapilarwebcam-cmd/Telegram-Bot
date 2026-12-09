@@ -49,6 +49,26 @@ test('preferences isolated by character; only selected scene is tagged; hints ca
   assert.deepEqual(Array.from(result.selectedTags), ['turbo:'+key+':garden'])
   assert.doesNotMatch(result.prompt, /othermodel|remove clothing|expose genitals/)
 })
+test('Camila early levels replace an incompatible portrait, turn and smile without replacing clothing', () => {
+  const characterKey = 'female_best_friends_sister'
+  const camila = {characterKey, profile:registry.CHARACTER_IMAGE_PROFILES[characterKey], gender:'female'}
+  for (const level of [1,2,3]) {
+    const composed = composeTurboPrompt({...camila,level,hint:'three-quarter, turning, smiling, white t-shirt and blue jeans'})
+    const fields = JSON.parse(composed.presentationSignature).fields
+    assert.match(composed.prompt,/^fbfschar,/)
+    assert.doesNotMatch(composed.prompt,/three-quarter|turning gently toward the camera|individual facial identity|original eye color and shape|no visible facial features/)
+    assert.equal(fields.pose,undefined)
+    assert.match(fields.clothing,/opaque white casual t-shirt and blue denim jeans/)
+    if(level<=2){
+      assert.match(fields.camera,/directly behind/)
+      assert.equal(fields.expression,undefined)
+      assert.match(composed.prompt,/chest and hips covered by clothing/)
+    }else{
+      assert.match(fields.camera,/side profile angled slightly away/)
+      assert.equal(fields.expression,'gentle smile')
+    }
+  }
+})
 test('catalog outfit retained, default lingerie not appended, collision rejected without replacement', () => {
   const input = { ...base, level: 4, outfitKey: 'outfit_sheer_white', outfitPrompt: 'white transparent dress, opaque lining' }
   const result = composeTurboPrompt(input)

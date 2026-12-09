@@ -7,7 +7,7 @@ export function buildTurboPoolKey(input: Readonly<{
 }>): string {
   const { profile } = input
   const canonical = JSON.stringify([
-    'text-lora-only-v8',
+    'text-lora-only-v'+input.compositorVersion,
     input.presentationSignature??null, input.characterKey, 'runware', profile.model, profile.version, profile.identity.model,
     profile.identity.trigger, profile.identity.weight, profile.steps, profile.CFGScale,
     profile.width, profile.height, input.compositorVersion, input.level, input.outfitSignature, input.sceneKey,...(input.faceLevel!==undefined&&input.faceLevel>=4&&input.level<=3?['sfw-expression-v1']:[]),...(input.faceLevel!==undefined&&input.faceLevel!==input.level?[input.faceLevel]:[]),

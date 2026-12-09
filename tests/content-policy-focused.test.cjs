@@ -52,7 +52,7 @@ test('lower preference, history, explicit reset and assistant isolation',()=>{
 test('softened images do not use higher defaults and get distinct versioned keys',()=>{
  const key='female_best_friends_gf',profile=registry.CHARACTER_IMAGE_PROFILES[key],base={characterKey:key,profile,gender:'female',level:4}
  const normal=composeTurboPrompt({...base,hint:'garden'}),soft=composeTurboPrompt({...base,hint:'garden, menos intensidad'})
- assert.equal(normal.compositorVersion,8);assert.equal(soft.sceneKey,'garden')
+ assert.equal(normal.compositorVersion,9);assert.equal(soft.sceneKey,'garden')
  assert.doesNotMatch(soft.prompt,/lingerie|boudoir/)
  assert.notEqual(buildTurboPoolKey({...normal,...base}),buildTurboPoolKey({...soft,...base}))
  const historical={...normal,...base,compositorVersion:1,outfitSignature:'default:1:historical'}
@@ -81,10 +81,12 @@ test('untrusted visual escalation never enters lower-level prompts',()=>{
  }
 })
 test('transport, economic core, AIR registry and recovery stay byte-for-byte unchanged',()=>{
- // Later phases intentionally changed these files; preserve the owner-approved pre-task phase7 checkpoint.
  const approved=require('./fixtures/phase7-approved-production-sha256.json');assert.equal(approved.commit,'2b15ed8e754c05a80431bf5a3fad0427929add21')
+ // Chat economics were subsequently published. Pin their contents at the visual fix's base (7f216f4).
+ const publishedChatHash='c586bca440da2365dd3feadcabe9aecee0a97c1f20d59971f5444d4f648763aa'
  for(const file of ['lib/chat-operations.ts','lib/image-operation-adapter.ts','lib/image-operations.ts','lib/inventory-operations-http.ts','lib/character-image-profiles.ts','lib/image-generation-profile.ts','lib/runware-turbo-image-provider.ts','lib/runware.ts','lib/photo-pool-delivery.ts']){
-  assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex'),approved.files[file],file)
+  const source=fs.readFileSync(path.join(root,file),'utf8').replace(/\r\n/g,'\n')
+  assert.equal(require('node:crypto').createHash('sha256').update(source).digest('hex'),file==='lib/chat-operations.ts'?publishedChatHash:approved.files[file],file)
  }
 })
 

@@ -19,7 +19,7 @@ test('requested beach presentation specifies separate garments, secured ponytail
  assert.match(c.prompt,/blue opaque two-piece bikini set with a separate top and bottom, visible midriff between the two pieces, exactly two separate garments/);
  assert.match(c.prompt,/hair gathered and secured in a single ponytail/);assert.match(c.prompt,/preserving original hair color, volume and texture/);assert.match(c.prompt,/entire body from head to feet visible within frame, both feet included, no cropped legs/);
  assert.match(c.prompt,/no visible nipples, no explicit sexual acts/);assert.match(c.prompt,/face may be fully visible/);
- assert.equal(JSON.parse(c.presentationSignature).identityRevision,3);assert.equal(JSON.parse(c.presentationSignature).descriptionPolicy,5);assert.equal(c.compositorVersion,8);
+ assert.equal(JSON.parse(c.presentationSignature).identityRevision,3);assert.equal(JSON.parse(c.presentationSignature).descriptionPolicy,5);assert.equal(c.compositorVersion,9);
  const old=JSON.parse(fs.readFileSync(require('node:path').join(__dirname,'fixtures/visual/beach-composition-before.json'),'utf8'));
  const pool=load('lib/runware-turbo-pool.ts').buildTurboPoolKey;assert.notEqual(pool({...base,...c}),pool({...base,...old}));
 });
