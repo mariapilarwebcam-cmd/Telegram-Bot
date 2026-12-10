@@ -18,6 +18,7 @@ import { getTranslations } from '@/lib/i18n'
 import { useUser, BootstrapNotice } from '@/lib/UserContext'
 import { onboardingState } from '@/lib/onboarding-state'
 import { Analytics } from '@/lib/posthog'
+import DailyRewardReminder from '@/components/DailyRewardReminder'
 
 interface Char {
   archetype: string
@@ -54,7 +55,7 @@ const LS_KEY_INVITE_DISMISSED = 'taboo_banner_invite_dismissed'
 
 export default function HomePage() {
   const router = useRouter()
-  const { user, loading: userLoading, lang, isTelegram } = useUser()
+  const { user, loading: userLoading, lang, isTelegram, sessionVersion } = useUser()
 
   const [activeChar, setActiveChar] = useState<any>(null)
   const [search, setSearch] = useState('')
@@ -281,6 +282,12 @@ export default function HomePage() {
 
   return (
     <div style={{ paddingBottom: 24 }}>
+      {isTelegram && user && onboardingState(user).complete && (
+        <DailyRewardReminder
+          key={JSON.stringify([user.telegram_id, sessionVersion])}
+          blocked={userLoading || creating !== null || showVipModal || showGachaModal}
+        />
+      )}
       <header
         style={{
           position: 'sticky',

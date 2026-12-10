@@ -1,3 +1,11 @@
+## Fase 7 · Recordatorio visual de recompensa diaria - 10/12/2026
+
+La Mini App muestra el recordatorio en Inicio cuando la cuenta registrada tiene la recompensa disponible y no hay un pago u operación de Inicio en curso. El aviso bilingüe muestra un icono de regalo y la recompensa vigente de tres mensajes gratuitos. Utiliza el endpoint transaccional existente `POST /api/daily` solo cuando el usuario elige reclamar.
+
+Una reserva atómica por cuenta en el Redis existente limita la presentación al intervalo de la recompensa. Al regresar a Inicio se comprueba si el plazo venció, sin sondeos. Los fallos temporales admiten otra comprobación al volver tras cinco minutos. El aviso se cierra si empieza una operación de Inicio o hay un pago pendiente. Si Redis no está disponible, Recompensas sigue funcionando mediante el flujo habitual.
+
+Validación local con Node 22: 13 pruebas focalizadas y una regresión del cálculo del ciclo, además de TypeScript y `git diff --check`. Redis y el navegador se simularon. El diff de revisión se preparó contra `aa7be3fbb1193a61462bc67e48ee8ded3af8acd5` y excluye las notas locales anteriores. Parche pendiente de aprobación y publicación. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Auditoría de identidad visual de 72 personajes - 09/12/2026
 
 La prueba del propietario con Maya mostró un rostro completo y un tono de piel más claro que la referencia. El catálogo publicado solo anclaba su cabello negro rizado y sus ojos marrones. Las 72 referencias se cotejaron individualmente con sus descriptores. El manifiesto local, los AIR y los triggers coinciden con las asociaciones registradas. La corrección amplía los rasgos visibles y sube la revisión individual de 71 identidades, conservando el bloque probado de Elena, su revisión 3 y Turbo v10. La revisión individual separa material anterior en las dos rutas de selección y mantiene los derechos existentes. Se conservan los LoRA, su peso, los parámetros del proveedor y la economía.
