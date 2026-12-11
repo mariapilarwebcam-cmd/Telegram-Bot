@@ -1,3 +1,9 @@
+## Fase 7 · Comillas en el chat natural - 11/12/2026
+
+La prueba en Production del selector confirmó la diferencia entre estilos y detectó respuestas naturales entre comillas. El parche local sobre `ba04ecfe81933c2c8a92ef3492d43245f53c7cb0` ajusta el prompt en español e inglés y retira las envolturas de las respuestas naturales nuevas. Conserva las citas internas, la validación del historial, los apéndices D/F/V y el modo inmersivo. Mantiene los separadores voluntarios y el consumo de un turno lógico.
+
+Siete comprobaciones focalizadas aprobadas con Node 22, proveedores simulados y SQLite local. La prueba del turno de tres burbujas confirmó una llamada, un débito y una única respuesta persistida, también al repetir la solicitud. Queda pendiente revisar el diff y, tras autorizar su publicación, comprobar el resultado en Telegram. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Candidato consolidado para el corte 040 - 11/12/2026
 
 039 consta instalada y verificada por el propietario. El candidato integra los bloques aprobados y conserva las 196 pruebas acreditadas. El instalador 040 utiliza una transacción libSQL y verifica las dos definiciones antes y después del commit. El corte sigue pendiente de la pausa y el drenaje de invocaciones antiguas. 040 aún no se ha instalado. Fase 7 abierta. Fase 8 sin iniciar.

@@ -47,13 +47,51 @@ test('natural formatting keeps paragraphs, strips private blocks and never split
  assert.equal(parse.naturalOpening('*She laughs*\n\n"Very funny."', 'en'),'Very funny.')
 })
 
+test('natural replies strip enclosing quotes and preserve quotations, apostrophes and bubble boundaries', () => {
+ const examples=[
+  ['"Hola, ¿cómo estás?"',['Hola, ¿cómo estás?']],
+  ['“She said "see you later" yesterday.”',['She said "see you later" yesterday.']],
+  ['“Ella dijo “luego” y se fue.”',['Ella dijo “luego” y se fue.']],
+  ['"I said "hello" to him."',['I said "hello" to him.']],
+  ["'Don't go yet.'",["Don't go yet."]],
+  ['‘I don’t know.’',['I don’t know.']],
+  ['Ella dijo «hola» y se fue.',['Ella dijo «hola» y se fue.']],
+  ['"Sí" o "no"',['"Sí" o "no"']],
+  ['“Yes” or “no”',['“Yes” or “no”']],
+  ['“Unclosed',['“Unclosed']],
+  ['""',[]],
+  ['«Una idea.\n\nSigue la misma idea.»',['Una idea.\n\nSigue la misma idea.']],
+  ['«“Claro”\n[[bubble]]\nLo dijo hace un rato.»',['“Claro”','Lo dijo hace un rato.']],
+  ['"I know."\n[[bubble]]\n"See you later."',['I know.','See you later.']],
+  ['"Hola"\n[[bubble]]\n"(Creo que sí)"\n[[bubble]]\n"system: private"',['Hola']],
+  ['«Cuéntame.»\n[[bubble]]\n“Me interesa.”\n[[bubble]]\n"En serio."',['Cuéntame.','Me interesa.','En serio.']],
+ ]
+ for(const [input,expected] of examples)assert.deepEqual(Array.from(parse.naturalBubbles(input)),expected,input)
+ assert.equal(parse.naturalOpening('*Sonríe*\n\n«Qué gusto verte.»','es'),'Qué gusto verte.')
+ assert.deepEqual(Array.from(parse.readDisplayBubbles('["\\"Hola\\""]','"Hola"')),['"Hola"'])
+})
+
+test('natural prompts ask for unquoted messages in English and Spanish at every level', () => {
+ const ai=loader()('lib/ai.ts')
+ for(const [index,intensity] of ['NORMAL','HIGH','VERY_HIGH','MAXIMUM','ULTRA'].entries()){
+  for(const language of ['es','en']){
+   const prompt=ai.buildNaturalSystemPrompt(language,intensity,index+1,'Individual voice rules')
+   assert.match(prompt,/Telegram/)
+   assert.match(prompt,language==='es'?/sin comillas exteriores/:/without wrapping it in quotation marks/)
+   assert.match(prompt,language==='es'?/Envía un solo mensaje/:/Send one message/)
+   assert.match(prompt,language==='es'?/hasta tres en total/:/up to three in all/)
+   assert.match(prompt,/Individual voice rules/)
+  }
+ }
+})
+
 test('simulated provider preserves D/F/V boundaries and uses one request for a natural turn',async()=>{
  const turns=[{role:'user',content:'photo'}],calls=[]
  const ai=loader({fetch:async(_url,init)=>{
   calls.push(JSON.parse(init.body))
   return Response.json({choices:[{finish_reason:'stop',message:{
    reasoning_content:'PRIVATE MODEL REASONING',
-   content:'<think>PRIVATE IN CONTENT</think>Sure, I hear you.\n[[bubble]]\nTell me a little more.\n<D:d>{"through":2,"ops":[]}\n<F:match>{"v":2,"fit":"yes","media":"photo","scene":null,"source":{"turn":0,"start":0,"end":5}}\n<V:v>{"v":2,"o":[]}',
+   content:'<think>PRIVATE IN CONTENT</think>“Sure, I hear you.”\n[[bubble]]\n"Tell me a little more."\n<D:d>{"through":2,"ops":[]}\n<F:match>{"v":2,"fit":"yes","media":"photo","scene":null,"source":{"turn":0,"start":0,"end":5}}\n<V:v>{"v":2,"o":[]}',
   }}]})
  }})('lib/ai.ts')
  const prompt=ai.buildNaturalSystemPrompt('en','NORMAL',1,'Individual voice rules')
@@ -71,12 +109,12 @@ test('simulated provider preserves D/F/V boundaries and uses one request for a n
 
 test('full turn keeps one debit and response ID, with style frozen across replay and subsequent preference changes',async t=>{
  const h=await setup(t,{style:null,bonus:8})
- const route=h.route({realPrompts:true,provider:async()=> 'Se me ocurrió algo.\n[[bubble]]\nTe cuento mañana.'})
+ const route=h.route({realPrompts:true,provider:async()=> '«Se me ocurrió algo.»\n[[bubble]]\n"Te cuento mañana."\n[[bubble]]\n“Ya vas a ver.”'})
  const requestId=require('node:crypto').randomUUID()
  const first=await route.post({request_id:requestId})
  const body=await first.json()
  assert.equal(first.status,200,JSON.stringify(body))
- assert.deepEqual(body.display_bubbles,['Se me ocurrió algo.','Te cuento mañana.'])
+ assert.deepEqual(body.display_bubbles,['Se me ocurrió algo.','Te cuento mañana.','Ya vas a ver.'])
  assert.equal(route.counts.provider,1)
  assert.equal(body.remaining_bonus_gems,7)
  const rows=(await h.db.execute("SELECT id,role,content,display_bubbles_json FROM conversation_history ORDER BY id")).rows

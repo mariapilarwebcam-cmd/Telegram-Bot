@@ -19,9 +19,36 @@ function cleanDialogue(segment:string) {
     .join('\n').trim()
 }
 
+const dialogueQuotes:Record<string,string>={'"':'"',"'":"'","“":"”","‘":"’","«":"»"}
+
+function unwrapDialogue(text:string) {
+  const opening=text[0]
+  const closing=dialogueQuotes[opening]
+  const last=text.length-1
+  if(!closing||last<1||text[last]!==closing)return text
+
+  let depth=1
+  // Stop at the first closing pair so separate quotations keep their own marks.
+  for(let index=1;index<=last;index++){
+    const char=text[index]
+    const before=text[index-1]
+    const after=text[index+1]
+    if(index<last&&char===opening&&
+      (opening!==closing||(/[\s([{<—–]/u.test(before)&&!/\s/u.test(after))))depth++
+    else if(char===closing&&(index===last||/[\s.,!?;:)\]}>…—–]/u.test(after)))depth--
+    if(depth===0)return index===last?text.slice(1,last).trim():text
+  }
+  return text
+}
+
 export function naturalBubbles(visible:string):string[] {
-  const parts=withoutFencedBlocks(visible).split(/^\s*\[\[bubble\]\]\s*$/gim)
-    .map(part=>cleanDialogue(part.replace(/\[\[bubble\]\]/gi,' '))).filter(Boolean)
+  const dialogue=withoutFencedBlocks(visible).trim()
+  const unwrapped=unwrapDialogue(dialogue)
+  const parts=unwrapped.split(/^\s*\[\[bubble\]\]\s*$/gim).map(part=>{
+    const cleaned=cleanDialogue(part.replace(/\[\[bubble\]\]/gi,' '))
+    const message=unwrapped===dialogue?unwrapDialogue(cleaned):cleaned
+    return message===cleaned?cleaned:cleanDialogue(message)
+  }).filter(Boolean)
   return parts.length>3?[parts.join('\n\n')]:parts
 }
 
@@ -59,6 +86,5 @@ export function withoutImmersiveProviderArtifacts(raw:string) {
 
 export function naturalOpening(template:string,language:'es'|'en') {
   const dialogue=template.replace(/^\s*\*[^*\n]*\*\s*(?:\r?\n|$)/gm,'').trim()
-  const plain=dialogue.replace(/^["“]([\s\S]+)["”]$/,'$1')
-  return naturalBubbles(plain).join('\n\n')||(language==='es'?'Hola, qué gusto verte.':'Hey, good to see you.')
+  return naturalBubbles(dialogue).join('\n\n')||(language==='es'?'Hola, qué gusto verte.':'Hey, good to see you.')
 }
