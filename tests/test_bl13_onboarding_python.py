@@ -161,164 +161,72 @@ class StateAndTransactions(unittest.TestCase):
         self.assertEqual(self.h.row()['gems'],10)
 class BotCallbacks(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.h=Fixture();self.addCleanup(self.h.close)
-        source=ast.parse((ROOT/'api/bot/telegrabot.py').read_text(encoding='utf-8'))
-        wanted={'route_onboarding_state','on_age_confirm','on_gender_select','on_interest_select','cmd_start',
-                'send_mini_app_message','balance_lines','cmd_balance'}
-        nodes=[n for n in source.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) and n.name in wanted]
-        for node in nodes:node.decorator_list=[]
-        self.ns={'asyncio':asyncio,'Message':object,'CallbackQuery':object,'CommandObject':object,'Optional':__import__('typing').Optional,
-          'onboarding_state':self.h.module.onboarding_state,'advance_onboarding':self.h.module.advance_onboarding,
-          'logger':SimpleNamespace(warning=lambda *a:None,error=lambda *a:None),
-          'get_user':AsyncMock(side_effect=lambda owner:self.h.read_one("SELECT * FROM users WHERE telegram_id=?",[str(owner)])),
-          'create_user_immediately':AsyncMock(),
-          'update_last_active':AsyncMock(),'detect_language':lambda x:'es',
-          'apply_pending_referral':AsyncMock(return_value=True),
-          'send_age_warning':AsyncMock(),'send_gender_question':AsyncMock(),'send_interest_question':AsyncMock(),
-          'get_main_keyboard':lambda lang:lang,'REFERRAL_MESSAGES':15}
+        import re
+        from typing import Optional
+        from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+        class Message:
+            def __init__(self, kind='private'):
+                self.chat = SimpleNamespace(type=kind)
+                self.from_user = SimpleNamespace(id=1, language_code='es')
+                self.answer = AsyncMock()
+
+        class Keyboard:
+            def button(self, **options):
+                self.options = options
+
+            def as_markup(self):
+                return self.options
+
+        source = ast.parse((ROOT/'api/bot/telegrabot.py').read_text(encoding='utf-8'))
+        self.functions = {node.name for node in source.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef))}
+        wanted = {'cmd_start', 'onboarding_link', 'send_registration_link', 'redirect_legacy_onboarding',
+                  'send_mini_app_message', 'balance_lines', 'cmd_balance'}
+        nodes = [node for node in source.body if isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef)) and node.name in wanted]
+        for node in nodes:
+            node.decorator_list = []
+        self.ns = dict(re=re, Optional=Optional, parse_qsl=parse_qsl, urlencode=urlencode, urlsplit=urlsplit, urlunsplit=urlunsplit,
+                       Message=Message, CallbackQuery=object, CommandObject=object, InlineKeyboardMarkup=object,
+                       InlineKeyboardBuilder=Keyboard, WebAppInfo=lambda **kw:kw, MINI_APP_URL='https://app.invalid/?entry=bot',
+                       get_user=AsyncMock(return_value=None), update_last_active=AsyncMock(), detect_language=lambda lang:'es',
+                       onboarding_state=lambda user:{'complete':user.get('onboarding_complete')==1},
+                       REFERRAL_MESSAGES=15)
         exec(compile(ast.Module(body=nodes,type_ignores=[]),'bot_callbacks','exec'),self.ns)
-        self.ns['send_mini_app_message']=AsyncMock(wraps=self.ns['send_mini_app_message'])
-        self.message=SimpleNamespace(bot=object(),delete=AsyncMock(),answer=AsyncMock(),from_user=SimpleNamespace(id=999))
-        self.callback=SimpleNamespace(from_user=SimpleNamespace(id=1,username='test',first_name='Test',language_code='es'),
-          message=self.message,bot=self.message.bot,answer=AsyncMock(),data='interest_both')
-    async def test_out_of_order_callback_never_writes_or_claims_success(self):
-        await self.ns['on_interest_select'](self.callback)
-        self.assertEqual(self.h.updates(),[])
+        self.message = Message()
+
+    async def test_old_start_link_opens_app_with_the_same_invitation_without_creating_an_account(self):
+        await self.ns['cmd_start'](self.message,SimpleNamespace(args='Invite_123'))
+        btn = self.message.answer.await_args.kwargs['reply_markup']
+        self.assertEqual(btn['web_app']['url'],'https://app.invalid/?entry=bot&invite=Invite_123')
         self.ns['update_last_active'].assert_not_awaited()
-        self.ns['send_mini_app_message'].assert_not_awaited()
-        self.assertTrue(self.callback.answer.await_args.kwargs['show_alert'])
-    async def test_callback_write_failure_does_not_announce_completion(self):
-        self.h.seed(age_verified=1,gender='male');self.h.fail_update=True
-        await self.ns['on_interest_select'](self.callback)
-        self.ns['send_mini_app_message'].assert_not_awaited()
-        self.ns['update_last_active'].assert_not_awaited()
-        self.assertEqual(self.h.row()['onboarding_complete'],0)
-    async def test_success_uses_committed_snapshot_and_next_state(self):
-        self.h.seed(age_verified=1,gender='male',gems=0,bonus_gems=10)
-        await self.ns['on_interest_select'](self.callback)
-        self.assertEqual(self.h.row()['onboarding_complete'],1)
-        self.ns['send_mini_app_message'].assert_awaited_once_with(self.message,1,'es',is_new_user=True)
-        self.ns['get_user'].assert_awaited_once_with(1)
-        welcome=self.message.answer.await_args.args[0]
-        self.assertIn('Gemas de Pago: *0*',welcome)
-        self.assertIn('Mensajes de Chat: *10*',welcome)
-        self.ns['send_age_warning'].assert_not_awaited()
-    async def test_bot_start_creates_free_messages_once_and_resumes_at_the_pending_step(self):
-        with closing(self.h.open()) as db:
-            db.executescript("""
-                DELETE FROM users;
-                CREATE TABLE telegram_ids_seen(telegram_id TEXT PRIMARY KEY);
-                ALTER TABLE users ADD COLUMN username TEXT;
-                ALTER TABLE users ADD COLUMN first_name TEXT;
-                ALTER TABLE users ADD COLUMN purchased_gems INTEGER;
-                ALTER TABLE users ADD COLUMN referral_code TEXT;
-                ALTER TABLE users ADD COLUMN referred_by TEXT;
-                ALTER TABLE users ADD COLUMN total_referrals INTEGER;
-                ALTER TABLE users ADD COLUMN paying_referrals_count INTEGER;
-                ALTER TABLE users ADD COLUMN hook_messages_remaining INTEGER;
-                ALTER TABLE users ADD COLUMN hook_used INTEGER;
-                ALTER TABLE users ADD COLUMN last_active TEXT;
-                ALTER TABLE users ADD COLUMN photo_tokens INTEGER;
-                ALTER TABLE users ADD COLUMN photo_tokens_at TEXT;
-            """)
-        spec=importlib.util.spec_from_file_location('bl13_bot_registration',ROOT/'api/bot/registration_referrals.py')
-        registration=importlib.util.module_from_spec(spec)
-        with patch.dict(sys.modules,{'turso_client':SimpleNamespace(turso_write_transaction=self.h.Tx)}):
-            spec.loader.exec_module(registration)
-        self.ns['create_user_immediately'].side_effect=lambda owner,username,name,lang,pending_referral_code: (
-            registration.create_registered_user(owner,username,name,lang,'SYNTHETIC',pending_referral_code)
-        )
-        user_message=SimpleNamespace(from_user=self.callback.from_user,answer=AsyncMock())
-        await self.ns['cmd_start'](user_message)
-        self.ns['send_age_warning'].assert_awaited_once()
-        await self.ns['on_age_confirm'](self.callback)
-        await self.ns['cmd_start'](user_message)
-        self.assertEqual(self.ns['send_gender_question'].await_count,2)
-        self.callback.data='gender_male'
-        await self.ns['on_gender_select'](self.callback)
-        self.callback.data='interest_both'
-        await self.ns['on_interest_select'](self.callback)
-        await self.ns['cmd_start'](user_message)
-        self.ns['create_user_immediately'].assert_awaited_once()
-        user=self.h.row()
-        self.assertEqual((user['onboarding_complete'],user['gems'],user['purchased_gems'],user['bonus_gems']), (1,0,0,10))
-        self.assertEqual(self.h.read_one('SELECT COUNT(*) AS n FROM telegram_ids_seen',[])['n'],1)
-        self.assertIn('Mensajes de Chat: *10*',user_message.answer.await_args.args[0])
-    async def test_start_balance_and_completed_callback_read_the_same_mini_app_user(self):
-        self.h.seed(age_verified=1,gender='male',interested_in='both',onboarding_complete=1,
-                    language='en',gems=27,bonus_gems=43)
-        user_message=SimpleNamespace(from_user=self.callback.from_user,answer=AsyncMock())
-        await self.ns['cmd_start'](user_message)
-        await self.ns['cmd_balance'](user_message)
-        await self.ns['on_interest_select'](self.callback)
-        for call in [*user_message.answer.await_args_list,self.message.answer.await_args]:
-            self.assertIn('Paid Gems: *27*',call.args[0])
-            self.assertIn('Chat Messages: *43*',call.args[0])
-        self.assertTrue(all(call.args==(1,) for call in self.ns['get_user'].await_args_list))
-        self.ns['create_user_immediately'].assert_not_awaited()
-        self.assertEqual((self.h.row()['gems'],self.h.row()['bonus_gems']),(27,43))
+        self.assertFalse({'on_age_confirm','on_age_decline','on_gender_select','on_interest_select','create_user_immediately'} & self.functions)
+
+    async def test_invalid_argument_cannot_modify_the_app_url(self):
+        await self.ns['cmd_start'](self.message,SimpleNamespace(args='bad&other=value'))
+        btn = self.message.answer.await_args.kwargs['reply_markup']
+        self.assertEqual(btn['web_app']['url'],'https://app.invalid/?entry=bot')
+
+    async def test_partial_profile_is_sent_to_app_and_legacy_callbacks_no_longer_write(self):
+        self.ns['get_user'].return_value = {'onboarding_complete':0,'language':'en','gender':'female'}
+        await self.ns['cmd_start'](self.message)
+        self.assertIn('resume registration',self.message.answer.await_args.args[0])
+        cb = SimpleNamespace(answer=AsyncMock(),message=self.message,from_user=self.message.from_user)
+        await self.ns['redirect_legacy_onboarding'](cb)
+        cb.answer.assert_awaited_once()
+        self.assertIn('registro',self.message.answer.await_args.args[0])
+        self.ns['get_user'].assert_awaited_once()
+
+    async def test_registered_start_uses_persisted_balance_and_keeps_immediate_access(self):
+        self.ns['get_user'].return_value = {'onboarding_complete':1,'language':'en','gems':14,'bonus_gems':7}
+        await self.ns['cmd_start'](self.message)
+        message = self.message.answer.await_args
+        self.assertIn('Paid Gems: *14*',message.args[0])
+        self.assertIn('Chat Messages: *7*',message.args[0])
+        self.assertEqual(message.kwargs['reply_markup']['text'],'Open Mini App')
+
     async def test_absent_balance_does_not_render_a_zero_balance(self):
-        self.ns['get_user'].return_value=None
-        self.ns['get_user'].side_effect=None
-        await self.ns['send_mini_app_message'](self.message,1,'es')
-        text=self.message.answer.await_args.args[0]
-        self.assertIn('/start',text)
-        self.assertNotIn('Gemas de Pago:',text)
-        self.assertNotIn('Mensajes de Chat:',text)
-    async def test_complete_profile_edits_do_not_repeat_new_account_welcome(self):
-        self.h.seed(age_verified=1,gender='male',interested_in='female',onboarding_complete=1)
-        await self.ns['on_interest_select'](self.callback)
-        self.assertFalse(self.ns['send_mini_app_message'].await_args.kwargs['is_new_user'])
-        self.assertEqual(self.h.row()['gems'],10)
-    async def test_start_routes_actual_historical_fields_without_inventing_completion(self):
-        self.message.from_user=self.callback.from_user
-        for age,gender,interest,complete,next_step in [(0,'male','both',1,'age'),(1,'MALE','both',1,'gender'),(1,'male','invalid',1,'interest'),(1,'male','both',0,'interest')]:
-            self.h.seed(age_verified=age,gender=gender,interested_in=interest,onboarding_complete=complete)
-            for name in ('send_age_warning','send_gender_question','send_interest_question','send_mini_app_message'):self.ns[name].reset_mock()
-            await self.ns['cmd_start'](self.message)
-            self.ns[{'age':'send_age_warning','gender':'send_gender_question','interest':'send_interest_question'}[next_step]].assert_awaited_once()
-            self.ns['send_mini_app_message'].assert_not_awaited()
-            self.assertEqual(self.h.row()['onboarding_complete'],complete)
-        self.assertEqual(self.h.updates(),[])
-        self.ns['create_user_immediately'].assert_not_awaited()
-    async def test_age_confirmation_preserves_pending_referral_recovery_and_snapshot(self):
-        self.h.seed(pending_referral_code='existing-code')
-        self.callback.data='age_confirm'
-        await self.ns['on_age_confirm'](self.callback)
-        self.assertEqual(self.h.row()['age_verified'],1)
-        self.ns['apply_pending_referral'].assert_awaited_once_with(1,'existing-code',bot=self.message.bot)
-        self.ns['send_gender_question'].assert_awaited_once()
-        self.assertEqual(self.h.row()['gems'],10)
-    async def test_new_user_reaches_mini_app_when_acknowledgements_are_lost(self):
-        self.h.seed(pending_referral_code='existing-code')
-        event_loop_thread = threading.get_ident()
-        transitions = []
-        def advance(owner, step, value):
-            transitions.append((step, threading.get_ident()))
-            return self.h.module.advance_onboarding(owner, step, value)
-        self.ns['advance_onboarding'] = advance
-        def attribute(*args, **kwargs):
-            self.h.seed(pending_referral_code=None)
-            return True
-        self.ns['apply_pending_referral'].side_effect = attribute
-        for step, value, prompt in [
-            ('age_confirm', 'age_confirm', 'send_gender_question'),
-            ('gender_select', 'gender_female', 'send_interest_question'),
-            ('interest_select', 'interest_both', 'send_mini_app_message'),
-        ]:
-            self.h.lose_commit=True
-            self.callback.data=value
-            await self.ns['on_'+step](self.callback)
-            self.callback.answer.assert_awaited_with('\u2705')
-            self.ns[prompt].assert_awaited_once()
-        self.assertEqual([step for step, _ in transitions], ['age', 'gender', 'interest'])
-        self.assertTrue(all(thread != event_loop_thread for _, thread in transitions))
-        self.ns['apply_pending_referral'].assert_awaited_once_with(1,'existing-code',bot=self.message.bot)
-        self.assertTrue(self.ns['send_mini_app_message'].await_args.kwargs['is_new_user'])
-        user = self.h.row()
-        self.assertEqual((user['age_verified'],user['gender'],user['interested_in'],user['onboarding_complete']), (1,'female','both',1))
-        self.assertEqual((user['gems'],user['bonus_gems']), (10,0))
-        self.assertEqual(len(self.h.updates()),3)
+        await self.ns['cmd_balance'](self.message)
+        self.assertNotIn('*0*',self.message.answer.await_args.args[0])
 class TursoTransactionCompatibility(unittest.TestCase):
     def test_real_bl04_stream_confirms_snapshot_and_replay_after_lost_commit(self):
         spec=importlib.util.spec_from_file_location('bl04_wire_reused',ROOT/'tests/registration-referrals-python.test.py')

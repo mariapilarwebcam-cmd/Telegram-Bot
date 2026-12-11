@@ -1,4 +1,5 @@
 import { withPrivateRoute } from '@/lib/private-route'
+import {readDisplayBubbles} from '@/lib/natural-chat'
 // app/api/character/[id]/route.ts
 import { NextResponse } from 'next/server'
 import {
@@ -56,6 +57,15 @@ async function bl12_GET(
       return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
     }
 
+    const presentationId=Number(new URL(request.url).searchParams.get('presentation_message_id'))
+    if(Number.isSafeInteger(presentationId)&&presentationId>0&&!messages?.some(message=>Number(message.id)===presentationId)){
+      const published=await queryOne<Record<string,any>>(
+        "SELECT * FROM conversation_history WHERE id=? AND telegram_id=? AND character_id=? AND role='assistant'",
+        [presentationId,tid,characterId],
+      )
+      if(published)messages.push(published)
+    }
+
     // Verificamos si el usuario tiene un Pase de Fantasía
     const fantasyPass = await queryOne<{ item_key: string }>(
       `SELECT item_key FROM user_inventory WHERE user_id = ? AND item_type = 'fantasy_pass' LIMIT 1`,
@@ -74,7 +84,10 @@ async function bl12_GET(
       ...commercialState,
       commercial_events_enabled:commercialEventsEnabled,
       character,
-      messages: messages || [],
+      messages: (messages||[]).map(({display_bubbles_json,...message})=>{
+        const display_bubbles=message.role==='assistant'?readDisplayBubbles(display_bubbles_json,message.content):undefined
+        return display_bubbles?{...message,display_bubbles}:message
+      }),
       user_message_count: count,
       is_premium: !!purchase || isVip, // ✅ Si es VIP, también es premium
       seen_image_count: seenCount,

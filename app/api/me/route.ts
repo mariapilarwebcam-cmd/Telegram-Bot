@@ -4,7 +4,10 @@ import { withPrivateRoute } from '@/lib/private-route'
 
 import { NextResponse } from 'next/server'
 import { ensureUser } from '@/lib/db-queries'
+import { db } from '@/lib/turso'
+import { recordProactiveActivity } from '@/lib/proactive-activity'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
+import { onboardingState } from '@/lib/onboarding-state'
 
 export const dynamic = 'force-dynamic'
 
@@ -39,6 +42,9 @@ async function bl12_GET(request: Request) {
       return NextResponse.json({ error: 'No se pudo cargar la cuenta' }, { status: 500 })
     }
 
+    if (request.headers.get('x-mini-app-visible') === '1' && onboardingState(user).complete) {
+      await recordProactiveActivity(db,tid,60).catch(()=>{})
+    }
     return NextResponse.json({ user })
   } catch (e: any) {
     console.error('[me] error:')

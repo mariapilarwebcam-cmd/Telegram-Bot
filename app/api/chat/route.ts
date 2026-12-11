@@ -2,6 +2,7 @@ import {applyMediaDeclaration} from '@/lib/commercial-media-learning'
 import {mediaPreflight} from '@/lib/commercial-media'
 import {audioCommercialReady,synchronizeAudioCommerce} from '@/lib/commercial-audio'
 import {resolveConversationLanguage} from '@/lib/conversation-language'
+import {recordProactiveActivity} from '@/lib/proactive-activity'
 import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commercial-followups'
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
@@ -35,7 +36,6 @@ import {
   getRecentMessages,
   countUserMessages,
   insertMessages,
-  updateLastActive,
   getActiveSubscription,
   getActivePass,
   consumePass,
@@ -59,7 +59,7 @@ import {
   isPhotoMilestone,
   getNextLevelThreshold,
 } from '@/lib/levels'
-import { generateChatResponse, generateCommercialChatResponse, generateNarrativeChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
+import { generateChatResponse, generateCommercialChatResponse, generateNarrativeChatResponse, generateNaturalChatResponse, getIntensity, buildSystemPrompt, buildNaturalSystemPrompt } from '@/lib/ai'
 import { composeCharacterPersonality } from '@/lib/character-personalities'
 import { preference,resolveContentPolicy } from '@/lib/content-policy'
 
@@ -135,7 +135,7 @@ async function bl12_POST(request: Request) {
       return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     }
 
-    // ✅ FIX #4: ensureUser ANTES de updateLastActive. Si el user no existe,
+    // ✅ FIX #4: ensureUser antes de registrar actividad. Si el user no existe,
     // se crea primero y el UPDATE siempre afecta a una fila.
     const { character_id, message, accept_penalty,request_id } = await request.json()
     ownerForRecovery=tid
@@ -203,7 +203,7 @@ async function bl12_POST(request: Request) {
       )
     }
 
-    updateLastActive(tid).catch((err) =>
+    await recordProactiveActivity(db,tid).catch(() =>
       console.warn('[chat] updateLastActive failed:')
     )
 
@@ -362,7 +362,9 @@ async function bl12_POST(request: Request) {
         : `You are ${character.character_name}, role: ${character.archetype}.\n${personality}\n\nThe user's name is ${user.first_name}.\n\n${genderRules}\n\nNever break character.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
 
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
-    let systemPrompt = withResponseBudget(buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt),profile,newLevel.level)
+    const natural=operation.conversation_style==='natural'
+    const buildTurnPrompt=natural?buildNaturalSystemPrompt:buildSystemPrompt
+    let systemPrompt = withResponseBudget(buildTurnPrompt(lang, intensity, newLevel.level, characterPrompt),profile,newLevel.level)
 
 
     if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+relevantMemory(memory.memory,message,profile)
@@ -386,6 +388,7 @@ async function bl12_POST(request: Request) {
     let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
     const vNonce=randomUUID()
     let responseText:string
+    let displayBubbles:string[]|undefined
     let started=false
     try{
 
@@ -401,13 +404,13 @@ async function bl12_POST(request: Request) {
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
             const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:policy.effectiveLevel,language:lang,name:character.character_name})
-            systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)+(memory.enabled?'\n'+relevantMemory(memory.memory,message,profile):'')
+            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)+(memory.enabled?'\n'+relevantMemory(memory.memory,message,profile):'')
           }else{
             sortedHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
             const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:1,language:lang,name:character.character_name})
-            systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)
+            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)
           }
         }
       }else if(NARRATIVE_MEMORY_ENABLED&&rawHistory.length){
@@ -432,7 +435,11 @@ async function bl12_POST(request: Request) {
       if(sensitiveCommercialContext(messages)){fNonce=undefined;if(fFrame)fFrame={...fFrame,eligible:false}}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
       if(relationship&&visualSnapshot)systemPrompt+=relationshipInstruction((relationship as RelationshipSnapshot).view)
-      if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
+      if(natural){
+       const generated=await generateNaturalChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
+       responseText=generated.reply;displayBubbles=generated.bubbles
+       delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
+      }else if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
        const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
        responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
       }else if(advancedMemory){
@@ -449,7 +456,7 @@ async function bl12_POST(request: Request) {
       const saved=await getChatOperation(db,tid,request_id)
       return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
-    await storeChatResponse(db,operation,responseText,{is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
+    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles}:{}),is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
       learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
@@ -542,6 +549,7 @@ async function bl12_POST(request: Request) {
     // Si el mensaje consumió slot VIP → vipUsed + totalVipCost.
     // Si el mensaje cayó a bonus_gems → vipUsed (sin sumar, el cupo ya estaba agotado).
     const presented=await chatPresentation(db,operation,{...baseResult,response:finalText,
+      ...(displayBubbles&&finalText!==responseText?{display_tail:finalText.slice(responseText.length).trim()}:{}),
       photo_offer_available:shouldShowPhotoBanner,commercial_opportunity_message_id:commercialOpportunityMessageId,
       commercial_offer:commercialOffer,commercial_reminder:commercialReminder,
       low_gems_warning:isLowGemsWarning,low_gems_count:isLowGemsWarning?newBonusGems:0})
@@ -554,7 +562,7 @@ async function bl12_POST(request: Request) {
           if(operation && saved.status==='reserved')saved=await refundChat(db,saved,'chat_pre_provider_failure')
           if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
           if(saved.status==='published')await recoverReferralBenefits(db,saved.user_id)
-          if(saved.status==='published'&&!saved.presentation_json)saved=await chatPresentation(db,saved,JSON.parse(saved.result_json||'{}'))
+          if(saved.status==='published'&&!saved.presentation_json)saved=await recoverChatPresentation(db,saved,true)
           return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved,500)})
         }
       }catch{/* Preserve persisted state; never guess whether commit/provider happened. */}

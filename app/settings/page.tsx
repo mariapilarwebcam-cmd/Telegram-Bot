@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import CommercialPreferences from '@/components/CommercialPreferences'
 import LanguageVoicePreferences from '@/components/LanguageVoicePreferences'
+import ConversationStylePreference from '@/components/ConversationStylePreference'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
@@ -222,16 +223,6 @@ export default function SettingsPage() {
         <div style={{ width: 22 }} />
       </header>
 
-      <section style={{ padding: 16 }} aria-label={lang === 'es' ? 'Privacidad' : 'Privacy'}>
-        <label><input type="checkbox" checked={analyticsEnabled} onChange={event => {
-          const ok = setOptionalAnalyticsEnabled(event.target.checked)
-          setAnalyticsError(!ok); setAnalyticsEnabled(optionalAnalyticsEnabled())
-        }} /> {lang === 'es' ? 'Permitir analítica opcional de uso' : 'Allow optional usage analytics'}</label>
-        <p>{lang === 'es' ? 'Desactivada por defecto. Este dispositivo envía solo eventos limitados, sin tu identidad Telegram ni conversaciones. No afecta pagos, derechos ni registros de seguridad.' : 'Off by default. This device sends limited events, without your Telegram identity or conversations. Payments, rights and security records are unaffected.'}</p>
-        <MultimediaPrivacySettings key={JSON.stringify([user.telegram_id, sessionVersion])} lang={lang} />
-        {analyticsError && <p role="alert">{lang === 'es' ? 'No se pudo guardar la preferencia. La analítica permanece desactivada si no hay permiso guardado.' : 'Could not save preference. Analytics stays off without saved permission.'}</p>}
-      </section>
-
       {/* ─── Toast "Guardado" ─── */}
       {savedAt && (
         <div
@@ -428,6 +419,7 @@ export default function SettingsPage() {
           ✅ NUEVA SECCIÓN 3: LEGAL
       ═══════════════════════════════════════════════ */}
       <LanguageVoicePreferences />
+      <ConversationStylePreference />
       <section style={{ padding: '40px 16px 0' }}>
         <p
           style={{
@@ -628,6 +620,29 @@ export default function SettingsPage() {
             </svg>
           </button>
         </div>
+      </section>
+
+      <section className="px-4 pt-8" aria-labelledby="settings-privacy-heading">
+        <h2 id="settings-privacy-heading" className="mb-3 text-xs font-bold uppercase tracking-wider text-purple-300">
+          {lang === 'es' ? 'Privacidad' : 'Privacy'}
+        </h2>
+        <div className="rounded-2xl border border-purple-500/20 bg-white/[0.03] p-4">
+          <label className="flex items-start gap-3 text-sm font-medium">
+            <input className="mt-0.5 h-5 w-5 shrink-0 accent-purple-500" type="checkbox" role="switch"
+              aria-describedby="optional-analytics-description" checked={analyticsEnabled} onChange={event => {
+                const ok = setOptionalAnalyticsEnabled(event.target.checked)
+                setAnalyticsError(!ok)
+                setAnalyticsEnabled(optionalAnalyticsEnabled())
+              }} />
+            {lang === 'es' ? 'Permitir analítica opcional de uso' : 'Allow optional usage analytics'}
+          </label>
+          <p id="optional-analytics-description" className="mt-2 text-xs leading-relaxed text-purple-200">
+            {lang === 'es' ? 'Si la activas, este dispositivo comparte eventos limitados de uso. La analítica opcional excluye tu identidad de Telegram y tus conversaciones. Los registros necesarios para pagos y seguridad funcionan de forma independiente.'
+              : 'If enabled, this device shares limited usage events. Optional analytics excludes your Telegram identity and conversations. Records needed for payments and security operate independently.'}
+          </p>
+          {analyticsError && <p className="mt-2 text-sm" role="alert">{lang === 'es' ? 'No se pudo guardar la preferencia en este dispositivo.' : 'Could not save the preference on this device.'}</p>}
+        </div>
+        <MultimediaPrivacySettings key={JSON.stringify([user.telegram_id, sessionVersion])} lang={lang} />
       </section>
 
       {/* ═══════════════════════════════════════════════

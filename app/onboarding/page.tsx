@@ -5,10 +5,11 @@ import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
 import { onboardingState } from '@/lib/onboarding-state'
+import LanguageVoicePreferences from '@/components/LanguageVoicePreferences'
 import { getTranslations } from '@/lib/i18n'
 import { Analytics } from '@/lib/posthog'                       // ✅ PostHog
 
-type Step = 'loading' | 'age' | 'gender' | 'interest' | 'declined'
+type Step = 'loading' | 'age' | 'gender' | 'interest' | 'preferences' | 'declined'
 
 export default function OnboardingPage() {
   const router = useRouter()
@@ -34,8 +35,8 @@ export default function OnboardingPage() {
     setStep(state.next === 'done' ? 'interest' : state.next)
   }, [user, userLoading, router])
 
-  const submit = async (stepName: 'age' | 'gender' | 'interest', value: string) => {
-    if (saving || retrySeconds > 0) return
+  const submit = async (stepName: 'age' | 'gender' | 'interest' | 'preferences', value: unknown) => {
+    if (saving || retrySeconds > 0) return false
     setSaving(true)
     setError(null)
 
@@ -52,7 +53,7 @@ export default function OnboardingPage() {
       if (!res.ok && !(res.status===409&&data?.error==='onboarding_out_of_order')) {
         setRetrySeconds(responseRetryAfter(res))
         setError(lang==='es'?'No se pudo guardar. Espera y vuelve a intentarlo.':'Could not save. Wait and try again.')
-        return
+        return false
       }
       const snapshot=validatedOnboardingUser(data,user.telegram_id,res.status===409)
       setUser(snapshot)
@@ -61,9 +62,11 @@ export default function OnboardingPage() {
         Analytics.onboardingCompleted({gender:snapshot.gender||'unknown',interested_in:snapshot.interested_in||'unknown',time_seconds:Math.round((Date.now()-onboardingStartTime)/1000)})
         router.replace('/')
       }else setStep(state.next==='done'?'interest':state.next)
+      return stepName!=='preferences'||state.complete
     } catch (e: any) {
       setError(lang==='es'?'No se pudo confirmar el cambio. Estamos recuperando el estado guardado.':'The change could not be confirmed. Recovering the saved state.')
       await refresh()
+      return false
     } finally {
       setSaving(false)
     }
@@ -87,7 +90,7 @@ export default function OnboardingPage() {
     )
   }
 
-  const stepIndex = step === 'age' ? 1 : step === 'gender' ? 2 : 3
+  const stepIndex = step === 'age' ? 1 : step === 'gender' ? 2 : step === 'interest' ? 3 : 4
 
   return (
     <div className="onb-wrap">
@@ -223,6 +226,7 @@ export default function OnboardingPage() {
           <div className={`onb-dot ${stepIndex >= 1 ? 'active' : ''} ${stepIndex > 1 ? 'done' : ''}`} />
           <div className={`onb-dot ${stepIndex >= 2 ? 'active' : ''} ${stepIndex > 2 ? 'done' : ''}`} />
           <div className={`onb-dot ${stepIndex >= 3 ? 'active' : ''}`} />
+          <div className={`onb-dot ${stepIndex >= 4 ? 'active' : ''}`} />
         </div>
       )}
 
@@ -340,6 +344,8 @@ export default function OnboardingPage() {
             </div>
           </>
         )}
+
+        {step === 'preferences' && <LanguageVoicePreferences onComplete={value=>submit('preferences',value)} />}
 
         {step === 'declined' && (
           <>

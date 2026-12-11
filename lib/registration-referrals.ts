@@ -1,4 +1,4 @@
-import { REFERRAL_MESSAGES,REFERRAL_MIN_MESSAGES } from './constants'
+import { REFERRAL_MESSAGES,REFERRAL_MIN_MESSAGES,REFERRAL_PURCHASE_COMMISSION_PCT } from './constants'
 
 type SQL={execute(input:{sql:string;args:any[]}):Promise<any>}
 type Tx=SQL&{commit():Promise<void>;rollback():Promise<void>;close?():void}
@@ -40,6 +40,33 @@ async function identity(tx:SQL,owner:string){
  if(referral&&(String(linked)===owner||!await row(tx,'SELECT telegram_id FROM users WHERE telegram_id=?',[String(linked)])))return {user,referral,review:true}
  return {user,referral,review:false}
 }
+
+const cleanReferralCode=(code:unknown)=>typeof code==='string'?code.replace('@','').trim():''
+async function findReferrer(tx:SQL,code:string){
+ if(!code)return null
+ return await row(tx,'SELECT telegram_id FROM users WHERE LOWER(username)=LOWER(?) LIMIT 1',[code])??
+  await row(tx,'SELECT telegram_id FROM users WHERE referral_code=? LIMIT 1',[code])
+}
+
+export async function retainRegistrationReferral(db:RegistrationDB,owner:string,code:string){
+ return atomic(db,async tx=>{
+  const state=await identity(tx,owner)
+  if(state.review||state.referral)return false
+  const pending=cleanReferralCode(state.user.pending_referral_code)
+  const prior=await findReferrer(tx,pending)
+  if(prior&&String(prior.telegram_id)!==owner)return pending===code
+
+  const replacement=await findReferrer(tx,code)
+  if(!replacement)throw Error('referral_code_invalid')
+  if(String(replacement.telegram_id)===owner)throw Error('referral_self')
+  const saved=await tx.execute({
+   sql:"UPDATE users SET pending_referral_code=? WHERE telegram_id=? AND (referred_by IS NULL OR referred_by='') AND pending_referral_code IS ? RETURNING pending_referral_code",
+   args:[code,owner,state.user.pending_referral_code??null],
+  })
+  return saved.rows[0]?.pending_referral_code===code
+ })
+}
+
 export async function attributeReferral(db:RegistrationDB,owner:string,explicitCode?:string){
  return atomic(db,async tx=>{
   const state=await identity(tx,owner)
@@ -50,10 +77,11 @@ export async function attributeReferral(db:RegistrationDB,owner:string,explicitC
   }
   // Stored bot intent is only applied once age has been confirmed. Explicit API keeps its prior contract.
   if(explicitCode===undefined&&!state.user.age_verified)return {status:'pending' as const}
-  const code=(explicitCode??state.user.pending_referral_code??'').replace('@','').trim()
-  if(!code)return {status:'none' as const}
-  const referrer=await row(tx,'SELECT telegram_id FROM users WHERE LOWER(username)=LOWER(?) LIMIT 1',[code])??
-   await row(tx,'SELECT telegram_id FROM users WHERE referral_code=? LIMIT 1',[code])
+  const pending=cleanReferralCode(state.user.pending_referral_code)
+  const explicit=cleanReferralCode(explicitCode)
+  if(!pending&&!explicit)return {status:'none' as const}
+  let referrer=await findReferrer(tx,pending)
+  if(explicit&&explicit!==pending&&(!referrer||String(referrer.telegram_id)===owner))referrer=await findReferrer(tx,explicit)
   if(!referrer)throw Error('referral_code_invalid')
   if(String(referrer.telegram_id)===owner)throw Error('referral_self')
   await tx.execute({sql:'INSERT INTO referrals(referrer_id,referred_id,reward_paid,referred_message_count) VALUES(?,?,0,0)',args:[String(referrer.telegram_id),owner]})
@@ -89,10 +117,29 @@ export async function recoverReferralBenefits(db:RegistrationDB,owner:string){
  try{
   const attribution=await attributeReferral(db,owner)
   if(attribution.status==='review_required')return {status:'review_required'}
+  if(attribution.status==='created')await notifyRegistrationReferral(db,attribution.referrerId)
   return await settleReferralReward(db,owner)
  }catch(error:any){
   const review=['referral_self','referral_code_invalid','referral_user_missing'].includes(error?.message)
   console.warn('[referral] recovery deferred:',review?'review_required':'unavailable')
   return {status:review?'review_required':'unavailable'}
  }
+}
+
+/** Move the bot's existing first-attribution notice to the successful Mini App transition. */
+export async function notifyRegistrationReferral(db:RegistrationDB,referrerId:string){
+ const token=process.env.TELEGRAM_BOT_TOKEN
+ if(!token)return
+ try{
+  const referrer=await row(db,'SELECT language FROM users WHERE telegram_id=?',[referrerId])
+  if(!referrer)return
+  const es=referrer.language!=='en'
+  const text=es
+   ? `🎉 ¡Alguien usó tu código!\n\n💬 Recibirás ${REFERRAL_MESSAGES} mensajes cuando mande ${REFERRAL_MIN_MESSAGES} mensajes.\n\n💎 Y ${REFERRAL_PURCHASE_COMMISSION_PCT}% de todo lo que compre.`
+   : `🎉 Someone used your code!\n\n💬 You'll receive ${REFERRAL_MESSAGES} messages once they send ${REFERRAL_MIN_MESSAGES} messages.\n\n💎 Plus ${REFERRAL_PURCHASE_COMMISSION_PCT}% of everything they buy.`
+  await fetch('https://api.telegram.org/bot'+token+'/sendMessage',{
+   method:'POST',redirect:'error',signal:AbortSignal.timeout(1500),headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({chat_id:referrerId,text}),
+  })
+ }catch{/* Keep the attribution durable without retrying an uncertain Telegram delivery. */}
 }

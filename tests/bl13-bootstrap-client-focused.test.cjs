@@ -20,6 +20,8 @@ function harness(options={}){
  modules.set('app/TonProviderClient.tsx',{TonProviderClient:chrome})
  modules.set('components/BottomNav.tsx',{default:()=>null})
  modules.set('components/SwipeBack.tsx',{default:()=>null})
+ modules.set('components/LanguageVoicePreferences.tsx',{default:()=>null})
+ modules.set('components/ConversationStylePreference.tsx',{default:()=>null})
  const {AppAccess}=load('app/AppAccess.tsx')
  function render(){
   cursor=0;dirty=false
@@ -86,3 +88,24 @@ test('onboarding respects 429 Retry-After without silently retrying the save',as
 test('settings never fabricates completed onboarding after a malformed preference response',async()=>{let updates=0,refresh=0;const h=harness({fetch:async()=>Response.json({ok:true})});await h.page('app/settings/page.tsx',{user:profile({age_verified:true,gender:'male',interested_in:'both',onboarding_complete:true}),loading:false,lang:'es',setUser(){updates++},refresh:async()=>{refresh++}});await buttons(h.tree).find(x=>x.props.disabled===false).props.onClick();await h.settle();assert.equal(updates,0);assert.equal(refresh,1)})
 
 test('finishing onboarding retries an existing pending referral without replacing its code',async()=>{let attempts=0;const codes=[];const h=harness({referral:'NEW',fetch:async(url,init)=>{if(url==='/api/me')return Response.json({user:profile()});codes.push(JSON.parse(init.body).referral_code);if(++attempts===1)throw Error('synthetic connection loss');return Response.json({ok:true,durable:true})}});h.storage.set('taboo_ref_pending:123','ORIGINAL');await h.mount();assert.equal(attempts,1);h.value.setUser(profile({age_verified:true,gender:'male',interested_in:'both',onboarding_complete:true}));await h.settle();assert.equal(attempts,2);assert.deepEqual(codes,['ORIGINAL','ORIGINAL']);h.event('focus');await h.settle();assert.equal(attempts,2);h.cleanup()})
+
+test('039 invalid local invitation yields once to the new Telegram code',async()=>{
+ const codes=[]
+ const h=harness({referral:'NEW',fetch:async(url,init)=>{
+  if(url==='/api/me')return Response.json({user:profile()})
+  const {referral_code:code}=JSON.parse(init.body)
+  codes.push(code)
+  return code==='STALE'
+   ? Response.json({code:'referral_code_invalid'},{status:404})
+   : Response.json({ok:true,durable:true,pending:true})
+ }})
+ h.storage.set('taboo_ref_pending:123','STALE')
+ await h.mount()
+ await new Promise(resolve=>setImmediate(resolve))
+ await h.settle()
+ assert.deepEqual(codes,['STALE','NEW'])
+ assert.equal(h.storage.get('taboo_ref_123_NEW'),'confirmed:v2')
+ h.event('focus');await h.settle()
+ assert.deepEqual(codes,['STALE','NEW'])
+ h.cleanup()
+})

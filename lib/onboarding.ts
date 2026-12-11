@@ -1,5 +1,7 @@
 import {onboardingState,onboardingFlag,validOnboardingGender,validOnboardingInterest} from './onboarding-state'
 import {USER_COLS} from './db-queries'
+import {validateLinguisticPreferences,writeLinguisticPreferences} from './linguistic-preferences'
+import {isConversationStyle} from './conversation-style'
 type SQL={execute(input:any):Promise<{rows:any[];rowsAffected:number}>}
 type Tx=SQL&{commit():Promise<void>;rollback():Promise<void>;close?():void}
 type DB=SQL&{transaction(mode:'write'):Promise<Tx>}
@@ -8,6 +10,12 @@ export class OnboardingError extends Error{
  get onboarding(){return onboardingState(this.user)}
 }
 export function validateOnboardingInput(step:unknown,value:unknown){
+ if(step==='preferences'){
+  const preferences=value as {style?:unknown;linguistic?:unknown}|null
+  if(!preferences||typeof preferences!=='object'||Object.keys(preferences).sort().join(',')!=='linguistic,style'||!isConversationStyle(preferences.style))throw new OnboardingError(400,'invalid_onboarding_input')
+  try{validateLinguisticPreferences(preferences.linguistic)}catch{throw new OnboardingError(400,'invalid_onboarding_input')}
+  return
+ }
  if(typeof step!=='string'||typeof value!=='string'||
   !(step==='age'&&(value==='confirm'||value==='decline')||step==='gender'&&validOnboardingGender(value)||step==='interest'&&validOnboardingInterest(value)))throw new OnboardingError(400,'invalid_onboarding_input')
 }
@@ -23,15 +31,24 @@ export async function advanceOnboarding(db:DB,owner:string,step:unknown,value:un
  try{
   const before=await readUser(tx,owner)
   if(!before)throw new OnboardingError(409,'onboarding_user_missing')
-  if(step!=='age'&&!onboardingFlag(before.age_verified)||step==='interest'&&!validOnboardingGender(before.gender))throw new OnboardingError(409,'onboarding_out_of_order',before)
+  const stateBefore=onboardingState(before)
+  if(step!=='age'&&!onboardingFlag(before.age_verified)||step==='interest'&&!validOnboardingGender(before.gender)||
+    step==='preferences'&&stateBefore.next!=='preferences'&&!stateBefore.complete)throw new OnboardingError(409,'onboarding_out_of_order',before)
   let update:string|undefined,args:any[]=[]
   const now=new Date().toISOString()
   if(step==='age'&&value==='confirm'&&!onboardingFlag(before.age_verified)){
-   update='UPDATE users SET age_verified=1,age_verified_at=COALESCE(age_verified_at,?),updated_at=? WHERE telegram_id=?';args=[now,now,owner]
+   update='UPDATE users SET age_verified=1,age_verified_at=COALESCE(age_verified_at,?),onboarding_complete=0,updated_at=? WHERE telegram_id=?';args=[now,now,owner]
   }else if(step==='gender'&&before.gender!==value){
-   update="UPDATE users SET gender=?,updated_at=? WHERE telegram_id=? AND age_verified IN(1,'1')";args=[value,now,owner]
-  }else if(step==='interest'&&(before.interested_in!==value||!onboardingFlag(before.onboarding_complete))){
-   update="UPDATE users SET interested_in=?,onboarding_complete=1,updated_at=? WHERE telegram_id=? AND age_verified IN(1,'1') AND gender IN('male','female')";args=[value,now,owner]
+   update="UPDATE users SET gender=?,onboarding_complete=?,updated_at=? WHERE telegram_id=? AND age_verified IN(1,'1')";args=[value,Number(stateBefore.complete),now,owner]
+  }else if(step==='interest'&&before.interested_in!==value){
+   update="UPDATE users SET interested_in=?,onboarding_complete=?,updated_at=? WHERE telegram_id=? AND age_verified IN(1,'1') AND gender IN('male','female')";args=[value,Number(stateBefore.complete),now,owner]
+  }else if(step==='preferences'&&!stateBefore.complete){
+   const preferences=value as {style:string;linguistic:unknown}
+   try{await writeLinguisticPreferences(tx,owner,preferences.linguistic)}catch(error){
+    if(error instanceof Error&&error.message==='linguistic_revision_conflict')throw new OnboardingError(409,'linguistic_revision_conflict',before)
+    throw error
+   }
+   update="UPDATE users SET conversation_style=?,onboarding_complete=1,updated_at=? WHERE telegram_id=?";args=[preferences.style,now,owner]
   }
   if(update){const result=await tx.execute({sql:update,args});if(result.rowsAffected!==1)throw new OnboardingError(409,'onboarding_out_of_order',before)}
   const user=await readUser(tx,owner)

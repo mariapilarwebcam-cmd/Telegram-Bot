@@ -1,6 +1,8 @@
 import {acquiredMessageUnits,reserveAcquiredMessages} from './acquired-messages'
 import {recoveryInstalled,one as recoveryOne} from './operational-recovery-schema'
 import {onboardingState} from './onboarding-state'
+import {effectiveConversationStyle,type ConversationStyle} from './conversation-style'
+import {validatedBubbles} from './natural-chat'
 import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
 type Row=Record<string,any>
@@ -14,6 +16,7 @@ export interface ChatOperation extends Row {
  penalty:number;history_slots:number;mode:string;units:number;pass_id:number|null;status:string
  response_text:string|null;metadata_json:string|null;result_json:string|null;presentation_json:string|null
  user_message_id:number|null;assistant_message_id:number|null;reason:string|null;created_at:string;updated_at:string
+ conversation_style:ConversationStyle|null
 }
 const active="'reserved','provider_started','response_ready','review'"
 export const validChatRequestId=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9_-]{16,100}$/.test(x)
@@ -62,7 +65,7 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   const intent=chatIntent(input.characterId,input.message,input.penalty)
   const old=await getChatOperation(tx,input.owner,input.requestId)
   if(old){if(old.intent_hash!==intent)throw Error('chat_intent_conflict');return {operation:old,replay:true}}
-  const user=await one(tx,'SELECT bonus_gems,hook_messages_remaining,hook_used,age_verified,gender,interested_in,onboarding_complete FROM users WHERE telegram_id=?',[input.owner])
+  const user=await one(tx,'SELECT bonus_gems,hook_messages_remaining,hook_used,age_verified,gender,interested_in,onboarding_complete,conversation_style FROM users WHERE telegram_id=?',[input.owner])
   if(!user)throw Error('chat_user_missing')
   const history=await one(tx,'SELECT id FROM conversation_history WHERE telegram_id=? AND character_id=? LIMIT 1',[input.owner,input.characterId])
   if(!history&&!onboardingState(user).complete)throw Object.assign(new Error('onboarding_required'),{onboarding:onboardingState(user)})
@@ -114,8 +117,8 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   const advancedMemory=Boolean(vip)||acquiredDebit>0
   if(input.validateNew)await input.validateNew(tx,advancedMemory)
   const id=randomUUID(),slots=Number((await one(tx,'SELECT CASE WHEN LENGTH(?)>600 THEN 2 ELSE 1 END AS slots',[input.message])).slots)
-  await tx.execute({sql:`INSERT INTO chat_operations(id,user_id,request_id,character_id,intent_hash,message,penalty,history_slots,mode,units,pass_id,hook_grant)
-   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,args:[id,input.owner,input.requestId,input.characterId,intent,input.message,input.penalty,slots,mode,units,passId,mode==='hook_initial'?input.hookGrant:0]})
+  await tx.execute({sql:`INSERT INTO chat_operations(id,user_id,request_id,character_id,intent_hash,message,penalty,history_slots,mode,units,pass_id,hook_grant,conversation_style)
+   VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,args:[id,input.owner,input.requestId,input.characterId,intent,input.message,input.penalty,slots,mode,units,passId,mode==='hook_initial'?input.hookGrant:0,effectiveConversationStyle(user.conversation_style)]})
   if(mode==='bonus'||mode==='vip_bonus')await tx.execute({sql:`INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description,charge_id)
    VALUES(?,?,?,?,?)`,args:[input.owner,-units,mode==='vip_bonus'?'message_vip_overflow':'message',
     input.penalty?'Mensaje + recargo por longitud':'Mensaje de chat','chat:'+id+':debit']})
@@ -167,9 +170,14 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   if(!saved)throw Error('chat_operation_missing')
   if(saved.status==='published')return saved
   if(saved.status!=='response_ready')return saved
+  const metadata=JSON.parse(saved.metadata_json||'{}')
+  const bubbles=saved.conversation_style==='natural'?validatedBubbles(metadata.display_bubbles):undefined
+  if(saved.conversation_style==='natural'&&bubbles?.join('\n\n')!==saved.response_text)throw Error('chat_display_invalid')
   const ids:number[]=[]
   for(const [role,text]of [['user',saved.message],['assistant',saved.response_text]]){
-   const r=await tx.execute({sql:'INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,?,?)',args:[saved.user_id,saved.character_id,role,text]})
+   const r=role==='assistant'&&bubbles
+    ? await tx.execute({sql:'INSERT INTO conversation_history(telegram_id,character_id,role,content,display_bubbles_json) VALUES(?,?,?,?,?)',args:[saved.user_id,saved.character_id,role,text,JSON.stringify(bubbles)]})
+    : await tx.execute({sql:'INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,?,?)',args:[saved.user_id,saved.character_id,role,text]})
    ids.push(Number(r.lastInsertRowid))
   }
   if(saved.mode==='hook_initial'){
@@ -182,9 +190,8 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   const used=await chatVipUsage(tx,saved.user_id)
   const pass=saved.mode==='pass'?await one(tx,'SELECT messages_used FROM message_passes WHERE id=? AND user_id=?',[saved.pass_id,saved.user_id]):null
   const count=await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])
-  const metadata=JSON.parse(saved.metadata_json||'{}')
-  const {learning:_learning,text_usage:_usage,resource_policy:_resource,...publicMetadata}=metadata
-  const body={...publicMetadata,response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
+  const {learning:_learning,text_usage:_usage,resource_policy:_resource,display_bubbles:_bubbles,...publicMetadata}=metadata
+  const body={...publicMetadata,...(bubbles?{display_bubbles:bubbles}:{}),response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
    remaining_gems:Number(user?.gems||0),remaining_bonus_gems:Number(user?.bonus_gems||0),
    hook_messages_remaining:Number(user?.hook_messages_remaining||0),used_pass:saved.mode==='pass',
    pass_id:saved.pass_id,pass_messages_used:pass?Number(pass.messages_used):undefined,
@@ -198,10 +205,10 @@ export async function chatPresentation(db:ChatSQL,op:ChatOperation,body:Row){
  await db.execute({sql:'UPDATE chat_operations SET presentation_json=? WHERE id=? AND user_id=? AND status=\'published\' AND presentation_json IS NULL',args:[JSON.stringify(body),op.id,op.user_id]})
  return (await getChatOperation(db,op.user_id,op.request_id))!
 }
-export async function recoverChatPresentation(db:ChatSQL,op:ChatOperation){
+export async function recoverChatPresentation(db:ChatSQL,op:ChatOperation,immediate=false){
  const age=Date.now()-Date.parse(op.updated_at.replace(' ','T')+'Z')
- if(op.status==='published'&&!op.presentation_json&&Number.isFinite(age)&&age>=120000){
-  return chatPresentation(db,op,JSON.parse(op.result_json||'{}'))
+ if(op.status==='published'&&!op.presentation_json&&(immediate||Number.isFinite(age)&&age>=120000)){
+  return chatPresentation(db,op,{...JSON.parse(op.result_json||'{}'),refresh_presentation:true})
  }
  return op
 }

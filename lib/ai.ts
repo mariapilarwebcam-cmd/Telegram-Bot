@@ -4,6 +4,7 @@ import {audioPreparationInstruction,parseAudioPreparation} from './audio-prepara
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
 import {splitChatAuxiliary} from './chat-auxiliary-protocol'
+import {naturalBubbles,withoutProviderReasoning,withoutImmersiveProviderArtifacts,NATURAL_BUBBLE_MARKER} from './natural-chat'
 // lib/ai.ts
 
 import { getLevelFromMessages, type Intensity } from './levels'
@@ -38,6 +39,14 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
     ? 'Responde UNICAMENTE en espanol. Usa una accion breve entre asteriscos y una o dos frases de dialogo. Maximo ' + getCharLimit(level) + ' caracteres. Asteriscos solo para acciones; varia los cierres y conserva la identidad individual.'
     : 'Respond ONLY in English. Use one brief action in asterisks and one or two sentences of dialogue. Maximum ' + getCharLimit(level) + ' characters. Asterisks only for actions; vary endings and preserve the individual identity.'
   return [shape, stage, characterPrompt, contentPolicyInstruction(policy.effectiveLevel, language)].join('\n\n')
+}
+
+export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
+  const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
+  const shape=language==='es'
+    ? `Escribe únicamente en español como el personaje en un chat real. Responde a lo que acaba de pasar con su propia voz, en diálogo directo. Sin narrador, pensamientos, acotaciones ni acciones entre asteriscos. Envía un solo mensaje cuando fluya así. Si el personaje mandaría otro mensaje seguido, separa las burbujas con ${NATURAL_BUBBLE_MARKER} en una línea propia, hasta tres en total. Mantén juntas las ideas que van juntas. Varía la longitud y el cierre según el contexto; evita muletillas, preguntas de relleno y emojis por costumbre. Maximo ${getCharLimit(level)} caracteres.`
+    : `Write only in natural English as the character texting in a real chat. React to what just happened in their own voice and write only what they'd actually send. No narration, private thoughts, stage directions, or asterisk actions. Send one message when it flows that way. If they'd naturally send a separate follow-up, put ${NATURAL_BUBBLE_MARKER} on its own line between bubbles, up to three in all. Keep connected ideas together. Let the context decide the length and ending; avoid canned reactions, throwaway questions, and habitual emoji. Maximum ${getCharLimit(level)} characters.`
+  return [shape,CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -579,19 +588,32 @@ export async function generateChatResponse(
   messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity='NORMAL',options?:ChatResourceOptions
 ):Promise<string>{
   const result=await generateDurableChat(messages,systemPrompt,intensity,options)
-  return sanitizeAsterisks(result.text)
+  const {reply}=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages)
+  if(!reply)throw new ChatGenerationError('chat_provider_failed',false)
+  return sanitizeAsterisks(reply)
 }
 
 export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string,options?:ChatResourceOptions){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
- const parsed=splitChatAuxiliary(result.text,messages,nonce,undefined)
+ const parsed=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages,nonce,undefined)
  if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
  throw new ChatGenerationError('chat_provider_failed',false)
 }
 
 export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
- const parsed=splitChatAuxiliary(result.text,messages,dNonce,fNonce,vNonce)
+ const parsed=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages,dNonce,fNonce,vNonce)
  if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
  throw new ChatGenerationError('chat_provider_failed',false)
+}
+
+export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
+ const result=await generateDurableChat(messages,systemPrompt,intensity,options)
+ let bubbles:string[]=[]
+ const parsed=splitChatAuxiliary(withoutProviderReasoning(result.text),messages,dNonce,fNonce,vNonce,visible=>{
+  bubbles=naturalBubbles(visible)
+  return bubbles.join('\n\n')
+ })
+ if(!parsed.reply)throw new ChatGenerationError('chat_no_publishable_dialogue',result.finishReason==='stop')
+ return {...parsed,bubbles,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{})}
 }

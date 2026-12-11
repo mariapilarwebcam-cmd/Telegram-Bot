@@ -55,11 +55,19 @@ export function UserProvider({children}:{children:ReactNode}){
   if(!s||!signal||!current(signal)||referralBusy.current||Date.now()<referralRetryAt.current)return
   let code:string|null=null;try{code=pendingReferralCode(sessionStorage,s.owner)||s.start}catch{return}
   if(!code||referralConfirmed.current===s.owner+':'+code)return
-  s.start=code
   referralBusy.current=true
-  try{await submitReferral({owner:s.owner,code,storage:sessionStorage,send:tgFetch,signal});if(current(signal)&&session.current===s){referralConfirmed.current=s.owner+':'+code;referralAttempts.current=0}}
+  try{
+   try{await submitReferral({owner:s.owner,code,storage:sessionStorage,send:tgFetch,signal})}
+   catch(error:any){
+    if(error?.invalid!==true||!s.start||s.start===code||!current(signal)||session.current!==s)throw error
+    code=s.start
+    await submitReferral({owner:s.owner,code,storage:sessionStorage,send:tgFetch,signal})
+   }
+   if(current(signal)&&session.current===s){s.start=code;referralConfirmed.current=s.owner+':'+code;referralAttempts.current=0}
+  }
   catch(e:any){
    // Durable server evidence remains authoritative. Timer retries retain the same code.
+   if(e?.invalid===true&&current(signal)&&session.current===s)referralConfirmed.current=s.owner+':'+code
    if(current(signal)&&session.current===s&&referralAttempts.current<2){const seconds=Number(e?.retryAfter);if(Number.isSafeInteger(seconds)&&seconds>0&&seconds<=2147483){referralAttempts.current++;referralRetryAt.current=Date.now()+seconds*1000;referralTimer.current=setTimeout(()=>{referralTimer.current=null;void recoverReferral()},seconds*1000)}}
   }finally{referralBusy.current=false;if(!current(signal)&&live.current)void recoverReferral()}
  }
@@ -69,7 +77,10 @@ export function UserProvider({children}:{children:ReactNode}){
   if(flight.current?.raw===s.raw&&!flight.current.signal.aborted)return flight.current.promise
   const task=(async()=>{
    try{
-    const response=await tgFetch('/api/me',{signal:AbortSignal.any([signal,AbortSignal.timeout(15000)])})
+    const response=await tgFetch('/api/me',{
+     signal:AbortSignal.any([signal,AbortSignal.timeout(15000)]),
+     ...(document.visibilityState==='visible'?{headers:{'x-mini-app-visible':'1'}}:{}),
+    })
     if(!current(signal)||session.current!==s)return
     if(!response.ok){setFailure(response.status===401?'auth_error':[429,503].includes(response.status)?'temporary_error':'error',response.status===401?'telegram_authentication_required':'account_temporarily_unavailable',responseRetryAfter(response));return}
     const data=await response.json()
@@ -98,7 +109,9 @@ export function UserProvider({children}:{children:ReactNode}){
    if(session.current?.owner!==owner||session.current?.raw!==raw){
     if(session.current?.owner!==owner){userRef.current=null;setUserState(null)}
     setSessionVersion(v=>v+1)
-    session.current={owner,raw,start:typeof tg.initDataUnsafe.start_param==='string'?tg.initDataUnsafe.start_param:null}
+    const invitation=new URLSearchParams(window.location?.search??'').get('invite')
+    session.current={owner,raw,start:typeof tg.initDataUnsafe.start_param==='string'?tg.initDataUnsafe.start_param:
+     invitation&&/^[a-z0-9_-]{1,64}$/i.test(invitation)?invitation:null}
     referralConfirmed.current=null;referralAttempts.current=0;referralRetryAt.current=0;if(referralTimer.current)clearTimeout(referralTimer.current)
    }
    setInitDataRaw(raw);setIsTelegram(true);if(!userRef.current)setLang(getLanguage(tg.initDataUnsafe.user.language_code))

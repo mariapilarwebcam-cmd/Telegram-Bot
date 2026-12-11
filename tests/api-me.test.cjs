@@ -49,6 +49,7 @@ function loadRoute(t, options = {}) {
   const calls = {
     authentication: [],
     ensureUser: [],
+    activity: [],
     logs: [],
     forbidden: [],
     order: [],
@@ -60,6 +61,9 @@ function loadRoute(t, options = {}) {
   }
 
   const dependencies = {
+    '@/lib/onboarding-state':require('./helpers/narrative-memory-harness.cjs').loader()('lib/onboarding-state.ts'),
+    '@/lib/turso':{db:{}},
+    '@/lib/proactive-activity':{async recordProactiveActivity(_db,...args){calls.activity.push(args)}},
     'next/server': {
       NextResponse: {
         json(body, init) {
@@ -145,6 +149,18 @@ function loadRoute(t, options = {}) {
 
   return { GET: exports.GET, calls }
 }
+
+test('proactive return is recorded only for a verified completed profile in a visible Mini App',async t=>{
+ const completed={...USER,age_verified:1,gender:'female',interested_in:'both',onboarding_complete:1}
+ const h=loadRoute(t,{ensureUser:async()=>completed})
+ assert.equal((await h.GET(requestFor())).status,200)
+ assert.deepEqual(h.calls.activity,[])
+ assert.equal((await h.GET(requestFor({'x-mini-app-visible':'1'}))).status,200)
+ assert.deepEqual(h.calls.activity,[[VERIFIED_ID,60]])
+ const partial=loadRoute(t,{ensureUser:async()=>({...completed,onboarding_complete:0})})
+ await partial.GET(requestFor({'x-mini-app-visible':'1'}))
+ assert.deepEqual(partial.calls.activity,[])
+})
 
 async function assertResponse(response, status, body) {
   assert.ok(response instanceof Response)

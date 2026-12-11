@@ -1,3 +1,35 @@
+## Fase 7 · Candidato consolidado para el corte 040 - 11/12/2026
+
+039 consta instalada y verificada por el propietario. El candidato integra los bloques aprobados y conserva las 196 pruebas acreditadas. El instalador 040 utiliza una transacción libSQL y verifica las dos definiciones antes y después del commit. El corte sigue pendiente de la pausa y el drenaje de invocaciones antiguas. 040 aún no se ha instalado. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Notificaciones proactivas por conversación - 11/12/2026
+
+El cron conserva sus frecuencias y umbrales de 2, 5 y 10 días. Utiliza el último intercambio real del usuario, el nombre de catálogo del personaje y su idioma de conversación. Las 18 plantillas son locales y la selección es determinista dentro del ciclo. La Mini App visible y autenticada o el chat registran el regreso. Un recibo tardío se conserva en el ciclo anterior y una entrega incierta solo bloquea ese mismo ciclo.
+
+La migración 040 ajusta el disparador y el índice de notificaciones de 026. Conserva las filas históricas y es necesaria para admitir un personaje no activo y mantener recibos inciertos al iniciar un ciclo nuevo. Preparar el corte con el backend compatible con ambos esquemas antes de instalar 040. Verificación focalizada con transporte Telegram simulado. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Privacidad y estilos en Ajustes - 11/12/2026
+
+La sección Privacidad queda después de Legal y soporte. El interruptor de analítica opcional utiliza la preferencia local existente y respeta las desactivaciones guardadas. PostHog sigue sujeto a activación expresa según la política vigente. Los registros operativos y de seguridad mantienen su flujo independiente.
+
+El selector queda debajo de Idioma y voces y explica los dos estilos en español e inglés. Conserva chat natural como valor predeterminado y utiliza el guardado gratuito por usuario de 039. Nueve comprobaciones focalizadas, TypeScript y `git diff --check` correctos. GitHub `main` sigue en `a106125c3f873257ca10ea030ccc3c05542722ce`. Este diff se prepara sobre el candidato local `b3ccc625b6dd3bcafc5a8e7cf421a02963d7bec4`.
+
+## Fase 7 · Verificaciones previas a la publicación de 039 - 11/12/2026
+
+El propietario confirmó la instalación manual y la verificación de 039 en Turso Production (`taboo-realm-luis3119.aws-us-east-1.turso.io`) el 11/12/2026. El preflight devolvió `ready=true`, la instalación `installed=true` y `verified=true`, y la verificación posterior devolvió `verified=true`.
+
+La salida inmersiva filtra bloques técnicos explícitos del proveedor y conserva los pensamientos ficticios, las acciones y el diálogo. La Mini App mantiene el referido pendiente válido y acepta uno nuevo cuando se confirma que el anterior no es válido. La reapertura y recuperación conservan las burbujas y el contenido comercial o multimedia de la fila original. Ante una presentación interrumpida, el cliente recupera el mensaje y el estado comercial vigentes mediante una lectura identificada por el mensaje.
+
+Diez regresiones adicionales y TypeScript correctos. Se cotejaron ocho manejadores y siete funciones auxiliares del bot con la versión publicada. El operador de 039 completó preflight, instalación y verificación mediante libSQL local. La prueba de fallo intermedio confirmó rollback. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Registro unificado y estilos de conversación - 11/12/2026
+
+Parche local sobre `a106125c3f873257ca10ea030ccc3c05542722ce`. Telegram abre la Mini App y conserva el código de las invitaciones antiguas. La Mini App conserva las transiciones de edad, género e interés y finaliza el registro con idioma, voces y estilo en una transacción. Las cuentas completas conservan acceso y chat natural como valor predeterminado. Ajustes permite cambiar el estilo sin afectar los demás campos.
+
+Los nuevos turnos congelan el estilo en la reserva. El modo natural separa hasta tres burbujas en un solo mensaje persistido y utiliza los validadores D/F/V. El modo inmersivo mantiene los prompts y las reglas vigentes. Las aperturas naturales siguen usando plantillas locales y el aviso proactivo conserva su texto. 039 incorpora tres columnas opcionales y un trigger de inmutabilidad. Conserva operaciones, mensajes y usuarios históricos.
+
+Validación focalizada local con 140 pruebas Node y 17 Python, SQLite y proveedores simulados. TypeScript y `git diff --check` correctos. Quedan pendientes la aprobación del diff, la instalación de 039 y la comprobación real de Telegram WebView y calidad de conversación. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Recordatorio visual de recompensa diaria - 10/12/2026
 
 La Mini App muestra el recordatorio en Inicio cuando la cuenta registrada tiene la recompensa disponible y no hay un pago u operación de Inicio en curso. El aviso bilingüe muestra un icono de regalo y la recompensa vigente de tres mensajes gratuitos. Utiliza el endpoint transaccional existente `POST /api/daily` solo cuando el usuario elige reclamar.

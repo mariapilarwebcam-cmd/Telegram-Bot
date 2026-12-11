@@ -1,6 +1,7 @@
 'use strict'
 const fs=require('fs'),path=require('path'),os=require('os'),vm=require('vm'),ts=require('typescript'),crypto=require('crypto'),{DatabaseSync}=require('node:sqlite')
 const root=path.resolve(__dirname,'../..'),migration=fs.readFileSync(path.join(root,'migrations/026_maintenance_proactivity.sql'),'utf8'),fixedNow=Date.parse('2026-11-19T15:00:00.000Z')/1000
+const proactiveMigration=fs.readFileSync(path.join(root,'migrations/040_proactive_conversation.sql'),'utf8')
 function adapter(file,clock,options={}){
  const open=()=>{const d=new DatabaseSync(file);d.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=10000');d.function('unixepoch',()=>BigInt(clock.now));return d}
  const execute=(d,input)=>{const {sql,args=[]}=typeof input==='string'?{sql:input}:input;if(options.failSql?.(sql))throw Error('synthetic SQL failure');if(options.zeroSql?.(sql))return {rows:[],rowsAffected:0};const s=d.prepare(sql);if(s.columns().length)return {rows:s.all(...args),rowsAffected:d.prepare('SELECT changes() n').get().n};const r=s.run(...args);return {rows:[],rowsAffected:r.changes,lastInsertRowid:r.lastInsertRowid}}
@@ -12,12 +13,16 @@ function setup(t,{migrate=true}={}){
  const dir=fs.mkdtempSync(path.join(temp,'bl16-case-')),file=path.join(dir,'test.db'),clock={now:fixedNow},native=new DatabaseSync(file)
  native.exec('PRAGMA foreign_keys=ON;PRAGMA busy_timeout=10000');native.function('unixepoch',()=>BigInt(clock.now))
  native.exec("CREATE TABLE users(telegram_id TEXT PRIMARY KEY,language TEXT DEFAULT 'en',age_verified INTEGER DEFAULT 1,bot_blocked INTEGER DEFAULT 0,proactive_count INTEGER DEFAULT 0,last_proactive_at TEXT,last_active TEXT,updated_at TEXT,gems INTEGER DEFAULT 10);CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT,gender TEXT,archetype TEXT,is_active INTEGER DEFAULT 1);INSERT INTO users(telegram_id,last_active)VALUES('123',datetime(unixepoch()-259200,'unixepoch')),('456',datetime(unixepoch()-259200,'unixepoch'));INSERT INTO user_characters VALUES(1,'123','female','model',1),(2,'456','male','actor',1);")
+ native.exec(`CREATE TABLE conversation_history(id INTEGER PRIMARY KEY,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT,created_at TEXT DEFAULT(datetime('now')));
+ INSERT INTO conversation_history(telegram_id,character_id,role,content,created_at) VALUES
+ ('123',1,'user','Hello',datetime(unixepoch()-345600,'unixepoch')),('123',1,'assistant','Hi',datetime(unixepoch()-345600,'unixepoch')),
+ ('456',2,'user','Hello',datetime(unixepoch()-345600,'unixepoch')),('456',2,'assistant','Hi',datetime(unixepoch()-345600,'unixepoch'));`)
  const reference=fs.readFileSync(path.join(root,'tests/fixtures/commercial-reference-schema.sql'),'utf8')
  for(const name of ['user_tag_scores','learned_triggers','photo_offers','subscriptions'])native.exec(reference.match(new RegExp('CREATE TABLE '+name+' \\([\\s\\S]*?\\n\\);'))[0])
  native.exec(fs.readFileSync(path.join(root,'tests/fixtures/outfit-legacy-schema.sql'),'utf8').match(/CREATE TABLE generated_images \([\s\S]*?\n\);/)[0])
- if(migrate)native.exec(migration)
+ if(migrate)native.exec(migration+proactiveMigration)
  const options={},db=adapter(file,clock,options),m=modules(db)
  t.after(()=>{native.close();if(!path.resolve(dir).startsWith(root+path.sep))throw Error('unsafe cleanup');fs.rmSync(dir,{recursive:true,force:true})})
  return {file,native,clock,options,db,...m,consent:async(owner='123',zone='UTC')=>m.preferences.saveNotificationPreference(db,owner,{enabled:true,timezone:zone,version:0}),config:{token:'SYNTHETIC',appUrl:'https://app.invalid',deadline:Date.now()+30000}}
 }
-module.exports={setup,adapter,modules,migration,fixedNow,root}
+module.exports={setup,adapter,modules,migration,proactiveMigration,fixedNow,root}

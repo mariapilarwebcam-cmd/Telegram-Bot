@@ -8,7 +8,7 @@ function harness(){
  transport=async(_url,init)=>{if(init?.method==='PUT'){saved={...JSON.parse(init.body),revision:saved.revision+1}}return Response.json({ok:true,preferences:saved,options:c.publicVoiceOptions()})}
  function render(){cursor=0;dirty=false;tree=component.default({});while(queue.length)queue.shift()();return tree}
  async function settle(){for(let i=0;i<15;i++){if(dirty)render();await Promise.resolve()}if(dirty)render();return tree}
- function nodes(type,node=tree){if(Array.isArray(node))return node.flatMap(x=>nodes(type,x));if(!node||typeof node!=='object')return [];return [...(node.type===type?[node]:[]),...nodes(type,node.props?.children)]}
+ function nodes(type,...roots){const node=roots.length?roots[0]:tree;if(Array.isArray(node))return node.flatMap(x=>nodes(type,x));if(!node||typeof node!=='object')return [];return [...(node.type===type?[node]:[]),...nodes(type,node.props?.children)]}
  return {settle,render,nodes,calls,component,defaults:p.defaultLinguisticPreferences,options:c.publicVoiceOptions(),setUser(value){user=value;dirty=true},setTransport(fn){transport=fn}}
 }
 test('shared form keeps selections in both languages and saves once without synthesis',async()=>{
@@ -42,7 +42,7 @@ test('response validation rejects provider fields, stale types and incompatible 
 test('form stays between interest and legal, is offered in onboarding and imports no server catalog at runtime',()=>{
  const fs=require('node:fs'),path=require('node:path'),ts=require('typescript'),root=path.resolve(__dirname,'..'),settings=fs.readFileSync(path.join(root,'app/settings/page.tsx'),'utf8'),onboarding=fs.readFileSync(path.join(root,'app/onboarding/page.tsx'),'utf8')
  assert(settings.indexOf('<LanguageVoicePreferences')>settings.indexOf('What you look for'));assert(settings.indexOf('<LanguageVoicePreferences')<settings.indexOf('Legal & support'))
- assert.match(onboarding,/step === 'interest' && <LanguageVoicePreferences/)
+ assert.match(onboarding,/step === 'preferences' && <LanguageVoicePreferences/)
  const compiled=ts.transpileModule(fs.readFileSync(path.join(root,'components/LanguageVoicePreferences.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText
  assert(!compiled.includes('require("@/lib/linguistic-preferences")'));assert(!compiled.includes('audio-launch-catalog'));assert(!compiled.includes('voice_id'));assert(!compiled.includes('deepinfra.com'))
 })

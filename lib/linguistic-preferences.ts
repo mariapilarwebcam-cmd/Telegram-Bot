@@ -26,16 +26,21 @@ export async function readLinguisticPreferences(db:SQL,owner:string,legacyLangua
  return {installed:true,preferences}
 }
 export function preferredVoice(p:LinguisticPreferences,gender:VocalGender){return launchVoice(p.language,gender,p[(p.language+'_'+gender) as keyof LinguisticPreferences] as string)}
-export async function saveLinguisticPreferences(db:DB,owner:string,value:unknown){
+export async function writeLinguisticPreferences(tx:SQL,owner:string,value:unknown){
  validateLinguisticPreferences(value)
- const tx=await db.transaction('write');let committing=false
- try{
   if(!await linguisticSchema(tx))throw Error('linguistic_schema_missing')
   const r=await tx.execute({sql:'INSERT INTO user_linguistic_preferences(user_id,language,es_female,es_male,en_female,en_male,revision) VALUES(?,?,?,?,?,?,1) ON CONFLICT(user_id) DO UPDATE SET language=excluded.language,es_female=excluded.es_female,es_male=excluded.es_male,en_female=excluded.en_female,en_male=excluded.en_male,revision=user_linguistic_preferences.revision+1 WHERE user_linguistic_preferences.revision=?',args:[owner,value.language,value.es_female,value.es_male,value.en_female,value.en_male,value.revision]})
   if(r.rowsAffected!==1)throw Error('linguistic_revision_conflict')
   // A missing row can only be created by a client holding revision zero.
   const row=(await tx.execute({sql:'SELECT '+columns.slice(1).join(',')+' FROM user_linguistic_preferences WHERE user_id=?',args:[owner]})).rows[0]
   if(!row||row.revision!==value.revision+1)throw Error('linguistic_revision_conflict')
-  validateLinguisticPreferences(row);committing=true;await tx.commit();return row as LinguisticPreferences
+  validateLinguisticPreferences(row);return row as LinguisticPreferences
+}
+export async function saveLinguisticPreferences(db:DB,owner:string,value:unknown){
+ validateLinguisticPreferences(value)
+ const tx=await db.transaction('write');let committing=false
+ try{
+  const row=await writeLinguisticPreferences(tx,owner,value)
+  committing=true;await tx.commit();return row
  }catch(e){await tx.rollback().catch(()=>{});if(committing)throw Error('linguistic_commit_unconfirmed');throw e}finally{tx.close?.()}
 }

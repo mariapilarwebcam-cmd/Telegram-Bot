@@ -11,7 +11,9 @@ export async function submitReferral(input:{owner:string;code:string;storage:Sto
  const data=await response.json().catch(()=>null)
  if(!response.ok||data?.ok!==true||data?.durable!==true){
   const raw=response.headers.get('Retry-After')||'',seconds=/^[0-9]+$/.test(raw)?Number(raw):0
-  throw Object.assign(Error('referral_not_confirmed'),{status:response.status,retryAfter:Number.isSafeInteger(seconds)&&seconds>0?seconds:0})
+  const invalid=response.status===404&&data?.code==='referral_code_invalid'||response.status===400&&data?.code==='referral_self'
+  if(invalid&&input.storage.getItem(pendingKey(input.owner))===input.code)input.storage.removeItem(pendingKey(input.owner))
+  throw Object.assign(Error('referral_not_confirmed'),{invalid,status:response.status,retryAfter:Number.isSafeInteger(seconds)&&seconds>0?seconds:0})
  }
  input.storage.setItem(key,'confirmed:v2')
  if(input.storage.getItem(pendingKey(input.owner))===input.code)input.storage.removeItem(pendingKey(input.owner))

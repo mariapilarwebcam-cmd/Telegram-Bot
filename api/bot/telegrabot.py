@@ -1,6 +1,6 @@
 import os
-import random
-import string
+import re
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import logging
 import asyncio
 import time
@@ -22,8 +22,7 @@ from aiogram.exceptions import (
 )
 
 from turso_client import turso_query, turso_query_one, turso_execute
-from registration_referrals import create_registered_user, attribute_referral
-from onboarding_state import onboarding_state, advance_onboarding
+from onboarding_state import onboarding_state
 
 load_dotenv()
 
@@ -103,10 +102,6 @@ async def _notify_verified_commission(result, buyer_id, charge_id, bot):
 
 # ==================== HELPERS ====================
 
-def generate_referral_code() -> str:
-    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
-
-
 def detect_language(language_code: Optional[str]) -> str:
     if not language_code:
         return 'en'
@@ -160,15 +155,6 @@ async def has_prior_purchase(telegram_id: int) -> Optional[bool]:
         return None
 
 
-async def create_user_immediately(
-    telegram_id: int,
-    username: str,
-    first_name: str,
-    language: str,
-    pending_referral_code: Optional[str] = None,
-):
-    return await asyncio.to_thread(create_registered_user, telegram_id, username, first_name, language,
-                                  generate_referral_code(), pending_referral_code)
 
 
 # add_gems se retiro (R4): acreditaba gemas en dos escrituras independientes
@@ -859,169 +845,6 @@ async def record_star_purchase(
 
 # ==================== AGE VERIFICATION ====================
 
-def get_age_warning_text(language: str) -> str:
-    if language == 'es':
-        return (
-            "🔞 *Contenido para adultos (+18)*\n\n"
-            "Esta experiencia contiene contenido para adultos, incluyendo "
-            "temas de romance intenso y situaciones sugerentes.\n\n"
-            "Al continuar confirmas que:\n"
-            "• Tienes *18 años o más*\n"
-            "• Cumples con las leyes de tu país\n"
-            "• Aceptas ver contenido para adultos\n\n"
-            "*¿Confirmas que eres mayor de edad?*"
-        )
-    return (
-        "🔞 *Adult Content (+18)*\n\n"
-        "This experience contains adult content, including "
-        "intense romantic themes and suggestive situations.\n\n"
-        "By continuing you confirm that:\n"
-        "• You are *18 years or older*\n"
-        "• You comply with the laws of your country\n"
-        "• You accept viewing adult content\n\n"
-        "*Do you confirm you are of legal age?*"
-    )
-
-
-def get_age_keyboard(language: str) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if language == 'es':
-        builder.button(text="✅ Sí, soy mayor de 18", callback_data="age_confirm")
-        builder.button(text="❌ No, soy menor", callback_data="age_decline")
-    else:
-        builder.button(text="✅ Yes, I'm 18+", callback_data="age_confirm")
-        builder.button(text="❌ No, I'm underage", callback_data="age_decline")
-    builder.adjust(1)
-    return builder.as_markup()
-
-
-async def send_age_warning(message: Message, language: str):
-    await message.answer(
-        get_age_warning_text(language),
-        parse_mode="Markdown",
-        reply_markup=get_age_keyboard(language),
-    )
-
-
-# ==================== GENDER + INTEREST ====================
-
-def get_gender_text(language: str) -> str:
-    if language == 'es':
-        return (
-            "👤 *¿Cuál es tu género?*\n\n"
-            "Nos ayuda a personalizar tu experiencia."
-        )
-    return (
-        "👤 *What is your gender?*\n\n"
-        "Helps us personalize your experience."
-    )
-
-
-def get_gender_keyboard(language: str) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if language == 'es':
-        builder.button(text="👨 Hombre", callback_data="gender_male")
-        builder.button(text="👩 Mujer", callback_data="gender_female")
-    else:
-        builder.button(text="👨 Man", callback_data="gender_male")
-        builder.button(text="👩 Woman", callback_data="gender_female")
-    builder.adjust(2)
-    return builder.as_markup()
-
-
-async def send_gender_question(message: Message, language: str):
-    await message.answer(
-        get_gender_text(language),
-        parse_mode="Markdown",
-        reply_markup=get_gender_keyboard(language),
-    )
-
-
-def get_interest_text(language: str) -> str:
-    if language == 'es':
-        return (
-            "💫 *¿Qué buscas?*\n\n"
-            "Filtraremos los personajes según tu preferencia."
-        )
-    return (
-        "💫 *What are you looking for?*\n\n"
-        "We'll filter characters based on your preference."
-    )
-
-
-def get_interest_keyboard(language: str) -> InlineKeyboardMarkup:
-    builder = InlineKeyboardBuilder()
-    if language == 'es':
-        builder.button(text="👨 Hombres", callback_data="interest_male")
-        builder.button(text="👩 Mujeres", callback_data="interest_female")
-        builder.button(text="👥 Ambos", callback_data="interest_both")
-    else:
-        builder.button(text="👨 Men", callback_data="interest_male")
-        builder.button(text="👩 Women", callback_data="interest_female")
-        builder.button(text="👥 Both", callback_data="interest_both")
-    builder.adjust(2, 1)
-    return builder.as_markup()
-
-
-async def send_interest_question(message: Message, language: str):
-    await message.answer(
-        get_interest_text(language),
-        parse_mode="Markdown",
-        reply_markup=get_interest_keyboard(language),
-    )
-
-
-# ==================== ONBOARDING ROUTER ====================
-
-async def route_onboarding_state(message: Message, user: dict, language: str, is_new_user: bool = False):
-    lang = user.get('language', language) or language
-    state = onboarding_state(user)
-    if state['next'] != 'age' and user.get('pending_referral_code'):
-        try:
-            await apply_pending_referral(int(user['telegram_id']), user['pending_referral_code'], bot=message.bot)
-        except Exception:
-            logger.warning('Pending referral recovery deferred; original intent retained')
-    if state['next'] == 'age':
-        await send_age_warning(message, lang)
-    elif state['next'] == 'gender':
-        await send_gender_question(message, lang)
-    elif state['next'] == 'interest':
-        await send_interest_question(message, lang)
-    else:
-        await send_mini_app_message(message, int(user['telegram_id']), lang, is_new_user=is_new_user)
-
-
-# ==================== REFERRAL APPLICATION ====================
-
-async def apply_pending_referral(telegram_id: int, ref_code: str, bot: Optional[Bot] = None) -> bool:
-    result = await asyncio.to_thread(attribute_referral, telegram_id, ref_code)
-    if result["status"] == "review_required":
-        logger.warning("Referral requires review; no attribution changed")
-        return False
-    if result["status"] != "created":
-        return False
-    referrer = await get_user(int(result["referrer_id"]))
-    if referrer:
-        if bot is not None:
-            try:
-                lang = referrer.get('language', 'es')
-                if lang == 'es':
-                    text = (
-                        f"🎉 *¡Alguien usó tu código!*\n\n"
-                        f"💌 Recibirás *{REFERRAL_MESSAGES} mensajes* cuando mande {REFERRAL_MIN_MESSAGES} mensajes.\n"
-                        f"💰 Y *{REFERRAL_PURCHASE_COMMISSION_PCT}%* de todo lo que compre."
-                    )
-                else:
-                    text = (
-                        f"🎉 *Someone used your code!*\n\n"
-                        f"💌 You'll receive *{REFERRAL_MESSAGES} messages* once they send {REFERRAL_MIN_MESSAGES} messages.\n"
-                        f"💰 Plus *{REFERRAL_PURCHASE_COMMISSION_PCT}%* of everything they buy."
-                    )
-                await bot.send_message(int(referrer['telegram_id']), text, parse_mode="Markdown")
-            except Exception as e:
-                logger.error('bot_operation_unconfirmed')
-
-    return True
 
 
 # ==================== KEYBOARD / MESSAGE ====================
@@ -1081,152 +904,51 @@ async def send_mini_app_message(message: Message, telegram_id: int, lang: str, i
                 f"👋 *Welcome back!*\n\n{balance}\n\n"
                 "👇 Tap the button to continue:"
             )
-    await message.answer(text, reply_markup=get_main_keyboard(lang), parse_mode="Markdown")
+    await message.answer(text, reply_markup=onboarding_link(lang), parse_mode="Markdown")
 
 
 # ==================== HANDLERS ====================
 
+def onboarding_link(language: str, invite: Optional[str] = None) -> InlineKeyboardMarkup:
+    url = MINI_APP_URL
+    if invite and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", invite):
+        scheme, host, path, query, fragment = urlsplit(url)
+        parameters = [(key, value) for key, value in parse_qsl(query, keep_blank_values=True) if key != "invite"]
+        parameters.append(("invite", invite))
+        url = urlunsplit((scheme, host, path, urlencode(parameters), fragment))
+    builder = InlineKeyboardBuilder()
+    builder.button(text="Abrir Mini App" if language == "es" else "Open Mini App",
+                   web_app=WebAppInfo(url=url))
+    return builder.as_markup()
+
+
+async def send_registration_link(message: Message, language: str, invite: Optional[str] = None):
+    text = ("Abre Taboo Realm para comenzar o continuar tu registro."
+            if language == "es" else "Open Taboo Realm to start or resume registration.")
+    await message.answer(text, reply_markup=onboarding_link(language, invite))
+
+
 @router.message(CommandStart(), F.chat.type == "private")
 async def cmd_start(message: Message, command: CommandObject = None):
     telegram_id = message.from_user.id
-    username = message.from_user.username or ""
-    first_name = message.from_user.first_name or ""
     language = detect_language(message.from_user.language_code)
-
-    await update_last_active(telegram_id)
-
-    ref_code: Optional[str] = None
-    if command and command.args:
-        arg = command.args.strip()
-        if arg:
-            ref_code = arg
-
     user = await get_user(telegram_id)
-    is_new_user = False
-
-    if not user:
-        is_new_user = True
-        user = await create_user_immediately(
-            telegram_id, username, first_name, language,
-            pending_referral_code=ref_code
-        )
-        if not user:
-            user = await get_user(telegram_id)
-
-        if not user:
-            logger.error('bot_operation_unconfirmed')
-            await message.answer(
-                "❌ Error al crear tu cuenta. Intenta de nuevo con /start\n"
-                "Si el problema persiste, contacta soporte."
-            )
+    if user:
+        language = user.get("language") or language
+        await update_last_active(telegram_id)
+        if onboarding_state(user)["complete"]:
+            await send_mini_app_message(message, telegram_id, language)
             return
-
-    if ref_code and onboarding_state(user)['next'] == 'age':
-        try:
-            await asyncio.to_thread(turso_execute,
-                "UPDATE users SET pending_referral_code = ? WHERE telegram_id = ?",
-                [ref_code, str(telegram_id)]
-            )
-            user['pending_referral_code'] = ref_code
-        except Exception as e:
-            logger.error('bot_operation_unconfirmed')
-
-    await route_onboarding_state(message, user, language, is_new_user=is_new_user)
+    invite = (command.args or "").strip() if command else None
+    await send_registration_link(message, language, invite)
 
 
-@router.callback_query(F.data == "age_confirm")
-async def on_age_confirm(callback: CallbackQuery):
-    telegram_id = callback.from_user.id
-    try:
-        user = await get_user(telegram_id)
-        if not user:
-            user = await create_user_immediately(
-                telegram_id, callback.from_user.username or "", callback.from_user.first_name or "",
-                detect_language(callback.from_user.language_code))
-        if not user:
-            await callback.answer("\u26a0 Usa /start primero", show_alert=True)
-            return
-        result = await asyncio.to_thread(advance_onboarding, telegram_id, 'age', True)
-    except Exception:
-        logger.warning('onboarding_transition_unavailable')
-        await callback.answer("\u26a0 Error. Intenta de nuevo con /start", show_alert=True)
-        return
-    await update_last_active(telegram_id)
-    try:
-        if callback.message:
-            await callback.message.delete()
-    except Exception:
-        pass
-    await callback.answer("\u2705")
-    await route_onboarding_state(callback.message, result['user'], result['user'].get('language', 'es') or 'es')
-
-
-@router.callback_query(F.data == "age_decline")
-async def on_age_decline(callback: CallbackQuery):
-    user = await get_user(callback.from_user.id)
-    lang = user.get('language', 'es') if user else 'es'
-
-    try:
-        if callback.message:
-            await callback.message.delete()
-    except Exception:
-        pass
-
-    if lang == 'es':
-        text = (
-            "Entendido. Esta experiencia es solo para mayores de 18 años.\n\n"
-            "Vuelve cuando cumplas la mayoría de edad. 👋"
-        )
-    else:
-        text = (
-            "Understood. This experience is for users 18 and older only.\n\n"
-            "Come back when you're of legal age. 👋"
-        )
-
-    await callback.message.answer(text)
+@router.callback_query(F.data.in_({"age_confirm", "age_decline", "gender_male", "gender_female",
+                                  "interest_male", "interest_female", "interest_both"}))
+async def redirect_legacy_onboarding(callback: CallbackQuery):
     await callback.answer()
-
-
-@router.callback_query(F.data.in_({"gender_male", "gender_female"}))
-async def on_gender_select(callback: CallbackQuery):
-    telegram_id = callback.from_user.id
-    try:
-        value = {'gender_male': 'male', 'gender_female': 'female'}.get(callback.data)
-        result = await asyncio.to_thread(advance_onboarding, telegram_id, 'gender', value)
-    except Exception:
-        logger.warning('onboarding_transition_unavailable')
-        await callback.answer("\u26a0 Completa el paso anterior o vuelve a /start", show_alert=True)
-        return
-    await update_last_active(telegram_id)
-    try:
-        if callback.message:
-            await callback.message.delete()
-    except Exception:
-        pass
-    await callback.answer("\u2705")
-    await route_onboarding_state(callback.message, result['user'], result['user'].get('language', 'es') or 'es',
-                                 is_new_user=not result['was_complete'])
-
-
-@router.callback_query(F.data.in_({"interest_male", "interest_female", "interest_both"}))
-async def on_interest_select(callback: CallbackQuery):
-    telegram_id = callback.from_user.id
-    try:
-        value = {'interest_male': 'male', 'interest_female': 'female', 'interest_both': 'both'}.get(callback.data)
-        result = await asyncio.to_thread(advance_onboarding, telegram_id, 'interest', value)
-    except Exception:
-        logger.warning('onboarding_transition_unavailable')
-        await callback.answer("\u26a0 Completa el paso anterior o vuelve a /start", show_alert=True)
-        return
-    await update_last_active(telegram_id)
-    try:
-        if callback.message:
-            await callback.message.delete()
-    except Exception:
-        pass
-    await callback.answer("\u2705")
-    await route_onboarding_state(callback.message, result['user'], result['user'].get('language', 'es') or 'es',
-                                 is_new_user=not result['was_complete'])
+    if isinstance(callback.message, Message) and callback.message.chat.type == "private":
+        await send_registration_link(callback.message, detect_language(callback.from_user.language_code))
 
 
 @router.message(Command("balance", "saldo", "gems"), F.chat.type == "private")

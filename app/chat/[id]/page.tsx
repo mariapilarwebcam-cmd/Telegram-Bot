@@ -16,6 +16,7 @@ import { tgFetch } from '@/lib/telegram-fetch'
 import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,changeIndividualFeedbackClient,type PendingReport} from '@/lib/feedback-client'
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
+import { displayDialogue, validatedBubbles } from '@/lib/natural-chat'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
@@ -46,6 +47,7 @@ interface Message {
   id?: number
   role: 'user' | 'assistant'
   content: string
+  display_bubbles?:string[]
   created_at?: string
   reaction?: string | null
   individualFeedback?: number
@@ -421,12 +423,7 @@ export default function ChatPage() {
         if (data.character) {
           setCharacter(data.character)
           setHasPhotoToken(data.has_photo_token===true)
-          setCommercialEnabled(data.commercial_events_enabled===true)
-          setCommercialOffer(data.commercial_offer??null)
-          setCommercialOpportunity(data.commercial_offer?.message_id)
-          setPhotoOfferActive(!!data.commercial_offer)
-          setCommercialReminders(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.offer_id])))
-          setCommercialReminderExpires(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.expires_at])))
+          applyCommercialHistory(data)
           setNewName(getDisplayName(data.character))
         }
 
@@ -516,9 +513,18 @@ export default function ChatPage() {
     const timer=setTimeout(()=>setOpeningWaitUntil(0),Math.max(1,openingWaitUntil-Date.now()))
     return ()=>clearTimeout(timer)
   },[openingWaitUntil])
+  function applyCommercialHistory(data:Record<string,any>){
+    setCommercialEnabled(data.commercial_events_enabled===true)
+    setCommercialOffer(data.commercial_offer??null)
+    setCommercialOpportunity(data.commercial_offer?.message_id)
+    setPhotoOfferActive(!!data.commercial_offer)
+    setCommercialReminders(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.offer_id])))
+    setCommercialReminderExpires(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.expires_at])))
+  }
   const applyOpeningHistory=(data:OpeningSnapshot)=>{
     setCharacter(data.character)
     setMessages(current=>mergeOpeningMessages(current,data.messages))
+    applyCommercialHistory(data)
     if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
     if(data.active_pass===null||typeof data.active_pass==='object')setActivePass(data.active_pass)
     if(Number.isSafeInteger(data.user_message_count)&&data.user_message_count>=0)setTotalUserMessages(data.user_message_count)
@@ -543,7 +549,7 @@ export default function ChatPage() {
         await refresh().catch(()=>{})
       }else if(result.kind==='opened'){
         const data=result.data
-        setMessages(current=>appendUniqueMessage(current,{id:data.assistant_message_id,role:'assistant',content:data.response}))
+        setMessages(current=>appendUniqueMessage(current,{id:data.assistant_message_id,role:'assistant',content:data.response,display_bubbles:validatedBubbles(data.display_bubbles)}))
         if(Number.isFinite(data.remaining_gems))setGems(data.remaining_gems)
         if(Number.isFinite(data.hook_messages_remaining))setHookRemaining(data.hook_messages_remaining)
         if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
@@ -669,7 +675,8 @@ export default function ChatPage() {
               if(optimistic>=0)copy[optimistic]={...copy[optimistic],id:data.user_message_id}
               else copy.push({id:data.user_message_id,role:'user',content:text})
             }
-            if(!copy.some(m=>m.id===data.assistant_message_id))copy.push({id:data.assistant_message_id,role:'assistant',content:data.response})
+            if(!copy.some(m=>m.id===data.assistant_message_id))copy.push({id:data.assistant_message_id,role:'assistant',content:data.response,
+              display_bubbles:validatedBubbles(data.display_bubbles)})
             return copy
           })
 
@@ -690,10 +697,26 @@ export default function ChatPage() {
             })
           }
           
-          setPhotoOfferActive(!!data.photo_offer_available)
-      setCommercialOpportunity(data.commercial_opportunity_message_id)
-      setCommercialOffer(data.commercial_offer??null)
-      if(data.commercial_reminder){setCommercialReminders(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.offer_id}));setCommercialReminderExpires(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.expires_at-599}))}
+          if(data.refresh_presentation===true){
+            try{
+              const history=await tgFetch('/api/character/'+characterId+'?presentation_message_id='+data.assistant_message_id,{cache:'no-store',redirect:'error',
+                signal:typeof AbortSignal.timeout==='function'?AbortSignal.timeout(5000):undefined})
+              if(!isCurrent())return
+              if(history.ok){
+                const snapshot=await history.json()
+                if(!isCurrent())return
+                if(Number(snapshot.character?.id)===characterId&&Array.isArray(snapshot.messages)){
+                  setMessages(current=>mergeOpeningMessages(current,snapshot.messages))
+                  applyCommercialHistory(snapshot)
+                }
+              }
+            }catch{if(!isCurrent())return}
+          }else{
+            setPhotoOfferActive(!!data.photo_offer_available)
+            setCommercialOpportunity(data.commercial_opportunity_message_id)
+            setCommercialOffer(data.commercial_offer??null)
+            if(data.commercial_reminder){setCommercialReminders(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.offer_id}));setCommercialReminderExpires(p=>({...p,[data.commercial_reminder.message_id]:data.commercial_reminder.expires_at-599}))}
+          }
           setLowGemsWarning(!!data.low_gems_warning)
           setLowGemsCount(data.low_gems_count || 0)
 
@@ -2084,6 +2107,7 @@ export default function ChatPage() {
 
         {messages.map((m, i) => {
           const isUser = m.role === 'user'
+          const dialogue=isUser?undefined:displayDialogue(m.display_bubbles,m.content)
           return (
             <div
               key={m.id ?? `tmp-${i}`} data-commercial-message-id={m.id} data-commercial-reminder-offer-id={m.id?commercialReminders[m.id]:undefined}
@@ -2110,12 +2134,19 @@ export default function ChatPage() {
                 onPointerCancel={cancelPress}
                 onContextMenu={(e) => e.preventDefault()}
               >
-                <div
+                {dialogue ? <>
+                  <div className="flex flex-col items-start gap-1">
+                    {dialogue.bubbles.map((bubble,index)=><div key={index} className="bubble-ai whitespace-pre-wrap" style={{maxWidth:'100%'}}>{bubble}</div>)}
+                  </div>
+                  {dialogue.tail&&<div className="mt-2 whitespace-pre-wrap text-sm"
+                    onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
+                    {...renderChatMessage(dialogue.tail.replace(/\[\[audio:[^\]]*\]\]/g,''))}/>}
+                </> : <div
                   className={isUser ? 'bubble-user' : 'bubble-ai'}
                   style={{ maxWidth: '100%' }}
                   onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
                   {...renderChatMessage(m.content.replace(/\[\[audio:[^\]]*\]\]/g,''))}
-                />
+                />}
 
                 {m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1] &&
                   <PrivateAudio source={m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)![1]}

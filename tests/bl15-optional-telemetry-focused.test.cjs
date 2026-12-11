@@ -61,11 +61,35 @@ test('a never-settling SDK promise is not awaited and does not hold application 
 test('unknown media cost is omitted, not manufactured as zero',()=>{const h=fixture();h.api.Analytics.audioGenerated({event_id:'audio:41',character_id:8,level:1});assert.equal(h.events.length,1);assert(!Object.hasOwn(h.events[0].properties,'cost'))})
 test('hostile telemetry property getters do not escape into business code',()=>{const h=fixture(),props={};Object.defineProperty(props,'replay',{enumerable:true,get(){throw Error('private getter')}});assert.doesNotThrow(()=>h.api.capture('image_generated',props))})
 
-test('Settings checkbox enables and disables optional analytics without saving account data',()=>{
- const h=fixture({enabled:false}),effects=[];const jsx=(type,props)=>({type,props})
- const Settings=compile('app/settings/page.tsx',{'react':{useState:v=>[v,()=>{}],useEffect:f=>effects.push(f)},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({})},'@/lib/telegram-fetch':{tgFetch(){assert.fail('privacy preference must not mutate account')}},'@/lib/UserContext':{useUser:()=>({user:{telegram_id:'123'},loading:false,lang:'en'}),BootstrapNotice:()=>null},'@/lib/i18n':{getTranslations:()=>({})},'@/lib/posthog':h.api},{},{window:h.window}).default
- const tree=Settings();function find(node){if(!node||typeof node!=='object')return null;if(node.type==='input'&&node.props.type==='checkbox')return node;const children=node.props?.children;for(const child of Array.isArray(children)?children:[children]){const found=find(child);if(found)return found}return null}
- const checkbox=find(tree);assert(checkbox);checkbox.props.onChange({target:{checked:true}});assert(h.api.optionalAnalyticsEnabled());media(h);assert.equal(h.events.length,1);checkbox.props.onChange({target:{checked:false}});assert(!h.api.optionalAnalyticsEnabled());media(h,'image:2');assert.equal(h.events.length,1)
+for(const lang of ['es','en'])test('Settings Privacy switch keeps device consent and ordering in '+lang,()=>{
+ const h=fixture({store:new Map([['taboo:optional-analytics:v1','disabled']])})
+ const jsx=(type,props)=>({type,props}),voices=()=>null,style=()=>null
+ const Settings=compile('app/settings/page.tsx',{
+  react:{useState:v=>[v,()=>{}],useEffect(){}},'react/jsx-runtime':{jsx,jsxs:jsx},'next/navigation':{useRouter:()=>({})},
+  '@/components/CommercialPreferences':()=>null,'@/components/LanguageVoicePreferences':voices,'@/components/ConversationStylePreference':style,
+  '@/lib/telegram-fetch':{tgFetch(){assert.fail('privacy preference must not mutate account')}},
+  '@/lib/UserContext':{useUser:()=>({user:{telegram_id:'123'},loading:false,lang}),BootstrapNotice:()=>null},
+  '@/lib/i18n':{getTranslations:()=>({})},'@/lib/posthog':h.api,
+ },{},{window:h.window}).default
+ const descendants=node=>Array.isArray(node)?node.flatMap(descendants):node?.props?[node,...descendants(node.props.children)]:[]
+ const tree=Settings(),all=descendants(tree)
+ const voiceIndex=all.findIndex(node=>node.type===voices),styleIndex=all.findIndex(node=>node.type===style)
+ assert(voiceIndex>=0&&styleIndex===voiceIndex+1)
+ const privacy=all.find(node=>node.type==='section'&&node.props['aria-labelledby']==='settings-privacy-heading')
+ assert(all.indexOf(privacy)>styleIndex)
+ const switches=all.filter(node=>node.props.role==='switch')
+ assert.equal(switches.length,1)
+ const [checkbox]=switches
+ assert(descendants(privacy).includes(checkbox))
+ const description=descendants(privacy).find(node=>node.props.id===checkbox.props['aria-describedby'])
+ assert.match(description.props.children,lang==='es'?/Telegram y tus conversaciones/:/Telegram identity and conversations/)
+ assert.equal(checkbox.props.checked,false)
+ media(h);assert.deepEqual(h.calls,[])
+ checkbox.props.onChange({target:{checked:true}});assert(h.api.optionalAnalyticsEnabled())
+ media(h);assert.equal(h.events.length,1)
+ checkbox.props.onChange({target:{checked:false}});assert(!h.api.optionalAnalyticsEnabled())
+ assert.equal(h.storage.get('taboo:optional-analytics:v1'),'disabled')
+ media(h,'image:2');assert.equal(h.events.length,1)
 })
 
 test('PostHog ingestion keeps its configured public project key and SDK envelope without trusting supplied tokens',()=>{const h=fixture();h.api.initPostHog();const timestamp=vm.runInNewContext('new Date(1800000000000)');const event=h.config().before_send({event:'image_generated',uuid,timestamp,properties:{event_id:'image:1',distinct_id:uuid,token:'PRIVATE_TOKEN'}});assert.equal(event.properties.token,'synthetic');assert.equal(event.uuid,uuid);assert(!JSON.stringify(event).includes('PRIVATE_TOKEN'));assert(event.timestamp);assert.equal(event.timestamp.getTime(),1800000000000)})
