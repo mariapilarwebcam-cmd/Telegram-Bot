@@ -117,11 +117,18 @@ test('conversation spontaneity keeps bilingual personalities and distinct styles
   for(const [i,intensity] of ['NORMAL','HIGH','VERY_HIGH','MAXIMUM','ULTRA'].entries()){
    const level=i+1
    for(const language of ['es','en']){
-    const voice=personalities.composeCharacterPersonality({gender,archetype:parts.join('_'),level,language,name:'Alias'})
+    const voice=personalities.composeCharacterPersonality({gender,archetype:parts.join('_'),level,language,name:'Alias',channel:'chat'})
     const natural=ai.buildNaturalSystemPrompt(language,intensity,level,voice)
     const immersive=ai.buildSystemPrompt(language,intensity,level,voice)
     for(const p of [natural,immersive]){
      assert.ok(p.includes(voice))
+     const entry=personalities.CHARACTER_PERSONALITIES[character][language]
+     assert.ok(p.includes(entry.identity))
+     const example=(language==='es'?'Ejemplo solo si encaja: ':'Example only if relevant: ')+JSON.stringify(entry.stages[i])
+     assert.ok(p.includes(example))
+     assert.ok(p.indexOf(example)<p.indexOf(language==='es'?'fuera del trabajo':'outside work'))
+     assert.ok(p.includes(language==='es'?'metáforas del oficio solo si encajan':'job metaphors only when relevant'))
+     assert.match(p,language==='es'?/tus límites.*[Nn]o presupongas atracción/:/your boundaries.*Never assume attraction/)
      assert.match(p,new RegExp(CHAT_LEVEL_CHAR_LIMITS[level]+' (?:caracteres|characters)'))
     }
     assert.match(natural,language==='es'?/comillas exteriores.*preguntas de relleno/:/quotation marks.*filler questions/s)
@@ -134,6 +141,31 @@ test('conversation spontaneity keeps bilingual personalities and distinct styles
   }
  }
 })
+
+for (const example of [
+  {name:'Zara', archetype:'singer', language:'es', style:'natural', topic:'Cambiando de tema, ¿qué cocinas un domingo?'},
+  {name:'Maya', archetype:'nurse', language:'en', style:'immersive', topic:"Let's leave work behind. Want to go to the park as friends?"},
+]) {
+  test(example.name + ' can change topic in the prompt sent by the chat route', async t => {
+    const {name, archetype, language, style, topic} = example
+    const h = await setup(t, {style})
+    await h.db.execute({sql:'UPDATE user_characters SET archetype=?, character_name=? WHERE id=1', args:[archetype,name]})
+    await h.db.execute({sql:'UPDATE users SET language=?', args:[language]})
+    const route = h.route({realPrompts:true})
+    const response = await route.post({message:topic})
+    assert.equal(response.status,200)
+    assert.equal(route.counts.provider,1)
+    const prompt = route.counts.prompt
+    const profile = loader()('lib/character-personalities.ts').CHARACTER_PERSONALITIES['female_' + archetype][language]
+    assert.ok(prompt.includes(profile.identity))
+    assert.ok(prompt.includes(JSON.stringify(profile.stages[0])))
+    assert.ok(prompt.includes(language === 'es' ? 'fuera del trabajo' : 'outside work'))
+    assert.doesNotMatch(prompt, /(?:rol|role): (?:singer|nurse)/i)
+    assert.equal(prompt.includes('[[bubble]]'), style === 'natural')
+    const turn = await h.db.execute("SELECT content FROM conversation_history WHERE role='user'")
+    assert.equal(turn.rows[0].content,topic)
+  })
+}
 
 test('full turn keeps one debit and response ID, with style frozen across replay and subsequent preference changes',async t=>{
  const h=await setup(t,{style:null,bonus:8})

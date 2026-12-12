@@ -1,3 +1,9 @@
+## Fase 7 · Personalidad y tema de conversación · 12/12/2026
+
+En los turnos de Zara y Maya, el chat repetía el arquetipo junto a la identidad individual y presentaba en cada turno una sugerencia del nivel ligada al concierto o a la guardia. La composición local sobre `2fd23016fb207260f015c5baa33d628aff455868` conserva las 72 fichas. En chat, la conversación marca el tema, la personalidad guía la reacción y la escena sugerida se presenta como ejemplo opcional. Las reglas incluyen límites personales y permiten continuar fuera del ámbito profesional.
+
+Validación local con Node 22. Cuatro pruebas focalizadas aprobadas. La matriz cubre 1.440 prompts de texto (72 personajes, cinco niveles, dos idiomas y dos estilos). Las rutas de Zara y Maya se comprobaron con proveedor simulado. La prueba de tres burbujas y reintento confirmó una respuesta persistida, una llamada y un débito. TypeScript correcto. El coste en tokens por respuesta real y la frecuencia de alusiones profesionales dependen del modelo. Pendientes de aprobación del diff y observación cualitativa durante las pruebas comerciales. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Diversidad visual y naturalidad de conversación - 12/12/2026
 
 El propietario confirma las migraciones 039 y 040 instaladas y verificadas en Turso Production. Esta constancia registra su confirmación. El propietario aprobó el parche acumulado y autorizó su publicación por fast-forward sobre `6e69028a5606f87405cf613dd4fc9d761c0710e0`. Fase 7 abierta. Fase 8 sin iniciar.

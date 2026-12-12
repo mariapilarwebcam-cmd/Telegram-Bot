@@ -326,7 +326,11 @@ async function bl12_POST(request: Request) {
     messages.push({ role: 'user', content: message })
 
     const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: memory?.enabled?sortedHistory.filter((m:any)=>m.id>memory!.memory.pace_source):sortedHistory, maximumLevel:advancedMemory&&memoryUnavailable?1:undefined, rememberedPreference:memory?.enabled?memory.memory.pace:undefined })
-    const personality = composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:narrativePolicy.effectiveLevel,language:lang,name:character.character_name})
+    const personalityAt = (level: number) => composeCharacterPersonality({
+      gender: character.gender, archetype: character.archetype, name: character.character_name,
+      language: lang, level, channel: 'chat',
+    })
+    const personality = personalityAt(narrativePolicy.effectiveLevel)
     const lowMessages =
       !isVip &&
       !usedPass &&
@@ -358,8 +362,8 @@ async function bl12_POST(request: Request) {
 
     const characterPrompt =
       lang === 'es'
-        ? `Eres ${character.character_name}, rol: ${character.archetype}.\n${personality}\n\nEl usuario se llama ${user.first_name}.\n\n${genderRules}\n\nNunca rompas el personaje.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
-        : `You are ${character.character_name}, role: ${character.archetype}.\n${personality}\n\nThe user's name is ${user.first_name}.\n\n${genderRules}\n\nNever break character.${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
+        ? `${personality}\nNombre del usuario: ${JSON.stringify(user.first_name)}\n\n${genderRules}${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
+        : `${personality}\nUser name: ${JSON.stringify(user.first_name)}\n\n${genderRules}${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
 
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
     const natural=operation.conversation_style==='natural'
@@ -403,14 +407,14 @@ async function bl12_POST(request: Request) {
             messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:m.content})),{role:'user',content:message})
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
-            const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:policy.effectiveLevel,language:lang,name:character.character_name})
-            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)+(memory.enabled?'\n'+relevantMemory(memory.memory,message,profile):'')
+            const identity=personalityAt(policy.effectiveLevel)
+            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)+(memory.enabled?'\n'+relevantMemory(memory.memory,message,profile):'')
           }else{
             sortedHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
-            const identity=composeCharacterPersonality({gender:character.gender,archetype:character.archetype,level:1,language:lang,name:character.character_name})
-            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,identity)),profile,newLevel.level)
+            const identity=personalityAt(1)
+            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)
           }
         }
       }else if(NARRATIVE_MEMORY_ENABLED&&rawHistory.length){
