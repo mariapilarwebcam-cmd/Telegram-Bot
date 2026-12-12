@@ -1,6 +1,5 @@
-import {WARDROBE_POLICY} from './visual-wardrobe-policy'
 import {poolWardrobeSchema} from './pool-wardrobe-schema'
-import {validPoolMatch,poolMatchCompatible,poolMatchDiversity,poolEquivalence,type PoolMatchDescriptor} from './photo-pool-matching'
+import {validPoolMatch,poolMatchCompatible,poolMatchDiversity,recentPhotoPresentations,repeatsPhotoPresentation,type PoolMatchDescriptor} from './photo-pool-matching'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady } from '@/lib/commercial-events'
 import type { Client } from '@libsql/client'
@@ -119,16 +118,20 @@ export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;f
     ${flexible?"AND mi.descriptor_json=json_extract(p.metadata_json,'$.poolMatch') AND mi.character_key=? AND mi.contract_hash=? AND mi.level=? AND mi.face_level=? AND mi.outfit_key IS ?"+constraints:''}
     ORDER BY ${flexible?similarity+' DESC,':''} gi.times_used ASC,gi.created_at ASC,gi.id ASC LIMIT 100`,
     args:[...(flexible?[]:[input.tagKey??null,input.tagKey??null]),...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo&&!flexible?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[]),...(input.scene?[input.scene]:[]),...(input.faceLevel!==undefined?[input.faceLevel]:[]),...(input.excludePending?[input.userId,input.userId,input.excludeOpportunityId??null]:[]),...(flexible?[input.match!.character,input.match!.contract,input.match!.level,input.match!.face,input.match!.outfit,...hard.map(k=>input.match!.fields[k]),...soft.map(k=>input.match!.fields[k])]:[])]})
-  if(!flexible)return result.rows
-  const candidates=result.rows.filter(row=>{try{return poolMatchCompatible(input.match!,JSON.parse(String(row.metadata_json)).poolMatch)}catch{return false}})
-  if(candidates.length<2)return candidates
-  // Bounded per-user novelty/diversity; grants remain authority, never this projection.
-  const recent=await db.execute({sql:`SELECT mi.descriptor_json FROM photo_access_grants g JOIN photo_pool_match_index mi ON mi.photo_id=g.photo_id WHERE g.user_id=? AND mi.character_key=? AND mi.contract_hash=? ORDER BY g.rowid DESC LIMIT ?`,args:[input.userId,input.characterKey,input.match!.contract,WARDROBE_POLICY.recentPhotos]})
-  const prior=recent.rows.flatMap(r=>{try{const d=JSON.parse(String(r.descriptor_json));return validPoolMatch(d)?[d]:[]}catch{return []}})
-  const score=(row:any)=>{const d=JSON.parse(String(row.metadata_json)).poolMatch as PoolMatchDescriptor
-   return [soft.filter(k=>d.fields[k]===input.match!.fields[k]).length,prior.some(p=>poolEquivalence(p)===poolEquivalence(d))?1:0,poolMatchDiversity(d,prior)]
-  }
-  return candidates.sort((a,b)=>{const x=score(a),y=score(b);return y[0]-x[0]||x[1]-y[1]||x[2]-y[2]||Number(a.times_used)-Number(b.times_used)||Number(a.id)-Number(b.id)})
+  if(!result.rows.length||(!input.turbo&&!flexible))return result.rows
+  const prior=input.includeOwned||!input.turbo?[]:await recentPhotoPresentations(db,input.userId,input.characterKey)
+  if(!flexible&&!prior.length)return result.rows
+  // Novelty affects discovery only. Revalidating a selected asset preserves existing rights and operations.
+  const fixed=input.match?.hard??(input.outfit==null?[]:['clothing'])
+  const candidates=result.rows.flatMap(row=>{
+   const d=JSON.parse(String(row.metadata_json)).poolMatch
+   if(!validPoolMatch(d))return flexible?[]:[{row,rank:0,overlap:0,similar:1}]
+   if(flexible&&!poolMatchCompatible(input.match!,d))return []
+   const similar=prior.some(p=>repeatsPhotoPresentation(d,p,fixed))?1:0
+   return [{row,rank:soft.filter(k=>d.fields[k]===input.match!.fields[k]).length,overlap:poolMatchDiversity(d,prior),similar}]
+  })
+  // A similar unseen asset can still serve when there is no distinct compatible one.
+  return candidates.sort((a,b)=>a.similar-b.similar||b.rank-a.rank||a.overlap-b.overlap).map(c=>c.row)
 }
 export async function findReusablePhoto(db:Parameters<typeof listReusablePhotos>[0],input:Parameters<typeof listReusablePhotos>[1]){return (await listReusablePhotos(db,input))[0]??null}
 

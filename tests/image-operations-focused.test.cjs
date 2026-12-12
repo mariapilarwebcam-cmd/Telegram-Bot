@@ -73,14 +73,31 @@ function success(h){
 function priorPhoto(h){h.native.exec("INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES('u',1,'before','legacy',1)")}
 test('stored artifact recovers after lost publication with gates OFF, no provider or debit repeat',async t=>{
  const h=fixture(t),i=input();priorPhoto(h);success(h)
- const publish=h.deps.publish;h.deps.publish=async()=>{throw Error('SQL publication interrupted')}
+ const prepare=h.deps.prepare;h.deps.prepare=async(...args)=>({...await prepare(...args),modelId:'runware:z-image@turbo'})
+ const publish=h.deps.publish;h.deps.publish=async(tx,data,before)=>publish(tx,data,async result=>{
+  await before(result)
+  throw Error('SQL publication interrupted')
+ })
  const first=await h.coordinator.handleImageOperation(i,h.deps);assert.equal(first.body.error,'operation_in_progress')
  assert.notEqual(h.native.prepare('SELECT artifact_manifest_json FROM multimedia_operation_details').get().artifact_manifest_json,null)
+ assert.match(h.native.prepare('SELECT model FROM image_generations WHERE inventory_operation_id IS NOT NULL').get().model,/^pending:operation:/)
  assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,85)
  h.clock.seconds=301;h.env.IMAGE_LEGACY_OPERATIONS_ENABLED='false';h.deps.publish=publish
  const restored=await h.coordinator.reconcileImageOperation(i,h.deps);assert.equal(restored.status,200);assert.equal(h.calls.generate,1);assert.equal(h.calls.store,1);assert.equal(h.calls.recover,1)
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM gem_transactions').get().n,1)
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM conversation_history').get().n,1)
+ assert.equal(h.native.prepare('SELECT model FROM image_generations WHERE inventory_operation_id IS NOT NULL').get().model,'runware:z-image@turbo')
+ assert.equal(h.native.prepare('SELECT model FROM image_generations WHERE inventory_operation_id IS NULL').get().model,'legacy')
+})
+test('photo quota counts historical keys even when the generation uses a varied presentation',async t=>{
+ const h=fixture(t)
+ const insert=h.native.prepare("INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES('u',1,'historical','legacy',1)")
+ for(let i=0;i<10;i++)insert.run()
+ const prepare=h.deps.prepare
+ h.deps.prepare=async(...args)=>({...await prepare(...args),tagKey:'varied',quotaTagKey:'historical'})
+ await assert.rejects(h.coordinator.handleImageOperation(input(),h.deps),/image_context_limit/)
+ assert.equal(h.calls.generate,0)
+ assert.equal(h.native.prepare('SELECT count(*) n FROM inventory_operation_results').get().n,0)
 })
 test('manifest retained before interrupted PUT can recover verified artifact without another generation',async t=>{
  const h=fixture(t),i=input();const {manifest}=success(h)

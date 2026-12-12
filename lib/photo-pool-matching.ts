@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {WARDROBE_POLICY} from './visual-wardrobe-policy'
 export const MATCH_FIELDS=['scene','clothing','pose','expression','lighting','camera','hairstyle'] as const
 export type PoolMatchDescriptor={v:1;character:string;contract:string;level:number;face:number;outfit:string|null;fields:Record<string,string>;hard:string[];private:boolean}
 export const matchHash=(x:unknown)=>createHash('sha256').update(JSON.stringify(x)).digest('hex')
@@ -17,3 +18,22 @@ export function poolMatchDiversity(candidate:PoolMatchDescriptor,recent:readonly
  return recent.reduce((n,r)=>n+MATCH_FIELDS.filter(k=>candidate.fields[k]&&candidate.fields[k]===r.fields[k]).length,0)
 }
 export const poolEquivalence=(d:PoolMatchDescriptor)=>matchHash([d.contract,d.character,d.level,d.face,d.outfit,MATCH_FIELDS.map(k=>[k,d.fields[k]??null])])
+
+type PhotoHistorySQL={execute(q:{sql:string;args:(string|number)[]}):Promise<{rows:Record<string,unknown>[]}>}
+export async function recentPhotoPresentations(db:PhotoHistorySQL,owner:string,character:string){
+ // Rights point to the canonical asset (gender_archetype). The display row's
+ // legacy character_key (archetype_gender) is never used for this lookup.
+ const {rows}=await db.execute({sql:`SELECT p.metadata_json FROM photo_access_grants g JOIN photo_assets p ON p.id=g.photo_id
+  WHERE g.user_id=? AND p.character_key=? AND json_type(p.metadata_json,'$.poolMatch')='object'
+  ORDER BY g.rowid DESC LIMIT ?`,args:[owner,character,WARDROBE_POLICY.recentPhotos]})
+ return rows.flatMap(row=>{
+  const d=JSON.parse(String(row.metadata_json)).poolMatch
+  return validPoolMatch(d)&&d.character===character?[d]:[]
+ })
+}
+
+export function repeatsPhotoPresentation(candidate:PoolMatchDescriptor,prior:PoolMatchDescriptor,fixed:readonly string[]){
+ const comparable=MATCH_FIELDS.filter(k=>k!=='hairstyle'&&!fixed.includes(k)&&candidate.fields[k]&&prior.fields[k])
+ const equal=comparable.filter(k=>candidate.fields[k]===prior.fields[k]).length
+ return equal>=3&&comparable.length-equal<3
+}

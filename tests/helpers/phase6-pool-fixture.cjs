@@ -11,7 +11,10 @@ function fixture(t){
  const descriptor=extra=>matching.poolMatchDescriptor({character:'female_model',profile,compositorVersion:10,identity:['original','same'],level:2,face:2,fields:{scene:'garden',clothing:'opaque casual top and jeans',pose:'standing naturally',camera:'full-length portrait'},hard:['scene'],private:false,...extra});
  async function save(d,id,category='reusable'){
  const ticket=await h.commerce.beginPhotoPoolGeneration(h.db),input={id:ticket.generationId,characterKey:d.character,category,reason:'server_generation_provenance',originalKey:'private-photos/v1/original/'+ticket.generationId+'.webp',previewKey:'private-photos/v1/preview/'+ticket.previewId+'.webp',sha256:crypto.randomBytes(32).toString('hex'),metadata:{provenance:'generated',scene:'garden',outfit:d.outfit,level:d.level,faceLevel:d.face,poolKey:'exact:'+id,poolMatch:d},poolTicket:ticket};
- const result=await catalog.registerPrivatePhoto(input);h.image(id,result.r2Key,{preview:result.blurR2Key});n.prepare('UPDATE generated_images SET max_level=?,tag_key=? WHERE id=?').run(d.level,'exact:'+id,id);
+ const [gender,...parts]=d.character.split('_'),archetype=parts.join('_');
+ const result=await catalog.registerPrivatePhoto(input);
+ h.image(id,result.r2Key,{gender,archetype,characterKey:archetype+'_'+gender,preview:result.blurR2Key});
+ n.prepare('UPDATE generated_images SET max_level=?,tag_key=? WHERE id=?').run(d.level,'exact:'+id,id);
  const tx=await h.db.transaction('write');try{await h.rights.resolveCanonicalPhoto(tx,id);await tx.commit()}catch(e){await tx.rollback();throw e}
  await index.projectPoolMatch(h.db,ticket.generationId,d);return {id:ticket.generationId,imageId:id,input}
  }

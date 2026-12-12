@@ -1,3 +1,17 @@
+## Fase 7 · Diversidad visual y naturalidad de conversación - 12/12/2026
+
+El propietario confirma las migraciones 039 y 040 instaladas y verificadas en Turso Production. Esta constancia registra su confirmación. El propietario aprobó el parche acumulado y autorizó su publicación por fast-forward sobre `6e69028a5606f87405cf613dd4fc9d761c0710e0`. Fase 7 abierta. Fase 8 sin iniciar.
+
+El propietario validó la compra de 400 gemas, el canje, el consumo de mensajes adquiridos y la ruleta. La foto de pago de Zara tuvo descuento correcto, entrega en menos de 40 segundos e identidad conservada. Las imágenes 21 y 22 fueron generaciones independientes, operaciones 9 y 10. Ambas son reutilizables, con membresía en el catálogo y derecho de acceso. Sus prompts coinciden en ropa, pose, terraza, luz y encuadre. Solo cambia la expresión. Consumo medio observado de DeepSeek 0731: US$0.00009348 por inferencia.
+
+El parche local sobre `6e69028a5606f87405cf613dd4fc9d761c0710e0` usa hasta ocho fotos previas con descriptor de la misma cuenta y personaje para variar los campos libres. Las búsquedas exacta y flexible priorizan fotos distintas y conservan como alternativa una similar compatible para evitar generaciones innecesarias. Se conservan outfits, identidad, revalidación de activos ya seleccionados y la clave histórica del límite de diez generaciones por contexto. El ajuste mide coincidencias de composición, sin comparación de píxeles. La elegibilidad de Zara 22 como primera foto de otro usuario depende del nivel, contrato, outfit, contexto, almacenamiento y derechos de la solicitud. Su clasificación permanece intacta.
+
+Los prompts ES/EN distinguen los estilos y refuerzan el ritmo natural en los cinco niveles. La publicación protegida registra el modelo del plan persistido al completar la entrega, incluida la recuperación. El marcador pending se conserva si hay rollback y las filas históricas quedan intactas.
+
+Validación focalizada con Node 22, SQLite y proveedores simulados: cobertura de los 72 personajes, contrato de selección, límite histórico, recuperación con rollback, derechos previos, D/F/V y un único consumo para varias burbujas. `git diff --check` correcto. Queda pendiente la comprobación visual autorizada en Production. Fase 7 abierta. Fase 8 sin iniciar.
+
+Cierre incremental de revisión: cinco pruebas focalizadas y TypeScript correctos. La fixture de Zara registra `singer_female` en generated_images y `female_singer` en photo_assets; la lectura del historial sigue los derechos hasta el activo canónico y encuentra sus dos fotografías, con aislamiento por usuario y personaje. La ropa contextual o explícita y los outfits conservan prioridad. Las instrucciones ES/EN se compactaron. Esta comprobación local reproduce la diferencia de claves informada por el propietario; no consulta Production.
+
 ## Fase 7 · Comillas en el chat natural - 11/12/2026
 
 La prueba en Production del selector confirmó la diferencia entre estilos y detectó respuestas naturales entre comillas. El parche local sobre `ba04ecfe81933c2c8a92ef3492d43245f53c7cb0` ajusta el prompt en español e inglés y retira las envolturas de las respuestas naturales nuevas. Conserva las citas internas, la validación del historial, los apéndices D/F/V y el modo inmersivo. Mantiene los separadores voluntarios y el consumo de un turno lógico.

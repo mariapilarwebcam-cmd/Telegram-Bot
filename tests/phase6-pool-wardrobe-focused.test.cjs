@@ -48,6 +48,37 @@ test('pool excludes offers for the individual user without excluding another use
  h.offer(1,1);assert.equal((await h.delivery.listReusablePhotos(h.db,h.query(d))).length,0);
  assert.equal((await h.delivery.listReusablePhotos(h.db,{...h.query(d),userId:'other'})).length,1);
 });
+test('photo novelty ranks a near repeat behind distinct photos and retains it as a fallback',async t=>{
+ const h=fixture(t),fields={scene:'garden',clothing:'opaque top and jeans',pose:'standing',camera:'waist up',expression:'smiling',lighting:'daylight'};
+ const previous=h.descriptor({fields}),recent=await h.save(previous,1,'private');
+ h.n.prepare("INSERT INTO photo_access_grants(user_id,photo_id,source,source_ref) VALUES('u',?,'generated','message:1')").run(recent.id);
+ const near=h.descriptor({fields:{...fields,expression:'calm',lighting:'soft light'}});
+ await h.save(near,2);
+ for(const query of [h.query(previous),{...h.query(previous),match:undefined,tagKey:'exact:2'}]){
+  assert.deepEqual(Array.from(await h.delivery.listReusablePhotos(h.db,query),row=>row.id),[2]);
+  assert.equal((await h.delivery.listReusablePhotos(h.db,{...query,includeOwned:true}))[0].id,2);
+  assert.equal((await h.delivery.listReusablePhotos(h.db,{...query,userId:'other'}))[0].id,2);
+ }
+ await h.save(h.descriptor({fields:{...fields,clothing:'opaque dress',pose:'seated',camera:'close up',lighting:'side light'}}),3);
+ assert.deepEqual(Array.from(await h.delivery.listReusablePhotos(h.db,h.query(previous)),row=>row.id),[3,2]);
+});
+test('Zara history follows photo rights across canonical and legacy image keys',async t=>{
+ const h=fixture(t),owner='u',character='female_singer';
+ const first=h.descriptor({character,level:1,face:1});
+ const second=h.descriptor({...first,fields:{...first.fields,expression:'gentle smile'}});
+ for(const [id,d] of [[21,first],[22,second]]){
+  const photo=await h.save(d,id);
+  await h.rights.grantPhotoRight(h.db,owner,await h.rights.resolveCanonicalPhoto(h.db,id),'generated','message:'+id);
+  assert.equal(h.n.prepare('SELECT character_key FROM generated_images WHERE id=?').get(id).character_key,'singer_female');
+  assert.equal(h.n.prepare('SELECT character_key FROM photo_assets WHERE id=?').get(photo.id).character_key,character);
+ }
+ const recent=await h.matching.recentPhotoPresentations(h.db,owner,character);
+ assert.deepEqual(Array.from(recent,d=>d.fields.expression),['gentle smile',undefined]);
+ assert.equal((await h.matching.recentPhotoPresentations(h.db,'other',character)).length,0);
+ assert.equal((await h.matching.recentPhotoPresentations(h.db,owner,'female_model')).length,0);
+ assert.equal((await h.delivery.listReusablePhotos(h.db,h.query(first))).length,0);
+ assert.equal((await h.delivery.listReusablePhotos(h.db,{...h.query(first),userId:'other'})).length,2);
+});
 test('mismatching or stale index cannot override catalog metadata and privacy',async t=>{
  const h=fixture(t),d=h.descriptor();const a=await h.save(d,1);
  h.n.prepare("UPDATE photo_assets SET category='private' WHERE id=?").run(a.id);assert.equal((await h.delivery.listReusablePhotos(h.db,h.query(d))).length,0);
@@ -84,6 +115,31 @@ test('normal wardrobe continuity is scoped to scene and valid visual revision',a
  const h=fixture(t);let r=await wardrobe(h,{normalClothing:'opaque casual top and jeans'});await h.wardrobe.publishWardrobe(h.db,'u',1,r);
  r=await wardrobe(h,{normalClothing:'opaque sweater and trousers'});assert.equal(r.state.normalClothing,'opaque casual top and jeans');
  r=await wardrobe(h,{normalClothing:'opaque sweater and trousers',visualRevision:1});assert.equal(r.state.normalClothing,'opaque sweater and trousers');
+});
+test('photo novelty rotates generated clothing without changing the wardrobe or quota snapshot',async t=>{
+ const h=fixture(t),compose=h.load('lib/image-presentation-selection.ts').composeWardrobePhoto;
+ const character=()=>h.n.prepare('SELECT * FROM user_characters WHERE id=1').get();
+ const profile=h.load('lib/character-image-profiles.ts').CHARACTER_IMAGE_PROFILES.female_model;
+ const input={characterKey:'female_model',gender:'female',profile,level:2};
+ const before=await compose(h.db,'u',character(),input);
+ await h.wardrobe.publishWardrobe(h.db,'u',1,before.wardrobe);
+ const photo=await h.save(before.composition.poolMatch,1,'private');
+ h.n.prepare("INSERT INTO photo_access_grants(user_id,photo_id,source,source_ref) VALUES('u',?,'generated','message:1')").run(photo.id);
+ const rotated=await compose(h.db,'u',character(),input,true);
+ assert.notEqual(rotated.composition.poolMatch.fields.clothing,before.composition.poolMatch.fields.clothing);
+ assert.equal(rotated.quotaComposition.presentationSignature,before.composition.presentationSignature);
+ assert.equal(rotated.wardrobe.proof,(await compose(h.db,'u',character(),input)).wardrobe.proof);
+ const scene={...input,hint:'garden'};
+ const sceneBaseline=await compose(h.db,'u',character(),scene);
+ await h.wardrobe.publishWardrobe(h.db,'u',1,sceneBaseline.wardrobe);
+ const locked=await compose(h.db,'u',character(),scene,true);
+ assert.equal(locked.composition.poolMatch.fields.clothing,sceneBaseline.composition.poolMatch.fields.clothing);
+ assert.ok(locked.composition.poolMatch.hard.includes('clothing'));
+ const instructed=await compose(h.db,'u',character(),{...scene,hint:'garden, white t-shirt'},true);
+ assert.match(instructed.composition.poolMatch.fields.clothing,/opaque white casual t-shirt/);
+ own(h);
+ await h.wardrobe.recordManualWardrobe(h.db,'u',1,'outfit_school');
+ assert.equal((await compose(h.db,'u',character(),input,true)).composition.poolMatch.outfit,'outfit_school');
 });
 test('missing 036 keeps historical equipped outfit without changing access',async t=>{
  const h=fixture(t);own(h);h.n.exec('DROP TABLE photo_pool_match_index;DROP TABLE visual_wardrobe_states');

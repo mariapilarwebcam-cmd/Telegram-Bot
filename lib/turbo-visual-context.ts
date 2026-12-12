@@ -66,7 +66,7 @@ export function visualFields(text:string,level:number,outfitSelected=false):Visu
 }
 function merge(target:VisualFields,source:VisualFields){for(const [k,v] of Object.entries(source))if(!target[k as keyof VisualFields])target[k as keyof VisualFields]=v}
 function variant(key:string,options:readonly string[]){return options[parseInt(createHash('sha256').update(key).digest('hex').slice(0,8),16)%options.length]}
-export function resolveVisualPresentation(input:{characterKey:string;level:number;hint?:string;conversationHint?:string;contextTurns?:readonly {role:string;content:string}[];mood?:string;preferences?:readonly string[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;gender?:string;outfitSelected?:boolean;isGiftPhoto?:boolean;isFantasyPass?:boolean}){
+export function resolveVisualPresentation(input:{characterKey:string;level:number;hint?:string;conversationHint?:string;contextTurns?:readonly {role:string;content:string}[];mood?:string;preferences?:readonly string[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;gender?:string;outfitSelected?:boolean;isGiftPhoto?:boolean;isFantasyPass?:boolean;recentPresentation?:readonly Readonly<Record<string,string>>[]}){
  const fields=visualFields(input.hint??'',input.level,input.outfitSelected)
  const explicit=new Set(Object.keys(fields))
  merge(fields,input.semanticFields??{})
@@ -85,6 +85,13 @@ export function resolveVisualPresentation(input:{characterKey:string;level:numbe
  const records=CHARACTER_PERSONALITIES
  if(!Object.hasOwn(records,input.characterKey))throw Error('personality_character_unavailable')
  const editorial=normal(records[input.characterKey].en.identity),key=input.characterKey+'|'+JSON.stringify(fields)+'|'+(input.mood??'')+'|'+input.level+'|'+createHash('sha256').update(turns.join('|')).digest('hex')
+ const previous=input.recentPresentation??[]
+ const pick=(slot:keyof VisualFields,options:readonly string[])=>{
+  if(!previous.length)return variant(key,options)
+  const scores=options.map(option=>previous.reduce((score,entry,i)=>score+(entry[slot]===option?(i===0?previous.length+1:1):0),0))
+  const lowest=Math.min(...scores)
+  return variant(key+'|'+slot,options.filter((_option,i)=>scores[i]===lowest))
+ }
  // Confirmed consented memory supplies only whitelisted visual slots, below current context/personality.
  if(input.memoryPresentation){const permitted:VisualFields={};for(const [k,v] of Object.entries(input.memoryPresentation)){if(k in tables&&tables[k as keyof VisualFields].some(([,description])=>description===v))permitted[k as keyof VisualFields]=v}merge(fields,permitted)}
  const prefix='turbo:'+input.characterKey+':'
@@ -92,25 +99,28 @@ export function resolveVisualPresentation(input:{characterKey:string;level:numbe
  if(!fields.expression){
   const mood=normal(input.mood??'')
   fields.expression=/vulnerable|sad|triste/.test(mood)?'subdued reflective expression':/argument|angry/.test(mood)?'firm restrained expression':/laugh|happy/.test(mood)?'lighthearted smile':input.isGiftPhoto?'appreciative smile':
-   /reserved|quiet|stoic|restrained/.test(editorial)?variant(key,['composed thoughtful expression','subtle attentive expression']):
-   /playful|teasing|jokes|humor/.test(editorial)?variant(key,['slight playful smile','warm amused expression']):
-   variant(key,['gentle attentive expression','quietly confident expression','thoughtful expression'])
+   /reserved|quiet|stoic|restrained/.test(editorial)?pick('expression',['composed thoughtful expression','subtle attentive expression']):
+   /playful|teasing|jokes|humor/.test(editorial)?pick('expression',['slight playful smile','warm amused expression']):
+   pick('expression',['gentle attentive expression','quietly confident expression','thoughtful expression'])
  }
- if(!fields.pose)fields.pose=variant(key,['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
+ if(!fields.pose)fields.pose=pick('pose',['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
  if(!fields.clothing&&!input.outfitSelected){
   const sensual=input.level>=4&&!/vulnerable|sad|triste|argument|angry/.test(normal(input.mood??''))&&/sensual|lingerie|lenceria|boudoir|intimate|intimidad|romantic_tender|sensual_slow_burn/.test(normal((input.hint??'')+' '+(turns.at(-1)??'')+' '+(input.mood??'')))
   const male=input.gender==='male'||!input.gender&&input.characterKey.startsWith('male_')
   const conventional=male?['flattering fitted opaque shirt and tailored trousers','fitted opaque polo shirt and denim jeans','fitted opaque sweater and tailored trousers']:['flattering fitted opaque blouse and skirt','fitted opaque casual top and denim jeans','fitted opaque sweater and trousers']
   const intimate=male?['fitted silk shirt and tailored trousers','fitted opaque briefs and silk robe','fitted opaque lounge shorts']:['fitted evening dress','lace lingerie with opaque intimate panels','fitted lace top with opaque intimate coverage and skirt']
-  fields.clothing=variant(key,sensual?intimate:conventional)
+  fields.clothing=pick('clothing',sensual?intimate:conventional)
  }
  for(const [k,v] of Object.entries(excluded))if(!explicit.has(k)&&fields[k as keyof VisualFields]?.includes(v))delete fields[k as keyof VisualFields]
  if(noSmile&&!explicit.has('expression'))fields.expression='composed serious expression'
  const sourceScene=fields.scene
- if(!fields.scene)fields.scene=input.isFantasyPass?variant(key,['castle courtyard','woodland clearing']):variant(key,['uncluttered portrait background','quiet terrace','green park with trees'].filter(v=>v!==excluded.scene))
- if(!fields.lighting)fields.lighting=/moon|night|noche/.test(normal(turns.at(-1)??''))?'soft evening light':variant(key,['natural daylight','diffused soft light','gentle side lighting'])
- if(!fields.pose)fields.pose=variant(key,['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
- if(!fields.camera)fields.camera=variant(key,['medium shot from the waist up','three-quarter portrait framing','eye-level medium portrait'])
+ if(!fields.scene)fields.scene=input.isFantasyPass?pick('scene',['castle courtyard','woodland clearing']):pick('scene',['uncluttered portrait background','quiet terrace','green park with trees'].filter(v=>v!==excluded.scene))
+ if(!fields.lighting)fields.lighting=/moon|night|noche/.test(normal(turns.at(-1)??''))?
+  pick('lighting',previous.length?['soft evening light','soft evening light with gentle side illumination']:['soft evening light']):
+  pick('lighting',['natural daylight','diffused soft light','gentle side lighting'])
+ if(!fields.pose)fields.pose=pick('pose',['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
+ if(!fields.camera)fields.camera=pick('camera',['medium shot from the waist up','three-quarter portrait framing','eye-level medium portrait',
+  ...(previous.length?['close-up portrait','full-length portrait from head to feet, both feet in frame']:[])])
  const memoryUsed=!!input.semanticScope&&Object.keys(input.semanticFields??{}).some(k=>fields[k as keyof VisualFields]===input.semanticFields?.[k as keyof VisualFields])||(!!input.memoryPresentation&&Object.entries(input.memoryPresentation).some(([k,v])=>!beforeLower.has(k)&&fields[k as keyof VisualFields]?.includes(v)))||!!input.memoryExclusions&&Object.keys(input.memoryExclusions).length>0
  if(memoryUsed&&!input.privacyScope&&!input.semanticScope)throw Error('visual_memory_scope_required')
  return {fields,sourceScene,explicitSlots:[...explicit],memoryUsed,privacyScope:memoryUsed?(input.semanticScope??input.privacyScope):undefined}

@@ -79,7 +79,7 @@ test('natural prompts ask for unquoted messages in English and Spanish at every 
    assert.match(prompt,/Telegram/)
    assert.match(prompt,language==='es'?/sin comillas exteriores/:/without wrapping it in quotation marks/)
    assert.match(prompt,language==='es'?/Envía un solo mensaje/:/Send one message/)
-   assert.match(prompt,language==='es'?/hasta tres en total/:/up to three in all/)
+   assert.match(prompt,language==='es'?/hasta tres con/:/up to three in all/)
    assert.match(prompt,/Individual voice rules/)
   }
  }
@@ -105,6 +105,34 @@ test('simulated provider preserves D/F/V boundaries and uses one request for a n
  assert.equal(result.visual?.ops.length,0)
  assert.doesNotMatch(result.reply,/PRIVATE|\[\[|<[DFV]|think/)
  assert.deepEqual(Array.from(result.bubbles),['Sure, I hear you.','Tell me a little more.'])
+})
+
+test('conversation spontaneity keeps bilingual personalities and distinct styles at every level',()=>{
+ const load=loader(),ai=load('lib/ai.ts'),personalities=load('lib/character-personalities.ts')
+ const {CHAT_LEVEL_CHAR_LIMITS}=load('lib/chat-resource-policy.ts')
+ const keys=Object.keys(personalities.CHARACTER_PERSONALITIES)
+ assert.equal(keys.length,72)
+ for(const character of keys){
+  const [gender,...parts]=character.split('_')
+  for(const [i,intensity] of ['NORMAL','HIGH','VERY_HIGH','MAXIMUM','ULTRA'].entries()){
+   const level=i+1
+   for(const language of ['es','en']){
+    const voice=personalities.composeCharacterPersonality({gender,archetype:parts.join('_'),level,language,name:'Alias'})
+    const natural=ai.buildNaturalSystemPrompt(language,intensity,level,voice)
+    const immersive=ai.buildSystemPrompt(language,intensity,level,voice)
+    for(const p of [natural,immersive]){
+     assert.ok(p.includes(voice))
+     assert.match(p,new RegExp(CHAT_LEVEL_CHAR_LIMITS[level]+' (?:caracteres|characters)'))
+    }
+    assert.match(natural,language==='es'?/comillas exteriores.*preguntas de relleno/:/quotation marks.*filler questions/s)
+    assert.match(natural,language==='es'?/humor, risas o emojis.*metáforas profesionales/:/humor, laughter, or emoji.*job metaphors/)
+    assert.ok(natural.split('\n\n')[0].length<=550)
+    assert.ok(immersive.split('\n\n')[0].length<=300)
+    assert.match(immersive,language==='es'?/acciones breves entre asteriscos/:/brief actions in asterisks/)
+    assert.doesNotMatch(immersive,/\[\[bubble\]\]/)
+   }
+  }
+ }
 })
 
 test('full turn keeps one debit and response ID, with style frozen across replay and subsequent preference changes',async t=>{

@@ -18,7 +18,7 @@ function load(name) {
   cache.set(name, exports)
   vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root, name.slice(2) + '.ts'), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText, { exports, require: load, process: { env: {} }, Error,
+  }).outputText, { exports, require: load, process: { env: {} }, Error, TextEncoder,
     fetch() { assert.fail('Network forbidden') } })
   return exports
 }
@@ -94,4 +94,33 @@ test('approved pilot permission is enabled; explicit environment and registered 
   assert.equal(resolver.isCharacterImageDeliveryEnabled(selected, { [key]: { deliveryEnabled: true } }), true)
   assert.equal(resolver.isCharacterImageDeliveryEnabled({ ...selected, characterKey: 'male_actor' }, { [key]: { deliveryEnabled: true } }), false)
   assert.equal(resolver.isCharacterImageDeliveryEnabled(selected, Object.create({ [key]: { deliveryEnabled: true } })), false)
+})
+test('photo novelty varies the six free slots across the roster without changing identity or policy', () => {
+  const entries=Object.entries(registry.CHARACTER_IMAGE_PROFILES)
+  assert.equal(entries.length,72)
+  for(const [characterKey,profile] of entries)for(let level=1;level<=5;level++){
+    const input={characterKey,profile,gender:characterKey.split('_')[0],level}
+    const first=composeTurboPrompt(input)
+    const next=composeTurboPrompt({...input,recentPresentation:[first.poolMatch.fields]})
+    assert.equal(next.poolMatch.contract,first.poolMatch.contract)
+    assert.equal(next.poolMatch.level,level)
+    assert.equal(next.compositorVersion,first.compositorVersion)
+    assert.ok(next.prompt.startsWith(profile.identity.trigger+', '))
+    for(const slot of ['scene','clothing','pose','camera','expression','lighting']){
+      assert.notEqual(next.poolMatch.fields[slot],first.poolMatch.fields[slot],characterKey+': '+slot)
+    }
+    if(level<=3)assert.match(next.prompt,/opaque.*Maximum content: SFW/)
+    assert.equal(composeTurboPrompt({...input,recentPresentation:[first.poolMatch.fields]}).prompt,next.prompt)
+  }
+  const supplied={...base,hint:'garden, seated, smiling, white t-shirt, side profile, daylight'}
+  const first=composeTurboPrompt(supplied)
+  const next=composeTurboPrompt({...supplied,recentPresentation:[first.poolMatch.fields]})
+  assert.deepEqual(next.poolMatch.fields,first.poolMatch.fields)
+})
+test('photo quota preserves the published Zara level 1 key when presentation has no history',()=>{
+ const input={characterKey:'female_singer',gender:'female',profile:registry.CHARACTER_IMAGE_PROFILES.female_singer,level:1}
+ const key=load('@/lib/runware-turbo-pool').buildTurboPoolKey
+ const composition=composeTurboPrompt(input)
+ assert.equal(key({...input,...composition}),'turbo:v1:78ccb7a13c3f4a67a35e878c6a1c12c0857db9f3bbb3c4054a472b209c76adda')
+ assert.notEqual(key({...input,...composeTurboPrompt({...input,recentPresentation:[composition.poolMatch.fields]})}),key({...input,...composition}))
 })

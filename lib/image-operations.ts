@@ -12,7 +12,7 @@ import type {ImageGenerationAttempt} from './image-provider'
 import {reserveExistingPoolPhoto,verifyExistingPoolPhoto,adoptExistingPoolArtifact,publishExistingPoolArtifact} from './multimedia-existing-artifacts'
 
 export type ImageEconomicSelection={character:any;level:number;messageCount:number;funding:MultimediaFunding;locked:boolean;price:number;source:'free'|'inventory'|'vip'|'gems'|'locked';firstPhoto:boolean}
-export type ImagePlan=Record<string,any>&{tagKey:string;prompt:string}
+export type ImagePlan=Record<string,any>&{tagKey:string;quotaTagKey?:string;prompt:string}
 export type StoredImage={imageUrl:string;r2Key:string;blurR2Key:string;manifest?:GeneratedImageManifest}
 export type ImageOperationInput={owner:string;characterId:number;requestId:string;fingerprint:string;body:{isDirectRequest?:boolean;isFantasyPass?:boolean}}
 export type ImageOperationReply={status:number;body:Record<string,unknown>}
@@ -97,6 +97,11 @@ async function publication(input:ImageOperationInput,deps:ImageOperationDependen
   const d=await one(tx,'SELECT snapshot_json FROM multimedia_operation_details WHERE operation_id=?',[operation.id])
   const terms=JSON.parse(String(d.snapshot_json)).terms
   await deps.publish(multimediaPublicationTx(tx,permit),{operation,plan:terms.plan,selection:terms.economicSelection,stored},async durable=>{
+   const model=terms.plan.modelId
+   if(typeof model==='string'&&model.trim()){
+    await query(tx,'UPDATE image_generations SET model=? WHERE inventory_operation_id=? AND telegram_id=? AND character_id=? AND model=?',
+     [model,operation.id,operation.user_id,operation.character_id,'pending:operation:'+operation.id])
+   }
    await query(tx,'UPDATE multimedia_operation_details SET result_json=? WHERE operation_id=?',[JSON.stringify(durable),operation.id])
   })
  })
@@ -231,11 +236,11 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
    selection=await selectImageEconomy(tx,input)
    plan=await deps.prepare(tx,selection)
    if(typeof plan.tagKey!=='string'||!plan.tagKey||typeof plan.prompt!=='string'||!plan.prompt)throw Error('image_plan_invalid')
-   const attempts=Number((await one(tx,"SELECT COUNT(*) AS n FROM image_generations g WHERE telegram_id=? AND tag_key=? AND created_at>=datetime('now','-30 days') AND NOT EXISTS(SELECT 1 FROM inventory_operation_results o WHERE o.id=g.inventory_operation_id AND o.status='failed')",[input.owner,plan.tagKey])).n)
+   const attempts=Number((await one(tx,"SELECT COUNT(*) AS n FROM image_generations g WHERE telegram_id=? AND tag_key=? AND created_at>=datetime('now','-30 days') AND NOT EXISTS(SELECT 1 FROM inventory_operation_results o WHERE o.id=g.inventory_operation_id AND o.status='failed')",[input.owner,plan.quotaTagKey??plan.tagKey])).n)
    if(attempts>=10)throw Error('image_context_limit')
    return {funding:selection.funding,snapshot:{economicSelection:selection,plan,artifactOrigin:'generated'}}
   },onReserved:async(tx,id)=>{
-   await query(tx,'INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level,inventory_operation_id) VALUES(?,?,?,?,?,?)',[input.owner,input.characterId,plan.tagKey,'pending:operation:'+id,selection.level,id]);await claim(tx,id)
+   await query(tx,'INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level,inventory_operation_id) VALUES(?,?,?,?,?,?)',[input.owner,input.characterId,plan.quotaTagKey??plan.tagKey,'pending:operation:'+id,selection.level,id]);await claim(tx,id)
   }})}catch(error){
   if(error instanceof Error&&['multimedia_commit_uncertain','multimedia_rollback_uncertain'].includes(error.message))return uncertain()
   throw error

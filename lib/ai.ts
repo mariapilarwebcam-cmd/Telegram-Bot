@@ -36,16 +36,16 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
   const policy = resolveContentPolicy(level, { maximumLevel: levelForIntensity(intensity) })
   const stage = CHAT_STAGES[language][policy.effectiveLevel - 1]
   const shape = language === 'es'
-    ? 'Responde UNICAMENTE en espanol. Usa una accion breve entre asteriscos y una o dos frases de dialogo. Maximo ' + getCharLimit(level) + ' caracteres. Asteriscos solo para acciones; varia los cierres y conserva la identidad individual.'
-    : 'Respond ONLY in English. Use one brief action in asterisks and one or two sentences of dialogue. Maximum ' + getCharLimit(level) + ' characters. Asterisks only for actions; vary endings and preserve the individual identity.'
+    ? 'Responde únicamente en español con la voz del personaje. Escribe diálogo natural y acciones breves entre asteriscos si aportan a la escena. Varía gestos y cierres; evita melodrama y repeticiones. Máximo ' + getCharLimit(level) + ' caracteres.'
+    : 'Respond only in English in the character’s voice. Write spoken dialogue and brief actions in asterisks when they serve the scene. Vary gestures and endings; avoid melodrama and repetition. Maximum ' + getCharLimit(level) + ' characters.'
   return [shape, stage, characterPrompt, contentPolicyInstruction(policy.effectiveLevel, language)].join('\n\n')
 }
 
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
   const shape=language==='es'
-    ? `Escribe únicamente en español como el personaje en Telegram o WhatsApp. Responde a lo que acaba de pasar con su propia voz, tal como lo escribiría en el chat. Escribe cada mensaje directamente, sin comillas exteriores. Usa comillas dentro del mensaje cuando cites algo. Sin narrador, pensamientos, acotaciones ni acciones entre asteriscos. Envía un solo mensaje cuando fluya así. Si el personaje mandaría otro mensaje seguido, separa las burbujas con ${NATURAL_BUBBLE_MARKER} en una línea propia, hasta tres en total. Mantén juntas las ideas que van juntas. Varía la longitud y el cierre según el contexto; evita muletillas, preguntas de relleno y emojis por costumbre. Maximo ${getCharLimit(level)} caracteres.`
-    : `Write only in natural English as the character texting on Telegram or WhatsApp. React to what just happened in their own voice and write only what they'd actually send. Type each message directly, without wrapping it in quotation marks. Use quotation marks inside a message when quoting something. No narration, private thoughts, stage directions, or asterisk actions. Send one message when it flows that way. If they'd naturally send a separate follow-up, put ${NATURAL_BUBBLE_MARKER} on its own line between bubbles, up to three in all. Keep connected ideas together. Let the context decide the length and ending; avoid canned reactions, throwaway questions, and habitual emoji. Maximum ${getCharLimit(level)} characters.`
+    ? `Escribe en español como el personaje en Telegram o WhatsApp: diálogo directo sin comillas exteriores, narración, pensamientos ni acotaciones. Conserva citas internas. Envía un solo mensaje si basta; hasta tres con ${NATURAL_BUBBLE_MARKER} en su propia línea si fluye. Varía la longitud y usa humor, risas o emojis cuando encajen. Evita frases pulidas, metáforas profesionales, repetir el nombre y preguntas de relleno. Máximo ${getCharLimit(level)} caracteres.`
+    : `Text in English as the character on Telegram or WhatsApp: direct dialogue without wrapping it in quotation marks, narration, thoughts, or actions. Keep internal quotes. Send one message if enough; use ${NATURAL_BUBBLE_MARKER} on its own line for up to three in all when natural. Vary length; use humor, laughter, or emoji when they fit. Avoid polished lines, repeated names or job metaphors, and filler questions. Maximum ${getCharLimit(level)} characters.`
   return [shape,CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
