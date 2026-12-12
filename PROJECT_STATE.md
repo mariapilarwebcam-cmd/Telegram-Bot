@@ -1,3 +1,9 @@
+## Fase 7 · Mensajería remota · 12/12/2026
+
+GitHub main confirma el ajuste de ritmo publicado en `27d79a9e37d23207ef7fda00013614d1c9d3fdea`. El constructor natural mencionaba Telegram pero permitía interpretar el contexto laboral o narrativo previo como presencia física compartida. Se sustituye la definición del estilo por mensajería remota mediante teléfono. El contexto comunicado guía la respuesta sin atribuir observación física o contacto al personaje. Los emojis se subordinan a la personalidad y al contexto, evitando su uso habitual en respuestas consecutivas.
+
+La revisión se limita a las dos instrucciones comunes ES/EN de lib/ai.ts. Los límites de respuesta, la memoria y la progresión se comparten con el procesamiento vigente. Pendientes aprobación del diff y observación cualitativa en una prueba real autorizada. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Ritmo del chat natural · 12/12/2026
 
 Ajuste local sobre `0bfe339b9ecc606935b461b6873efb6b53f42dc4`. Se compacta la redacción ES/EN común a los 72 personajes. Permite mensajes mínimos, emojis ocasionales, variación de patrones recientes y transiciones temáticas después de hablar del trabajo. Las preguntas, risas y burbujas adicionales quedan sujetas al contexto. El formato mantiene sus constructores, proyección, validación y presentación existentes.
