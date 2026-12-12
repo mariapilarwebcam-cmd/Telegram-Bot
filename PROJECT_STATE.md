@@ -1,3 +1,9 @@
+## Fase 7 · Ritmo del chat natural · 12/12/2026
+
+Ajuste local sobre `0bfe339b9ecc606935b461b6873efb6b53f42dc4`. Se compacta la redacción ES/EN común a los 72 personajes. Permite mensajes mínimos, emojis ocasionales, variación de patrones recientes y transiciones temáticas después de hablar del trabajo. Las preguntas, risas y burbujas adicionales quedan sujetas al contexto. El formato mantiene sus constructores, proyección, validación y presentación existentes.
+
+Comprobación de tamaño del texto sustituido y git diff --check. Las pruebas acreditadas conservan su evidencia. Pendientes aprobación del diff y observación cualitativa. Fase 7 abierta. Fase 8 sin iniciar.
+
 Cierre previo a publicación. Se corrigió el descarte de diálogo histórico sin metadatos de burbujas. Se conserva texto conversacional sin comillas y se retiran acciones de escena reconocibles. Tres pruebas adicionales aprobadas con Node 22 y proveedor simulado. Verifican diálogo legado, correspondencia de citas tras omitir o transformar filas y devolución íntegra ante una respuesta finalizada compuesta solo por acotaciones. Las 15 pruebas acreditadas se conservan como evidencia previa. La prosa ambigua se mantiene de forma conservadora para evitar perder diálogo legítimo. Pendiente aprobación del cierre. Fase 7 abierta. Fase 8 sin iniciar.
 
 ## Fase 7 · Separación contextual de estilos · 12/12/2026
