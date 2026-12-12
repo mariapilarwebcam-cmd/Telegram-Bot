@@ -8,15 +8,35 @@ export function withoutProviderReasoning(raw:string):string {
     .replace(/(?:<\s*\/?\s*(?:think(?:ing)?|reasoning|analysis|thoughts?|pensamientos?)\b[^\n]*|^\s*(?:thinking|reasoning|analysis|thoughts?|pensamientos?|razonamiento)\s*:)[\s\S]*$/gim,'')
 }
 
-function cleanDialogue(segment:string) {
+function cleanDialogue(segment:string, written = false) {
   return withoutFencedBlocks(segment)
     .replace(/\*\*[^*]*\*\*/g,'')
     .replace(/\*[^*]*\*/g,'')
     .replace(/\*[^*\n]*(?:\*|$)/gm,'')
     .split('\n')
     .filter(line=>!/^\s*(?:narrator|narrador|narraci[oó]n|narration|action|acci[oó]n|system|sistema|metadata)\s*:/i.test(line)
-      && !/(?:<\s*[!/?a-z]|\x60\x60\x60|\[\[|!\[|\/api\/|^\s*[{}]|^\s*"[^"]+"\s*:|^\s*(?:_|\()[^\n]*(?:_|\))\s*$)/i.test(line))
+      && !/(?:<\s*[!/?a-z]|\x60\x60\x60|\[\[|!\[|\/api\/|^\s*[{}]|^\s*"[^"]+"\s*:|^\s*_[^\n]*_\s*$)/i.test(line)
+      && (written || !/^\s*\([^\n]*\)\s*$/.test(line)))
     .join('\n').trim()
+}
+
+// Only classify as a stage direction when its wording signals a physical
+// beat or private thought. Ordinary inline asides remain part of the text.
+function isStageDirection(text:string) {
+  const cue=text.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  return /^(?:stage direction|narrat(?:or|ion)|action|thought|scene|narrador|narracion|accion|pensamiento|acotacion|gesto)\s*:/u.test(cue)
+    || /^(?:con (?:una |la |un )?(?:sonrisa|risa|mirada|ceja|gesto|suspiro)|with (?:a |an |her |his )?(?:(?:warm|gentle|professional|soft|playful) )?(?:smile|grin|laugh|look|sigh|wink)|entre risas|in a whisper|en voz baja)(?:\s|[,.!?]|$)/u.test(cue)
+    || /^(?:(?:i|she|he|they|ella|el|yo)\s+)?(?:(?:slowly|gently|softly|slightly|quietly|despacio|suavemente)\s+)?(?:lift(?:s|ing)? (?:an?|her|his|my) eyebrow|rais(?:e[sd]?|ing) (?:an?|her|his|my) eyebrow|(?:levant[oa]|alz[oa]|arque[oa]) (?:una?|la) ceja|smil(?:e[sd]?|ing)|grin(?:s|ning)?|nod(?:s|ding)?|sigh(?:s|ing)?|laugh(?:s|ing)?|chuckl(?:e[sd]?|ing)|lean(?:s|ing)? (?:in|back|closer)|sit(?:s|ting)? (?:beside|next to|down)|stand(?:s|ing)? (?:beside|next to|up)|sonri(?:o|e|endo)|asient[oe]|suspir[oa]|me rio|se rie|me acerco|se acerca|pienso para mi|thinks? to (?:myself|herself|himself))(?:\s|[,.!?]|$)/u.test(cue)
+}
+
+function cleanNaturalDialogue(segment:string) {
+  return cleanDialogue(segment
+    .replace(/(?:^|(?<=[\s,.!?]))_{1,2}[^_\n]+_{1,2}(?=$|[\s,.!?])/g,'')
+    .replace(/\((?:[^()]|\([^()]*\))*\)|\uFF08[^\uFF09]*\uFF09|\[[^\[\]\n]*\]/g,aside=>
+      isStageDirection(aside.slice(1,-1))?'':aside)
+    .replace(/[(\uFF08\[][^)\uFF09\]\n]*$/gm,aside=>isStageDirection(aside.slice(1))?'':aside)
+    .replace(/[ \t]+(?=[,.!?])/g,'')
+    .replace(/(?<=\S)[ \t]{2,}(?=\S)/g,' '), true)
 }
 
 const dialogueQuotes:Record<string,string>={'"':'"',"'":"'","“":"”","‘":"’","«":"»"}
@@ -45,9 +65,9 @@ export function naturalBubbles(visible:string):string[] {
   const dialogue=withoutFencedBlocks(visible).trim()
   const unwrapped=unwrapDialogue(dialogue)
   const parts=unwrapped.split(/^\s*\[\[bubble\]\]\s*$/gim).map(part=>{
-    const cleaned=cleanDialogue(part.replace(/\[\[bubble\]\]/gi,' '))
+    const cleaned=cleanNaturalDialogue(part.replace(/\[\[bubble\]\]/gi,' '))
     const message=unwrapped===dialogue?unwrapDialogue(cleaned):cleaned
-    return message===cleaned?cleaned:cleanDialogue(message)
+    return message===cleaned?cleaned:cleanNaturalDialogue(message)
   }).filter(Boolean)
   return parts.length>3?[parts.join('\n\n')]:parts
 }
@@ -72,6 +92,28 @@ export function displayDialogue(value:unknown,content:unknown) {
   if(content===dialogue)return {bubbles,tail:''}
   const prefix=dialogue+'\n\n'
   if(content.startsWith(prefix))return {bubbles,tail:content.slice(prefix.length)}
+}
+
+/**
+ * Natural chat sees written messages. Legacy assistant rows may contain
+ * scene prose. Preserve unmarked dialogue and remove identifiable stage beats.
+ * The returned rows retain IDs for D/F/V evidence and never change storage.
+ */
+export function naturalChatHistory<T extends {role:string;content:string;display_bubbles_json?:unknown}>(history:readonly T[]):T[] {
+  return history.flatMap(row=>{
+    if(row.role==='user')return [row]
+    if(row.role!=='assistant')return []
+    const bubbles=readDisplayBubbles(row.display_bubbles_json,row.content)
+    const dialogue=bubbles?.join('\n\n')??cleanDialogue(withoutProviderReasoning(row.content))
+      .split('\n')
+      .map(line=>line.trim())
+      .flatMap(line=>{
+        if(/^—\s*/u.test(line))return [line.replace(/^—\s*/u,'')]
+        return isStageDirection(line)||/^(?:the room|la habitaci[oó]n|el ambiente|the scene)\b/i.test(line)?[]:[line]
+      }).join('\n\n')
+    const content=dialogue.split(/\n{2,}/u).flatMap(part=>naturalBubbles(part)).join('\n\n')
+    return content?[{...row,content}]:[]
+  })
 }
 
 // Only machine-shaped markup. Fictitious thoughts, stage directions and prose

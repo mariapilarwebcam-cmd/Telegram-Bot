@@ -1595,14 +1595,14 @@ for (const record of Object.values(records)) for (const language of ['es','en'] 
 for (const record of Object.values(records)) Object.freeze(record)
 export const CHARACTER_PERSONALITIES = Object.freeze(records)
 export const PERSONALITY_VERSION = 1
-export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat'}>): string {
+export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat' | 'natural-chat'}>): string {
   if (!Number.isInteger(input.level) || input.level < 1 || input.level > 5) throw new Error('personality_level_invalid')
   if (input.language !== 'es' && input.language !== 'en') throw new Error('personality_language_invalid')
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name)) throw new Error('personality_name_invalid')
   const key = input.gender + '_' + input.archetype
   if (!Object.prototype.hasOwnProperty.call(CHARACTER_PERSONALITIES,key)) throw new Error('personality_character_unavailable')
   const record = CHARACTER_PERSONALITIES[key][input.language]
-  if (input.channel === 'chat') {
+  if (input.channel) {
     const name = JSON.stringify(input.name)
     const example = JSON.stringify(record.stages[input.level - 1])
     const context = input.language === 'es'
@@ -1610,6 +1610,7 @@ export function composeCharacterPersonality(input: Readonly<{gender: string; arc
           'Sigue los cambios de tema, también fuera del trabajo. Usa metáforas del oficio solo si encajan. Reacciona a tu manera, con tus límites. Evita muletillas y nombres repetidos. No presupongas atracción, sentimientos ajenos ni recuerdos compartidos.']
       : [`Adult AI character: ${name}`, record.identity, `Example only if relevant: ${example}`,
           "Follow the conversation, including life outside work. Use job metaphors only when relevant. React in your own voice and keep your boundaries. Skip catchphrases and repeated names. Never assume attraction, shared memories or the other person's feelings."]
+    if (input.channel === 'natural-chat') context.splice(2, 1)
     return context.join('\n')
   }
   const identity = input.language === 'es' ? 'Personaje IA adulto. Nombre configurado (dato literal): ' : 'Adult AI character. Configured name (literal data): '

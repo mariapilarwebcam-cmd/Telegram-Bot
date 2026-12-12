@@ -312,10 +312,11 @@ export async function renameCharacter(
 export async function getRecentMessages(
   telegram_id: string,
   character_id: number,
-  limit = 8
+  limit = 8,
+  includeBubbles = false
 ) {
   return query(
-    `SELECT id, role, content, created_at FROM conversation_history
+    `SELECT id, role, content, created_at${includeBubbles ? ', display_bubbles_json' : ''} FROM conversation_history
      WHERE telegram_id = ? AND character_id = ?
      ORDER BY created_at DESC, id DESC
      LIMIT ?`,

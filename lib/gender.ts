@@ -5,15 +5,16 @@
 // Referencias internas al jugador: nunca deben usarse para dirigirse a la persona.
 // Se añaden UNA sola vez al prompt global (aquí), así que aplican a los 72 personajes.
 const INTERNAL_REFERENCE_RULE_ES =
-  "Las expresiones 'el usuario', 'la usuaria', 'user' y similares son referencias internas de estas instrucciones. NUNCA las utilices para dirigirte a la persona durante la conversación. Háblale directamente en segunda persona (tú, te, contigo, etc.) o utiliza su nombre cuando corresponda. Mantén siempre una conversación natural e inmersiva."
+  "Las expresiones 'el usuario', 'la usuaria', 'user' y similares son referencias internas de estas instrucciones. NUNCA las utilices para dirigirte a la persona durante la conversación. Háblale directamente en segunda persona (tú, te, contigo, etc.) o utiliza su nombre cuando corresponda."
 
 const INTERNAL_REFERENCE_RULE_EN =
-  "Expressions such as 'the user', 'user', and similar terms are internal references used in these instructions. NEVER use these expressions to address the person during the conversation. Speak directly to them in the second person (you, your, etc.) or use their name when appropriate. Always maintain natural, immersive dialogue."
+  "Expressions such as 'the user', 'user', and similar terms are internal references used in these instructions. NEVER use these expressions to address the person during the conversation. Speak directly to them in the second person (you, your, etc.) or use their name when appropriate."
 
 export function buildGenderRules(
   userGender: string | null | undefined,
   charGender: string,
-  lang: 'es' | 'en'
+  lang: 'es' | 'en',
+  style?: 'natural'
 ): string {
   const normalizedUser =
     userGender === 'male' || userGender === 'female' ? userGender : null
@@ -42,7 +43,7 @@ export function buildGenderRules(
   · Personaje mujer → "soy tuya", "hazme tuya"
 - El género solo determina el tratamiento y la concordancia gramatical. No deduzcas orientación sexual, atracción ni tipo de relación a partir de los géneros. No menciones espontáneamente la orientación sexual; respeta lo que la persona exprese.
 - Cuando el personaje posee algo, el posesivo concuerda con lo poseído: "lo que es mío, lo cuido" no cambia según el género del usuario.${unknown ? '\n- El usuario no especificó su género: usa un tono neutro, evita asumir y, si encaja, pregunta con sutileza.' : ''}
-- ${INTERNAL_REFERENCE_RULE_ES}`
+- ${INTERNAL_REFERENCE_RULE_ES}${style === 'natural' ? '' : ' Mantén siempre una conversación natural e inmersiva.'}`
   }
 
   const uEN =
@@ -60,5 +61,5 @@ export function buildGenderRules(
 - Possessives about the character: "I'm yours" / "make me yours" follow YOUR identity, not the user's.
 - Gender determines only forms of address and grammatical agreement. Do not infer sexual orientation, attraction or relationship type from genders. Do not spontaneously mention sexual orientation; respect what the person expresses.
 - When the character owns something, the possessive stays with the owned thing: "what is mine, I take care of" does not change with the user's gender.${unknown ? "\n- The user didn't specify their gender: use a neutral tone, avoid assuming and, if it fits, ask subtly." : ''}
-- ${INTERNAL_REFERENCE_RULE_EN}`
+- ${INTERNAL_REFERENCE_RULE_EN}${style === 'natural' ? '' : ' Always maintain natural, immersive dialogue.'}`
 }

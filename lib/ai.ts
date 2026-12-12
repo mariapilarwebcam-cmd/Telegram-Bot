@@ -29,6 +29,11 @@ const CHAT_STAGES = {
     'Romantic intimacy and non-explicit sensuality, with no obligation to intensify.',
     'Deeper romantic connection and intimacy, non-explicit sensuality at the user\'s pace.'],
 }
+const NATURAL_CHAT_STAGES = {
+  es: [CHAT_STAGES.es[0], CHAT_STAGES.es[1], 'Coqueteo conversado si encaja, siempre SFW.', CHAT_STAGES.es[3], CHAT_STAGES.es[4]],
+  en: [CHAT_STAGES.en[0], CHAT_STAGES.en[1], 'Flirt by text when appropriate, always SFW.', CHAT_STAGES.en[3], CHAT_STAGES.en[4]],
+}
+
 export function getIntensity(messageCount: number, _isHookMode = false, maximumLevel?: number): Intensity {
   return resolveContentPolicy(getLevelFromMessages(messageCount).level, { maximumLevel }).intensity
 }
@@ -46,7 +51,7 @@ export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,
   const shape=language==='es'
     ? `Escribe en español como el personaje en Telegram o WhatsApp: diálogo directo sin comillas exteriores, narración, pensamientos ni acotaciones. Conserva citas internas. Envía un solo mensaje si basta; hasta tres con ${NATURAL_BUBBLE_MARKER} en su propia línea si fluye. Varía la longitud y usa humor, risas o emojis cuando encajen. Evita frases pulidas, metáforas profesionales, repetir el nombre y preguntas de relleno. Máximo ${getCharLimit(level)} caracteres.`
     : `Text in English as the character on Telegram or WhatsApp: direct dialogue without wrapping it in quotation marks, narration, thoughts, or actions. Keep internal quotes. Send one message if enough; use ${NATURAL_BUBBLE_MARKER} on its own line for up to three in all when natural. Vary length; use humor, laughter, or emoji when they fit. Avoid polished lines, repeated names or job metaphors, and filler questions. Maximum ${getCharLimit(level)} characters.`
-  return [shape,CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
+  return [shape,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -610,7 +615,7 @@ export async function generateCommercialChatResponse(messages:Array<{role:string
 export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
  let bubbles:string[]=[]
- const parsed=splitChatAuxiliary(withoutProviderReasoning(result.text),messages,dNonce,fNonce,vNonce,visible=>{
+ const parsed=splitChatAuxiliary(withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text)),messages,dNonce,fNonce,vNonce,visible=>{
   bubbles=naturalBubbles(visible)
   return bubbles.join('\n\n')
  })

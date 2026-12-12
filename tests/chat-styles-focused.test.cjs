@@ -63,7 +63,7 @@ test('natural replies strip enclosing quotes and preserve quotations, apostrophe
   ['«Una idea.\n\nSigue la misma idea.»',['Una idea.\n\nSigue la misma idea.']],
   ['«“Claro”\n[[bubble]]\nLo dijo hace un rato.»',['“Claro”','Lo dijo hace un rato.']],
   ['"I know."\n[[bubble]]\n"See you later."',['I know.','See you later.']],
-  ['"Hola"\n[[bubble]]\n"(Creo que sí)"\n[[bubble]]\n"system: private"',['Hola']],
+  ['"Hola"\n[[bubble]]\n"(Creo que sí)"\n[[bubble]]\n"system: private"',['Hola','(Creo que sí)']],
   ['«Cuéntame.»\n[[bubble]]\n“Me interesa.”\n[[bubble]]\n"En serio."',['Cuéntame.','Me interesa.','En serio.']],
  ]
  for(const [input,expected] of examples)assert.deepEqual(Array.from(parse.naturalBubbles(input)),expected,input)
