@@ -1,5 +1,5 @@
 import {claimCommercialAudio,bindCommercialAudio} from './commercial-audio'
-import {resolutionReply,reopenVerifiedArtifact} from './operational-recovery'
+import {resolutionReply,reopenVerifiedArtifact,resolveAudioBeforeTTS} from './operational-recovery'
 // BL08 adapter for the existing 009/012/020 contract. No legacy economic fallback.
 import {randomUUID} from 'node:crypto'
 import {findOperation,getOperation,markProviderStarted,markProviderFinished,markGenerated,markStored,markReview,
@@ -9,10 +9,14 @@ import {reserveMultimedia,acquireMultimediaLease,renewMultimediaLease,withMultim
  type MultimediaDB,type MultimediaFunding,type MultimediaLease} from './multimedia-operations'
 import {isOfficialCharacter} from './character-catalog'
 import {getLevelFromMessages,getAudioCost} from './levels'
+import {isConversationStyle,type ConversationStyle} from './conversation-style'
+import {audioPhraseErrors} from './audio-preparation-protocol'
+import {AUDIO_OPERATION_WINDOW_MS} from './audio-render-policy'
+import {createOperationBudget} from './operation-budget'
 
 export type AudioLegacyInput={owner:string;characterId:number;requestId:string;fingerprint:string;audioTokenOnly?:boolean;commercialOpportunityId?:string}
 export type AudioLegacySelection={character:any;user:any;level:number;messageCount:number;funding:MultimediaFunding;source:'inventory'|'vip'|'gems'|'promotion';cost:number;commercial?:{id:string;promo:boolean;presentationLevel:number}}
-export type AudioSnapshot={messages:Array<{role:string;content:string}>;prompt:string;level:number;lang:'es'|'en';gender:'female'|'male'}
+export type AudioSnapshot={messages:Array<{role:string;content:string}>;prompt:string;level:number;lang:'es'|'en';gender:'female'|'male';style?:ConversationStyle}
 export type AudioLegacyPlan=Record<string,any>&{audioSnapshot:AudioSnapshot;providerConfig?:Record<string,unknown>;storageNamespace:string}
 export type AudioLegacyPhrase={text:string;emotion:string;exaggeration:number}
 export type AudioLegacyAttempt={attemptId:string;phase:'phrase'|'tts'}
@@ -20,10 +24,10 @@ export type AudioLegacyManifest={key:string;sha256:string;bytes:number;namespace
 export type AudioLegacyStored={key:string;base64?:string}
 export type AudioLegacyReply={status:number;body:Record<string,unknown>}
 export type AudioLegacyDependencies={
- db:MultimediaDB;ready():boolean
+ db:MultimediaDB;ready():boolean;deadlineAt?:number;requestSignal?:AbortSignal
  prepare(tx:InventoryOperationTx,selection:AudioLegacySelection):Promise<AudioLegacyPlan>
- generatePhrase(plan:AudioLegacyPlan,attempt:AudioLegacyAttempt,signal:AbortSignal):Promise<AudioLegacyPhrase>
- tts(phrase:AudioLegacyPhrase,plan:AudioLegacyPlan,attempt:AudioLegacyAttempt,signal:AbortSignal):Promise<string>
+ generatePhrase(plan:AudioLegacyPlan,attempt:AudioLegacyAttempt,signal:AbortSignal,deadlineAt:number):Promise<AudioLegacyPhrase>
+ tts(phrase:AudioLegacyPhrase,plan:AudioLegacyPlan,attempt:AudioLegacyAttempt,signal:AbortSignal,deadlineAt:number):Promise<string>
  store(id:number,data:string,plan:AudioLegacyPlan,onPrepared:(manifest:AudioLegacyManifest)=>Promise<void>,signal:AbortSignal):Promise<AudioLegacyStored>
  recover(manifest:AudioLegacyManifest,plan:AudioLegacyPlan,signal:AbortSignal):Promise<AudioLegacyStored>
  // The existing publisher writes message + parent in this transaction; callback
@@ -115,8 +119,28 @@ async function stored(deps:AudioLegacyDependencies,lease:MultimediaLease,value:A
  if(value.key!=='private-audio/v1/operations/'+lease.operationId+'.wav')throw Error('audio_storage_reference_invalid')
  await withMultimediaLease(deps.db,lease,(tx,permit)=>permit('operation',()=>markStored(tx,{operationId:lease.operationId,audio:{audioR2Key:value.key}})))
 }
+const AUDIO_SETTLEMENT_RESERVE_MS=5_000
+type AudioExecutionStage='phrase_start'|'phrase'|'phrase_persist'|'tts_admission'|'tts'|'tts_persist'|'storage'|'publication'|'restitution'
+const audioDiagnosticCodes=new Set([
+ 'audio_phrase_response_invalid','audio_phrase_invalid','audio_provider_invalid_input','audio_provider_snapshot_changed',
+ 'audio_provider_deadline_exceeded','audio_phrase_provider_failed','audio_phrase_transport_failed','audio_provider_response_invalid',
+ 'audio_provider_response_too_large','audio_tts_provider_failed','audio_tts_transport_failed','audio_tts_response_invalid',
+ 'audio_tts_start_unconfirmed','audio_phrase_write_unconfirmed','multimedia_lease_lost','multimedia_commit_uncertain','multimedia_rollback_uncertain',
+ 'invalid_audio','invalid_audio_format','audio_storage_namespace_changed',
+ 'operation_deadline_exceeded',...audioPhraseErrors,
+])
+function audioDiagnostic(stage:AudioExecutionStage,error:unknown){
+ const message=error instanceof Error?error.message:''
+ try{console.warn('[audio-operation-failure]',{stage,code:audioDiagnosticCodes.has(message)?message:'audio_stage_failed'})}catch{/* Diagnostics never affect settlement. */}
+}
+async function tryAudioRestitution(db:AudioLegacyDependencies['db'],lease:MultimediaLease){
+ try{return await resolveAudioBeforeTTS(db,lease)}catch(error){audioDiagnostic('restitution',error);return false}
+}
 async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNullable<Awaited<ReturnType<typeof previous>>>):Promise<AudioLegacyReply>{
- if(found.operation.status!=='pending'&&!(found.operation.status==='review'&&found.detail.artifact_manifest_json))return reply(input,deps)
+ if(found.operation.status==='review'&&!found.detail.artifact_manifest_json){
+  const queued=await one(deps.db,"SELECT 1 FROM inventory_audio_details WHERE operation_id=? AND phrase_state='started' AND tts_state='queued' AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='recovery_resolutions' AND type='table')",[found.operation.id])
+  if(!queued)return reply(input,deps)
+ }else if(!['pending','review'].includes(found.operation.status))return reply(input,deps)
  const lease=await acquireMultimediaLease(deps.db,found.operation.id,300)
  if(!lease)return reply(input,deps)
  const terms=JSON.parse(String(found.detail.snapshot_json)).terms
@@ -134,6 +158,7 @@ async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNull
   }catch{return reply(input,deps)}
  }
  if(found.operation.provider_started_at!==null){
+  if(await tryAudioRestitution(deps.db,lease)||found.operation.status==='review')return reply(input,deps)
   await withMultimediaLease(deps.db,lease,(tx,permit)=>permit('operation',()=>markReview(tx,{operationId:lease.operationId,reason:'provider_outcome_unknown'})))
  }else await compensateMultimedia(deps.db,lease)
  return reply(input,deps)
@@ -145,6 +170,7 @@ export async function reconcileLegacyAudioOperation(input:Identity,deps:AudioLeg
  return found?recover(input,deps,found):{status:409,body:{error:'operation_unknown',retry_safe:false}}
 }
 export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:AudioLegacyDependencies):Promise<AudioLegacyReply|null>{
+ const deadlineAt=Math.min(deps.deadlineAt??Infinity,Date.now()+AUDIO_OPERATION_WINDOW_MS)
  const resolved=await resolutionReply(deps.db,input.owner,'audio',input.requestId);if(resolved)return resolved
  const found=await previous(input,deps)
  if(found)return found.detail?recover(input,deps,found):null
@@ -157,7 +183,8 @@ export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:Aud
   selection=await selectLegacyAudioEconomy(tx,input)
   plan=await deps.prepare(tx,selection)
   const a=plan.audioSnapshot
-  if(!a||a.level!==selection.level||a.gender!==selection.character.gender||!['es','en'].includes(a.lang)||typeof a.prompt!=='string'||!a.prompt.trim()||!Array.isArray(a.messages)||!a.messages.length||a.messages.some(m=>!m||!['user','assistant'].includes(m.role)||typeof m.content!=='string')||typeof plan.storageNamespace!=='string'||!plan.storageNamespace||plan.storageNamespace.length>256)throw Error('audio_plan_invalid')
+  if(!a||a.level!==selection.level||a.gender!==selection.character.gender||!['es','en'].includes(a.lang)||
+   (a.style!==undefined&&!isConversationStyle(a.style))||typeof a.prompt!=='string'||!a.prompt.trim()||!Array.isArray(a.messages)||!a.messages.length||a.messages.some(m=>!m||!['user','assistant'].includes(m.role)||typeof m.content!=='string')||typeof plan.storageNamespace!=='string'||!plan.storageNamespace||plan.storageNamespace.length>256)throw Error('audio_plan_invalid')
   return {funding:selection.funding,snapshot:{economicSelection:selection,plan}}
  },onReserved:async(tx,id)=>{
   await bindCommercialAudio(tx,input,id)
@@ -170,44 +197,65 @@ export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:Aud
  }})
  if(reservation.replay){const prior=await previous(input,deps);if(!prior?.detail)throw Error('audio_operation_missing');return recover(input,deps,prior)}
  if(!lease)return reply(input,deps)
+ const operationBudget=createOperationBudget(deadlineAt,deps.requestSignal)
+ const providerDeadlineAt=deadlineAt-AUDIO_SETTLEMENT_RESERVE_MS
+ const providerBudget=createOperationBudget(providerDeadlineAt,operationBudget.signal)
+ let stage:AudioExecutionStage='phrase_start'
  try{
   const attempt=await withMultimediaLease(deps.db,lease,async(tx,permit)=>{
+   providerBudget.check()
    const started=await permit('operation',()=>markProviderStarted(tx,lease!.operationId))
    if(started.kind!=='started')throw Error('audio_provider_already_started')
    await permit('audio',()=>sql(tx,"UPDATE inventory_audio_details SET phrase_state='started' WHERE operation_id=? AND phrase_state='queued'",[lease!.operationId]))
    return started.attemptId
   })
-  const signal=AbortSignal.timeout(45000)
-  const phrase=await deps.generatePhrase(plan,{attemptId:attempt,phase:'phrase'},signal)
+  stage='phrase'
+  const phrase=await deps.generatePhrase(plan,{attemptId:attempt,phase:'phrase'},providerBudget.signal,providerDeadlineAt)
   if(typeof phrase.text!=='string'||!phrase.text.trim()||typeof phrase.emotion!=='string'||!phrase.emotion.trim()||!Number.isFinite(phrase.exaggeration)||phrase.exaggeration<0||phrase.exaggeration>1)throw Error('audio_phrase_invalid')
+  stage='phrase_persist'
   await renewMultimediaLease(deps.db,lease,300)
   await withMultimediaLease(deps.db,lease,async(tx,permit)=>{
-   await permit('audio',()=>sql(tx,"UPDATE inventory_audio_details SET phrase_state='finished',phrase_text=?,emotion=?,exaggeration=? WHERE operation_id=? AND phrase_state='started'",[phrase.text,phrase.emotion,phrase.exaggeration,lease!.operationId]))
-   await permit('audio',()=>sql(tx,"UPDATE inventory_audio_details SET tts_state='started' WHERE operation_id=? AND phrase_state='finished' AND tts_state='queued'",[lease!.operationId]))
+   const prepared=await permit('audio',()=>sql(tx,"UPDATE inventory_audio_details SET phrase_state='finished',phrase_text=?,emotion=?,exaggeration=? WHERE operation_id=? AND phrase_state='started'",[phrase.text,phrase.emotion,phrase.exaggeration,lease!.operationId]))
+   if(prepared.rowsAffected!==1)throw Error('audio_phrase_write_unconfirmed')
+   stage='tts_admission'
+   const started=await permit('audio',()=>{
+    providerBudget.check()
+    return sql(tx,"UPDATE inventory_audio_details SET tts_state='started' WHERE operation_id=? AND phrase_state='finished' AND tts_state='queued'",[lease!.operationId])
+   })
+   if(started.rowsAffected!==1)throw Error('audio_tts_start_unconfirmed')
+   providerBudget.check()
   })
-  signal.throwIfAborted()
-  const data=await deps.tts(phrase,plan,{attemptId:attempt,phase:'tts'},signal)
+  stage='tts'
+  providerBudget.check()
+  const data=await deps.tts(phrase,plan,{attemptId:attempt,phase:'tts'},providerBudget.signal,providerDeadlineAt)
+  stage='tts_persist'
   await renewMultimediaLease(deps.db,lease,300)
   await withMultimediaLease(deps.db,lease,async(tx,permit)=>{
    await permit('operation',()=>markProviderFinished(tx,{operationId:lease!.operationId}))
    await permit('operation',()=>markGenerated(tx,lease!.operationId))
    await permit('audio',()=>sql(tx,"UPDATE inventory_audio_details SET tts_state='finished' WHERE operation_id=? AND tts_state='started'",[lease!.operationId]))
   })
+  stage='storage'
   const value=await deps.store(lease.operationId,data,plan,async manifest=>{
    if(manifest.namespace!==plan.storageNamespace||manifest.key!=='private-audio/v1/operations/'+lease!.operationId+'.wav')throw Error('audio_storage_namespace_changed')
    await withMultimediaLease(deps.db,lease!,async tx=>{await sql(tx,'UPDATE multimedia_operation_details SET artifact_manifest_json=? WHERE operation_id=?',[JSON.stringify(manifest),lease!.operationId])})
-  },signal)
+  },operationBudget.signal)
   await renewMultimediaLease(deps.db,lease,300)
   await stored(deps,lease,value)
+  stage='publication'
   const response=await publish(input,deps,lease)
   return response
- }catch{
+ }catch(error){
+  audioDiagnostic(stage,error)
   const prior=await previous(input,deps)
   if(!prior?.detail)throw Error('audio_operation_missing')
   if(prior.operation.status==='pending'&&!prior.detail.artifact_manifest_json){
    if(prior.operation.provider_started_at===null)await compensateMultimedia(deps.db,lease)
-   else await withMultimediaLease(deps.db,lease,(tx,permit)=>permit('operation',()=>markReview(tx,{operationId:lease!.operationId,reason:'provider_outcome_unknown'}))).catch(()=>{})
+   else if(!await tryAudioRestitution(deps.db,lease))await withMultimediaLease(deps.db,lease,(tx,permit)=>permit('operation',()=>markReview(tx,{operationId:lease!.operationId,reason:'provider_outcome_unknown'}))).catch(()=>{})
   }
   return reply(input,deps)
+ }finally{
+  providerBudget.dispose()
+  operationBudget.dispose()
  }
 }

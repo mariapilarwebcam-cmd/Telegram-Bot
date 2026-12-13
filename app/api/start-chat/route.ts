@@ -3,7 +3,7 @@ import {resolveConversationLanguage} from '@/lib/conversation-language'
 import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { effectiveConversationStyle } from '@/lib/conversation-style'
-import { naturalOpening } from '@/lib/natural-chat'
+import { naturalOpening } from '@/lib/natural-chat-openings'
 // app/api/start-chat/route.ts
 
 import { NextResponse } from 'next/server'
@@ -103,7 +103,7 @@ async function bl12_POST(request: Request) {
       const preference=await tx.execute({sql:'SELECT conversation_style FROM users WHERE telegram_id=?',args:[tid]})
       if(preference.rows.length!==1)throw Error('opening_user_unavailable')
       const natural=effectiveConversationStyle(preference.rows[0].conversation_style)==='natural'
-      const openingText=natural?naturalOpening(openingMessage,lang):openingMessage
+      const openingText=natural?naturalOpening(lang,character):openingMessage
 
       // 2. Determinar método de cobro
       let charged = false

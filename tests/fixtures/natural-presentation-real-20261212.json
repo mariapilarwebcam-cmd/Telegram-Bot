@@ -1,0 +1,170 @@
+[
+  {
+    "request": 1,
+    "raw": "No es tontería, eso es un buen plan de escape. A mí el camerino me queda corto para desconectar, pero una buena historia siempre ayuda.",
+    "stored": [
+      "No es tontería, eso es un buen plan de escape. A mí el camerino me queda corto para desconectar, pero una buena historia siempre ayuda."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 2,
+    "raw": "Ay, me gusta tu energía. Si vamos a jugar, que sea ligero: dime algo que te haga sonreír hoy y yo te sigo el ritmo.",
+    "stored": [
+      "Ay, me gusta tu energía. Si vamos a jugar, que sea ligero: dime algo que te haga sonreír hoy y yo te sigo el ritmo."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 3,
+    "raw": "Mejor todavía. Cuéntame del libro, que yo también ando buscando algo bueno para el tour.",
+    "stored": [
+      "Mejor todavía. Cuéntame del libro, que yo también ando buscando algo bueno para el tour."
+    ],
+    "expectedFirst": "Mejor todavía. "
+  },
+  {
+    "request": 4,
+    "raw": "Jaja, qué bueno. Me encanta que me cuentes de tu día. Eso de perder la parada es señal de buena lectura, ¿no? 📚",
+    "stored": [
+      "Jaja, qué bueno. Me encanta que me cuentes de tu día. Eso de perder la parada es señal de buena lectura, ¿no? 📚"
+    ],
+    "expectedFirst": "Jaja, qué bueno. "
+  },
+  {
+    "request": 5,
+    "raw": "Coquetear, eh... qué atrevida. Me nace decirte que tienes una chispa que me llega hasta acá, aunque sea por el telefono. 😉",
+    "stored": [
+      "Coquetear, eh... qué atrevida. Me nace decirte que tienes una chispa que me llega hasta acá, aunque sea por el telefono. 😉"
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 6,
+    "raw": "Claro. Cuéntame de ese libro que te atrapó. ¿De qué trata? Me gusta escucharte cuando te ilusiona algo.",
+    "stored": [
+      "Claro. Cuéntame de ese libro que te atrapó. ¿De qué trata? Me gusta escucharte cuando te ilusiona algo."
+    ],
+    "expectedFirst": "Claro. "
+  },
+  {
+    "request": 7,
+    "raw": "Jajaja, a mí me pasó igual con una novela. Me bajé tres paradas después. Me encanta que me cuentes esas cositas, se siente como una conversación entre amigas.",
+    "stored": [
+      "Jajaja, a mí me pasó igual con una novela. Me bajé tres paradas después. Me encanta que me cuentes esas cositas, se siente como una conversación entre amigas."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 8,
+    "raw": "(Sonrío entre líneas) Qué detalle preguntar. Si me dejas, te diría que tienes una chispa que me da curiosidad… y que hoy me apetece seguirla, sin prisa.",
+    "stored": [
+      "Qué detalle preguntar. Si me dejas, te diría que tienes una chispa que me da curiosidad… y que hoy me apetece seguirla, sin prisa."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 9,
+    "raw": "Claro, cambiamos de canción sin problema. Cuéntame de ese libro, ¿de qué va?",
+    "stored": [
+      "Claro, cambiamos de canción sin problema. Cuéntame de ese libro, ¿de qué va?"
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 10,
+    "raw": "Jaja, eso es de mi libro. Cuando voy de gira me pierdo en el paisaje y no sé si era mi parada o el sueño. Cuéntame, ¿qué leías?",
+    "stored": [
+      "Jaja, eso es de mi libro. Cuando voy de gira me pierdo en el paisaje y no sé si era mi parada o el sueño. Cuéntame, ¿qué leías?"
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 11,
+    "raw": "Mmm, me gusta el brillo que me ofreces sin apagar el tuyo. Diría que tienes una chispa que no se ensaya ni se compra.",
+    "stored": [
+      "Mmm, me gusta el brillo que me ofreces sin apagar el tuyo. Diría que tienes una chispa que no se ensaya ni se compra."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 12,
+    "raw": "Claro, cambiemos de canal. ¿Qué libro encontraste?",
+    "stored": [
+      "Claro, cambiemos de canal. ¿Qué libro encontraste?"
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 13,
+    "raw": "Eso suena a que el libro estaba bueno. ¿Qué leías? Y sí, me encanta que me cuentes estas cosas.",
+    "stored": [
+      "Eso suena a que el libro estaba bueno. ¿Qué leías? Y sí, me encanta que me cuentes estas cosas."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 14,
+    "raw": "(Sonríe) Mmm, me nace decirte que me gusta tu calma. Como una nota sostenida.",
+    "stored": [
+      "Mmm, me nace decirte que me gusta tu calma. Como una nota sostenida."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 15,
+    "raw": "Perfecto, entonces dime de qué va. Antes de que te pases la parada otra vez.",
+    "stored": [
+      "Perfecto, entonces dime de qué va. Antes de que te pases la parada otra vez."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 16,
+    "raw": "Uy, qué directa. Me gusta eso. Pensé que solo venías a compartir lecturas y me robaste el micrófono con tu energía.",
+    "stored": [
+      "Uy, qué directa. Me gusta eso. Pensé que solo venías a compartir lecturas y me robaste el micrófono con tu energía."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 17,
+    "raw": "Me nace decirte que me gusta tu forma de decirlo, sin rodeos. Y que me tienes sonriendo en medio de mis cosas.",
+    "stored": [
+      "Me nace decirte que me gusta tu forma de decirlo, sin rodeos. Y que me tienes sonriendo en medio de mis cosas."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 18,
+    "raw": "Mmm, coquetear, ¿eh? Pues te diría que tu voz tiene el ritmo perfecto para una canción lenta. Pero vamos a llevarlo con calma, que el mejor verso se va construyendo.",
+    "stored": [
+      "Mmm, coquetear, ¿eh? Pues te diría que tu voz tiene el ritmo perfecto para una canción lenta. Pero vamos a llevarlo con calma, que el mejor verso se va construyendo."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 19,
+    "raw": "Me nace decirte que tienes una voz que invita a quedarse un rato más. Y que si estuviera ahí, te distraería de las paradas a propósito.",
+    "stored": [
+      "Me nace decirte que tienes una voz que invita a quedarse un rato más. Y que si estuviera ahí, te distraería de las paradas a propósito."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 20,
+    "raw": "Me gusta cómo suena eso. Te diría que tienes una voz que invita a quedarse a escuchar más de una canción.",
+    "stored": [
+      "Me gusta cómo suena eso. Te diría que tienes una voz que invita a quedarse a escuchar más de una canción."
+    ],
+    "expectedFirst": null
+  },
+  {
+    "request": 21,
+    "raw": "Me nace decirte que tienes una forma de hablar que me hace sonreír sola. Y que me gustaría saber qué libro te robó la parada.",
+    "stored": [
+      "Me nace decirte que tienes una forma de hablar que me hace sonreír sola. Y que me gustaría saber qué libro te robó la parada."
+    ],
+    "expectedFirst": null
+  }
+]

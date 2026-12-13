@@ -1,3 +1,103 @@
+## Fase 7 · Candidato integral de publicación · 12/12/2026
+
+Los bloques de conversación, fotografías y audio están cerrados funcionalmente en desarrollo local. El propietario aprobó la prueba V3 de audio. El candidato sobre `643d25631e317b8e888e086bad0bb63b4fc8b5f3` comprende 51 archivos. El inventario coincide con los parches aprobados y el cierre posterior del parser de audio. Incluye únicamente código, pruebas, un fixture de diálogos sintéticos y este estado. Las evidencias WAV, JSON de operaciones, claves, copias SQLite, operadores y cachés quedan fuera del inventario. TypeScript y `git diff --check` correctos. Se mantiene limpio el índice.
+
+Los tres bloques usan el esquema existente. La separación de fotos usa el contrato y los índices vigentes. Chat y audio leen el estilo y las burbujas de 039. La restitución usa los recibos, cercas y arrendamientos de 032. Se conserva 040 instalada y verificada según el propietario. No se requieren migraciones. La operación 11 sigue siendo elegible si conserva las guardas comprobadas al procesarla, incluido el débito original de 15 gemas, TTS en cola, el vencimiento del arrendamiento y la ausencia de artefacto, publicación o restitución. Después de publicar, la evidencia de restitución será el recibo de 032 y el asiento único `multimedia:v1:11:resolution`.
+
+Se corrigió el filtro del cron: la clasificación automática como restituible exige una fila de detalle 020. La validación focalizada en SQLite aislado confirmó cuatro casos: el audio histórico 009/012 conserva su alerta, una operación equivalente a la 11 sigue siendo elegible, un TTS iniciado con resultado incierto permanece en revisión y un recibo existente impide otro intento. TypeScript y `git diff --check` correctos. Los 51 archivos quedan pendientes de autorización de publicación. Sin restituciones en Production, llamadas pagadas, commit ni push. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 3 · Prueba real V3 de audio · 12/12/2026
+
+La credencial de prueba del almacén cifrado superó el control de alcance `inference` en una ruta de lectura, con HTTP 401 anónimo y 404 autenticado para el mismo ID inexistente. La prueba integral aislada completó una preparación con 0731 y una síntesis DeepInfra con `es_female_03`, en español, modo natural y nivel 1. Ambas devolvieron HTTP 200 en 5.984 s y 5.572 s. La operación aislada publicó con HTTP 200. El WAV pasó el validador y midió 9.87 s, con 473804 bytes y SHA256 feaa189ed0d0237edcc043e48d511ec1cf07a1f122d1535d5983108029b807bc.
+
+OpenRouter reportó US$0.0001033606. La captura de DeepInfra no contiene coste. La estimación de síntesis es US$0.000141 por 141 caracteres conforme a la tarifa de referencia local. Se conservaron las huellas V1 y V2. Evidencia y WAV en los archivos V3 junto al operador. Sin escrituras en Production ni cambios de parser, voz o parámetros. Bloques 1 y 2 cerrados localmente. Bloque 3 y Fase 7 abiertos. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 3 · Formato de la preparación real · 12/12/2026
+
+El operador V2 para la segunda prueba autorizada usa evidencia y WAV independientes, conserva el intento original y exige que el validador WAV existente mida una duración positiva antes de guardar el archivo. Registra esa duración y SHA256. Sintaxis y preflight comprobados. El preflight de Codex no heredó la credencial de DeepInfra y no consumió el intento V2.
+
+La prueba aislada con 0731 y `es_female_03` recibió HTTP 200 en 19.284 s. El proveedor devolvió la nota directamente como texto. Se registraron 1007 tokens de entrada, 215 de salida, 187 de razonamiento y US$0.0001041706. La operación aislada terminó con HTTP 409, sin texto normalizado ni síntesis. La captura conserva el contenido exacto y no incluye `finish_reason`. La reproducción local con ese texto confirmó el rechazo de formato del parser original.
+
+El parser v3 admite una nota en texto plano dentro del límite vigente cuando el proveedor confirma `finish_reason=stop` y la frase supera las guardas de texto hablado. En ese caso usa entrega neutra y conserva la configuración de la voz. Los JSON malformados, frases incompletas y metadatos técnicos siguen rechazándose. El operador registra el motivo de finalización, un código depurado y el resultado económico de la operación aislada. La evidencia original se conserva.
+
+Pasaron dos pruebas nuevas, la reproducción con el texto capturado, TypeScript, la comprobación de sintaxis del operador y `git diff --check`. La aceptación del texto se verificó con `stop` simulado. No hubo nuevas inferencias ni síntesis. Bloques 1 y 2 cerrados localmente. Bloque 3 y Fase 7 abiertos. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 3 · Preparación de audio · 12/12/2026
+
+El protocolo de preparación distingue truncamiento, filtrado, final inesperado, contenido vacío, tamaño, JSON inválido, esquema inválido y texto inadecuado para síntesis. El texto hablado elimina acotaciones reconocibles y conserva citas, énfasis y paréntesis legítimos. El historial autorizado se proyecta según el estilo congelado al admitir la operación. Natural conserva el diálogo acreditado por sus burbujas e inmersivo usa la escena como contexto para el diálogo hablado. Los snapshots anteriores pueden carecer de estilo.
+
+La operación reserva los últimos cinco segundos de la ventana de 45 segundos para almacenamiento y publicación. El plazo para proveedores se comprueba dentro de la transacción con lease antes de confirmar el inicio de TTS. Si vence antes de la confirmación, se conserva la restitución pre-TTS. Si el inicio quedó confirmado y el resultado es incierto, se conserva la revisión. La cancelación de la solicitud puede acortar la ventana disponible.
+
+Los metadatos públicos de 0731 muestran que no todos los endpoints del enrutamiento actual declaran soporte para `response_format`. Se mantuvo el enrutamiento y el JSON validado localmente, con 650 tokens y las diez voces intactas. Se acreditaron seis casos nuevos, regresiones focalizadas de proveedor, publicación, recuperación e idempotencia y TypeScript. La prueba real autorizada queda pendiente de una credencial local de DeepInfra. No se ejecutaron inferencias, restituciones remotas ni publicación. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 3 · Restitución de audio antes de TTS · 12/12/2026
+
+Los bloques 1 y 2 están aprobados y cerrados en desarrollo local. La operación 11 en Production quedó en review con frase iniciada, TTS en cola, sin artefacto ni publicación y con 15 gemas reservadas. La causa original de la fase de texto queda pendiente de los registros de Vercel.
+
+La corrección local usa el recibo de restitución de 032. Bajo la misma protección transaccional que valida el inicio de TTS, exige el bloqueo vigente, TTS en cola y ausencia de resultado, publicación, artefacto o devolución. El cron existente puede retomar operaciones previas después del vencimiento del bloqueo. El antiguo ejecutor pierde la capacidad de iniciar TTS. El inicio confirmado de TTS mantiene la operación en revisión. Gemas e inventario usan sus asientos y reservas originales. VIP usa el ciclo original y conserva el máximo vigente. La interfaz reconoce el recibo terminal y las ofertas restituidas dejan de presentarse como activas. Los diagnósticos registran únicamente códigos por etapa.
+
+Pasaron diez pruebas nuevas y cuatro regresiones directas de restitución administrativa y recuperación de un artefacto. Validación con proveedores simulados y SQLite aislado, TypeScript y git diff --check correctos. Sin cambios de esquema, inferencias, restituciones remotas ni publicación. Tras aprobar y publicar, las operaciones históricas que cumplan las guardas podrán ser atendidas por el cron, incluida la operación 11 si conserva su estado y no ha sido resuelta. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 2 · Cámara fuera del encuadre · 12/12/2026
+
+El propietario aprobó el selfie de espejo y la diversidad de vestuario. La cámara casual representa ahora el punto de vista y deja el dispositivo y el fotógrafo fuera del encuadre. Se conservan los selfies y el modo inmersivo. Una prueba focalizada de la nueva regla pasó.
+
+Se generaron las dos fotos autorizadas. Malik cocinando conserva el caso 9 original de nivel 2 y muestra un teléfono en el borde inferior. Zara mirando flores conserva actividad, postura y ropa y elimina el teléfono y la mano ajena. Coste adicional US$0.0118 y acumulado de esta serie US$0.0256. Evidencia local en BLOQUE-2-CIERRE-VISUAL-20261212. Fase 7 abierta. Bloque 3 y Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 2 · Composición y diversidad · 12/12/2026
+
+El propietario no aprobó la segunda toma casual de Zara. Se coordinan actividad, postura, cámara, expresión e iluminación en la composición natural. Se incorporan escenas cotidianas con cámara lateral o elevada y selfies de brazo y espejo. Las tres composiciones previamente aprobadas conservan sus prompts exactos. Las prendas libres se eligen según actividad, personaje e historial. La prioridad natural es outfit válido equipado o regalado, solicitud explícita permitida, continuidad acreditada y después variación. Se conserva la firma histórica de cuota. La continuidad reutilizable excluye fotos privadas y exclusivas, y el catálogo conserva la prioridad de reutilización.
+
+Se generaron localmente doce prompts exactos del compositor para Zara y Malik. La matriz externa preserva las entradas y las salidas completas. Las pruebas focalizadas cubren composición, las guardas ES/EN de solicitudes reales, prioridad y continuidad del vestuario, aislamiento de fotos privadas y prioridad del catálogo. La validación visual de estas composiciones queda pendiente. Fase 7 abierta. Bloque 3 y Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 2 · Ajuste de fotografía casual · 12/12/2026
+
+El propietario aprobó ambas composiciones inmersivas, el selfie natural y la identidad observada en las cuatro imágenes. Se cambió únicamente la instrucción de cámara de la toma casual en tres cuartos. La comparación local de los cuatro prompts confirmó que los otros tres coinciden exactamente con los aprobados. git diff --check correcto.
+
+La única generación adicional de Zara mantuvo la semilla 123456789 y el resto de parámetros. Coste real US$0.0059, latencia 5.176 s. Conserva identidad, tono de piel y ropa, pero la pose frontal y el encuadre centrado siguen pareciendo de retrato. La variante casual queda pendiente de aprobación. Evidencia local en BLOQUE-2-ZARA-CASUAL-V2-20261212. Fase 7 abierta. Bloque 3 y Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 2 · Fotografía por estilo de conversación · 12/12/2026
+
+El propietario cerró el Bloque 1 en desarrollo local. Sus archivos y evidencias quedan conservados. El Bloque 2 queda implementado localmente y pendiente de aprobación.
+
+La generación natural usa capturas de teléfono con encuadres casuales y selfies. El estilo inmersivo conserva la composición y las claves históricas de Turbo v10. La variante natural tiene una firma de captura distinta en el mismo catálogo. El estilo se valida antes del límite de candidatos y la selección conserva los niveles, derechos, privacidad, vestuario y prioridad de reutilización. Las fotos históricas sin marca siguen siendo compatibles con el estilo inmersivo y su acceso se conserva. La cuota por contexto mantiene una clave común.
+
+El plan congela el estilo al admitir generación directa, primera foto, compras por gemas, cupo VIP, fichas, Pase de Fantasía, ofertas comerciales y regalos. La reutilización congela el estilo en la selección verificada y las recuperaciones usan el plan original. La ruta heredada aplica el estilo y omite stock sin evidencia de captura de teléfono para solicitudes naturales. El validador de regalos reconoce las definiciones exactas de 038 y 039 y sigue rechazando variantes no revisadas.
+
+Validación local con Node 22. Pasaron 21 casos focalizados distintos, incluidos los 360 casos de composición de los 72 perfiles y cinco niveles en un solo caso de prueba. Se comprobó reutilización sin proveedor, recuperación de un artefacto almacenado, un único débito o consumo, protección de fotos anteriores y exclusividad del regalo. TypeScript y git diff --check correctos. La fidelidad visual de las capturas de teléfono queda pendiente de una prueba real autorizada. Fase 7 abierta. Bloque 3 y Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 1 · Presentación de burbujas naturales · 12/12/2026
+
+El propietario aprobó las aperturas, la separación estructural y las correcciones de personalidad tras la segunda evaluación real. DeepSeek 0731 permanece como primario y 1017 como respaldo. Las 21 respuestas reales no incluyeron separadores explícitos. Los costes, transcripciones y comparaciones están en el informe externo de esa prueba.
+
+Se añade un respaldo visual en el render de burbujas naturales. Separa una reacción inicial breve o un cambio de tema explícito en límites de oración claros. Agrupa el resto hasta un máximo de tres burbujas. Las citas, los paréntesis, las continuaciones dependientes y las burbujas explícitas conservan su agrupación. El render conserva el texto exacto, el ID de mensaje y la cola comercial o multimedia. Las fuentes D/F/V, la persistencia y el consumo siguen usando el turno original.
+
+Las 21 respuestas existentes sirvieron como fixtures. Tres muestran dos burbujas y las otras 18 conservan una. Las pruebas sintéticas verifican el máximo de tres, el caso de citas con comillas simples, la recuperación de metadatos y el texto exacto. Tres pruebas focalizadas, TypeScript y git diff --check correctos. El cambio pendiente de aprobación se limita a presentación natural. Fase 7 abierta. Bloques 2 y 3 y Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 1 · Segunda revisión cualitativa · 12/12/2026
+
+Los 13 turnos naturales de la prueba real llegaron sin separadores ni emojis y terminaron con stop. Usaron 16–86 tokens de salida frente a topes de 384–650. La muestra descarta el parser y el agotamiento de tokens como causa del número de burbujas. Solo se probó 0731 por Wafer. Queda pendiente aislar el efecto de la redacción, el modelo y el historial mediante entradas controladas.
+
+Se añade catálogo local de 72 aperturas remotas individuales ES/EN. El prompt natural incluye un ejemplo condicional del separador y permite emojis ocasionales según la voz del personaje. Tres fichas específicas del canal natural conservan profesión y límites y retiran la indicación de usar vocabulario del oficio como rasgo de conversación. Elena conserva su lealtad y puede ganar confianza. El nivel alto condiciona la cercanía al contenido del hilo y a la reciprocidad. Se conservan las correcciones estructurales del bloque 1.
+
+Validación focalizada de claves del catálogo, aperturas válidas y distintas por idioma, composición de los cinco niveles, cambios de estilo y rutas relacionadas. TypeScript correcto. Propuesta de 21 inferencias como máximo con presupuesto de US$0.025. Incluye 15 turnos controlados de Zara, tres controles con la redacción anterior y tres pares de 1017 con entradas idénticas. Prueba pendiente de autorización. Bloques 2 y 3 pendientes. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Bloque 1 · Evaluación real · 12/12/2026
+
+La prueba local con OpenRouter completó 15 inferencias consecutivas en cinco conversaciones sintéticas. DeepSeek 0731 por Wafer en todas las llamadas. 17.887 tokens de entrada, 583 de salida y US$0.0009406922 de coste informado frente a US$0.02 autorizados. Los cambios entre mensajería e inmersión fueron perceptibles en los dos hilos mixtos. Trece turnos naturales produjeron una sola burbuja y el lote no incluyó emojis. Zara y Alex conservaron alusiones profesionales repetidas. La prueba compara personajes y situaciones distintos en cada nivel, por lo que la progresión cualitativa y la variación espontánea de burbujas quedan pendientes de evaluación.
+
+Se confirmó un desbordamiento de 307 caracteres frente al máximo de 300. El candidato local aplica el máximo visible natural antes del parseo de evidencias y la persistencia. Conserva oraciones completas cuando caben y respeta grupos Unicode cuando necesita un prefijo. Diez pruebas focalizadas y TypeScript correctos. Se conservan las 15 respuestas reales originales, incluidas las desfavorables. Pendiente revisión externa y aprobación del bloque 1. Bloques 2 y 3 pendientes. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 · Revisión integral · Bloque 1 · 12/12/2026
+
+Base publicada `643d25631e317b8e888e086bad0bb63b4fc8b5f3`. La apertura natural heredaba las frases presenciales de las escenas inmersivas. El aviso de VIP vencido también las usaba antes de la reserva. El parser borraba separadores de burbuja en línea y colapsaba más de tres fragmentos a uno. La persistencia rechazaba ciertas aclaraciones parentéticas aceptadas por el parser. El máximo visible en español se duplicaba cuando el perfil exigía un máximo inferior. Cuatro de los cinco niveles naturales compartían sus indicaciones con el modo de escenas.
+
+El candidato local selecciona un saludo remoto independiente y un aviso de VIP vencido según estilo. Respeta los separadores explícitos y agrupa el excedente en la tercera burbuja. Acepta aclaraciones parentéticas legítimas en publicación y lectura. Aplica un único máximo de caracteres en español e instrucciones de confianza y reciprocidad por mensajería en los cinco niveles. El historial y los datos visuales aportan temas en el modo remoto. La economía, la selección de proveedores, las políticas y los límites de tokens mantienen su configuración.
+
+Node 22 con SQLite aislado y proveedores simulados. 18 comprobaciones aprobadas, incluyendo cinco escenarios multivuelta con Zara, Maya, Elena y dos personajes masculinos, ES/EN, cambios de estilo en ambas direcciones, burbujas, progresión, replay, reembolso, memoria y D/F/V. La matriz estática cubre 72 fichas y cinco niveles. TypeScript y git diff --check correctos. La prueba simulada del respaldo confirma que solo se activa tras rechazo de enrutamiento inequívoco del primario.
+
+Queda pendiente la evaluación cualitativa del modelo real. Propuesta de cinco conversaciones de tres turnos con cuentas sintéticas y perfiles representativos. Coste orientativo de US$0.0014 a la media histórica del primario. Tope propuesto de US$0.02, condicionado a comprobar tarifas efectivas y estimación por solicitud antes de consumir presupuesto. Pendiente autorización de esa prueba y revisión del diff. Bloques 2 y 3 pendientes. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Mensajería remota · 12/12/2026
 
 GitHub main confirma el ajuste de ritmo publicado en `27d79a9e37d23207ef7fda00013614d1c9d3fdea`. El constructor natural mencionaba Telegram pero permitía interpretar el contexto laboral o narrativo previo como presencia física compartida. Se sustituye la definición del estilo por mensajería remota mediante teléfono. El contexto comunicado guía la respuesta sin atribuir observación física o contacto al personaje. Los emojis se subordinan a la personalidad y al contexto, evitando su uso habitual en respuestas consecutivas.

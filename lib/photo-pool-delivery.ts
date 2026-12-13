@@ -5,6 +5,7 @@ import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStora
 import type { Client } from '@libsql/client'
 import { commercialEpoch,commercialMoney,commercialPublication,readPhotoPool } from '@/lib/commercial-events'
 import { resolveCanonicalPhoto,assertPhotoCharacter,hasPhotoRight,grantPhotoRight,photoDeliveryReference,assertPhotoOfferEligibility,type PhotoSQL } from '@/lib/photo-rights'
+import type {ConversationStyle} from './conversation-style'
 export type ExistingPhotoInput={userId:string;characterId:number;imageId:number;characterName:string;direct:boolean;
   price:number;level:number;isVip:boolean;source:'pool'|'r2_static';tagKey:string;imageIndex:number|null;
   consumeVipQuota:(tx:PhotoSQL)=>Promise<boolean>;recordDebit:(tx:PhotoSQL)=>Promise<unknown>;recordGeneration:(tx:PhotoSQL)=>Promise<unknown>;poolSelection?:Parameters<typeof listReusablePhotos>[1];beforeDelivery?:(tx:PhotoSQL)=>Promise<void>;onPublication?:(tx:PhotoSQL,result:any)=>Promise<void>}
@@ -88,7 +89,7 @@ export async function ensureStaticPhoto(db:Pick<Client,'transaction'>,input:{gen
   }catch(e){await tx.rollback().catch(()=>{});throw e}
 }
 /** Only evidenced reusable catalog entries. Unknown legacy content is not silently made shareable. */
-export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;faceLevel?:number;excludePending?:boolean;excludeOpportunityId?:string;match?:PoolMatchDescriptor;tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean;excludeExpiredOffers?:boolean}){
+export async function listReusablePhotos(db:PhotoSQL,input:{photoStyle?:ConversationStyle;scene?:string|null;faceLevel?:number;excludePending?:boolean;excludeOpportunityId?:string;match?:PoolMatchDescriptor;tagKey?:string;userId:string;characterKey:string;level:number;turbo:boolean;privateMode:boolean;outfit?:string|number|null;includeOwned?:boolean;excludeExpiredOffers?:boolean}){
  if(!commercialPhotoPoolEnabled())return []
   const namespace=input.privateMode?process.env.PHOTO_R2_ACCOUNT_ID+'/'+process.env.PHOTO_R2_BUCKET_NAME:'legacy-public:'+process.env.NEXT_PUBLIC_R2_PUBLIC_URL?.replace(/\/$/,'')
   const epoch=await commercialEpoch(db)
@@ -105,6 +106,7 @@ export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;f
     WHERE ${flexible?'1=1':'(? IS NULL OR gi.tag_key=?)'}${membership} AND gi.status='active' AND gi.id>${epoch?Number(epoch.image_floor):0} AND p.category='reusable' AND p.character_key=?
       AND p.storage_access=? AND p.storage_namespace=? AND gi.max_level ${input.turbo?'=':'<='} ?
       AND json_extract(p.metadata_json,'$.outfit') IS ?
+      AND COALESCE(json_extract(p.metadata_json,'$.photoStyle'),'immersive')=?
       AND ${input.turbo&&!flexible?"json_extract(p.metadata_json,'$.poolKey')=?":'1=1'}
       AND gi.gender||'_'||gi.archetype=p.character_key
       AND (?=1 OR ((gi.first_user_id IS NULL OR gi.first_user_id<>?)
@@ -117,7 +119,7 @@ export async function listReusablePhotos(db:PhotoSQL,input:{scene?:string|null;f
     AND NOT EXISTS(SELECT 1 FROM commercial_opportunities co JOIN photo_asset_aliases ca ON ca.image_id=co.image_id WHERE co.user_id=? AND ca.photo_id=p.id AND co.id IS NOT ? AND ((co.status IN('ready','started') AND (co.status='started' OR co.expires_at>unixepoch())) OR EXISTS(SELECT 1 FROM commercial_events rejected WHERE rejected.user_id=co.user_id AND rejected.character_id=co.character_id AND rejected.kind='explicit_rejection' AND rejected.operation_ref='opportunity:'||co.id)))`:''}
     ${flexible?"AND mi.descriptor_json=json_extract(p.metadata_json,'$.poolMatch') AND mi.character_key=? AND mi.contract_hash=? AND mi.level=? AND mi.face_level=? AND mi.outfit_key IS ?"+constraints:''}
     ORDER BY ${flexible?similarity+' DESC,':''} gi.times_used ASC,gi.created_at ASC,gi.id ASC LIMIT 100`,
-    args:[...(flexible?[]:[input.tagKey??null,input.tagKey??null]),...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,...(input.turbo&&!flexible?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[]),...(input.scene?[input.scene]:[]),...(input.faceLevel!==undefined?[input.faceLevel]:[]),...(input.excludePending?[input.userId,input.userId,input.excludeOpportunityId??null]:[]),...(flexible?[input.match!.character,input.match!.contract,input.match!.level,input.match!.face,input.match!.outfit,...hard.map(k=>input.match!.fields[k]),...soft.map(k=>input.match!.fields[k])]:[])]})
+    args:[...(flexible?[]:[input.tagKey??null,input.tagKey??null]),...(pool.epoch?[pool.epoch.token]:[]),input.characterKey,input.privateMode?'private':'public_legacy',namespace,input.level,input.outfit??null,input.photoStyle??'immersive',...(input.turbo&&!flexible?[input.tagKey??null]:[]),input.includeOwned?1:0,input.userId,input.userId,input.userId,...(input.excludeExpiredOffers?[input.userId]:[]),...(input.scene?[input.scene]:[]),...(input.faceLevel!==undefined?[input.faceLevel]:[]),...(input.excludePending?[input.userId,input.userId,input.excludeOpportunityId??null]:[]),...(flexible?[input.match!.character,input.match!.contract,input.match!.level,input.match!.face,input.match!.outfit,...hard.map(k=>input.match!.fields[k]),...soft.map(k=>input.match!.fields[k])]:[])]})
   if(!result.rows.length||(!input.turbo&&!flexible))return result.rows
   const prior=input.includeOwned||!input.turbo?[]:await recentPhotoPresentations(db,input.userId,input.characterKey)
   if(!flexible&&!prior.length)return result.rows

@@ -6,7 +6,7 @@ import {recordProactiveActivity} from '@/lib/proactive-activity'
 import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commercial-followups'
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
-import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
+import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,visibleCharacterBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
 import {relevantMemory} from '@/lib/narrative-memory-selection'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
@@ -60,6 +60,7 @@ import {
   getNextLevelThreshold,
 } from '@/lib/levels'
 import { generateChatResponse, generateCommercialChatResponse, generateNarrativeChatResponse, generateNaturalChatResponse, getIntensity, buildSystemPrompt, buildNaturalSystemPrompt } from '@/lib/ai'
+import { effectiveConversationStyle } from '@/lib/conversation-style'
 import { naturalChatHistory } from '@/lib/natural-chat'
 import { composeCharacterPersonality } from '@/lib/character-personalities'
 import { preference,resolveContentPolicy } from '@/lib/content-policy'
@@ -214,11 +215,14 @@ async function bl12_POST(request: Request) {
     const isVip = !!vipSub
 
     if (isVipArchetype(character.archetype) && !isVip) {
+      const style = await queryOne<{conversation_style: string|null}>('SELECT conversation_style FROM users WHERE telegram_id=?',[tid])
+      const natural = effectiveConversationStyle(style?.conversation_style)==='natural'
+      const notice = lang==='es' ? 'Renueva tu acceso VIP para seguir chateando.' : 'Renew your VIP access to keep chatting.'
       return NextResponse.json(
         {
           blocked: true,
           vip_expired: true,
-          response:
+          response: natural ? notice :
             lang === 'es'
               ? `*${character.character_name} te mira con tristeza y aparta la mirada*\n\n"Lo siento... mi tiempo contigo se ha agotado. Si quieres seguir viéndome, tendrás que renovar tu acceso VIP."`
               : `*${character.character_name} looks at you sadly and looks away*\n\n"I'm sorry... our time together has run out. If you want to see me again, you'll need to renew your VIP access."`,
@@ -451,7 +455,7 @@ async function bl12_POST(request: Request) {
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
       if(relationship&&visualSnapshot)systemPrompt+=relationshipInstruction((relationship as RelationshipSnapshot).view)
       if(natural){
-       const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
+       const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level)})
        responseText=generated.reply;displayBubbles=generated.bubbles
        delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
        if(commercialSignal){

@@ -16,7 +16,7 @@ import { tgFetch } from '@/lib/telegram-fetch'
 import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,changeIndividualFeedbackClient,type PendingReport} from '@/lib/feedback-client'
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
-import { displayDialogue, validatedBubbles } from '@/lib/natural-chat'
+import { displayDialogue, presentNaturalBubbles, validatedBubbles } from '@/lib/natural-chat'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
@@ -2136,7 +2136,7 @@ export default function ChatPage() {
               >
                 {dialogue ? <>
                   <div className="flex flex-col items-start gap-1">
-                    {dialogue.bubbles.map((bubble,index)=><div key={index} className="bubble-ai whitespace-pre-wrap" style={{maxWidth:'100%'}}>{bubble}</div>)}
+                    {presentNaturalBubbles(dialogue.bubbles,lang).map((bubble,index)=><div key={index} className="bubble-ai whitespace-pre-wrap" style={{maxWidth:'100%'}}>{bubble}</div>)}
                   </div>
                   {dialogue.tail&&<div className="mt-2 whitespace-pre-wrap text-sm"
                     onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}

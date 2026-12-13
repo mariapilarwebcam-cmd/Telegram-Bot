@@ -101,8 +101,8 @@ export async function requestImage(input: {
     ])
     if ((response.status >= 400 && response.status < 500 && noConsumption.has(data?.error)) ||
         (audio && response.status===503 && ['audio_storage_unavailable','audio_services_unavailable','audio_operations_disabled','audio_legacy_operations_disabled'].includes(data?.error)) ||
-        (!audio && ((response.status===409 && data?.error==='operation_failed' && typeof data.refunded==='boolean') ||
-          (response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable','commercial_photos_disabled',
+        (response.status===409 && data?.error==='operation_failed' && typeof data.refunded==='boolean') ||
+        (!audio && ((response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable','commercial_photos_disabled',
             'commercial_photo_services_unavailable','commercial_photo_pool_disabled','photo_private_configuration_required'].includes(data?.error)) ||
           (response.status===409 && data?.error==='photo_client_update_required')))) {
       clearPending(pending.requestId)

@@ -63,7 +63,7 @@ export function selectRecentContext<T extends {role:string;content:string}>(rows
 export function visibleCharacterBudget(profile:EconomicProfile,level:number){return Math.min(policyFor(profile).characters,CHAT_LEVEL_CHAR_LIMITS[level]??CHAT_LEVEL_CHAR_LIMITS[1])}
 export type TextUsage={model:string;model_basis:'provider_reported'|'requested';provider:string|null;profile:EconomicProfile|null;policy_version:number;max_output_tokens:number;
  input_tokens:number|null;output_tokens:number|null;reasoning_tokens:number|null;cached_tokens:number|null;reported_cost_usd:number|null;cost_basis:'provider_reported'|'unavailable';estimated_input_tokens:number;finish_reason:string|null}
-export type ChatResourceOptions={profile:EconomicProfile;maxTokens:number;onUsage?:(usage:TextUsage)=>void}
+export type ChatResourceOptions={profile:EconomicProfile;maxTokens:number;maxVisibleChars?:number;onUsage?:(usage:TextUsage)=>void}
 export function completionBudget(profile:EconomicProfile,features:{D:boolean;F:boolean;V:boolean}){
  // Keep the approved initial caps. Offline fixtures are not provider/tokenizer certification.
  return Math.min(RESOURCE_LIMITS.output,policyFor(profile).output)

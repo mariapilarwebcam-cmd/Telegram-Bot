@@ -78,7 +78,7 @@ function normal(options = {}) {
     '@/lib/inventory-operations': inertOperations(),
     '@/lib/inventory-operations-http': inertHttp(),
     '@/lib/db-queries': Object.fromEntries(Object.entries(dbQueries).map(([key, fn]) => [key, spy(key, fn)])),
-    '@/lib/narrative-memory': {readMemory:async()=>null,filterRecentMemory:(_s,rows)=>rows},
+    '@/lib/narrative-memory': {readMemory:async()=>null,readMemoryPrivacy:async()=>null,filterRecentMemory:(_s,rows)=>rows},
     '@/lib/constants': { MAX_GENERATIONS_PER_CONTEXT_PER_USER: 10, VIP_LIMITS: {},
       getCharacterFace: () => 'adult male', getCharacterImageUrl: () => 'https://images.invalid/male.webp' },
     '@/lib/levels': { getLevelFromMessages: () => ({ level: options.level || 3 }), getImageCost: () => 10,
@@ -172,7 +172,7 @@ function normal(options = {}) {
     deps['@/lib/turso'].db={transaction:async()=>({execute:async q=>{assert(q.sql.includes('INSERT INTO conversation_history'));calls.push({name:'insertMessage',args:[{content:q.args[2]}]});return {rows:[{id:91}],rowsAffected:1}},commit:async()=>{},rollback:async()=>{}})}
 
   }
-  deps['@/lib/turso'].db={...deps['@/lib/turso'].db,execute:spy('serverConversation',q=>{if(/sqlite_schema|sqlite_master/.test(q.sql))return {rows:[]};assert.match(q.sql,/SELECT h.id,h.role,h.content(?:,c.gender,c.archetype)? FROM conversation_history/);assert.deepEqual(Array.from(q.args),['u',1]);const character=options.character??{gender:'male',archetype:'actor'};return {rows:[{id:1,role:'user',content:'sonrisa',gender:character.gender,archetype:character.archetype}]}})}
+  deps['@/lib/turso'].db={...deps['@/lib/turso'].db,execute:spy('serverConversation',q=>{if(/sqlite_schema|sqlite_master/.test(q.sql))return {rows:[]};if(q.sql==='SELECT * FROM users WHERE telegram_id=?'){assert.deepEqual(Array.from(q.args),['u']);return {rows:[{conversation_style:options.photoStyle}]}}if(q.sql.startsWith('SELECT 1 AS active FROM subscriptions'))return {rows:options.vip?[{active:1}]:[]};assert.match(q.sql,/SELECT h.id,h.role,h.content(?:,c.gender,c.archetype)? FROM conversation_history/);assert.deepEqual(Array.from(q.args),['u',1]);const character=options.character??{gender:'male',archetype:'actor'};return {rows:[{id:1,role:'user',content:'sonrisa',gender:character.gender,archetype:character.archetype}]}})}
   const env = { IMAGE_PROVIDER:options.provider||'runware',CHARACTER_IMAGE_PROFILES_ENABLED:options.provider==='wiro'?'false':'true',CHARACTER_IMAGE_PROFILE_ALLOWLIST:'male_actor,female_model,female_best_friends_gf', IMAGE_PROVIDER_RESTRICTIVE_ADMISSION_ENABLED:options.restrictive, ...(options.privatePhotos?{PHOTO_PRIVATE_DELIVERY_ENABLED:'true'}:{}), NEXT_PUBLIC_R2_PUBLIC_URL: 'https://images.invalid',
     ...(options.turbo ? { IMAGE_PROVIDER: 'wiro', WIRO_API_KEY: 'synthetic', RUNWARE_API_KEY: 'synthetic',
       CHARACTER_IMAGE_PROFILES_ENABLED: 'true', CHARACTER_IMAGE_PROFILE_ALLOWLIST: 'female_best_friends_gf' } : {}),
@@ -426,6 +426,16 @@ for (const level of [1, 2, 3, 4, 5]) {
     assert.ok(tags.every(tag => tag.startsWith('turbo:female_best_friends_gf:')))
   })
 }
+test('legacy natural requests bypass unclassified static photos and use server-side phone composition',async()=>{
+  const h=normal({static:true,pool:true,provider:'wiro',photoStyle:'natural'})
+  const response=await h.post({photoStyle:'immersive'})
+  assert.equal(response.status,200)
+  assert.equal((await response.json()).source,'generated')
+  assert.match(h.calls.find(c=>c.name==='provider').args[0].prompt,/handheld smartphone/)
+  assert.equal(h.calls.find(c=>c.name==='storage').args[2].metadata.photoStyle,'natural')
+  assert.equal(h.calls.some(c=>['getAvailablePoolImage','markImageSeen'].includes(c.name)),false)
+})
+
 test('Turbo pool lookup and insertion share exact compatibility values; reuse does not add tags', async () => {
   const generated = normal({ turbo: true, enabled: true, character: pilotCharacter })
   assert.equal((await generated.post()).status, 200)

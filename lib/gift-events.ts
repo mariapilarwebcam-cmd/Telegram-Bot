@@ -91,6 +91,12 @@ function ddlHash(sql: string) {
   return createHash('sha256').update(normalized).digest('hex')
 }
 const reviewedAttemptSequenceHash = ddlHash(reviewedAttemptSequence)
+// Exact additive table definitions from 039, based on the same reviewed legacy DDL.
+const reviewedChatStyleDDL:Record<string,string> = {
+  users: '67dbd40f79f8777cdb5b6f4d57b66110469a334e0d9e611c4f872ffbe1145b84',
+  conversation_history: '1cbb0786a8a72aeb57dbced73f0167b074cf37c3f88adf036ee2c9fa462379fe',
+}
+const reviewedAcquiredMessagesTrigger = 'e5a229262fc42e68230de37ac36ea0922dfdc45dd9650b862336ea7fa6d9033c'
 // Optional BL14/025 writers on the shared history table. Only the complete,
 // reviewed definitions are accepted; no runtime migration or broad trigger bypass.
 const reviewedReactionDDL: Record<string, string> = {
@@ -113,13 +119,17 @@ const extendedGiftDDL:Record<string,string> = {
 export async function checkGiftSchema(db: SQL) {
   const rows = (await db.execute('SELECT name,type,tbl_name,sql FROM sqlite_schema')).rows as Row[]
   const issues: string[] = []
+  let styleTables=0
   if(rows.some(r=>String(r.name).startsWith('recovery_')))for(const [name,signature] of Object.entries(RECOVERY_DDL)){const row=rows.find(r=>r.name===name);if(!row||row.type!==signature.type||row.tbl_name!==signature.table||typeof row.sql!=='string'||ddlHash(row.sql)!==signature.hash)issues.push('definition:'+name)}
   for (const [name, hash] of Object.entries(expected)) {
     const row = rows.find(r => r.name === name)
     const actual = typeof row?.sql === 'string' ? ddlHash(row.sql) : ''
     const reviewedVariant = name === 'gift_events_attempt_sequence' && actual === reviewedAttemptSequenceHash
-    if (!row || (actual !== hash && !reviewedVariant)) issues.push(`definition:${name}`)
+    const reviewedStyleTable = actual!=='' && actual===reviewedChatStyleDDL[name]
+    if(reviewedStyleTable)styleTables++
+    if (!row || (actual !== hash && !reviewedVariant && !reviewedStyleTable)) issues.push(`definition:${name}`)
   }
+  if(styleTables===1)issues.push('definition:partial_chat_styles_039')
   const extended=rows.some(r=>r.name==='gift_photo_operation_details')
   if(extended)for(const [name,hash] of Object.entries(extendedGiftDDL)){
     const row=rows.find(r=>r.name===name)
@@ -134,6 +144,10 @@ export async function checkGiftSchema(db: SQL) {
   }
   for (const row of rows) {
     if(RECOVERY_DDL[String(row.name)]&&String(row.name).startsWith('recovery_'))continue
+    if(row.name==='acquired_messages_consume_first'){
+      if(row.type!=='trigger'||row.tbl_name!=='users'||typeof row.sql!=='string'||ddlHash(row.sql)!==reviewedAcquiredMessagesTrigger)issues.push('definition:acquired_messages_consume_first')
+      continue
+    }
     const narrative=reviewedNarrativeDDL[String(row.name)]
     if(narrative){if(!(row.type==='trigger' && row.tbl_name===narrative.table && typeof row.sql==='string' && ddlHash(row.sql)===narrative.hash))issues.push('definition:'+String(row.name));continue}
     if (row.type === 'trigger' && row.tbl_name === 'conversation_history' &&

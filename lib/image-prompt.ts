@@ -2,11 +2,14 @@ import {imagePersonalityContext} from '@/lib/multimedia-personality'
 import { IDENTITY_RULE,identityInstruction,validatedPresentation,mandatoryImageLimits,imageFaceRule } from '@/lib/character-image-composition'
 import { resolveContentPolicy, assertPolicyOutfit, boundedImageHint, defaultPolicyOutfit, imagePolicyDirection } from '@/lib/content-policy'
 
+import type {ConversationStyle} from './conversation-style'
+
 // Pure composition shared by legacy routing and durable image operations.
 export type ImagePromptInput = Readonly<{
   character: Readonly<{ gender: string; archetype: string }>
   level: number
   faceVisibility: string
+  photoStyle?: ConversationStyle
   userHint: string
   isFantasyPass: boolean
   isGiftPhoto: boolean
@@ -238,6 +241,7 @@ export function buildImagePrompt(input: ImagePromptInput): string {
   input.identityLora?'':'Legacy identity anchors; hair arrangement may vary with the requested presentation: '+(LEGACY_IDENTITY_DETAILS[character.gender+'_'+character.archetype]??''),
   imagePersonalityContext(character.gender+'_'+character.archetype),occasion,
   ...Object.values(contextual),...Object.values(presentation),...Object.values(preferred).map(s=>'Optional learned preference: '+s),...Object.values(mood).map(s=>'Contextual mood, not a required setting: '+s),outfitPrompt?'Explicitly selected clothing: '+outfitPrompt:'',
+  input.photoStyle==='natural'?'casual handheld smartphone snapshot, natural perspective':'',
   mandatoryImageLimits(policy.effectiveLevel),imageFaceRule(faceLevel)].filter(Boolean).join(', ')
 }
 

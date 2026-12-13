@@ -1,6 +1,6 @@
-import {randomUUID,randomBytes} from 'node:crypto'
+import {createHash,randomUUID,randomBytes} from 'node:crypto'
 import {atomic,one,query,recoverySchema,recoveryInstalled,type DB,type SQL} from './operational-recovery-schema'
-import {acquireMultimediaLease,withMultimediaLease,validVipPhotoCycleMarker} from './multimedia-operations'
+import {acquireMultimediaLease,withMultimediaLease,validVipPhotoCycleMarker,type MultimediaTx,type MultimediaLease} from './multimedia-operations'
 
 export async function incident(db:SQL,kind:string,reference:string,reason:string,evidenceVersion=0){
  if(!/^[a-z_]{1,40}$/.test(kind)||!/^[a-z_]{1,80}$/.test(reason)||!reference||reference.length>100||!Number.isSafeInteger(evidenceVersion)||evidenceVersion<0)throw Error('invalid_incident')
@@ -63,6 +63,13 @@ export async function confirmResolution(db:DB,actor:string,token:string){
   if(!conf)throw Error('resolution_token_expired')
   const o=await one(tx,'SELECT * FROM inventory_operation_results WHERE id=?',[lease.operationId])
   const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[lease.operationId])
+  await recordMultimediaRestitution(tx,permit,o,d,actor,conf.evidence_sha256)
+  await query(tx,'UPDATE recovery_admin_confirmations SET used_at=unixepoch() WHERE token=? AND used_at IS NULL',[token])
+  return {resolved:true,operation_id:Number(o.id),replay:false}
+ })
+}
+
+async function recordMultimediaRestitution(tx:MultimediaTx,permit:(scope:'inventory',action:()=>Promise<unknown>)=>Promise<unknown>,o:any,d:any,actor:string,evidence:string){
   if(!o||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.message_id!==null||o.audio_message_id!==null||d.result_json!==null||d.compensated_at!==null)throw Error('resolution_ineligible')
   let effect='no_debit:'+o.id
   if(d.funding_kind==='gems'){
@@ -84,10 +91,29 @@ export async function confirmResolution(db:DB,actor:string,token:string){
    if((await query(tx,'UPDATE users SET '+field+'='+field+'+1 WHERE telegram_id=? AND '+field+'=? AND CAST('+cycle+' AS TEXT)=?',[o.user_id,user.balance,d.vip_cycle_marker])).rowsAffected!==1)throw Error('resolution_vip_conflict')
    effect='vip:'+o.id
   }else if(d.funding_kind!=='free')throw Error('resolution_funding_invalid')
-  await query(tx,'INSERT INTO recovery_resolutions(operation_id,owner,evidence_sha256,actor,funding_kind,units,effect_reference)VALUES(?,?,?,?,?,?,?)',[o.id,o.user_id,conf.evidence_sha256,actor,d.funding_kind,d.units,effect])
-  await query(tx,'UPDATE recovery_admin_confirmations SET used_at=unixepoch() WHERE token=? AND used_at IS NULL',[token])
-  await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE incident_key=? AND resolved_at IS NULL ",['multimedia:'+o.id])
-  return {resolved:true,operation_id:Number(o.id),replay:false}
+  await query(tx,'INSERT INTO recovery_resolutions(operation_id,owner,evidence_sha256,actor,funding_kind,units,effect_reference)VALUES(?,?,?,?,?,?,?)',[o.id,o.user_id,evidence,actor,d.funding_kind,d.units,effect])
+  await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE kind='multimedia' AND reference=? AND resolved_at IS NULL",[String(o.id)])
+}
+
+// Call only with the current lease after the owner stopped, or after expiry takeover.
+export async function resolveAudioBeforeTTS(db:DB,lease:MultimediaLease):Promise<boolean>{
+ if(!await recoveryInstalled(db))return false
+ return withMultimediaLease(db,lease,async(tx,permit)=>{
+  const o=await one(tx,"SELECT * FROM inventory_operation_results WHERE id=? AND operation_kind='audio' AND operation_source='client'",[lease.operationId])
+  if(!o||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.message_id!==null||o.audio_message_id!==null||
+   o.provider_started_at===null||o.provider_finished_at!==null||o.generated_at!==null||o.stored_at!==null||o.delivered_at!==null||o.audio_r2_key!==null)return false
+  const a=await one(tx,'SELECT phrase_state,tts_state FROM inventory_audio_details WHERE operation_id=?',[o.id])
+  if(a?.phrase_state!=='started'||a.tts_state!=='queued')return false
+  const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[o.id])
+  if(!d||d.artifact_manifest_json!==null||d.result_json!==null||d.compensated_at!==null||!['gems','inventory','vip_audio','free'].includes(d.funding_kind))return false
+  if(await one(tx,'SELECT 1 FROM recovery_resolutions WHERE operation_id=?',[o.id]))return true
+  const evidence=createHash('sha256').update(JSON.stringify(['audio_before_tts_v1',o.id,lease.fence,a.phrase_state,a.tts_state,d.funding_kind,d.units])).digest('hex')
+  try{await recordMultimediaRestitution(tx,permit,o,d,'system:audio_before_tts',evidence)}catch(error){
+   // A quota from an older cycle or already at the cap requires the existing review policy.
+   if(error instanceof Error&&error.message==='resolution_vip_policy_required')return false
+   throw error
+  }
+  return true
  })
 }
 

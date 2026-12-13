@@ -1,8 +1,9 @@
 import {reviewPromotionAcceptance,synchronizeAudioCommerce} from './commercial-audio'
-import {newAudioVoiceSnapshot} from './audio-render-policy'
+import {AUDIO_OPERATION_WINDOW_MS,newAudioVoiceSnapshot} from './audio-render-policy'
 import {resolveConversationLanguage} from './conversation-language'
 import {launchVoiceSnapshot} from './audio-voice-contract-v3'
-import {audioRequest} from './audio-preparation-protocol'
+import {audioHistoryForStyle,audioRequest} from './audio-preparation-protocol'
+import {effectiveConversationStyle} from './conversation-style'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
 import {audioCharacterPrompt} from '@/lib/multimedia-personality'
 // BL08 HTTP adapter. No provider work from replay/reconciliation and no legacy debit fallback.
@@ -27,22 +28,26 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
  const deadlineAt=i.deadlineAt??Date.now()+50000
  const signal=(phase:AbortSignal)=>AbortSignal.any([phase,...(i.signal?[i.signal]:[]),AbortSignal.timeout(Math.max(1,deadlineAt-Date.now()))])
  const namespace=(plan:AudioLegacyPlan)=>{if(privateAudioNamespace()!==plan.storageNamespace)throw Error('audio_storage_context_changed')}
- return {db,ready:()=>ready,
+ return {db,ready:()=>ready,deadlineAt,requestSignal:i.signal,
   prepare:async(tx,s)=>{
    assertDurableAudioProvidersReady()
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
    const character=s.character,languageContext=await resolveConversationLanguage(tx,i.owner,character.gender==='male'?'male':'female',s.user.language),lang=languageContext.language
    const providerConfig=languageContext.installed?launchVoiceSnapshot(languageContext.voice):newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
-   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true)
+   const style=effectiveConversationStyle(s.user.conversation_style)
+   // 039 added the user's style and verified display bubbles in the same migration.
+   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true,
+    style==='natural'&&s.user.conversation_style!==undefined)
+   const history=audioHistoryForStyle(conversation.messages,style).slice(-3)
    const effectiveLevel=Math.min(conversation.policy.effectiveLevel,s.commercial?.presentationLevel??s.level)
    const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name,userGender:s.user.gender,linguisticInstruction:languageContext.instruction})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
-   return {...(s.commercial?{commercial:s.commercial}:{}),presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(conversation.messages.length?conversation.messages.slice(-3):[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female'},providerConfig,storageNamespace:privateAudioNamespace()}
+   return {...(s.commercial?{commercial:s.commercial}:{}),presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(history.length?history:[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female',style},providerConfig,storageNamespace:privateAudioNamespace()}
   },
-  generatePhrase:async(plan,attempt,phase)=>{
+  generatePhrase:async(plan,attempt,phase,providerDeadlineAt)=>{
    const s=plan.audioSnapshot
-   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.providerConfig?.version===2||plan.providerConfig?.version===3?s.level:plan.presentationLevel??s.level,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt,presentationLevel:plan.presentationLevel??s.level})
+   return generateShortAudioLine(s.messages,s.prompt,s.lang,plan.providerConfig?.version===2||plan.providerConfig?.version===3?s.level:plan.presentationLevel??s.level,phase,{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt:providerDeadlineAt,presentationLevel:plan.presentationLevel??s.level,conversationStyle:s.style})
   },
-  tts:async(phrase,plan,attempt,phase)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,signal(phase),{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt}),
+  tts:async(phrase,plan,attempt,phase,providerDeadlineAt)=>generateAudio(phrase.text,plan.audioSnapshot.gender,plan.audioSnapshot.lang,phrase.exaggeration,phase,{attemptId:attempt.attemptId,snapshot:plan.providerConfig as DurableAudioProviderSnapshot,deadlineAt:providerDeadlineAt}),
   store:async(id,data,plan,onPrepared,phase)=>{namespace(plan);return storeAudio(id,data,signal(phase),{onPrepared,includeBase64:false})},
   recover:async(manifest,plan,phase)=>{namespace(plan);const stored=await recoverStoredAudio(manifest as AudioArtifactManifest,signal(phase));if(!stored)throw Error('audio_artifact_unavailable');return stored},
   publish:async(tx,{operation,plan,selection,detail},beforePublish)=>{
@@ -61,6 +66,7 @@ async function publicReply(i:Scope,result:AudioLegacyReply):Promise<AudioLegacyR
  return {...result,body:{...result.body,audio_text:d.phrase_text,emotion:d.emotion,level:terms.plan.audioSnapshot.level,cost:f.kind==='gems'?f.units:0,free_token_used:f.kind==='inventory',vip_token_used:f.kind==='vip_audio',remaining_gems:Number(user.gems),remaining_purchased_gems:Number(user.purchased_gems),idempotency_scope:'audio_multimedia_v1'}}
 }
 export async function dispatchProtectedAudio(i:Input):Promise<AudioLegacyReply>{
+ const deadlineAt=Math.min(i.deadlineAt??Infinity,Date.now()+AUDIO_OPERATION_WINDOW_MS)
  try{
   if(!Number.isSafeInteger(i.characterId)||i.characterId<=0||typeof i.requestId!=='string'||!/^([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i.test(i.requestId)||(i.body.audio_token_only!==undefined&&typeof i.body.audio_token_only!=='boolean'))return {status:400,body:{error:'invalid_operation_input'}}
   const input:AudioLegacyInput={...i,fingerprint:audioFingerprint(i.characterId,i.body),audioTokenOnly:i.body.audio_token_only===true,...(i.body.commercial_opportunity_id?{commercialOpportunityId:i.body.commercial_opportunity_id}:{})}
@@ -73,7 +79,7 @@ export async function dispatchProtectedAudio(i:Input):Promise<AudioLegacyReply>{
    try{assertDurableAudioProvidersReady()}catch{return {status:503,body:{error:'audio_services_unavailable'}}}
   }
   if(!extended&&input.commercialOpportunityId)await reviewPromotionAcceptance(db,i.owner,i.characterId,input.commercialOpportunityId)
-  const result=await handleLegacyAudioOperation(input,dependencies(i,!extended))
+  const result=await handleLegacyAudioOperation(input,dependencies({...i,deadlineAt},!extended))
   if(!result)return {status:503,body:{error:'audio_operation_unavailable',retry_safe:false}}
   const reply=await publicReply(i,result)
   try{await synchronizeAudioCommerce(db,i.owner,i.characterId)}catch{/* Optional evidence never reaches compensation or provider paths. */}

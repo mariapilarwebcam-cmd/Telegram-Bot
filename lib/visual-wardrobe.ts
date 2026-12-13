@@ -25,8 +25,8 @@ export async function recordManualWardrobe(tx:WardrobeSQL,owner:string,character
  const old=await readWardrobe(tx,owner,character),latest=await wardrobeOne(tx,'SELECT COALESCE(MAX(id),0) n FROM conversation_history WHERE telegram_id=? AND character_id=?',[owner,character])
  await write(tx,owner,character,old.revision,{v:1,manual:outfit,manualSource:Number(latest.n),resolved:outfit,scene:'',visualRevision:-1,source:'manual'});return true
 }
-export type WardrobeResolution={enabled:boolean;revision:number;outfit:string|null;prompt:string|null;state:WardrobeState|null;proof:string;authority?:string}
-export async function resolveWardrobe(tx:WardrobeSQL,x:{owner:string;character:any;level:number;scene:string;explicitClothing:boolean;normalClothing?:string;explicitSource?:number;visualRevision?:number}):Promise<WardrobeResolution>{
+export type WardrobeResolution={enabled:boolean;revision:number;outfit:string|null;prompt:string|null;state:WardrobeState|null;proof:string;authority?:string;continuesClothing?:boolean}
+export async function resolveWardrobe(tx:WardrobeSQL,x:{owner:string;character:any;level:number;scene:string;explicitClothing:boolean;normalClothing?:string;explicitSource?:number;visualRevision?:number;preferEquipped?:boolean;continueClothing?:boolean;quotaClothing?:{value?:string}}):Promise<WardrobeResolution>{
  const c=x.character,key=Number(c.id),fallback={enabled:false,revision:-1,outfit:c.equipped_outfit??null,prompt:null,state:null,proof:''}
  if(!await poolWardrobeSchema(tx))return fallback
  if(!await wardrobeOne(tx,'SELECT id FROM user_characters WHERE id=? AND telegram_id=?',[key,x.owner]))throw Error('wardrobe_owner_invalid')
@@ -40,23 +40,29 @@ export async function resolveWardrobe(tx:WardrobeSQL,x:{owner:string;character:a
  }
  let selected:string|null=null,source:WardrobeState['source']='normal'
  // A valid later clothing request beats manual selection. Unknown provenance is conservative.
+ const equipped=x.preferEquipped&&(old.state?.manual??(!old.state?c.equipped_outfit:null))
+ const gifted=x.preferEquipped&&!old.state&&equipped?await wardrobeOne(tx,'SELECT outfit_key FROM gift_events WHERE user_id=? AND character_id=? ORDER BY id DESC LIMIT 1',[x.owner,key]):null
+ const priorityOutfit=typeof equipped==='string'&&gifted?.outfit_key!==equipped&&compatible(equipped)?equipped:null
  const explicit=x.explicitClothing&&(!old.state?.manual||(x.explicitSource??0)>old.state.manualSource)
- if(!explicit){
+ if(priorityOutfit){selected=priorityOutfit;source=old.state?.manual?'manual':'legacy'}
+ else if(!explicit){
   if(old.state?.manual&&compatible(old.state.manual)){selected=old.state.manual;source='manual'}
   else if(old.state?.scene===scene&&old.state.resolved&&compatible(old.state.resolved)){selected=old.state.resolved;source=old.state.source}
   else{
-   const gifted=!old.state&&c.equipped_outfit?await wardrobeOne(tx,'SELECT outfit_key FROM gift_events WHERE user_id=? AND character_id=? ORDER BY id DESC LIMIT 1',[x.owner,key]):null
-   if(!old.state&&c.equipped_outfit&&gifted?.outfit_key!==c.equipped_outfit&&compatible(c.equipped_outfit)){selected=c.equipped_outfit;source='legacy'}
+   const lastGift=!old.state&&c.equipped_outfit?await wardrobeOne(tx,'SELECT outfit_key FROM gift_events WHERE user_id=? AND character_id=? ORDER BY id DESC LIMIT 1',[x.owner,key]):null
+   if(!old.state&&c.equipped_outfit&&lastGift?.outfit_key!==c.equipped_outfit&&compatible(c.equipped_outfit)){selected=c.equipped_outfit;source='legacy'}
    else{
     const contextual=rows.filter((r:any)=>compatible(String(r.id))&&OUTFIT_OCCASIONS[String(r.id)]?.includes(occasion)).sort((a:any,b:any)=>String(a.id).localeCompare(String(b.id)))
     if(contextual[0]){selected=String(contextual[0].id);source='automatic'}
    }
   }
  }
- const state:WardrobeState={v:1,manual:old.state?.manual??null,manualSource:old.state?.manualSource??0,resolved:selected,scene,visualRevision:x.visualRevision??-1,source,...(!selected&&x.normalClothing?{normalClothing:old.state?.scene===scene&&old.state.visualRevision===(x.visualRevision??-1)&&!explicit?old.state.normalClothing??x.normalClothing:x.normalClothing}:{})}
+ const continuesClothing=!!(!selected&&!explicit&&old.state?.scene===scene&&old.state.visualRevision===(x.visualRevision??-1)&&(old.state.normalClothing||x.preferEquipped&&!old.state.resolved)&&x.continueClothing!==false)
+ const normalClothing=x.quotaClothing?x.quotaClothing.value:x.normalClothing&&continuesClothing?old.state?.normalClothing:x.normalClothing
+ const state:WardrobeState={v:1,manual:old.state?.manual??null,manualSource:old.state?.manualSource??0,resolved:selected,scene,visualRevision:x.visualRevision??-1,source,...(!selected&&normalClothing?{normalClothing}:{})}
  if(state.normalClothing)try{assertPolicyOutfit(x.level,state.normalClothing)}catch{state.normalClothing=x.normalClothing}
  const proof=matchHash([old.revision,owned,c.equipped_outfit??null,rows.map((r:any)=>[r.id,r.prompt_tag]),state])
- return {authority:matchHash([owned,c.equipped_outfit??null,rows.map((r:any)=>[r.id,r.prompt_tag])]),enabled:true,revision:old.revision,outfit:selected,prompt:selected?String(rows.find((r:any)=>r.id===selected).prompt_tag):null,state,proof}
+ return {authority:matchHash([owned,c.equipped_outfit??null,rows.map((r:any)=>[r.id,r.prompt_tag])]),enabled:true,...(x.preferEquipped?{continuesClothing}:{}),revision:old.revision,outfit:selected,prompt:selected?String(rows.find((r:any)=>r.id===selected).prompt_tag):null,state,proof}
 }
 export async function assertWardrobeFresh(tx:WardrobeSQL,owner:string,character:number,resolution:WardrobeResolution){
  if(!resolution.enabled)return

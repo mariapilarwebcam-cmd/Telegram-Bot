@@ -19,6 +19,8 @@ import {
 import { prepareNewImageGenerationAdmission, revalidateNewImageGenerationAdmission } from '@/lib/image-provider-admission'
 import { buildImagePrompt, calculateDynamicHeatScore, extractMoodFromConversation, getLevelBucket, validateImageOutfit } from '@/lib/image-prompt'
 import { resolveCharacterImageIdentity, resolveImageGenerationProfile, isCharacterImageDeliveryEnabled } from '@/lib/image-generation-profile'
+import {readPhotoConversationStyle} from '@/lib/photo-conversation-style'
+import type {ConversationStyle} from '@/lib/conversation-style'
 import { composeTurboPrompt } from '@/lib/runware-turbo-compositor'
 import { recentPhotoPresentations } from '@/lib/photo-pool-matching'
 import { buildTurboPoolKey } from '@/lib/runware-turbo-pool'
@@ -216,6 +218,7 @@ async function bl12_POST(request: Request) {
     const user = await ensureUser(tid)
     if (!user) return NextResponse.json({ error: 'Error cargando tu cuenta' }, { status: 500 })
 
+    const photoStyle:ConversationStyle=selectedBeforeActivation?(JSON.parse(String(selectedBeforeActivation.context_json)).photoStyle??'immersive'):await readPhotoConversationStyle(db,tid)
     const activation=await import('@/lib/commercial-events')
     if(!activation.commercialPhotosEnabled())return NextResponse.json({error:'commercial_photos_disabled'},{status:503})
     if(!await activation.commercialPhotoStorageReady() ||
@@ -281,7 +284,7 @@ async function bl12_POST(request: Request) {
     const admitGeneration = () => admission ??= (async () => {
       const outfit = character.equipped_outfit ? await queryOne<{ prompt_tag: string }>(
         'SELECT prompt_tag FROM gacha_outfits WHERE id = ?', [character.equipped_outfit]) : null
-      if(turboSelection&&!body?.commercial_opportunity_id)assertVisualRequest(userHint,level.level,!!character.equipped_outfit)
+      if(turboSelection&&!body?.commercial_opportunity_id)assertVisualRequest(userHint,level.level,!!character.equipped_outfit,photoStyle)
       validateImageOutfit(level.level, outfit?.prompt_tag ?? '', userHint)
       return prepareNewImageGenerationAdmission({ character })
     })()
@@ -298,7 +301,7 @@ async function bl12_POST(request: Request) {
           const delivered=await poolApi.deliverExistingPhoto(db,{userId:tid,characterId:character_id,imageId:Number(selected.image_id),
             characterName:character.character_name,direct:false,price:getImageCost(level.level),level:level.level,isVip:!!await getActiveSubscription(tid),
             source:'pool',tagKey:'commercial:'+id,imageIndex:null,
-            poolSelection:{userId:tid,characterKey:JSON.parse(String(selected.context_json)).characterKey,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null,tagKey:JSON.parse(String(selected.context_json)).poolKey},
+            poolSelection:{userId:tid,photoStyle,characterKey:JSON.parse(String(selected.context_json)).characterKey,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null,tagKey:JSON.parse(String(selected.context_json)).poolKey},
             beforeDelivery:tx=>opportunities.validatePoolOpportunity(tx,tid,character,level.level,id),
             onPublication:(tx,result)=>opportunities.finishOpportunity(tx,id,result),
             consumeVipQuota:tx=>consumeVipPhotoToken(tid,tx,character_id,'opportunity:'+id),
@@ -473,7 +476,7 @@ async function bl12_POST(request: Request) {
     const genderKey = character.gender === 'male' ? 'male' : 'female'
     const characterKey = `${character.archetype}_${genderKey}`
     const r2Base = process.env.NEXT_PUBLIC_R2_PUBLIC_URL
-    const useR2Static = !body?.commercial_opportunity_id && !privatePhotos && !turboSelection && !usedPhotoToken && r2Index !== null && !!r2Base && !isFantasyPass
+    const useR2Static = photoStyle==='immersive' && !body?.commercial_opportunity_id && !privatePhotos && !turboSelection && !usedPhotoToken && r2Index !== null && !!r2Base && !isFantasyPass
 
     let source: 'r2_static' | 'pool' | 'generated' = 'generated'
     let imageUrl: string = ''
@@ -551,8 +554,8 @@ async function bl12_POST(request: Request) {
         const preferences = commercial ? [] : await getTurboUserTopTags(tid, turboSelection.characterKey)
         const recentPresentation = rightsActive ? (await recentPhotoPresentations(db,tid,turboSelection.characterKey)).map(photo=>photo.fields) : []
         checkTurboRequest()
-        if(!body?.commercial_opportunity_id)assertVisualRequest(userHint,maximumLevel,!!character.equipped_outfit)
-        const compositionInput = {semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope, characterKey: turboSelection.characterKey,
+        if(!body?.commercial_opportunity_id)assertVisualRequest(userHint,maximumLevel,!!character.equipped_outfit,photoStyle)
+        const compositionInput = {photoStyle,semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope, characterKey: turboSelection.characterKey,
           profile: turboSelection.profile, gender: character.gender, level: level.level,
           outfitKey: character.equipped_outfit, outfitPrompt: outfit?.prompt_tag,
           preferences, hint: userHint, mood:body?.commercial_opportunity_id?undefined:mood, conversationHint:body?.commercial_opportunity_id?undefined:conversationHint, contextTurns:body?.commercial_opportunity_id?undefined:conversation.messages, memoryPresentation:visualMemory?.memoryPresentation, memoryExclusions:visualMemory?.memoryExclusions, privacyScope:visualMemory?.privacyScope, maximumLevel, isFantasyPass, isGiftPhoto }
@@ -571,7 +574,7 @@ async function bl12_POST(request: Request) {
       const candidate=useR2Static
         ? await poolApi.ensureStaticPhoto(db,{gender:genderKey,archetype:character.archetype,index:r2Index!,level:level.level,userId:tid})
         : !userHint && mood && !turboPreparationError && (privatePhotos||r2Available)
-          ? await poolApi.findReusablePhoto(db,{tagKey:turboLookupKey??normalizedTagKey,userId:tid,
+          ? await poolApi.findReusablePhoto(db,{photoStyle,tagKey:turboLookupKey??normalizedTagKey,userId:tid,
               characterKey:`${genderKey}_${character.archetype}`,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null})
           : null
       if(candidate){
@@ -579,7 +582,7 @@ async function bl12_POST(request: Request) {
           const delivered=await poolApi.deliverExistingPhoto(db,{userId:tid,characterId:character_id,imageId:Number(candidate.id),
             characterName:character.character_name,direct:isDirectRequest,price:imageCost,level:level.level,isVip,
             source:useR2Static?'r2_static':'pool',tagKey:normalizedTagKey,imageIndex:useR2Static?r2Index:null,
-            poolSelection:{userId:tid,characterKey:`${genderKey}_${character.archetype}`,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null,tagKey:turboLookupKey??normalizedTagKey},
+            poolSelection:{userId:tid,photoStyle,characterKey:`${genderKey}_${character.archetype}`,level:level.level,turbo:!!turboSelection,privateMode:privatePhotos,outfit:character.equipped_outfit??null,tagKey:turboLookupKey??normalizedTagKey},
             consumeVipQuota:tx=>consumeVipPhotoToken(tid,tx,character_id,commercialIntent),
             recordDebit:tx=>insertGemTransaction({telegram_id:tid,amount:-imageCost,transaction_type:'image',description:`Generación directa nivel ${level.level}`},tx),
             recordGeneration:tx=>insertImageGeneration({telegram_id:tid,character_id,tag_key:normalizedTagKey,model:useR2Static?'r2':'pool',level:level.level},tx)})
@@ -595,7 +598,7 @@ async function bl12_POST(request: Request) {
     }
     // Select existing content before VIP/gem consumption. Bookkeeping stays below.
     let legacyPoolCandidate: Awaited<ReturnType<typeof getAvailablePoolImage>> | null = null
-    const usePool = !useR2Static && !body?.commercial_opportunity_id && !rightsActive && !userHint && !!mood && (privatePhotos || r2Available) && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
+    const usePool = !!(turboSelection||photoStyle==='immersive') && !useR2Static && !body?.commercial_opportunity_id && !rightsActive && !userHint && !!mood && (privatePhotos || r2Available) && !isFantasyPass && !isGiftPhoto && !usedPhotoToken
     if (usePool && !turboPreparationError) {
       try {
         legacyPoolCandidate = turboSelection
@@ -792,7 +795,7 @@ async function bl12_POST(request: Request) {
 
           }
           const imagePrompt = buildImagePrompt({
-            character, level: level.level, faceVisibility, userHint, isFantasyPass, isGiftPhoto,
+            character, level: level.level, faceVisibility, photoStyle, userHint, isFantasyPass, isGiftPhoto,
             outfitPrompt, userTopTagsPrompt, mood, conversationHint, maximumLevel, turboComposition, identityLora: !!selected.identityProfile, identityEvidence: selected.identityProfile ? (selected.provider.referenceContract?'reference_lora':'lora') : 'reference',
           })
           promptUsed = imagePrompt
@@ -822,7 +825,7 @@ async function bl12_POST(request: Request) {
           const stored = await storeGeneratedImage(rawUrl, budget.signal, {
             characterKey: `${genderKey}_${character.archetype}`,
             poolTicket,category: isFantasyPass || usedPhotoToken ? 'exclusive' : (userHint || turboComposition?.privateVisual) ? 'private' : turboComposition ? 'reusable' : 'unclassified',
-            metadata: {provenance:'generated',model:modelUsed,provider:providerUsed,level:level.level,
+            metadata: {provenance:'generated',photoStyle,model:modelUsed,provider:providerUsed,level:level.level,
               outfit:character.equipped_outfit ?? null,scene:turboComposition?.sceneKey ?? mood,
               profileVersion:turboSelection?.profile.version ?? null,
               poolKey:turboPoolKey ?? normalizedTagKey},

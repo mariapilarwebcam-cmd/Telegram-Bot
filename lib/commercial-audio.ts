@@ -142,7 +142,9 @@ export async function activeCommercialAudio(tx:any,user:string,character:number)
  if(!state.enabled||state.state.blocked.includes('audio'))return null
  const c=await mediaOne(tx,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[character,user])
  if(!c||!await audioCommercialReady(c,await commercialLanguage(tx,user,c)))return null
- const o=await mediaOne(tx,"SELECT * FROM commercial_audio_opportunities WHERE user_id=? AND character_id=? AND revision=? AND (status='started' OR status='ready' AND expires_at>unixepoch()) ORDER BY created_at DESC LIMIT 1",[user,character,state.revision])
+ const hasRestitution=await mediaOne(tx,"SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_resolutions'")
+ const unresolved=hasRestitution?' AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=a.operation_id)':''
+ const o=await mediaOne(tx,"SELECT a.* FROM commercial_audio_opportunities a WHERE a.user_id=? AND a.character_id=? AND a.revision=? AND (a.status='started' OR a.status='ready' AND a.expires_at>unixepoch())"+unresolved+" ORDER BY a.created_at DESC LIMIT 1",[user,character,state.revision])
  if(!o)return null
  return {id:o.id,mode:o.mode,invitation:o.invitation,message_id:o.message_id,expires_at:o.expires_at,status:o.status,price:JSON.parse(o.context_json).price}
 }

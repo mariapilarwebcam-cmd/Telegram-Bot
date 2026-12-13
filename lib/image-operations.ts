@@ -9,7 +9,7 @@ import {isOfficialCharacter} from './character-catalog'
 import {getLevelFromMessages,getImageCost} from './levels'
 import type {GeneratedImageManifest} from './image-storage'
 import type {ImageGenerationAttempt} from './image-provider'
-import {reserveExistingPoolPhoto,verifyExistingPoolPhoto,adoptExistingPoolArtifact,publishExistingPoolArtifact} from './multimedia-existing-artifacts'
+import {reserveExistingPoolPhoto,verifyExistingPoolPhoto,adoptExistingPoolArtifact,publishExistingPoolArtifact,type PoolContext} from './multimedia-existing-artifacts'
 
 export type ImageEconomicSelection={character:any;level:number;messageCount:number;funding:MultimediaFunding;locked:boolean;price:number;source:'free'|'inventory'|'vip'|'gems'|'locked';firstPhoto:boolean}
 export type ImagePlan=Record<string,any>&{tagKey:string;quotaTagKey?:string;prompt:string}
@@ -24,7 +24,7 @@ export type ImageGenerationAdmission={
 export type ImageOperationDependencies={
  db:MultimediaDB
  // Backend-only callback: no debit, transaction, external IO or mutable selection.
- prepare(tx:InventoryOperationTx,selection:ImageEconomicSelection,origin?:'generated'|'existing_verified'):Promise<ImagePlan>
+ prepare(tx:InventoryOperationTx,selection:ImageEconomicSelection,origin?:'generated'|'existing_verified',context?:Readonly<PoolContext>):Promise<ImagePlan>
  existing?:{choose():Promise<null|{verify:()=>ReturnType<typeof verifyExistingPoolPhoto>}>;
  publish(tx:InventoryOperationTx,context:{imageId:number;original:string;preview:string;owned:boolean},snapshot:{plan:ImagePlan;selection:ImageEconomicSelection}):Promise<{messageId:number;offerId:number|null;locked:boolean;price:number;offerCreated:boolean}>}
  onReserved?:(tx:InventoryOperationTx,id:number,selection:ImageEconomicSelection)=>Promise<void>
@@ -172,7 +172,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
  const useExisting=async(chosen:any)=>{
   let verifiedImageId:number|undefined
   const reserve=await reserveExistingPoolPhoto(deps.db,{...input,verify:async()=>{const proof=await chosen.verify();verifiedImageId=proof.imageId;return proof},
-   selectFunding:async tx=>{
+   selectFunding:async(tx,context)=>{
     let agreedPrice:number|undefined
     if(!input.body.isDirectRequest){
      const stored=await one(tx,"SELECT f.price_gems,f.state FROM photo_offers f JOIN photo_asset_aliases a ON a.image_id=f.image_id WHERE f.user_id=? AND f.character_id=? AND a.photo_id=(SELECT photo_id FROM photo_asset_aliases WHERE image_id=?) ORDER BY f.id LIMIT 1",[input.owner,input.characterId,verifiedImageId])
@@ -184,14 +184,14 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
     }
     selection=await selectImageEconomy(tx,input,agreedPrice)
     if(selection.funding.kind==='inventory'||input.body.isFantasyPass)throw Error('existing_funding_not_allowed')
-    plan=await deps.prepare(tx,selection,'existing_verified')
+    plan=await deps.prepare(tx,selection,'existing_verified',context)
     return {funding:selection.funding,snapshot:{economicSelection:selection,plan}}
    },ownedSnapshot:async(tx,context)=>{
     const character=await one(tx,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
     if(!character)throw Error('character_not_found')
     const messageCount=Number((await one(tx,"SELECT COUNT(*) AS n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[input.owner,input.characterId])).n)
     selection={character,level:context.level,messageCount,funding:{kind:'free'},locked:false,price:0,source:'free',firstPhoto:false}
-    plan=await deps.prepare(tx,selection,'existing_verified')
+    plan=await deps.prepare(tx,selection,'existing_verified',context)
     return {economicSelection:selection,plan}
    },onReserved:async(tx,id)=>{
     await query(tx,'INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level,inventory_operation_id) VALUES(?,?,?,?,?,?)',[input.owner,input.characterId,plan.tagKey,'existing:operation:'+id,selection.level,id]);await claim(tx,id)

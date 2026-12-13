@@ -8,11 +8,13 @@ const due=(key:string)=>`NOT EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.name=$
 const revision='COALESCE(d.fence,0)'
 const CHAT=`SELECT c.* FROM chat_operations c WHERE c.updated_at<=datetime('now','-120 seconds') AND
  (c.status IN('reserved','provider_started','response_ready') OR(c.status='published' AND c.presentation_json IS NULL) OR(c.status='review' AND ${unseen('chat','c.id')}))`
-const MEDIA=`SELECT o.*,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
+const audioBeforeTTS="o.operation_kind='audio' AND o.operation_source='client' AND o.provider_started_at IS NOT NULL AND o.provider_finished_at IS NULL AND o.generated_at IS NULL AND o.stored_at IS NULL AND o.published_at IS NULL AND o.refunded=0 AND d.operation_id IS NOT NULL AND d.artifact_manifest_json IS NULL AND d.result_json IS NULL AND d.compensated_at IS NULL AND (d.funding_kind<>'vip_audio' OR EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=o.user_id AND u.audio_last_refill_at=d.vip_cycle_marker AND typeof(u.audio_tokens)='integer' AND u.audio_tokens BETWEEN 0 AND 4)) AND EXISTS(SELECT 1 FROM inventory_audio_details a WHERE a.operation_id=o.id AND a.phrase_state='started' AND a.tts_state='queued')"
+const MEDIA=`SELECT o.*,(${audioBeforeTTS}) AS audio_before_tts,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
  WHERE o.status IN('pending','review') AND o.created_at<=datetime('now','-300 seconds') AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()
  AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id)
  AND ((d.artifact_manifest_json IS NOT NULL AND ${due("'media_'||o.id")}) OR(o.status='pending' AND o.provider_started_at IS NULL AND ${due("'media_'||o.id")})
- OR(d.artifact_manifest_json IS NULL AND (o.provider_started_at IS NOT NULL OR o.status='review') AND ${unseen('multimedia','o.id',revision)}))`
+ OR((${audioBeforeTTS}) AND ${due("'media_'||o.id")})
+ OR(NOT (${audioBeforeTTS}) AND d.artifact_manifest_json IS NULL AND (o.provider_started_at IS NOT NULL OR o.status='review') AND ${unseen('multimedia','o.id',revision)}))`
 const GIFTS=`SELECT e.*,d.provider_started_at,d.artifact_manifest_json,d.review_reason,${revision} AS evidence_version FROM gift_events e LEFT JOIN gift_photo_operation_details d ON d.event_id=e.id
  WHERE e.photo_status<>'ready' AND COALESCE(d.lease_until,e.lease_until,0)<=unixepoch() AND
  ((d.artifact_manifest_json IS NOT NULL AND ${due("'gift_'||e.id")}) OR(d.artifact_manifest_json IS NULL AND (d.provider_started_at IS NOT NULL OR d.review_reason IS NOT NULL OR(d.event_id IS NULL AND e.attempt_count>0)) AND ${unseen('gift','e.id',revision)}))`
@@ -73,7 +75,7 @@ export function recoveryLanes(services:{
  return [
  scan('chat',CHAT,'c.id',false,async(db,row)=>{await services.chat(db,row);if(row.status==='review')await incident(db,'chat',String(row.id),'outcome_uncertain')}),
  scan('multimedia',MEDIA,'o.id',true,async(db,row,deadline)=>{
-  if(!row.artifact_manifest_json&&(row.provider_started_at!==null||row.status==='review')){
+  if(!row.audio_before_tts&&!row.artifact_manifest_json&&(row.provider_started_at!==null||row.status==='review')){
    await incident(db,'multimedia',String(row.id),'outcome_uncertain',Number(row.evidence_version));return
   }
   await attemptItem(db,'media_'+row.id,async()=>{

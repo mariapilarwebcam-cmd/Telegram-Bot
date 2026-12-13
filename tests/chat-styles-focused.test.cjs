@@ -7,6 +7,7 @@ const { loader, root, connect } = require('./helpers/narrative-memory-harness.cj
 const { setup } = require('./helpers/chat-operations-harness.cjs')
 
 const parse = loader()('lib/natural-chat.ts')
+const {naturalOpening}=loader()('lib/natural-chat-openings.ts')
 const migration = name => fs.readFileSync(path.join(root,'migrations',name),'utf8')
 
 test('039 installs atomically, preserves legacy inserts and freezes the operation style', t => {
@@ -42,9 +43,11 @@ test('natural formatting keeps paragraphs, strips private blocks and never split
   ['Internal deliberation\n</think>\nHola\n'+String.fromCharCode(96).repeat(3)+'json\n{\n "note":"private"\n}\n'+String.fromCharCode(96).repeat(3), ['Hola']],
  ]
  for(const [input,expected] of examples)assert.deepEqual(Array.from(parse.naturalBubbles(parse.withoutProviderReasoning(input))),expected)
- assert.equal(parse.naturalBubbles('a\n[[bubble]]\nb\n[[bubble]]\nc\n[[bubble]]\nd').length,1)
+ assert.deepEqual(Array.from(parse.naturalBubbles('a\n[[bubble]]\nb\n[[bubble]]\nc\n[[bubble]]\nd')),['a','b','c\n\nd'])
  assert.equal(parse.readDisplayBubbles('["Hola"]','different'),undefined)
- assert.equal(parse.naturalOpening('*She laughs*\n\n"Very funny."', 'en'),'Very funny.')
+ assert.match(naturalOpening('en',{gender:'female',archetype:'singer',character_name:'Zara'}),/Zara.*something silly/)
+ assert.equal(naturalOpening('en',{gender:'female',archetype:'singer',character_name:'*Zara*'}),"Hey, how's your day going?")
+ assert.deepEqual(Array.from(parse.naturalBubbles('*She points at [[bubble]] on her phone* Hola.')),['Hola.'])
 })
 
 test('natural replies strip enclosing quotes and preserve quotations, apostrophes and bubble boundaries', () => {
@@ -67,7 +70,7 @@ test('natural replies strip enclosing quotes and preserve quotations, apostrophe
   ['«Cuéntame.»\n[[bubble]]\n“Me interesa.”\n[[bubble]]\n"En serio."',['Cuéntame.','Me interesa.','En serio.']],
  ]
  for(const [input,expected] of examples)assert.deepEqual(Array.from(parse.naturalBubbles(input)),expected,input)
- assert.equal(parse.naturalOpening('*Sonríe*\n\n«Qué gusto verte.»','es'),'Qué gusto verte.')
+ assert.match(naturalOpening('es',{gender:'female',archetype:'nurse',character_name:'Maya'}),/Maya.*café/)
  assert.deepEqual(Array.from(parse.readDisplayBubbles('["\\"Hola\\""]','"Hola"')),['"Hola"'])
 })
 
@@ -76,10 +79,10 @@ test('natural prompts ask for unquoted messages in English and Spanish at every 
  for(const [index,intensity] of ['NORMAL','HIGH','VERY_HIGH','MAXIMUM','ULTRA'].entries()){
   for(const language of ['es','en']){
    const prompt=ai.buildNaturalSystemPrompt(language,intensity,index+1,'Individual voice rules')
-   assert.match(prompt,/Telegram/)
-   assert.match(prompt,language==='es'?/sin comillas exteriores/:/without wrapping it in quotation marks/)
-   assert.match(prompt,language==='es'?/Envía un solo mensaje/:/Send one message/)
-   assert.match(prompt,language==='es'?/hasta tres con/:/up to three in all/)
+   assert.match(prompt,language==='es'?/desde tu teléfono/:/from your phone/)
+   assert.match(prompt,language==='es'?/sin comillas exteriores/:/no outer quotes/)
+   assert.match(prompt,language==='es'?/Una idea breve puede bastar/:/One brief thought can suffice/)
+   assert.match(prompt,language==='es'?/hasta tres mensajes/:/Up to three messages/)
    assert.match(prompt,/Individual voice rules/)
   }
  }
@@ -131,9 +134,9 @@ test('conversation spontaneity keeps bilingual personalities and distinct styles
      assert.match(p,language==='es'?/tus límites.*[Nn]o presupongas atracción/:/your boundaries.*Never assume attraction/)
      assert.match(p,new RegExp(CHAT_LEVEL_CHAR_LIMITS[level]+' (?:caracteres|characters)'))
     }
-    assert.match(natural,language==='es'?/comillas exteriores.*preguntas de relleno/:/quotation marks.*filler questions/s)
-    assert.match(natural,language==='es'?/humor, risas o emojis.*metáforas profesionales/:/humor, laughter, or emoji.*job metaphors/)
-    assert.ok(natural.split('\n\n')[0].length<=550)
+    assert.match(natural,language==='es'?/sin comillas exteriores.*\n\[\[bubble\]\]\n/s:/no outer quotes.*\n\[\[bubble\]\]\n/s)
+    assert.match(natural,language==='es'?/Emojis ocasionales según tu voz/:/Occasional emoji if it fits your voice/)
+    assert.ok(natural.split('\n\n')[0].length<=600)
     assert.ok(immersive.split('\n\n')[0].length<=300)
     assert.match(immersive,language==='es'?/acciones breves entre asteriscos/:/brief actions in asterisks/)
     assert.doesNotMatch(immersive,/\[\[bubble\]\]/)
@@ -157,8 +160,11 @@ for (const example of [
     assert.equal(route.counts.provider,1)
     const prompt = route.counts.prompt
     const profile = loader()('lib/character-personalities.ts').CHARACTER_PERSONALITIES['female_' + archetype][language]
-    assert.ok(prompt.includes(profile.identity))
-    assert.ok(prompt.includes(JSON.stringify(profile.stages[0])))
+    if(style==='natural'&&archetype==='singer'){
+     assert.match(prompt,/Cantante afrolatina de gira/)
+     assert.doesNotMatch(prompt,/vocabulario de canciones y aplausos/)
+    }else assert.ok(prompt.includes(profile.identity))
+    assert.equal(prompt.includes(JSON.stringify(profile.stages[0])),style==='immersive')
     assert.ok(prompt.includes(language === 'es' ? 'fuera del trabajo' : 'outside work'))
     assert.doesNotMatch(prompt, /(?:rol|role): (?:singer|nurse)/i)
     assert.equal(prompt.includes('[[bubble]]'), style === 'natural')

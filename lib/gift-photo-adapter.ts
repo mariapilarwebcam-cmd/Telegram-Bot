@@ -1,4 +1,5 @@
 import {loadTurboVisualContext,assertVisualRequest,assertVisualFresh} from './turbo-visual-context'
+import {readPhotoConversationStyle} from './photo-conversation-style'
 import {buildImagePrompt} from './image-prompt'
 import {composeTurboPrompt} from './runware-turbo-compositor'
 import {resolveImageGenerationProfile,resolveCharacterImageIdentity} from './image-generation-profile'
@@ -49,11 +50,12 @@ async function requestFor(tx:SQL,scope:GiftScope,proof:NewImageGenerationAdmissi
  try{const u=new URL(referenceImageUrl);if(u.protocol!=='https:'||u.username||u.password)stop('gift_photo_reference_unavailable')}catch{stop('gift_photo_reference_unavailable')}
  const base=resolveCharacterImageIdentity({gender,archetype},referenceImageUrl)
  const identity=turbo?{...base,mode:'identity_lora' as const,version:turbo.profile.version,profile:turbo.profile}:base
+ const photoStyle=await readPhotoConversationStyle(tx,scope.userId)
  const visual=turbo?await loadTurboVisualContext(tx,scope.userId,scope.characterId,1,undefined,gender):undefined
- const composition=turbo?composeTurboPrompt({semanticFields:visual?.semanticFields,semantic:visual?.semantic,semanticScope:visual?.semanticScope,contextTurns:visual?.messages,memoryPresentation:visual?.memoryPresentation,memoryExclusions:visual?.memoryExclusions,privacyScope:visual?.privacyScope,maximumLevel:visual?.policy.effectiveLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender,level:1,faceLevel:1,outfitKey:scope.outfitKey,outfitPrompt:String(o.prompt_tag),isGiftPhoto:true}):undefined
- const prompt=buildImagePrompt({character:{gender,archetype},level:1,faceVisibility:'hidden',userHint:'',isGiftPhoto:true,isFantasyPass:false,outfitPrompt:String(o.prompt_tag),userTopTagsPrompt:'',mood:'',identityLora:!!turbo,turboComposition:composition,identityEvidence:turbo?(proof.referenceContract?'reference_lora':'lora'):'reference'})
+ const composition=turbo?composeTurboPrompt({photoStyle,semanticFields:visual?.semanticFields,semantic:visual?.semantic,semanticScope:visual?.semanticScope,contextTurns:visual?.messages,memoryPresentation:visual?.memoryPresentation,memoryExclusions:visual?.memoryExclusions,privacyScope:visual?.privacyScope,maximumLevel:visual?.policy.effectiveLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender,level:1,faceLevel:1,outfitKey:scope.outfitKey,outfitPrompt:String(o.prompt_tag),isGiftPhoto:true}):undefined
+ const prompt=buildImagePrompt({photoStyle,character:{gender,archetype},level:1,faceVisibility:'hidden',userHint:'',isGiftPhoto:true,isFantasyPass:false,outfitPrompt:String(o.prompt_tag),userTopTagsPrompt:'',mood:'',identityLora:!!turbo,turboComposition:composition,identityEvidence:turbo?(proof.referenceContract?'reference_lora':'lora'):'reference'})
  const request:Omit<ImageGenerationRequest,'attempt'>={prompt,referenceImageUrl,level:1,identity,...(proof.referenceContract?{referenceContract:proof.referenceContract}:{})}
- return {c,o,request,guard:visual?(db:SQL)=>assertVisualFresh(db,scope.userId,scope.characterId,1,gender,visual):undefined}
+ return {c,o,photoStyle,request,guard:visual?(db:SQL)=>assertVisualFresh(db,scope.userId,scope.characterId,1,gender,visual):undefined}
 }
 // Ownership and new provider readiness precede inventory consumption. Replays bypass this API.
 export async function assertGiftAssignmentReady(db:SQL,scope?:GiftScope){
@@ -72,10 +74,10 @@ export async function assertGiftAssignmentReady(db:SQL,scope?:GiftScope){
 }
 async function prepare(tx:SQL,e:any,selected:NewImageGenerationAdmission,onGuard?:(guard:((db:SQL)=>Promise<void>)|undefined)=>void):Promise<GiftPhotoPlan>{
  await dependenciesReady(tx)
- const {c,o,request,guard}=await requestFor(tx,{userId:String(e.user_id),characterId:Number(e.character_id),outfitKey:String(e.outfit_key)},selected)
+ const {c,o,photoStyle,request,guard}=await requestFor(tx,{userId:String(e.user_id),characterId:Number(e.character_id),outfitKey:String(e.outfit_key)},selected)
  onGuard?.(guard)
  const context:Context={userId:String(e.user_id),characterId:Number(e.character_id),eventId:Number(e.id),outfitKey:String(e.outfit_key),outfitName:String(o.name),outfitPrompt:String(o.prompt_tag),characterName:String(c.character_name),archetype:String(c.archetype),gender:String(c.gender)}
- return {context,consumedInventoryId:Number(e.consumed_inventory_id),thankYouMessageId:Number(e.thank_you_message_id),providerId:selected.providerId,modelId:selected.modelId,prompt:request.prompt,referenceImageUrl:request.referenceImageUrl,namespace:privatePhotoNamespace(),previewId:randomUUID(),generation:{version:2,request}}
+ return {photoStyle,context,consumedInventoryId:Number(e.consumed_inventory_id),thankYouMessageId:Number(e.thank_you_message_id),providerId:selected.providerId,modelId:selected.modelId,prompt:request.prompt,referenceImageUrl:request.referenceImageUrl,namespace:privatePhotoNamespace(),previewId:randomUUID(),generation:{version:2,request}}
 }
 export function createDurableGiftPhotoWorker(db:DB,options?:{deadlineAt:number;recoverOnly?:boolean;initialOnly?:boolean}){return {async process(identity:Identity){
  const deadlineAt=Math.min(options?.deadlineAt??Infinity,Date.now()+150000),budget=createOperationBudget(deadlineAt)
@@ -124,7 +126,7 @@ export function createDurableGiftPhotoWorker(db:DB,options?:{deadlineAt:number;r
     return async attempt=>{if(visualGuard)await visualGuard();if(invoked)stop('gift_invocation_consumed');invoked=true;assertContext(e);return (await selected.provider.generate({...request,attempt})).imageUrl}
    }}
   },
-  store:async(url,plan,attemptId,onPrepared)=>{namespace(plan);const c=plan.context;const a=await storeGeneratedImage(url,budget.signal,{characterKey:c.gender+'_'+c.archetype,category:'exclusive',metadata:{provenance:'gift',eventId:c.eventId,recipientUserId:c.userId,recipientCharacterId:c.characterId,outfit:c.outfitKey,level:1}},{identifiers:{originalId:attemptId,previewId:plan.previewId},onPrepared,providerId:plan.providerId as ImageProviderId});return {...a,promptUsed:plan.prompt,level:1}},
+  store:async(url,plan,attemptId,onPrepared)=>{namespace(plan);const c=plan.context;const a=await storeGeneratedImage(url,budget.signal,{characterKey:c.gender+'_'+c.archetype,category:'exclusive',metadata:{provenance:'gift',photoStyle:plan.photoStyle,eventId:c.eventId,recipientUserId:c.userId,recipientCharacterId:c.characterId,outfit:c.outfitKey,level:1}},{identifiers:{originalId:attemptId,previewId:plan.previewId},onPrepared,providerId:plan.providerId as ImageProviderId});return {...a,promptUsed:plan.prompt,level:1}},
   recover:async(manifest,plan)=>{namespace(plan);const a=await recoverStoredGeneratedImage(manifest,budget.signal);return a?{...a,promptUsed:plan.prompt,level:1}:null}}
  try{return await processGiftPhoto(deps,identity)}finally{budget.dispose()}
 }}}

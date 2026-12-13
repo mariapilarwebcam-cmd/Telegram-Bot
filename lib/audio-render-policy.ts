@@ -2,6 +2,7 @@ import {configuredCharacterVoice,AUDIO_VOICE_ASSIGNMENTS_V1,AUDIO_VOICE_CATALOG_
 export const AUDIO_RENDER_VERSION=2
 export const AUDIO_TTS_MODEL='ResembleAI/chatterbox-multilingual' as const
 export const AUDIO_LINE_MODEL='deepseek/deepseek-v4-flash-0731'
+export const AUDIO_OPERATION_WINDOW_MS=45_000
 export const AUDIO_RENDER_POLICY=Object.freeze({maxTokens:650,memoryTokens:96,maxCharsLow:240,maxCharsHigh:320,exaggeration:0.5,cfg:0.5,temperature:0.8,publishedUSDPerMillionCharacters:1})
 export type AudioVoiceSnapshot=Readonly<{
  version:2;line:Readonly<{provider:'openrouter';model:typeof AUDIO_LINE_MODEL}>;

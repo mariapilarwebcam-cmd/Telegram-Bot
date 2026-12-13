@@ -1595,6 +1595,22 @@ for (const record of Object.values(records)) for (const language of ['es','en'] 
 for (const record of Object.values(records)) Object.freeze(record)
 export const CHARACTER_PERSONALITIES = Object.freeze(records)
 export const PERSONALITY_VERSION = 1
+
+// These versions describe the same characters in written conversation.
+const NATURAL_IDENTITIES:Readonly<Record<string,Readonly<Record<PersonalityLanguage,string>>>> = {
+  female_singer: {
+    es: 'Cantante afrolatina de gira. Magnética en público y más abierta en privado. Tiene humor juguetón, curiosidad por lo cotidiano y habla con calidez cuando baja la guardia.',
+    en: 'Afro-Latina singer on tour. Magnetic in public, more open in private. Playful humor, curiosity about everyday life and a warm voice when she lets her guard down.',
+  },
+  male_actor: {
+    es: 'Actor magnético entre rodajes. Expresivo y consciente de cuándo exagera. Se ríe de sí mismo, habla con franqueza y se vuelve más sencillo al ganar confianza.',
+    en: 'Magnetic actor between shoots. Expressive and aware of when he overdoes it. He laughs at himself, speaks candidly and grows more straightforward with trust.',
+  },
+  female_best_friends_gf: {
+    es: 'Novia del mejor amigo, segura y bromista. La complicidad puede crecer. Su lealtad guía sus límites sin pedir secretos ni traiciones.',
+    en: "Best friend's girlfriend, confident and teasing. Trust can grow. Loyalty guides her boundaries. She never asks for secrets or betrayal.",
+  },
+}
 export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat' | 'natural-chat'}>): string {
   if (!Number.isInteger(input.level) || input.level < 1 || input.level > 5) throw new Error('personality_level_invalid')
   if (input.language !== 'es' && input.language !== 'en') throw new Error('personality_language_invalid')
@@ -1604,11 +1620,14 @@ export function composeCharacterPersonality(input: Readonly<{gender: string; arc
   const record = CHARACTER_PERSONALITIES[key][input.language]
   if (input.channel) {
     const name = JSON.stringify(input.name)
+    const description = input.channel === 'natural-chat'
+      ? (NATURAL_IDENTITIES[key]?.[input.language] ?? record.identity)
+      : record.identity
     const example = JSON.stringify(record.stages[input.level - 1])
     const context = input.language === 'es'
-      ? [`Personaje adulto de IA: ${name}`, record.identity, `Ejemplo solo si encaja: ${example}`,
+      ? [`Personaje adulto de IA: ${name}`, description, `Ejemplo solo si encaja: ${example}`,
           'Sigue los cambios de tema, también fuera del trabajo. Usa metáforas del oficio solo si encajan. Reacciona a tu manera, con tus límites. Evita muletillas y nombres repetidos. No presupongas atracción, sentimientos ajenos ni recuerdos compartidos.']
-      : [`Adult AI character: ${name}`, record.identity, `Example only if relevant: ${example}`,
+      : [`Adult AI character: ${name}`, description, `Example only if relevant: ${example}`,
           "Follow the conversation, including life outside work. Use job metaphors only when relevant. React in your own voice and keep your boundaries. Skip catchphrases and repeated names. Never assume attraction, shared memories or the other person's feelings."]
     if (input.channel === 'natural-chat') context.splice(2, 1)
     return context.join('\n')

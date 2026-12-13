@@ -1,6 +1,7 @@
 import {assertAudioVoiceSnapshot,vocalPayload,type AudioVoiceSnapshot,AUDIO_LINE_MODEL,AUDIO_RENDER_POLICY} from './audio-render-policy'
 import {assertAudioVoiceSnapshotV3,launchVocalPayload,type AudioVoiceSnapshotV3} from './audio-voice-contract-v3'
 import {audioPreparationInstruction,parseAudioPreparation} from './audio-preparation-protocol'
+import type {ConversationStyle} from './conversation-style'
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
 import {splitChatAuxiliary} from './chat-auxiliary-protocol'
@@ -30,8 +31,20 @@ const CHAT_STAGES = {
     'Deeper romantic connection and intimacy, non-explicit sensuality at the user\'s pace.'],
 }
 const NATURAL_CHAT_STAGES = {
-  es: [CHAT_STAGES.es[0], CHAT_STAGES.es[1], 'Coqueteo conversado si encaja, siempre SFW.', CHAT_STAGES.es[3], CHAT_STAGES.es[4]],
-  en: [CHAT_STAGES.en[0], CHAT_STAGES.en[1], 'Flirt by text when appropriate, always SFW.', CHAT_STAGES.en[3], CHAT_STAGES.en[4]],
+  es: [
+    'Primer contacto: curiosidad y trato amistoso.',
+    'Confianza creciente: humor compartido y coqueteo leve si es recíproco.',
+    'Cercanía: complicidad y coqueteo por mensaje si encaja, siempre SFW.',
+    'Intimidad por escrito: afecto y tensión romántica no explícita si ambos la expresan.',
+    'Cercanía profunda cuando la conversación la sostiene: ternura y romance no explícito si es recíproco.',
+  ],
+  en: [
+    'First contact: curiosity and friendly conversation.',
+    'Growing trust: shared humor and light flirtation if mutual.',
+    'Closeness: inside jokes and flirting by text if it fits, always SFW.',
+    'Written intimacy: affection and non-explicit romantic tension when mutual.',
+    'Deeper closeness when supported by the conversation: tenderness and non-explicit romance when mutual.',
+  ],
 }
 
 export function getIntensity(messageCount: number, _isHookMode = false, maximumLevel?: number): Intensity {
@@ -49,8 +62,8 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
   const shape=language==='es'
-    ? `Español por teléfono, a distancia, en personaje. Trabajo, memoria e historial no implican presencia compartida: solo sabes del usuario lo que comunica, sin verlo ni tocarlo físicamente. Sin comillas exteriores, narración, pensamientos ni acotaciones; citas internas válidas. Un mensaje, mínimo si basta; hasta tres con ${NATURAL_BUBBLE_MARKER} en línea propia si fluye. Emojis solo según personalidad y contexto, sin usarlos por costumbre en respuestas consecutivas. Varía patrones y temas; evita nombres, metáforas profesionales, preguntas y risas forzadas. Máximo ${getCharLimit(level)} caracteres.`
-    : `Text remotely by phone in English, in character. Work, memory and history do not imply shared physical presence: you know about the user only what they communicate, without physically seeing or touching them. No outer quotes, narration, thoughts or actions; keep inner quotes. One message can suffice, even one word; up to three with ${NATURAL_BUBBLE_MARKER} on its own line when natural. Emoji only if your personality and context fit, never a habit across consecutive replies. Vary patterns and topics; avoid repeated names, job metaphors, forced questions or laughter. Maximum ${getCharLimit(level)} characters.`
+    ? `Escribe desde tu teléfono en español. El historial y los datos visuales aportan temas, sin presencia física. No ves ni tocas al usuario. Mensajes directos, sin comillas exteriores, narración, pensamientos ni acotaciones. Conserva citas internas. Una idea breve puede bastar. Si enviarías por separado una reacción y otra idea, escribe así:\nQué bueno\n${NATURAL_BUBBLE_MARKER}\nLuego me cuentas.\nUsa hasta tres mensajes según el ritmo. Emojis ocasionales según tu voz; también vale solo texto. Maximo ${getCharLimit(level)} caracteres.`
+    : `Text from your phone in English. History and visual data give you topics, without shared physical presence. You cannot see or touch the user. Direct messages, no outer quotes, narration, thoughts or actions. Keep inner quotes. One brief thought can suffice. If a reaction and a follow-up belong in separate texts, use this format:\nNice\n${NATURAL_BUBBLE_MARKER}\nTell me later.\nUp to three messages when it flows. Occasional emoji if it fits your voice; plain text is fine. Maximum ${getCharLimit(level)} characters.`
   return [shape,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
@@ -290,7 +303,7 @@ export async function generateShortAudioLine(
 ): Promise<{ text: string; emotion: string; exaggeration: number }> {
   const modern=options?.snapshot?.version===2||options?.snapshot?.version===3
   const contentLevel=modern?Math.min(level,options?.presentationLevel??level):level
-  const systemPrompt = modern?characterPrompt+audioPreparationInstruction(lang,contentLevel,level):buildShortAudioPrompt(characterPrompt, lang, level)
+  const systemPrompt = modern?characterPrompt+audioPreparationInstruction(lang,contentLevel,level,options.conversationStyle):buildShortAudioPrompt(characterPrompt, lang, level)
 
   // Usar DeepSeek para generar la frase
   const temperature = contentLevel >= 4 ? 0.9 : 0.85
@@ -305,12 +318,18 @@ export async function generateShortAudioLine(
     const payload = { model: options.snapshot?.line?.model, messages: [{ role: 'system', content: systemPrompt }, ...recentMessages],
       temperature, max_tokens: modern?AUDIO_RENDER_POLICY.maxTokens:MAX_TOKENS, provider: { sort: 'throughput' } }
     const data = await durableAudioRequest('phrase', payload, signal, options)
-    const text = data?.choices?.[0]?.message?.content
+    const choice=data?.choices?.[0],text=choice?.message?.content
+    if(modern){
+      const finish=choice?.finish_reason
+      const loggedFinish=['stop','length','content_filter','tool_calls','error'].includes(finish)?finish:null
+      try{console.info?.('[audio-text-usage]',{...textUsage(data,options.snapshot.line.model,recentMessages,systemPrompt,loggedFinish),max_output_tokens:AUDIO_RENDER_POLICY.maxTokens})}catch{}
+      const result=parseAudioPreparation(text,level,finish,options.snapshot.version===3)
+      return options.snapshot.version===3?{...result,exaggeration:options.snapshot.tts.exaggeration}:result
+    }
     if (typeof text !== 'string' || !text.trim()) throw new Error('audio_phrase_response_invalid')
-    if(modern)try{console.info?.('[audio-text-usage]',textUsage(data,options.snapshot.line.model,recentMessages,systemPrompt,data?.choices?.[0]?.finish_reason??null))}catch{}
-    const result = modern?parseAudioPreparation(text,level,data?.choices?.[0]?.finish_reason):cleanShortAudioLine(text.trim(), level)
+    const result = cleanShortAudioLine(text.trim(), level)
     if (!result.text) throw new Error('audio_phrase_response_invalid')
-    return options.snapshot.version===3?{...result,exaggeration:options.snapshot.tts.exaggeration}:result
+    return result
   }
 
   for (const model of MODEL_CHAIN) {
@@ -409,6 +428,7 @@ export type DurableAudioProviderOptions = Readonly<{
   snapshot: DurableAudioProviderSnapshot
   deadlineAt?: number
   presentationLevel?:number
+  conversationStyle?:ConversationStyle
 }>
 export function getDurableAudioProviderSnapshot(): DurableAudioProviderSnapshot {
   return Object.freeze({ version: 1, line: Object.freeze({ provider: 'openrouter', model: AUDIO_LINE_MODEL }),
@@ -424,7 +444,8 @@ export function assertDurableAudioProvidersReady(phase?: 'phrase' | 'tts'): void
 function assertDurableAudioOptions(options: DurableAudioProviderOptions): void {
   if (!options || typeof options.attemptId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(options.attemptId) ||
-      (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) || (options.presentationLevel!==undefined&&(!Number.isInteger(options.presentationLevel)||options.presentationLevel<1||options.presentationLevel>5))) throw new Error('audio_provider_attempt_invalid')
+      (options.deadlineAt !== undefined && !Number.isFinite(options.deadlineAt)) ||
+      (options.presentationLevel!==undefined&&(!Number.isInteger(options.presentationLevel)||options.presentationLevel<1||options.presentationLevel>5))) throw new Error('audio_provider_attempt_invalid')
   const s = options.snapshot
   if(s?.version===3){assertAudioVoiceSnapshotV3(s);return}
   if(s?.version===2){assertAudioVoiceSnapshot(s);return}
@@ -616,7 +637,7 @@ export async function generateNaturalChatResponse(messages:Array<{role:string;co
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
  let bubbles:string[]=[]
  const parsed=splitChatAuxiliary(withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text)),messages,dNonce,fNonce,vNonce,visible=>{
-  bubbles=naturalBubbles(visible)
+  bubbles=naturalBubbles(visible,options?.maxVisibleChars)
   return bubbles.join('\n\n')
  })
  if(!parsed.reply)throw new ChatGenerationError('chat_no_publishable_dialogue',result.finishReason==='stop')

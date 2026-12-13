@@ -45,6 +45,10 @@ async function registerPhoto(input:{id:string;characterKey:string;category:'priv
       original_key,preview_key,storage_access,content_sha256,metadata_json) VALUES(?,?,?,?,?,?,?,'private',?,?)
       ON CONFLICT(character_key,content_sha256) DO NOTHING`,
       args:[input.id,input.characterKey,input.category,input.reason,namespace,input.originalKey,input.previewKey,input.sha256,JSON.stringify(input.metadata)]})
+    if(inserted.rowsAffected!==1&&input.metadata.photoStyle&&input.metadata.provenance==='generated'){
+      const prior=await tx.execute({sql:"SELECT json_extract(metadata_json,'$.photoStyle') AS style FROM photo_assets WHERE character_key=? AND content_sha256=?",args:[input.characterKey,input.sha256]})
+      if((prior.rows[0]?.style??'immersive')!==input.metadata.photoStyle)throw Error('photo_generation_style_conflict')
+    }
     if(input.poolTicket){
       const pool=await (await import('@/lib/commercial-events')).readPhotoPool(tx)
       if(!pool.epoch||pool.epoch.token!==input.poolTicket.epochToken)throw Error('photo_pool_generation_conflict')

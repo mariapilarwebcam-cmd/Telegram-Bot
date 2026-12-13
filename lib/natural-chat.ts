@@ -8,11 +8,13 @@ export function withoutProviderReasoning(raw:string):string {
     .replace(/(?:<\s*\/?\s*(?:think(?:ing)?|reasoning|analysis|thoughts?|pensamientos?)\b[^\n]*|^\s*(?:thinking|reasoning|analysis|thoughts?|pensamientos?|razonamiento)\s*:)[\s\S]*$/gim,'')
 }
 
+const withoutStarDirections=(text:string)=>text
+  .replace(/\*\*[^*]*\*\*/g,'')
+  .replace(/\*[^*]*\*/g,'')
+  .replace(/\*[^*\n]*(?:\*|$)/gm,'')
+
 function cleanDialogue(segment:string, written = false) {
-  return withoutFencedBlocks(segment)
-    .replace(/\*\*[^*]*\*\*/g,'')
-    .replace(/\*[^*]*\*/g,'')
-    .replace(/\*[^*\n]*(?:\*|$)/gm,'')
+  return withoutStarDirections(withoutFencedBlocks(segment))
     .split('\n')
     .filter(line=>!/^\s*(?:narrator|narrador|narraci[oó]n|narration|action|acci[oó]n|system|sistema|metadata)\s*:/i.test(line)
       && !/(?:<\s*[!/?a-z]|\x60\x60\x60|\[\[|!\[|\/api\/|^\s*[{}]|^\s*"[^"]+"\s*:|^\s*_[^\n]*_\s*$)/i.test(line)
@@ -61,20 +63,87 @@ function unwrapDialogue(text:string) {
   return text
 }
 
-export function naturalBubbles(visible:string):string[] {
-  const dialogue=withoutFencedBlocks(visible).trim()
+function limitBubbleText(bubbles:string[],maxChars:number) {
+  const selected:string[]=[]
+  let remaining=maxChars
+  for(const bubble of bubbles){
+    if(selected.length)remaining-=2
+    if(remaining<=0)break
+    if(bubble.length<=remaining){
+      selected.push(bubble)
+      remaining-=bubble.length
+      continue
+    }
+
+    const sentences=new Intl.Segmenter(undefined,{granularity:'sentence'}).segment(bubble)
+    let end=0
+    for(const {index,segment} of sentences){
+      if(index+segment.trimEnd().length>remaining)break
+      end=index+segment.trimEnd().length
+    }
+    if(end>0)selected.push(bubble.slice(0,end))
+    else if(!selected.length){
+      // Long first sentences still get a readable prefix. Never split a grapheme.
+      const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(bubble)
+      for(const {index,segment} of graphemes){
+        if(index+segment.length>remaining)break
+        end=index+segment.length
+      }
+      const prefix=bubble.slice(0,end).trimEnd()
+      const cutsWord=/[\p{L}\p{M}\p{N}]$/u.test(bubble.slice(0,end))
+        && /^[\p{L}\p{M}\p{N}]/u.test(bubble.slice(end))
+      const lastWord=cutsWord?prefix.search(/\s+\S+$/u):-1
+      if(prefix)selected.push(lastWord>0?prefix.slice(0,lastWord):prefix)
+    }
+    break
+  }
+  return selected
+}
+
+export function naturalBubbles(visible:string,maxChars?:number):string[] {
+  const dialogue=withoutStarDirections(withoutFencedBlocks(visible)).trim()
   const unwrapped=unwrapDialogue(dialogue)
-  const parts=unwrapped.split(/^\s*\[\[bubble\]\]\s*$/gim).map(part=>{
-    const cleaned=cleanNaturalDialogue(part.replace(/\[\[bubble\]\]/gi,' '))
+  const parts=unwrapped.split(/\s*\[\[bubble\]\]\s*/gi).map(part=>{
+    const cleaned=cleanNaturalDialogue(part)
     const message=unwrapped===dialogue?unwrapDialogue(cleaned):cleaned
     return message===cleaned?cleaned:cleanNaturalDialogue(message)
   }).filter(Boolean)
-  return parts.length>3?[parts.join('\n\n')]:parts
+  const bubbles=parts.length>3?[...parts.slice(0,2),parts.slice(2).join('\n\n')]:parts
+  return maxChars===undefined?bubbles:limitBubbleText(bubbles,maxChars)
+}
+
+const briefReaction=/^(?:claro|genial|perfecto|vale|de acuerdo|mejor todav[ií]a|qu[eé] bien|qu[eé] bueno|ja(?:ja)+(?:,\s*qu[eé] bueno)?|sure|okay|ok|nice|great|of course|got it|fair enough|sounds good|ha(?:ha)+(?:,\s*nice)?)[.!]+$/iu
+const newTopic=/^(?:por cierto|a prop[oó]sito|cambiando de tema|by the way|on another note|speaking of something else)(?=[\s,:])/iu
+const continuation=/^(?:y|o|pero|porque|aunque|como|sino|que|entonces|and|or|but|because|although|like|that|which|then)(?=[\s,:])/iu
+
+const sentenceSegmenters:Partial<Record<'es'|'en',Intl.Segmenter>>={}
+
+/** Presentation only. Keep stored text, evidence offsets and explicit bubbles intact. */
+export function presentNaturalBubbles(bubbles: readonly string[],language:'es'|'en'):readonly string[] {
+  if(bubbles.length!==1||typeof Intl.Segmenter!=='function')return bubbles
+  const content=bubbles[0]
+  // Quoted or parenthetical spans can extend across sentence boundaries.
+  if(/["“”‘«»()\[\]\r\n]|(?:^|[^\p{L}\p{M}\p{N}])'(?=\S)/u.test(content))return bubbles
+
+  const segmenter=sentenceSegmenters[language]??=new Intl.Segmenter(language,{granularity:'sentence'})
+  const sentences=[...segmenter.segment(content)]
+  const parts:string[]=[]
+  let start=0
+  for(let i=1;i<sentences.length&&parts.length<2;i++){
+    const {index,segment}=sentences[i]
+    const next=segment.trim()
+    const isOpeningReaction=i===1&&briefReaction.test(sentences[0].segment.trim())&&!continuation.test(next)
+    if(!isOpeningReaction&&!newTopic.test(next))continue
+    // Slice at a sentence boundary and keep even the original whitespace.
+    parts.push(content.slice(start,index))
+    start=index
+  }
+  return parts.length?[...parts,content.slice(start)]:bubbles
 }
 
 export function validatedBubbles(value:unknown):string[]|undefined {
   if(!Array.isArray(value)||!value.length||value.length>3||
-    value.some(part=>typeof part!=='string'||!part.trim()||part!==cleanDialogue(part)))return undefined
+    value.some(part=>typeof part!=='string'||!part.trim()||part!==cleanDialogue(part,true)))return undefined
   return value
 }
 
@@ -124,9 +193,4 @@ export function withoutImmersiveProviderArtifacts(raw:string) {
     .replace(/^[\s\S]*<\/\s*(?:think(?:ing)?|reasoning(?:_content|_details)?|analysis(?:_content)?|chain_of_thought|provider_metadata|tool_calls)\s*>/i,'')
     .replace(/```json\s*\{\s*"(?:reasoning_(?:content|details)|analysis_content|provider_metadata|tool_calls)"\s*:[\s\S]*?(?:```|$)/gi,'')
     .replace(/(?:^|\n)\s*\{\s*"(?:reasoning_(?:content|details)|analysis_content|provider_metadata|tool_calls)"\s*:[\s\S]*$/i,'')
-}
-
-export function naturalOpening(template:string,language:'es'|'en') {
-  const dialogue=template.replace(/^\s*\*[^*\n]*\*\s*(?:\r?\n|$)/gm,'').trim()
-  return naturalBubbles(dialogue).join('\n\n')||(language==='es'?'Hola, qué gusto verte.':'Hey, good to see you.')
 }

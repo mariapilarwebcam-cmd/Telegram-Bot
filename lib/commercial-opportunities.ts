@@ -1,3 +1,5 @@
+import {readPhotoConversationStyle} from './photo-conversation-style'
+import type {ConversationStyle} from './conversation-style'
 import {composeWardrobePhoto} from './image-presentation-selection'
 import type {PoolMatchDescriptor} from './photo-pool-matching'
 import type {WardrobeResolution} from './visual-wardrobe'
@@ -49,14 +51,14 @@ export function conversationalPhotoContext(latest:string,history:{role:string;co
  return latest
 }
 export function contextScene(text:string){if(scenes[text])return text;const s=normalize(text);return Object.entries(scenes).find(([,v])=>v.pattern.test(s))?.[0]??null}
-type Context={match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;f_version?:number;opportunity_id?:string;context_revision?:number;presentationLevel?:number;faceLevel?:number;characterKey:string;level:number;outfit:string|number|null;turbo:boolean;poolKey?:string;scene:string|null;privateMode:boolean;archetype:string;photoId?:string;media_revision?:number;decision?:Record<string,unknown>}
-export async function commercialContext(tx:PhotoSQL,character:any,level:number,text:string,visual?:{presentationLevel:number;faceLevel:number}):Promise<Context>{
+type Context={photoStyle?:ConversationStyle;match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;f_version?:number;opportunity_id?:string;context_revision?:number;presentationLevel?:number;faceLevel?:number;characterKey:string;level:number;outfit:string|number|null;turbo:boolean;poolKey?:string;scene:string|null;privateMode:boolean;archetype:string;photoId?:string;media_revision?:number;decision?:Record<string,unknown>}
+export async function commercialContext(tx:PhotoSQL,character:any,level:number,text:string,visual?:{presentationLevel:number;faceLevel:number},photoStyle?:ConversationStyle):Promise<Context>{
  const scene=contextScene(text),routing=resolveImageGenerationProfile(character),turbo=routing.mode==='identity_lora'
- const base:Context={characterKey:character.gender+'_'+character.archetype,level,outfit:character.equipped_outfit??null,turbo,scene,privateMode:process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true',archetype:character.archetype}
+ const base:Context={characterKey:character.gender+'_'+character.archetype,level,outfit:character.equipped_outfit??null,turbo,scene,privateMode:process.env.PHOTO_PRIVATE_DELIVERY_ENABLED==='true',archetype:character.archetype,...(photoStyle?{photoStyle}:{})}
  if(turbo){
   if(!isCharacterImageDeliveryEnabled(routing))throw Error('commercial_opportunities_unavailable')
   const outfit=base.outfit?(await tx.execute({sql:'SELECT prompt_tag FROM gacha_outfits WHERE id=?',args:[base.outfit]})).rows[0]:null
-  const resolved=await composeWardrobePhoto(tx,String(character.telegram_id),character,{faceLevel:visual?.faceLevel,characterKey:routing.characterKey,profile:routing.profile,gender:character.gender,level:visual?.presentationLevel??level,outfitKey:character.equipped_outfit,outfitPrompt:outfit?.prompt_tag as string|undefined,preferences:[],hint:scene??'',contextTurns:[]})
+  const resolved=await composeWardrobePhoto(tx,String(character.telegram_id),character,{photoStyle,faceLevel:visual?.faceLevel,characterKey:routing.characterKey,profile:routing.profile,gender:character.gender,level:visual?.presentationLevel??level,outfitKey:character.equipped_outfit,outfitPrompt:outfit?.prompt_tag as string|undefined,preferences:[],hint:scene??'',contextTurns:[]})
   const composition=resolved.composition
   if(resolved.wardrobe){base.match=composition.poolMatch;base.wardrobe=resolved.wardrobe;base.outfit=resolved.wardrobe.outfit}
   if(visual&&scene&&scene!==composition.sceneKey)throw Error('commercial_scene_unsupported')
@@ -67,7 +69,7 @@ export async function commercialContext(tx:PhotoSQL,character:any,level:number,t
 async function candidates(tx:PhotoSQL,userId:string,context:Context,includeOwned=false){
  if(!commercialPhotoPoolEnabled())return []
  // Apply expiry before the pool LIMIT, without changing 016 membership or generation modalities.
- return listReusablePhotos(tx,{userId,characterKey:context.characterKey,level:context.presentationLevel??context.level,faceLevel:context.faceLevel,scene:context.f_version?context.scene:undefined,excludePending:!!context.f_version,excludeOpportunityId:context.opportunity_id,turbo:context.turbo,privateMode:context.privateMode,outfit:context.outfit,includeOwned,excludeExpiredOffers:true,tagKey:context.turbo?context.poolKey:undefined,...(context.match?{match:context.match}: {})})
+ return listReusablePhotos(tx,{userId,photoStyle:context.photoStyle,characterKey:context.characterKey,level:context.presentationLevel??context.level,faceLevel:context.faceLevel,scene:context.f_version?context.scene:undefined,excludePending:!!context.f_version,excludeOpportunityId:context.opportunity_id,turbo:context.turbo,privateMode:context.privateMode,outfit:context.outfit,includeOwned,excludeExpiredOffers:true,tagKey:context.turbo?context.poolKey:undefined,...(context.match?{match:context.match}: {})})
 }
 function invitation(character:any,mode:string,scene:string|null,lang:string,explicit=false,experiment?:CommercialExperiment){
  const place=scene&&scenes[scene]?(lang==='en'?scenes[scene].en:scenes[scene].es):''
@@ -136,7 +138,7 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
   if(!mediaFrame&&((!input.explicit&&!input.eligible)||!input.explicit&&(sequence-Number(control.last_offer_sequence)<COMMERCIAL_LIMITS.offerMessages||now-Number(control.last_offer_at)<COMMERCIAL_LIMITS.offerSeconds))){await tx.commit();return {enabled:true} as const}
   if(input.f&&input.signal?.scene&&contextScene(input.contextText)&&input.signal.scene!==contextScene(input.contextText)){await tx.commit();return {enabled:true} as const}
   const renderLevel=fContext?Math.min(input.presentationLevel??input.level,commercialVisualLevel(input.level,fContext.state)):input.level
-  const context=await commercialContext(tx,character,input.level,input.signal?.scene??input.contextText,input.f?{presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level}:undefined)
+  const context=await commercialContext(tx,character,input.level,input.signal?.scene??input.contextText,input.f?{presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level}:undefined,await readPhotoConversationStyle(tx,userId))
   if(mediaFrame)Object.assign(context,{media_revision:mediaFrame.revision})
   if(input.f)Object.assign(context,{f_version:1,context_revision:fContext!.revision,presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level})
   if(fContext?.state.preferences.some(t=>t.tag==='scene:'+context.scene&&t.choice==='avoid')){await tx.commit();return {enabled:true} as const}
@@ -190,7 +192,7 @@ export async function validatePoolOpportunity(tx:PhotoSQL,userId:string,characte
  const latest=(await tx.execute({sql:'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',args:[Number(character.id),userId]})).rows[0];if(!latest)throw Error('commercial_context_not_found')
  const stored=JSON.parse(String(row.context_json)) as Context
  await revalidateCommercialTerms(tx,userId,Number(character.id),stored)
- const current=await commercialContext(tx,latest,level,stored.scene??'',stored.f_version?{presentationLevel:stored.presentationLevel!,faceLevel:stored.faceLevel!}:undefined)
+ const current=await commercialContext(tx,latest,level,stored.scene??'',stored.f_version?{presentationLevel:stored.presentationLevel!,faceLevel:stored.faceLevel!}:undefined,stored.photoStyle)
  const {decision:_decision,media_revision,f_version,context_revision,presentationLevel,faceLevel,opportunity_id,...identity}=stored
  if(JSON.stringify({...current,...(stored.photoId?{photoId:stored.photoId}:{})})!==JSON.stringify(identity))throw Error('commercial_opportunity_context_changed')
  const candidate=(await candidates(tx,userId,stored,true)).find(r=>Number(r.id)===Number(row.image_id))
@@ -212,7 +214,7 @@ export async function claimGenerationOpportunityTx(tx:PhotoSQL,userId:string,cha
  if(row.mode!=='generate'||Number(row.expires_at)<=Math.floor(Date.now()/1000))throw Error('commercial_opportunity_expired')
  const blocked=await tx.execute({sql:'SELECT blocked FROM commercial_controls WHERE user_id=? AND character_id=?',args:[userId,Number(character.id)]});if(Number(blocked.rows[0]?.blocked))throw Error('commercial_opportunity_declined')
  const latest=(await tx.execute({sql:'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',args:[Number(character.id),userId]})).rows[0];if(!latest)throw Error('commercial_context_not_found')
- const c=JSON.parse(String(row.context_json));await revalidateCommercialTerms(tx,userId,Number(character.id),c);const current=await commercialContext(tx,latest,level,c.scene??'',c.f_version?{presentationLevel:c.presentationLevel,faceLevel:c.faceLevel}:undefined);const {decision:_decision,media_revision,f_version,context_revision,presentationLevel,faceLevel,opportunity_id,...identity}=c;if(JSON.stringify(identity)!==JSON.stringify(current))throw Error('commercial_opportunity_context_changed')
+ const c=JSON.parse(String(row.context_json));await revalidateCommercialTerms(tx,userId,Number(character.id),c);const current=await commercialContext(tx,latest,level,c.scene??'',c.f_version?{presentationLevel:c.presentationLevel,faceLevel:c.faceLevel}:undefined,c.photoStyle);const {decision:_decision,media_revision,f_version,context_revision,presentationLevel,faceLevel,opportunity_id,...identity}=c;if(JSON.stringify(identity)!==JSON.stringify(current))throw Error('commercial_opportunity_context_changed')
  const claimed=await tx.execute({sql:"UPDATE commercial_opportunities SET status='started',request_id=? WHERE id=? AND status='ready'",args:[requestId,id]})
  if(claimed.rowsAffected!==1)throw Error('commercial_opportunity_pending')
  return row

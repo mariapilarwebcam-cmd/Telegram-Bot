@@ -1,3 +1,4 @@
+import type {ConversationStyle} from './conversation-style'
 import {assertWardrobeFresh,type WardrobeResolution} from './visual-wardrobe'
 import type {PoolMatchDescriptor} from './photo-pool-matching'
 // BL07 compatibility preparation only. No route, cron, gate or pool activation.
@@ -13,7 +14,8 @@ import { photoReference } from './photo-contracts'
 import { isOfficialCharacter } from './character-catalog'
 const query = (tx: InventoryOperationTx, sql: string, args: any[] = []) => tx.execute({sql,args})
 const one = async (tx: InventoryOperationTx, sql: string, args: any[] = []) => (await query(tx,sql,args)).rows[0]
-export type PoolContext = {match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
+
+export type PoolContext = {photoStyle?:ConversationStyle;match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
 type Verified = Readonly<{owner:string;characterId:number;imageId:number;photoId:string;epochToken:string;namespace:string;
   key:string;previewKey:string;sha256:string;previewSha256:string;bytes:number;previewBytes:number;verifiedAt:number;context:Readonly<PoolContext>}>
 const verified = new WeakMap<object,number>()
@@ -65,7 +67,7 @@ export async function verifyExistingPoolPhoto(db:InventoryOperationTx,input:{own
 // Caller supplies the unchanged economic rules, evaluated inside the write lock.
 // Already-acquired rights override the plan to free; no debit callback is invoked.
 export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:string;characterId:number;requestId:string;fingerprint:string;
-  verify:()=>Promise<Verified>;ownedSnapshot?:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<Record<string,unknown>>;onReserved?:(tx:MultimediaTx,id:number)=>Promise<void>;selectFunding:(tx:MultimediaTx)=>Promise<{funding:MultimediaFunding;snapshot:Record<string,unknown>}>}){
+  verify:()=>Promise<Verified>;ownedSnapshot?:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<Record<string,unknown>>;onReserved?:(tx:MultimediaTx,id:number)=>Promise<void>;selectFunding:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<{funding:MultimediaFunding;snapshot:Record<string,unknown>}>}){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId))throw Error('invalid_request_id')
   // Replay precedes gates, R2 and selection. Existing S32/generated rows are
   // returned to the dispatcher without upgrading or consuming anything.
@@ -85,7 +87,7 @@ export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:stri
       const owned=await hasPhotoRight(tx,input.owner,selected.photo)
       const character=await one(tx,'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
       if(!owned&&(!character||!isOfficialCharacter(character.gender,character.archetype)))throw Error('character_archived')
-      const plan=owned?{funding:{kind:'free'} as MultimediaFunding,snapshot:{...(await input.ownedSnapshot?.(tx,proof.context)??{}),canonicalReplay:true}}:await input.selectFunding(tx)
+      const plan=owned?{funding:{kind:'free'} as MultimediaFunding,snapshot:{...(await input.ownedSnapshot?.(tx,proof.context)??{}),canonicalReplay:true}}:await input.selectFunding(tx,proof.context)
       if(plan.funding.kind==='inventory'||plan.funding.kind==='vip_audio')throw Error('existing_funding_not_allowed')
       const selection={imageId:proof.imageId,photoId:proof.photoId,epochToken:proof.epochToken,namespace:proof.namespace,key:proof.key,
         previewKey:proof.previewKey,sha256:proof.sha256,previewSha256:proof.previewSha256,bytes:proof.bytes,previewBytes:proof.previewBytes,verifiedAt:proof.verifiedAt,context:proof.context}

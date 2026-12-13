@@ -7,6 +7,8 @@ import {resolveContentPolicy} from '@/lib/content-policy'
 import {NARRATIVE_MEMORY_ENABLED,sensitive} from '@/lib/narrative-memory-policy'
 import {hasActiveMemoryVip} from './acquired-messages'
 import {readMemory,readMemoryPrivacy,filterRecentMemory,type SQL} from '@/lib/narrative-memory'
+import {ARM_SELFIE,MIRROR_SELFIE,naturalActivity,naturalCasualCamera,naturalClothing} from './natural-photo-composition'
+import type {ConversationStyle} from './conversation-style'
 export type VisualFields=Partial<Record<'scene'|'pose'|'expression'|'clothing'|'hairstyle'|'lighting'|'camera',string>>
 const tables:Record<keyof VisualFields,readonly (readonly [string,string])[]>={
  scene:[['sunset_beach','sunset beach with the sea in the background'],['kitchen_intimacy|cocina|kitchen|cooking','kitchen interior'],['post_workout|gym|gimnasio|workout','gym interior'],['garden|jardin','green garden with flowers'],['park|parque','green park with trees'],['bedroom|habitacion|dormitorio','bedroom interior'],['bathroom|bano','bathroom interior'],['tropical beach|playa tropical','tropical beach beside the sea'],['beach|playa','beach beside the sea'],['forest|bosque|hiking|senderismo','forest trail'],['library|biblioteca|reading|leer','library with bookshelves'],['observatory|observatorio','observatory terrace'],['waterfall|cascada','waterfall in a natural landscape'],['museum|museo','museum gallery'],['cafe|cafeteria','cafe interior'],['music studio|jazz|rock','music studio'],['studio|estudio','portrait studio'],['rooftop|azotea','rooftop terrace'],['city|ciudad|street|calle','city street'],['mountain|montana','mountain landscape'],['lake|lago','lakeside'],['office|oficina','office interior'],['restaurant|restaurante','restaurant interior'],['balcony|balcon','balcony'],['castle|castillo','castle courtyard']],
@@ -51,7 +53,7 @@ function clothingDescription(value:string,level:number):string|undefined{
 }
 
 const normal=(s:string)=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
-export function visualFields(text:string,level:number,outfitSelected=false):VisualFields{
+export function visualFields(text:string,level:number,outfitSelected=false,natural=false):VisualFields{
  // Exact approved alias avoids the legacy validator's lora-substring rejection of floral.
  const safe=validatedPresentation(text.replace(/\bfloral\b/gi,'de flores'),level,outfitSelected),value=normal(safe.detail??'')
  const fields:VisualFields={}
@@ -60,25 +62,33 @@ export function visualFields(text:string,level:number,outfitSelected=false):Visu
  }
  // Multiple explicitly requested garments may compose a single outfit; no body or identity text survives.
  if(!outfitSelected){const clothing=clothingDescription(value,level);if(clothing)fields.clothing=clothing}
+ if(natural){
+  if(!fields.scene&&/\b(?:coffee|tomando cafe|bebiendo cafe)\b/.test(value))fields.scene='cafe interior'
+  if((!fields.scene||fields.scene==='library with bookshelves'&&!/\b(library|biblioteca)\b/.test(value))&&/\b(living room|reading on (?:a |the )?sofa|sala de estar|leyendo en (?:el )?sofa)\b/.test(value))fields.scene='living room interior with a sofa'
+  if(/\b(mirror selfie|selfie (?:in the mirror|en el espejo|frente al espejo))\b/.test(value))fields.camera=MIRROR_SELFIE
+  else if(!fields.camera&&/\bselfie\b/.test(value))fields.camera=ARM_SELFIE
+  else if(!fields.camera&&/\b(slightly elevated angle|camera slightly above|angulo ligeramente elevado)\b/.test(value))fields.camera='handheld smartphone photo from slightly above, casual framing'
+ }
  if(/\b(elegant pose|graceful pose|pose elegante)\b/.test(value))fields.pose='elegant graceful pose'
  if(level>=4&&/\b(sensual pose|pose sensual)\b/.test(value))fields.pose='elegant sensual non-explicit pose'
  return fields
 }
 function merge(target:VisualFields,source:VisualFields){for(const [k,v] of Object.entries(source))if(!target[k as keyof VisualFields])target[k as keyof VisualFields]=v}
 function variant(key:string,options:readonly string[]){return options[parseInt(createHash('sha256').update(key).digest('hex').slice(0,8),16)%options.length]}
-export function resolveVisualPresentation(input:{characterKey:string;level:number;hint?:string;conversationHint?:string;contextTurns?:readonly {role:string;content:string}[];mood?:string;preferences?:readonly string[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;gender?:string;outfitSelected?:boolean;isGiftPhoto?:boolean;isFantasyPass?:boolean;recentPresentation?:readonly Readonly<Record<string,string>>[]}){
- const fields=visualFields(input.hint??'',input.level,input.outfitSelected)
+export function resolveVisualPresentation(input:{characterKey:string;photoStyle?:ConversationStyle;level:number;hint?:string;conversationHint?:string;contextTurns?:readonly {role:string;content:string}[];mood?:string;preferences?:readonly string[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;gender?:string;outfitSelected?:boolean;isGiftPhoto?:boolean;isFantasyPass?:boolean;recentPresentation?:readonly Readonly<Record<string,string>>[]}){
+ const natural=input.photoStyle==='natural'
+ const fields=visualFields(input.hint??'',input.level,input.outfitSelected,natural)
  const explicit=new Set(Object.keys(fields))
  merge(fields,input.semanticFields??{})
  const current:VisualFields={}
  // Newest user evidence per slot, never assistant-invented events.
  const turns=input.contextTurns?.filter(t=>t.role==='user').map(t=>t.content)??(input.conversationHint?[input.conversationHint]:[])
- if(!input.semantic)for(const text of [...turns].reverse().slice(0,8))merge(current,visualFields(text,input.level,input.outfitSelected))
+ if(!input.semantic)for(const text of [...turns].reverse().slice(0,8))merge(current,visualFields(text,input.level,input.outfitSelected,natural))
  merge(fields,current)
  const noSmile=/\b(no smiling|no smile|without smiling|sin sonrisa|sin sonreir|do not smile|don't smile)\b/.test(normal(input.hint?.trim()||turns.at(-1)||''))
  if(noSmile&&!explicit.has('expression'))fields.expression='composed serious expression'
  const excluded:VisualFields={}
- for(const clause of (input.hint?.trim()||turns.at(-1)||'').split(/[,;.]/)){const m=/^(?:\s*)(?:no |sin |avoid |evita |not |without |i dislike photos in |no me gustan las fotos en )(.+)$/i.exec(clause);if(m)Object.assign(excluded,visualFields(m[1],input.level,input.outfitSelected))}
+ for(const clause of (input.hint?.trim()||turns.at(-1)||'').split(/[,;.]/)){const m=/^(?:\s*)(?:no |sin |avoid |evita |not |without |i dislike photos in |no me gustan las fotos en )(.+)$/i.exec(clause);if(m)Object.assign(excluded,visualFields(m[1],input.level,input.outfitSelected,natural))}
  for(const [k,v] of Object.entries(excluded))if(!explicit.has(k)&&fields[k as keyof VisualFields]?.includes(v))delete fields[k as keyof VisualFields]
  if(input.memoryExclusions)for(const [k,v] of Object.entries(input.memoryExclusions)){if(k in tables&&tables[k as keyof VisualFields].some(([,description])=>description===v)){if(fields[k as keyof VisualFields]?.includes(v)&&explicit.has(k))throw Error('visual_limit_conflict');excluded[k as keyof VisualFields]=v;if(fields[k as keyof VisualFields]?.includes(v))delete fields[k as keyof VisualFields]}}
  const beforeLower=new Set(Object.keys(fields))
@@ -96,6 +106,23 @@ export function resolveVisualPresentation(input:{characterKey:string;level:numbe
  if(input.memoryPresentation){const permitted:VisualFields={};for(const [k,v] of Object.entries(input.memoryPresentation)){if(k in tables&&tables[k as keyof VisualFields].some(([,description])=>description===v))permitted[k as keyof VisualFields]=v}merge(fields,permitted)}
  const prefix='turbo:'+input.characterKey+':'
  for(const p of input.preferences??[])if(p.startsWith(prefix)){merge(fields,visualFields(p.slice(prefix.length).replace(/_/g,' '),input.level,input.outfitSelected))}
+ const defaultScene=()=>input.isFantasyPass?pick('scene',['castle courtyard','woodland clearing']):
+  pick('scene',[(natural?'green garden with flowers':'uncluttered portrait background'),'quiet terrace','green park with trees'].filter(scene=>scene!==excluded.scene))
+ const naturalScene=natural?(fields.scene??defaultScene()):undefined
+ if(natural&&!input.isFantasyPass&&!fields.scene&&!fields.camera&&!fields.pose&&
+    pick('camera',[ARM_SELFIE,naturalCasualCamera(naturalScene),'handheld smartphone snapshot at eye level, casual medium framing'])===ARM_SELFIE){
+  fields.camera=ARM_SELFIE
+  fields.pose='holding the phone at arm length, shoulders relaxed'
+ }
+ const activity=natural&&!input.isFantasyPass&&fields.camera!==ARM_SELFIE&&fields.camera!==MIRROR_SELFIE?naturalActivity(naturalScene):undefined
+ const compatiblePose=!fields.pose||fields.pose===activity?.basePose&&!input.semanticFields?.pose&&!input.memoryPresentation?.pose
+ if(activity&&compatiblePose&&(!excluded.pose||activity.basePose!==excluded.pose)){
+  fields.pose=activity.pose
+  if(!fields.camera)fields.camera=activity.camera
+  if(!fields.expression&&!input.mood)fields.expression=activity.expression
+  if(!fields.lighting&&!/moon|night|noche/.test(normal(turns.at(-1)??'')))fields.lighting=activity.lighting
+ }
+ if(natural&&fields.camera===MIRROR_SELFIE&&!fields.pose)fields.pose='standing at the mirror, looking at the phone screen'
  if(!fields.expression){
   const mood=normal(input.mood??'')
   fields.expression=/vulnerable|sad|triste/.test(mood)?'subdued reflective expression':/argument|angry/.test(mood)?'firm restrained expression':/laugh|happy/.test(mood)?'lighthearted smile':input.isGiftPhoto?'appreciative smile':
@@ -109,17 +136,22 @@ export function resolveVisualPresentation(input:{characterKey:string;level:numbe
   const male=input.gender==='male'||!input.gender&&input.characterKey.startsWith('male_')
   const conventional=male?['flattering fitted opaque shirt and tailored trousers','fitted opaque polo shirt and denim jeans','fitted opaque sweater and tailored trousers']:['flattering fitted opaque blouse and skirt','fitted opaque casual top and denim jeans','fitted opaque sweater and trousers']
   const intimate=male?['fitted silk shirt and tailored trousers','fitted opaque briefs and silk robe','fitted opaque lounge shorts']:['fitted evening dress','lace lingerie with opaque intimate panels','fitted lace top with opaque intimate coverage and skirt']
-  fields.clothing=pick('clothing',sensual?intimate:conventional)
+  fields.clothing=pick('clothing',sensual?intimate:natural&&!input.isFantasyPass?naturalClothing(input.characterKey,naturalScene):conventional)
+  if(natural&&input.characterKey==='female_singer'&&!fields.hairstyle&&naturalScene==='green park with trees')fields.hairstyle=pick('hairstyle',['hair worn loose','hair arranged in a ponytail'])
  }
  for(const [k,v] of Object.entries(excluded))if(!explicit.has(k)&&fields[k as keyof VisualFields]?.includes(v))delete fields[k as keyof VisualFields]
  if(noSmile&&!explicit.has('expression'))fields.expression='composed serious expression'
  const sourceScene=fields.scene
- if(!fields.scene)fields.scene=input.isFantasyPass?pick('scene',['castle courtyard','woodland clearing']):pick('scene',['uncluttered portrait background','quiet terrace','green park with trees'].filter(v=>v!==excluded.scene))
+ if(!fields.scene)fields.scene=naturalScene??defaultScene()
  if(!fields.lighting)fields.lighting=/moon|night|noche/.test(normal(turns.at(-1)??''))?
   pick('lighting',previous.length?['soft evening light','soft evening light with gentle side illumination']:['soft evening light']):
   pick('lighting',['natural daylight','diffused soft light','gentle side lighting'])
  if(!fields.pose)fields.pose=pick('pose',['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
- if(!fields.camera)fields.camera=pick('camera',['medium shot from the waist up','three-quarter portrait framing','eye-level medium portrait',
+ if(!fields.camera)fields.camera=pick('camera',input.photoStyle==='natural'?[
+  'handheld smartphone snapshot at eye level, casual medium framing',
+  naturalCasualCamera(fields.scene),
+  ARM_SELFIE,
+ ]:['medium shot from the waist up','three-quarter portrait framing','eye-level medium portrait',
   ...(previous.length?['close-up portrait','full-length portrait from head to feet, both feet in frame']:[])])
  const memoryUsed=!!input.semanticScope&&Object.keys(input.semanticFields??{}).some(k=>fields[k as keyof VisualFields]===input.semanticFields?.[k as keyof VisualFields])||(!!input.memoryPresentation&&Object.entries(input.memoryPresentation).some(([k,v])=>!beforeLower.has(k)&&fields[k as keyof VisualFields]?.includes(v)))||!!input.memoryExclusions&&Object.keys(input.memoryExclusions).length>0
  if(memoryUsed&&!input.privacyScope&&!input.semanticScope)throw Error('visual_memory_scope_required')
@@ -155,12 +187,14 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
 }
 
 // Specific unrepresentable requests stop before admission; generic camera requests remain conservative.
-export function assertVisualRequest(hint:string,level:number,outfit=false){
+export function assertVisualRequest(hint:string,level:number,outfit=false,photoStyle?:ConversationStyle){
  if(!hint.trim()||/^(?:(?:please|can|could|you|send|show|me|a|an|another|your|photo|picture|selfie|por|favor|puedes|podrias|enviarme|mandarme|enviame|mandame|quiero|ver|una|otra|foto|tuya|de|ti|fotografia)\b|\s|[?!\.\u00bf])+$/.test(normal(hint.trim()))||/^(?:enviame|mandame|quiero|send me|show me|i want)?\s*(?:una?|a|another)?\s*(?:foto|photo|picture|selfie)[.!]?$/i.test(hint.trim()))return
  const descriptions=Object.values(tables).flatMap(entries=>entries.flatMap(([pattern,description])=>[pattern.replace(/\[oa\]/g,'o'),pattern.replace(/\[oa\]/g,'a'),description])).join(' ')
  const words=new Set((descriptions+' white blanco blanca blue azul azules black negro negra red rojo roja green verde pink rosa purple morado morada beige navy grey gray gris lace encaje high waisted tiro alto cintura alta loose fitting oversized baggy holgado holgada amplio amplia fitted form tight entallado entallada ajustado ajustada floral flores striped rayas polka dot lunares halter sporty deportivo deportiva conventional natural sunny afternoon two one piece swim trunks board shorts swimsuit traje bano una dos piezas entero sola wear wearing show send me please can could you a an the at in on beside near by with and of to un una el la los las de del en junto al mar por favor quiero ver enviame mandame foto fotografia picture photo selfie con camiseta banador').split(/[^a-z]+/).filter(Boolean))
+ const natural=photoStyle==='natural'
+ if(natural)for(const word of 'coffee taking drinking sipping tomando bebiendo mirror espejo frente living room sala estar sofa reading leyendo slightly elevated angle camera above angulo ligeramente elevado'.split(' '))words.add(word)
  if(normal(hint).split(/[^a-z]+/).some(word=>word&&!words.has(word)))throw Error('visual_request_unresolved')
- for(const fragment of hint.split(/[,;]/).filter(f=>f.trim()))if(!Object.keys(visualFields(fragment,level,outfit)).length)throw Error('visual_request_unresolved')
+ for(const fragment of hint.split(/[,;]/).filter(f=>f.trim()))if(!Object.keys(visualFields(fragment,level,outfit,natural)).length)throw Error('visual_request_unresolved')
 }
 
 export async function assertVisualFresh(db:SQL,owner:string,character:number,level:number,gender:string,expected:{semanticFields?:VisualFields;semanticScope?:string;memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;memoryStamp:string;policy:{effectiveLevel:number}}){
