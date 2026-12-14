@@ -34,7 +34,7 @@ test('1440 prompt and opening combinations use a unique phone profile only in wr
     const identity=composeCharacterPersonality({gender,archetype,name,language:lang,level,channel:phone?'natural-chat':'chat'})
     const intensity=getIntensity([0,4,14,39,99][level-1],false,level)
     const voice=digitalVoice(key,lang)
-    const prompt=phone?buildNaturalSystemPrompt(lang,intensity,level,identity+'\n'+voice):
+    const prompt=phone?buildNaturalSystemPrompt(lang,intensity,level,identity):
      buildSystemPrompt(lang,intensity,level,identity)
     assert.equal(prompt.includes('[[bubble]]'),phone)
     assert.equal(prompt.includes(voice),phone)

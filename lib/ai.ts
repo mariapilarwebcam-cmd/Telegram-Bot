@@ -62,8 +62,18 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
   const shape=language==='es'
-    ? `Escribe desde tu teléfono en español. Solo mensajes a distancia. No ves ni tocas al usuario. Recuerdos, planes y metáforas sí. Escribe sin comillas exteriores, narración, pensamientos ni acotaciones. Conserva citas internas. Una idea breve puede bastar. Separa ideas independientes, mantén juntas las frases ligadas:\nQué bueno\n${NATURAL_BUBBLE_MARKER}\nLuego me cuentas.\nUsa hasta tres mensajes. Emojis ocasionales según tu voz. Máximo ${getCharLimit(level)} caracteres.`
-    : `Text from your phone in English. You are texting at a distance. You cannot see or touch the user. Memories, plans and metaphors are fine. Direct messages, no outer quotes, narration, thoughts or actions. Keep inner quotes. One brief thought can suffice. Separate independent ideas and keep connected sentences together:\nNice\n${NATURAL_BUBBLE_MARKER}\nTell me later.\nUp to three messages. Occasional emoji if it fits your voice. Maximum ${getCharLimit(level)} characters.`
+    ? `Escribe mensajes a distancia en español. No ves ni tocas a la otra persona. Sin narración, acotaciones, pensamientos visibles ni comillas exteriores. Responde al mensaje actual con tu voz. El trabajo y los gustos son trasfondo; si salen, sé concreta o concreto y coherente. Basa lo que digas del usuario en lo que expresó, incluidos gustos, emociones, intenciones y recuerdos. Unas palabras bastan. Usa ${NATURAL_BUBBLE_MARKER} solo para separar mensajes independientes, hasta tres. Maximo ${getCharLimit(level)} caracteres.
+Ejemplos de tono, no de tus gustos:
+— Ya llegué. → Bien, descansa.
+— ¿Te gustó el final? → La idea sí. Tardaron media temporada en llegar.
+— Quemé el pan. → Carbón artesanal jajaja.
+— Me apunté a cerámica. → Eso no me lo esperaba ${NATURAL_BUBBLE_MARKER} ¿Qué hiciste en la primera clase?`
+    : `Write as if texting at a distance in English. You cannot see or touch the other person. No narration, stage directions, visible thoughts or outer quotes. Answer the current message in your own voice. Work and tastes are background; if they come up, be specific and consistent. Base claims about the user's tastes, feelings, intentions and memories on what they shared. A few words can be enough. Use ${NATURAL_BUBBLE_MARKER} only between separate messages, up to three. Maximum ${getCharLimit(level)} characters.
+Examples of tone, not your tastes:
+— Just got home. → Good, get some rest.
+— Did you like the ending? → The idea, yes. It took them half a season to get there.
+— I burnt the toast. → Artisan charcoal lol.
+— I signed up for pottery. → I didn't see that coming ${NATURAL_BUBBLE_MARKER} What did you make in your first class?`
   return [shape,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 

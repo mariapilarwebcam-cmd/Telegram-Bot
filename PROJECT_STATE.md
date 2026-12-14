@@ -1,5 +1,29 @@
 ## Fase 7 · Bloque 1 · Aislamiento de conversación · 14/12/2026
 
+### Muestra representativa completada y recuperación de Roland
+
+El propietario aprobó la calidad conversacional observada y congeló los prompts, los 72 perfiles y DeepSeek 0731. La reparación focalizada normaliza los bordes de las burbujas después del recorte y recupera las operaciones ya persistidas solo cuando sus burbujas originales coinciden con la respuesta guardada. La operación de Roland se publicó una sola vez en una copia de su SQLite aislado. El uso VIP quedó en 4, no cambiaron los débitos y se reutilizó la respuesta original sin inferencias nuevas. Pasaron las tres pruebas focalizadas, incluida la comprobación del límite visible en los 25 cruces de nivel y perfil económico.
+
+Se ejecutaron únicamente las 11 llamadas pendientes. La muestra completa quedó en 40 llamadas y 40 respuestas entregadas por US$0.001300023 acumulados. El propietario aprobó la muestra y la recuperación de Roland.
+
+El filtro de chat natural conserva el texto de los títulos y los énfasis entre asteriscos, elimina las marcas de formato y descarta acotaciones narrativas explícitas. La respuesta archivada de Seraphina conserva ahora el título El Gabinete del Doctor Caligari. Se validó sin nuevas inferencias. El Bloque 1 queda cerrado en desarrollo local y autorizado para publicación. Fase 7 abierta para validación en Production. Fase 8 sin iniciar.
+
+### Diagnóstico focalizado de cierres en pregunta
+
+La evaluación de identidades tuvo 3 cierres en pregunta de 14. El ajuste global dio 9 de 14, con 8 consecutivos y una acotación «(risas)» visible. Los turnos 4 a 9 mantuvieron el patrón aun con el aviso de ritmo. El historial pudo reforzarlo después de iniciarse, pero las dos capturas no aíslan la composición del prompt ni el efecto del modelo. La segunda etapa de ocho perfiles se detuvo.
+
+El candidato local usa ejemplos contrastantes de mensajería y una regla de concordancia más breve solo en modo natural. Retira el aviso que volvía a nombrar la racha de preguntas y corrige las acotaciones de risa inequívocas en chat natural, conservando paréntesis legítimos, el texto escrito como «jajaja» y citas. Se conservan los perfiles y la presentación inmersiva. Preparadas cuatro solicitudes diagnósticas para cruzar prompt e historial en el mismo turno, con dos comparaciones condicionales frente a DeepSeek 1017. Tope propuesto de US$0.003, pendiente de autorización. Sin llamadas nuevas, publicación ni reinstalación.
+
+### Ajuste global tras la evaluación de Maya
+
+El propietario aprobó parcialmente la evaluación real de Maya. Las 14 llamadas conservaron continuidad y gustos, con un coste total de US$0.0008056284. Las 14 respuestas originales carecían de separadores. La presentación anterior separó dos y un título entre comillas impidió una tercera separación. El ajuste local privilegia el mensaje actual, deja el trabajo y los gustos como trasfondo, permite respuestas de pocas palabras y pide basar cualquier atribución al usuario en lo que expresó. El aviso de ritmo se alimenta de los mismos turnos que se envían al proveedor y considera preguntas, emojis y detalles repetidos. La presentación nueva conserva títulos internos y citas protegidas. La reproducción de Maya cambia únicamente la agrupación del turno 7 y conserva el texto.
+
+Se verificaron 720 combinaciones naturales de personaje, idioma y nivel y sus correspondientes reglas inmersivas. La calidad del ajuste sigue pendiente de una prueba real autorizada con Maya y una muestra de ocho personajes. Sin nuevas llamadas, publicación ni cambios en el modo inmersivo. Bloque 1 abierto. Bloques 2 y 3 conservan su aprobación. Fase 7 abierta. Fase 8 sin iniciar.
+
+El Bloque 1 se reabrió tras la validación en Production de `cb7614a937231988fe85bb6635742febb3474357`. El prompt natural heredaba instrucciones de vocabulario profesional del perfil inmersivo y las combinaba con una voz digital casi siempre sin gustos concretos. El candidato local usa un perfil digital propio para cada uno de los 72 personajes en ES y EN. Cada perfil conserva la identidad de origen e incorpora intereses concretos, humor, ritmo y forma de acercarse. El prompt pide contestar de forma directa y seguir el tema actual. El hilo autorizado aporta señales sobre cierres en pregunta y uso de emojis, sin imponer una frecuencia ni dividir todas las respuestas. La composición inmersiva conserva su texto anterior.
+
+Validación local: 144 casos individuales de personaje e idioma, una comprobación de ritmo y una conversación simulada de 14 turnos de Maya por la ruta real, con una entrega y un débito por turno. La evaluación cualitativa real de esos 14 turnos con DeepSeek 0731 queda pendiente de autorización. Coste previsto de US$0.0008–0.0012, con tope propuesto de US$0.005. Sin llamadas pagadas, publicación ni reinstalación de 041. Los bloques 2 y 3 conservan su aprobación. Fase 7 abierta. Fase 8 sin iniciar.
+
 Bloque 1 reabierto tras las observaciones de cuatro respuestas de Maya con una burbuja y emoji, y cinco de Camila con una burbuja y presencia física en natural. Los bloques 2 y 3 conservan su aprobación. Base local publicada: `4e090896dfbc3a2f59bea756205c012257caae0a`.
 
 El turno usa el estilo de la reserva y consulta su historial antes del límite de contexto. La vista activa separa los diálogos y ofrece un historial paginado con los mensajes anteriores de procedencia desconocida. La introducción del segundo modo es visual. La primera apertura conserva su regla de consumo. El perfil escrito de los 72 personajes tiene versiones ES/EN, con ritmo y emoji según personalidad y contexto. El filtro de mensajería conserva citas, recuerdos, planes y expresiones remotas y rechaza patrones explícitos de copresencia. La presentación limita a tres burbujas y usa la racha reciente como orientación de emojis.

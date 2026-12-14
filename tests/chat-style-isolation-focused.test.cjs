@@ -32,13 +32,13 @@ test('history projection preserves written dialogue, user input, IDs and origina
 })
 test('all characters have messaging context independent from immersive stages and grammar',()=>{
  const personalities=load('lib/character-personalities.ts'), ai=load('lib/ai.ts'), gender=load('lib/gender.ts')
+ const {digitalVoice}=load('lib/chat-digital-profiles.ts')
  for(const key of Object.keys(personalities.CHARACTER_PERSONALITIES))for(const language of ['es','en'])for(let level=1;level<=5;level++){
   const [sex,...parts]=key.split('_'),input={gender:sex,archetype:parts.join('_'),name:'Alias',language,level}
   const personality=personalities.composeCharacterPersonality({...input,channel:'natural-chat'})
   const immersive=personalities.composeCharacterPersonality({...input,channel:'chat'})
-  if(!['female_singer','male_actor','female_best_friends_gf'].includes(key)){
-   assert.ok(personality.includes(personalities.CHARACTER_PERSONALITIES[key][language].identity))
-  }
+  assert.ok(personality.includes(digitalVoice(key,language)))
+  assert.ok(!personality.includes(personalities.CHARACTER_PERSONALITIES[key][language].identity))
   assert.ok(immersive.includes(personalities.CHARACTER_PERSONALITIES[key][language].identity))
   assert.ok(personality.length<immersive.length)
   assert.doesNotMatch(personality,/Ejemplo solo si encaja|Example only if relevant/)
@@ -317,7 +317,7 @@ test('natural voice de-emphasizes occupation and keeps Elena agency at higher le
    assert.match(immersive,/vocabulario teatral|theatrical vocabulary|song-and-applause vocabulary|vocabulario de canciones y aplausos/)
   }
   const elena=composeCharacterPersonality({gender:'female',archetype:'best_friends_gf',level:5,language,name:'Elena',channel:'natural-chat'})
-  assert.match(elena,/lealtad|Loyalty/)
-  assert.match(elena,/sin pedir secretos ni traiciones|never asks for secrets or betrayal/)
+  assert.match(elena,/leal|loyal/)
+  assert.match(elena,/sin secretos ni traiciones|without secrecy or betrayal/)
  }
 })

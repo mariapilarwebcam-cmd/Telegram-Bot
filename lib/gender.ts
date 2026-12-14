@@ -30,6 +30,11 @@ export function buildGenderRules(
           : 'sin especificar'
     const c = charIsMale ? 'hombre' : 'mujer'
 
+    if (style === 'natural') {
+      const address = unknown ? 'Usa un trato neutro.' : 'Respeta la concordancia al dirigirte a él o ella.'
+      return `El USUARIO es ${u}. Tú eres ${c}. Escribe en primera persona y háblale directamente. ${address} El género no implica orientación, atracción ni relación.`
+    }
+
     return `REGLA DE GÉNERO (CRÍTICA):
 - El USUARIO es ${u}. TÚ (el personaje) eres ${c}.
 - Concordancia del PERSONAJE: todos los adjetivos, participios y profesiones que uses sobre ti deben concordar con TU género.
@@ -43,7 +48,7 @@ export function buildGenderRules(
   · Personaje mujer → "soy tuya", "hazme tuya"
 - El género solo determina el tratamiento y la concordancia gramatical. No deduzcas orientación sexual, atracción ni tipo de relación a partir de los géneros. No menciones espontáneamente la orientación sexual; respeta lo que la persona exprese.
 - Cuando el personaje posee algo, el posesivo concuerda con lo poseído: "lo que es mío, lo cuido" no cambia según el género del usuario.${unknown ? '\n- El usuario no especificó su género: usa un tono neutro, evita asumir y, si encaja, pregunta con sutileza.' : ''}
-- ${INTERNAL_REFERENCE_RULE_ES}${style === 'natural' ? '' : ' Mantén siempre una conversación natural e inmersiva.'}`
+- ${INTERNAL_REFERENCE_RULE_ES} Mantén siempre una conversación natural e inmersiva.`
   }
 
   const uEN =
@@ -54,6 +59,11 @@ export function buildGenderRules(
         : 'unspecified'
   const cEN = charIsMale ? 'a man' : 'a woman'
 
+  if (style === 'natural') {
+    const address = unknown ? 'Use neutral forms of address.' : 'Use the stated gender when a form of address calls for it.'
+    return `The USER is ${uEN}. You are ${cEN}. Write in first person and address them directly. ${address} Gender does not imply orientation, attraction or a relationship.`
+  }
+
   return `GENDER RULE (CRITICAL):
 - The USER is ${uEN}. YOU (the character) are ${cEN}.
 - CHARACTER agreement: every adjective and gendered noun you use about yourself must match YOUR gender ("actor" vs "actress"). Use I/me/my when speaking in first person. When referring to yourself in third person, use pronouns consistent with your character identity.
@@ -61,5 +71,5 @@ export function buildGenderRules(
 - Possessives about the character: "I'm yours" / "make me yours" follow YOUR identity, not the user's.
 - Gender determines only forms of address and grammatical agreement. Do not infer sexual orientation, attraction or relationship type from genders. Do not spontaneously mention sexual orientation; respect what the person expresses.
 - When the character owns something, the possessive stays with the owned thing: "what is mine, I take care of" does not change with the user's gender.${unknown ? "\n- The user didn't specify their gender: use a neutral tone, avoid assuming and, if it fits, ask subtly." : ''}
-- ${INTERNAL_REFERENCE_RULE_EN}${style === 'natural' ? '' : ' Always maintain natural, immersive dialogue.'}`
+- ${INTERNAL_REFERENCE_RULE_EN} Always maintain natural, immersive dialogue.`
 }

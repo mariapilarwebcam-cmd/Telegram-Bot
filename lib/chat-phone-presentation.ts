@@ -37,9 +37,17 @@ const greetingOrAcknowledgment = /^(?:[¡!])?(?:(?:uf+|oh|ah|wow|vaya)[,!]\s*)?(
 const dependentQuestion = /^(?:[¿¡]\s*)?(?:pero|porque|aunque|o sea|es decir|but|because|although|i mean|in other words)\b/iu
 const questionSetup = /\b(?:una pregunta|te pregunto|mi pregunta|this question|a question|i ask|i wonder)\s*[.:…]*$/iu
 
-function splitPhoneIntents(bubble: string, language: Language): string[] {
+function hasProtectedSpan(text: string, allowInlineTitles: boolean): boolean {
+  // A short inline title does not obscure sentence boundaries outside it.
+  const outsideTitles = allowInlineTitles
+    ? text.replace(/"[^".?!:\r\n]+"|“[^”.?!:\r\n]+”|«[^».?!:\r\n]+»/gu,'')
+    : text
+  return /["“”‘«»()[\]`]|(?:^|[^\p{L}\p{M}\p{N}])'(?=\S)/u.test(outsideTitles)
+}
+
+function splitPhoneIntents(bubble: string, language: Language, allowInlineTitles: boolean): string[] {
   // Leave dialogue with embedded quotes, asides or manual line breaks grouped.
-  if (/["“”«»()[\]\r\n]|(?:^|[^\p{L}\p{M}\p{N}])['‘](?=\S)/u.test(bubble)) return [bubble]
+  if (hasProtectedSpan(bubble,allowInlineTitles) || /[\r\n]/.test(bubble)) return [bubble]
   const reader = sentenceReaders[language] ??= new Intl.Segmenter(language,{granularity:'sentence'})
   const sentences = [...reader.segment(bubble)]
   const topicGroups = presentNaturalBubbles([bubble],language)
@@ -65,11 +73,11 @@ function splitPhoneIntents(bubble: string, language: Language): string[] {
   return [...parts,bubble.slice(start).trim()]
 }
 
-function splitPhoneParagraphs(bubbles: string[]): string[] {
+function splitPhoneParagraphs(bubbles: string[], allowInlineTitles: boolean): string[] {
   let remaining = 3 - bubbles.length
   return bubbles.flatMap(bubble => {
     // Keep quoted passages, asides and formatted blocks together.
-    if (!remaining || /["“”‘«»()[\]`]|(?:^|[^\p{L}\p{M}\p{N}])'(?=\S)/u.test(bubble) ||
+    if (!remaining || hasProtectedSpan(bubble,allowInlineTitles) ||
       /^(?:[ \t]+|>|[-+*]\s|\d+[.)]\s)/m.test(bubble)) return [bubble]
     const paragraphs = bubble.split(/(?<=\S)\n\n(?=\S)/u)
     if (paragraphs.length < 2) return [bubble]
@@ -81,23 +89,49 @@ function splitPhoneParagraphs(bubbles: string[]): string[] {
 
 /** New natural replies only. Keep explicit groups and separate clear changes of intent. */
 export function remoteChatBubbles(visible: string, maxChars?: number, language: Language = 'en'): string[] {
-  const written = naturalBubbles(visible).map(bubble=>withoutPhysicalPresence(bubble,language)).filter(Boolean)
+  const written = naturalBubbles(visible,undefined,true).map(bubble=>withoutPhysicalPresence(bubble,language)).filter(Boolean)
   const bounded = maxChars !== undefined && written.join('\n\n').length > maxChars
-    ? naturalBubbles(written.join('\n[[bubble]]\n'),maxChars)
+    ? naturalBubbles(written.join('\n[[bubble]]\n'),maxChars,true)
     : written
-  const paragraphs = splitPhoneParagraphs(bounded)
-  if (paragraphs.length !== 1) return paragraphs
-  const grouped = splitPhoneIntents(bounded[0],language)
+  // New replies have a visible budget. Keep the quoted groups of history unchanged.
+  const allowInlineTitles = maxChars !== undefined
+  const paragraphs = splitPhoneParagraphs(bounded,allowInlineTitles)
+  if (paragraphs.length !== 1) return paragraphs.map(bubble=>bubble.trim()).filter(Boolean)
+  const grouped = splitPhoneIntents(bounded[0],language,allowInlineTitles)
   // Optional formatting cannot consume the remaining budget of the message.
-  return maxChars === undefined || grouped.join('\n\n').length <= maxChars ? grouped : bounded
+  const selected = maxChars === undefined || grouped.join('\n\n').length <= maxChars ? grouped : bounded
+  return selected.map(bubble=>bubble.trim()).filter(Boolean)
 }
 
 const visibleEmoji = /[\p{Emoji_Presentation}]|\p{Extended_Pictographic}\uFE0F|[0-9#*]\uFE0F?\u20E3/u
 
-export function recentPhoneRhythm(history: readonly {role:string;content:string}[], language: Language): string {
+function recurringDetails(replies: readonly {content:string}[], input: string): boolean {
+  const words = (text: string) => text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().match(/\p{L}{4,}/gu) ?? []
+  const current = new Set(words(input))
+  const previous = new Set<string>()
+  for (const reply of replies) {
+    const content = words(reply.content)
+    const phrases = new Set<string>()
+    for (let i=1; i<content.length; i++) {
+      const first = content[i-1], second = content[i]
+      if (first === second || current.has(first) || current.has(second)) continue
+      const pair = first+' '+second
+      if (previous.has(pair)) return true
+      phrases.add(pair)
+    }
+    for (const pair of phrases) previous.add(pair)
+  }
+  return false
+}
+
+export function recentPhoneRhythm(history: readonly {role:string;content:string}[], language: Language, input = ''): string {
   const replies = history.filter(turn=>turn.role==='assistant').slice(-3)
-  if (replies.filter(turn=>visibleEmoji.test(turn.content)).length < 2) return ''
-  return language === 'es'
-    ? '\nYa usaste emojis en mensajes recientes. Elige según lo que estés expresando ahora y tu forma de escribir.'
-    : '\nYou used emoji in recent messages. Let what you mean now and how you text guide that choice.'
+  const reminders: string[] = []
+  if (replies.filter(turn=>visibleEmoji.test(turn.content)).length >= 2) reminders.push(language === 'es'
+    ? 'Ya usaste emojis en mensajes recientes. Elige según lo que estés expresando ahora y tu forma de escribir.'
+    : 'You used emoji in recent messages. Let this message guide you.')
+  if (recurringDetails(replies,input)) reminders.push(language === 'es'
+    ? 'Ya repetiste detalles. Sigue el tema actual sin volver a ellos por costumbre.'
+    : 'Some details have come up repeatedly. Follow the current topic without bringing them back by habit.')
+  return reminders.length ? '\n'+reminders.join(' ') : ''
 }

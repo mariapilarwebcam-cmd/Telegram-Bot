@@ -171,10 +171,19 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   if(saved.status==='published')return saved
   if(saved.status!=='response_ready')return saved
   const metadata=JSON.parse(saved.metadata_json||'{}')
-  const bubbles=saved.conversation_style==='natural'?validatedBubbles(metadata.display_bubbles):undefined
-  if(saved.conversation_style==='natural'&&bubbles?.join('\n\n')!==saved.response_text)throw Error('chat_display_invalid')
+  let responseText=saved.response_text
+  let bubbles:string[]|undefined
+  if(saved.conversation_style==='natural'){
+   const stored:unknown=metadata.display_bubbles
+   if(!Array.isArray(stored)||stored.length>3||!stored.every(bubble=>typeof bubble==='string')||
+      stored.join('\n\n')!==responseText)throw Error('chat_display_invalid')
+   // Older interrupted replies can have whitespace left by the character limiter.
+   bubbles=validatedBubbles(stored.map(bubble=>bubble.trim()).filter(Boolean))
+   if(!bubbles)throw Error('chat_display_invalid')
+   responseText=bubbles.join('\n\n')
+  }
   const ids:number[]=[]
-  for(const [role,text]of [['user',saved.message],['assistant',saved.response_text]]){
+  for(const [role,text]of [['user',saved.message],['assistant',responseText]]){
    const r=role==='assistant'&&bubbles
     ? await tx.execute({sql:'INSERT INTO conversation_history(telegram_id,character_id,role,content,display_bubbles_json) VALUES(?,?,?,?,?)',args:[saved.user_id,saved.character_id,role,text,JSON.stringify(bubbles)]})
     : await tx.execute({sql:'INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,?,?,?)',args:[saved.user_id,saved.character_id,role,text]})
@@ -191,7 +200,7 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   const pass=saved.mode==='pass'?await one(tx,'SELECT messages_used FROM message_passes WHERE id=? AND user_id=?',[saved.pass_id,saved.user_id]):null
   const count=await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])
   const {learning:_learning,text_usage:_usage,resource_policy:_resource,display_bubbles:_bubbles,mode_moment:_moment,...publicMetadata}=metadata
-  const body={...publicMetadata,...(bubbles?{display_bubbles:bubbles}:{}),conversation_style:saved.conversation_style,response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
+  const body={...publicMetadata,...(bubbles?{display_bubbles:bubbles}:{}),conversation_style:saved.conversation_style,response:responseText,user_message_id:ids[0],assistant_message_id:ids[1],
    remaining_gems:Number(user?.gems||0),remaining_bonus_gems:Number(user?.bonus_gems||0),
    hook_messages_remaining:Number(user?.hook_messages_remaining||0),used_pass:saved.mode==='pass',
    pass_id:saved.pass_id,pass_messages_used:pass?Number(pass.messages_used):undefined,

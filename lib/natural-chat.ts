@@ -13,13 +13,25 @@ const withoutStarDirections=(text:string)=>text
   .replace(/\*[^*]*\*/g,'')
   .replace(/\*[^*\n]*(?:\*|$)/gm,'')
 
-function cleanDialogue(segment:string, written = false) {
-  return withoutStarDirections(withoutFencedBlocks(segment))
+function cleanDialogue(segment:string, written = false, phoneChat = false) {
+  const unfenced=withoutFencedBlocks(segment)
+  return (phoneChat?unfenced:withoutStarDirections(unfenced))
     .split('\n')
     .filter(line=>!/^\s*(?:narrator|narrador|narraci[oó]n|narration|action|acci[oó]n|system|sistema|metadata)\s*:/i.test(line)
       && !/(?:<\s*[!/?a-z]|\x60\x60\x60|\[\[|!\[|\/api\/|^\s*[{}]|^\s*"[^"]+"\s*:|^\s*_[^\n]*_\s*$)/i.test(line)
       && (written || !/^\s*\([^\n]*\)\s*$/.test(line)))
     .join('\n').trim()
+}
+
+function withoutPhoneStarDirections(text:string) {
+  const control=/^(?:stage direction|narrat(?:or|ion)|action|thought|scene|narrador|narracion|accion|pensamiento|acotacion|gesto)\s*:/u
+  const gesture=/^(?:(?:i|she|he|they|yo|ella|el)\s+)?(?:(?:slowly|gently|softly|quietly|despacio|suavemente)\s+)?(?:smiles?|grins?|nods?|sighs?|laughs?|laughter|chuckles?|waves?|winks?|risas|sonri[oe]|asient[oe]|suspir[oa]|me rio|se rie)(?:\s+(?:softly|quietly|nervously|out loud|en voz baja|nerviosamente|despacio))?[.!…]*$/u
+  const movement=/^(?:con (?:una |la |un )?(?:sonrisa|risa|mirada|gesto|suspiro)|with (?:a |an |her |his )?(?:smile|grin|laugh|sigh|wink)|(?:i |she |he )?(?:rais(?:e|es) (?:an?|her|his|my) eyebrow|(?:wave|smile|nod)s? (?:at|to) you|hugs? you|takes? your hand|takes? a deep breath|leans? (?:in|closer|back)|sits? (?:beside|next to) you)|(?:yo )?(?:levanto una ceja|se ajusta (?:la|el) \p{L}+|me acomodo en la silla|me acerco|te abrazo|te tomo de la mano))(?:\s|[,.!?…]|$)/u
+  return text.replace(/\*\*([^*\r\n]+)\*\*|\*([^*\r\n]+)\*|\*{1,2}(\S[^*\r\n]*)(?=\r?$)/gmu,(_match,bold,italic,open)=>{
+    const content:string=bold??italic??open
+    const cue=content.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+    return control.test(cue)||gesture.test(cue)||movement.test(cue)?'':content
+  })
 }
 
 // Only classify as a stage direction when its wording signals a physical
@@ -31,14 +43,27 @@ function isStageDirection(text:string) {
     || /^(?:(?:i|she|he|they|ella|el|yo)\s+)?(?:(?:slowly|gently|softly|slightly|quietly|despacio|suavemente)\s+)?(?:lift(?:s|ing)? (?:an?|her|his|my) eyebrow|rais(?:e[sd]?|ing) (?:an?|her|his|my) eyebrow|(?:levant[oa]|alz[oa]|arque[oa]) (?:una?|la) ceja|smil(?:e[sd]?|ing)|grin(?:s|ning)?|nod(?:s|ding)?|sigh(?:s|ing)?|laugh(?:s|ing)?|chuckl(?:e[sd]?|ing)|lean(?:s|ing)? (?:in|back|closer)|sit(?:s|ting)? (?:beside|next to|down)|stand(?:s|ing)? (?:beside|next to|up)|sonri(?:o|e|endo)|asient[oe]|suspir[oa]|me rio|se rie|me acerco|se acerca|pienso para mi|thinks? to (?:myself|herself|himself))(?:\s|[,.!?]|$)/u.test(cue)
 }
 
-function cleanNaturalDialogue(segment:string) {
+const naturalAsides = /\((?:[^()]|\([^()]*\))*\)|\uFF08[^\uFF09]*\uFF09|\[[^\[\]\n]*\]/g
+const phoneAsides = new RegExp(
+  String.raw`"[^"\r\n]*"|“[^”\r\n]*”|«[^»\r\n]*»|(?<![\p{L}\p{N}])'[^'\r\n]*'|` + naturalAsides.source,
+  'gu',
+)
+
+function cleanNaturalDialogue(segment:string,phoneChat:boolean) {
+  const isDirection = (aside: string) => {
+    const cue = aside.trim()
+    if (phoneChat && /^(?:risas|laughs|laughter)\b/i.test(cue)) {
+      return /^(?:risas(?: (?:suaves|nerviosas|contenidas))?|laughs(?: (?:softly|nervously|quietly|out loud))?|laughter)[.!…]*$/iu.test(cue)
+    }
+    return isStageDirection(aside)
+  }
   return cleanDialogue(segment
     .replace(/(?:^|(?<=[\s,.!?]))_{1,2}[^_\n]+_{1,2}(?=$|[\s,.!?])/g,'')
-    .replace(/\((?:[^()]|\([^()]*\))*\)|\uFF08[^\uFF09]*\uFF09|\[[^\[\]\n]*\]/g,aside=>
-      isStageDirection(aside.slice(1,-1))?'':aside)
-    .replace(/[(\uFF08\[][^)\uFF09\]\n]*$/gm,aside=>isStageDirection(aside.slice(1))?'':aside)
+    .replace(phoneChat?phoneAsides:naturalAsides,span=>
+      /^[([\uFF08]/u.test(span)&&isDirection(span.slice(1,-1))?'':span)
+    .replace(/[(\uFF08\[][^)\uFF09\]\n]*$/gm,aside=>isDirection(aside.slice(1))?'':aside)
     .replace(/[ \t]+(?=[,.!?])/g,'')
-    .replace(/(?<=\S)[ \t]{2,}(?=\S)/g,' '), true)
+    .replace(/(?<=\S)[ \t]{2,}(?=\S)/g,' '), true,phoneChat)
 }
 
 const dialogueQuotes:Record<string,string>={'"':'"',"'":"'","“":"”","‘":"’","«":"»"}
@@ -100,13 +125,13 @@ function limitBubbleText(bubbles:string[],maxChars:number) {
   return selected
 }
 
-export function naturalBubbles(visible:string,maxChars?:number):string[] {
-  const dialogue=withoutStarDirections(withoutFencedBlocks(visible)).trim()
+export function naturalBubbles(visible:string,maxChars?:number,phoneChat=false):string[] {
+  const dialogue=(phoneChat?withoutPhoneStarDirections:withoutStarDirections)(withoutFencedBlocks(visible)).trim()
   const unwrapped=unwrapDialogue(dialogue)
   const parts=unwrapped.split(/\s*\[\[bubble\]\]\s*/gi).map(part=>{
-    const cleaned=cleanNaturalDialogue(part)
+    const cleaned=cleanNaturalDialogue(part,phoneChat)
     const message=unwrapped===dialogue?unwrapDialogue(cleaned):cleaned
-    return message===cleaned?cleaned:cleanNaturalDialogue(message)
+    return message===cleaned?cleaned:cleanNaturalDialogue(message,phoneChat)
   }).filter(Boolean)
   const bubbles=parts.length>3?[...parts.slice(0,2),parts.slice(2).join('\n\n')]:parts
   return maxChars===undefined?bubbles:limitBubbleText(bubbles,maxChars)

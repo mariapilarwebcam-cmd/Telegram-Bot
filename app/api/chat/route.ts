@@ -8,7 +8,6 @@ import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/li
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,visibleCharacterBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
 import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,readChatMoments} from '@/lib/chat-mode-context'
-import {digitalVoice} from '@/lib/chat-digital-profiles'
 import {recentPhoneRhythm,remoteChatBubbles} from '@/lib/chat-phone-presentation'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
@@ -339,7 +338,7 @@ async function bl12_POST(request: Request) {
     const personalityAt = (level: number) => composeCharacterPersonality({
       gender: character.gender, archetype: character.archetype, name: character.character_name,
       language: lang, level, channel: natural ? 'natural-chat' : 'chat',
-    })+(natural?'\n'+(digitalVoice(character.gender+'_'+character.archetype,lang)??''):'')
+    })
     const personality = personalityAt(narrativePolicy.effectiveLevel)
     const lowMessages =
       !isVip &&
@@ -457,7 +456,7 @@ async function bl12_POST(request: Request) {
         })
         contextRows=providerHistory.map(row=>sortedHistory.find(original=>original.id===row.id)!)
         providerMessages=[...providerHistory.map(({role,content})=>({role,content})),{role:'user',content:message}]
-        systemPrompt+='\n'+recentPhoneRhythm(naturalChatHistory(rhythmHistory),lang)
+        systemPrompt+=recentPhoneRhythm(providerHistory,lang,message)
       }
       if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
        if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
