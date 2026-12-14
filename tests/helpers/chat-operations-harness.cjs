@@ -11,12 +11,12 @@ function route(db,options={}){
  const sql=async(text,args=[])=>db.execute({sql:text,args})
  const chat=core()
  const naturalLoader=require('./narrative-memory-harness.cjs')
- const realNatural=naturalLoader.loader({fetch:async(_url,init)=>{
+ const realNatural=naturalLoader.loader({fetch:options.realTransport??(async(_url,init)=>{
   const payload=JSON.parse(init.body)
   counts.provider++;counts.prompt=payload.messages[0].content;counts.messages=payload.messages.slice(1)
   const content=options.provider?await options.provider(counts.prompt):'Synthetic response'
   return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
- }})('lib/ai.ts')
+ })})('lib/ai.ts')
  const queries={...real,updateLastActive:async()=>{},getReferralByReferred:async()=>null,
    getSpendState:async()=>options.rest?{level:'rest'}:null,
    getActiveSubscription:async()=>options.vip?{id:1}:null,
@@ -49,6 +49,7 @@ function route(db,options={}){
     if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'})
     return 'Synthetic response'
   }},
+  ...(options.realTransport?{'@/lib/ai':realNatural}:{}),
   '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false},
   '@/lib/commercial-opportunities':options.opportunities??{prepareCommercialOpportunity:async()=>({enabled:false})},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},

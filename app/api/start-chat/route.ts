@@ -4,6 +4,7 @@ import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { effectiveConversationStyle } from '@/lib/conversation-style'
 import { naturalOpening } from '@/lib/natural-chat-openings'
+import { hasChatOpeningStyle } from '@/lib/chat-mode-context'
 // app/api/start-chat/route.ts
 
 import { NextResponse } from 'next/server'
@@ -102,7 +103,8 @@ async function bl12_POST(request: Request) {
       await assertOnboardingReady(tx,tid)
       const preference=await tx.execute({sql:'SELECT conversation_style FROM users WHERE telegram_id=?',args:[tid]})
       if(preference.rows.length!==1)throw Error('opening_user_unavailable')
-      const natural=effectiveConversationStyle(preference.rows[0].conversation_style)==='natural'
+      const style=effectiveConversationStyle(preference.rows[0].conversation_style)
+      const natural=style==='natural'
       const openingText=natural?naturalOpening(lang,character):openingMessage
 
       // 2. Determinar método de cobro
@@ -214,17 +216,19 @@ async function bl12_POST(request: Request) {
       }
 
       // 4. Insertar mensaje de apertura DENTRO de la transacción
-      const insertResult = natural
-        ? await tx.execute({sql:"INSERT INTO conversation_history (telegram_id, character_id, role, content, display_bubbles_json) VALUES (?, ?, 'assistant', ?, ?)",
-          args:[tid,character_id,openingText,JSON.stringify([openingText])]})
-        : await tx.execute({sql:"INSERT INTO conversation_history (telegram_id, character_id, role, content) VALUES (?, ?, 'assistant', ?)",
-          args:[tid,character_id,openingText]})
+      const stamp=await hasChatOpeningStyle(tx)
+      const insertResult=await tx.execute({
+        sql:"INSERT INTO conversation_history (telegram_id, character_id, role, content, display_bubbles_json"+(stamp?', chat_opening_style':'')+
+          ") VALUES (?, ?, 'assistant', ?, ?"+(stamp?', ?':'')+")",
+        args:[tid,character_id,openingText,natural?JSON.stringify([openingText]):null,...(stamp?[style]:[])],
+      })
 
       await tx.commit()
 
       // ✅ FIX #4: Devolver datos VIP para que el frontend actualice la UI sin refresh extra
       return NextResponse.json({
         response: openingText,
+        conversation_style:style,
         ...(natural?{display_bubbles:[openingText]}:{}),
         assistant_message_id: Number(insertResult.lastInsertRowid),
         remaining_gems: newGems,

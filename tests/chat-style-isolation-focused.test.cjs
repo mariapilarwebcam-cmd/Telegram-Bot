@@ -59,7 +59,7 @@ test('changing to natural projects history before inference and recovers the cle
  const body=await response.json()
  assert.equal(response.status,200,JSON.stringify(body))
  assert.deepEqual(body.display_bubbles,['Hola.','Te leo (sin prisa).'])
- assert.ok(r.counts.messages.some(m=>m.content==='Hello.'))
+ assert.ok(r.counts.messages.every(m=>m.content!=='Hello.'))
  assert.ok(r.counts.messages.every(m=>!m.content.includes('She smiles')))
  assert.equal((await h.db.execute('SELECT content FROM conversation_history WHERE id=1')).rows[0].content,opening)
  await h.db.execute("UPDATE users SET conversation_style='immersive'")

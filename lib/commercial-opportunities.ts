@@ -79,7 +79,7 @@ function invitation(character:any,mode:string,scene:string|null,lang:string,expl
  return (lang==='en'?`${character.character_name}: ${persona}${mode==='pool'?`I have a photo ${place} that fits our conversation. Would you like to see it?`:`Would you like us to prepare a new photo ${place}? It has not been generated yet.`}`:`${character.character_name}: ${persona}${mode==='pool'?`Tengo una fotografia ${place} que encaja con nuestra conversacion. ¿Te apetece verla?`:`¿Te apetece que preparemos una foto nueva ${place}? Todavia no esta generada.`}`)+ending
 }
 /** Selection, invitation, frequency state and opportunity fact are one local SQL commit. No economics/provider. */
-export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>,input:{userId:string;character:any;level:number;messageId:number;sequence:number;text:string;contextText:string;eligible:boolean;lang:string;privateReady:boolean;f?:boolean;presentationLevel?:number;faceLevel?:number;signal?:CommercialSignal;now?:number;profile?:EconomicProfile;explicit?:boolean}){
+export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>,input:{userId:string;character:any;level:number;messageId:number;sequence:number;text:string;contextText:string;eligible:boolean;lang:string;privateReady:boolean;f?:boolean;presentationLevel?:number;faceLevel?:number;signal?:CommercialSignal;now?:number;profile?:EconomicProfile;explicit?:boolean;conversationStyle?:ConversationStyle}){
  if(!isOfficialCharacter(input.character?.gender,input.character?.archetype))return {enabled:false} as const
  if(!commercialPhotosEnabled())return {enabled:false} as const
  if(input.profile&&input.signal?.v===2&&input.signal.media==='audio')return prepareCommercialAudio(db as any,input)
@@ -138,7 +138,7 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
   if(!mediaFrame&&((!input.explicit&&!input.eligible)||!input.explicit&&(sequence-Number(control.last_offer_sequence)<COMMERCIAL_LIMITS.offerMessages||now-Number(control.last_offer_at)<COMMERCIAL_LIMITS.offerSeconds))){await tx.commit();return {enabled:true} as const}
   if(input.f&&input.signal?.scene&&contextScene(input.contextText)&&input.signal.scene!==contextScene(input.contextText)){await tx.commit();return {enabled:true} as const}
   const renderLevel=fContext?Math.min(input.presentationLevel??input.level,commercialVisualLevel(input.level,fContext.state)):input.level
-  const context=await commercialContext(tx,character,input.level,input.signal?.scene??input.contextText,input.f?{presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level}:undefined,await readPhotoConversationStyle(tx,userId))
+  const context=await commercialContext(tx,character,input.level,input.signal?.scene??input.contextText,input.f?{presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level}:undefined,input.conversationStyle??await readPhotoConversationStyle(tx,userId))
   if(mediaFrame)Object.assign(context,{media_revision:mediaFrame.revision})
   if(input.f)Object.assign(context,{f_version:1,context_revision:fContext!.revision,presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level})
   if(fContext?.state.preferences.some(t=>t.tag==='scene:'+context.scene&&t.choice==='avoid')){await tx.commit();return {enabled:true} as const}

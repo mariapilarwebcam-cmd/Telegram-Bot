@@ -190,8 +190,8 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   const used=await chatVipUsage(tx,saved.user_id)
   const pass=saved.mode==='pass'?await one(tx,'SELECT messages_used FROM message_passes WHERE id=? AND user_id=?',[saved.pass_id,saved.user_id]):null
   const count=await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])
-  const {learning:_learning,text_usage:_usage,resource_policy:_resource,display_bubbles:_bubbles,...publicMetadata}=metadata
-  const body={...publicMetadata,...(bubbles?{display_bubbles:bubbles}:{}),response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
+  const {learning:_learning,text_usage:_usage,resource_policy:_resource,display_bubbles:_bubbles,mode_moment:_moment,...publicMetadata}=metadata
+  const body={...publicMetadata,...(bubbles?{display_bubbles:bubbles}:{}),conversation_style:saved.conversation_style,response:saved.response_text,user_message_id:ids[0],assistant_message_id:ids[1],
    remaining_gems:Number(user?.gems||0),remaining_bonus_gems:Number(user?.bonus_gems||0),
    hook_messages_remaining:Number(user?.hook_messages_remaining||0),used_pass:saved.mode==='pass',
    pass_id:saved.pass_id,pass_messages_used:pass?Number(pass.messages_used):undefined,
@@ -214,7 +214,7 @@ export async function recoverChatPresentation(db:ChatSQL,op:ChatOperation,immedi
 }
 export const chatOperationStatus=(op:ChatOperation,refundedStatus=409)=>op.status==='published'&&op.presentation_json?200:op.status==='refunded'?refundedStatus:202
 export function chatOperationBody(op:ChatOperation){
- if(op.status==='published'&&op.presentation_json)return JSON.parse(op.presentation_json||op.result_json||'{}')
+ if(op.status==='published'&&op.presentation_json)return {...JSON.parse(op.presentation_json||op.result_json||'{}'),conversation_style:op.conversation_style}
  return {status:op.status==='refunded'?'refunded':'pending',request_id:op.request_id,operation_id:op.id,
   review_required:op.status==='review',reason:op.reason}
 }

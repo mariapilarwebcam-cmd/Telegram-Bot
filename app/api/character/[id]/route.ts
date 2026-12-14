@@ -1,5 +1,10 @@
 import { withPrivateRoute } from '@/lib/private-route'
 import {readDisplayBubbles} from '@/lib/natural-chat'
+import {effectiveConversationStyle} from '@/lib/conversation-style'
+import {getModeChatHistory,readChatMessageStyles} from '@/lib/chat-mode-context'
+import {resolveConversationLanguage} from '@/lib/conversation-language'
+import {naturalOpening} from '@/lib/natural-chat-openings'
+import {OPENING_LINES,renderOpeningLine} from '@/lib/constants'
 // app/api/character/[id]/route.ts
 import { NextResponse } from 'next/server'
 import {
@@ -15,6 +20,18 @@ import {
 import { db,queryOne } from '@/lib/turso'
 
 export const dynamic = 'force-dynamic'
+const HISTORY_LIMIT=50
+const noStore={headers:{'Cache-Control':'no-store'}}
+
+type HistoryMessage={id?:number;role?:string;content?:string;display_bubbles_json?:string|null;[key:string]:unknown}
+
+async function messagePresentation(messages:readonly HistoryMessage[],owner:string,characterId:number){
+  const styles=await readChatMessageStyles(db,owner,characterId,messages.map(message=>Number(message.id)))
+  return messages.map(({display_bubbles_json,...message})=>{
+    const display_bubbles=message.role==='assistant'?readDisplayBubbles(display_bubbles_json,message.content):undefined
+    return {...message,conversation_style:styles.get(Number(message.id))??null,...(display_bubbles?{display_bubbles}:{})}
+  })
+}
 
 async function bl12_GET(
   request: Request,
@@ -32,9 +49,30 @@ async function bl12_GET(
       return NextResponse.json({ error: 'ID inválido' }, { status: 400 })
     }
 
+    const paramsUrl=new URL(request.url).searchParams
+    const archiveBefore=paramsUrl.get('history_before')
+    const character=await getCharacter(characterId,tid)
+    if(!character)return NextResponse.json({error:'Personaje no encontrado'},{status:404})
+
+    if(archiveBefore!==null){
+      const before=archiveBefore==='latest'?null:Number(archiveBefore)
+      if(before!==null&&(!/^[1-9][0-9]*$/.test(archiveBefore)||!Number.isSafeInteger(before))){
+        return NextResponse.json({error:'ID invalido'},{status:400})
+      }
+      const {rows}=await db.execute({
+        sql:"SELECT * FROM conversation_history WHERE telegram_id=? AND character_id=?"+
+          (before===null?'':' AND id<?')+" ORDER BY id DESC LIMIT ?",
+        args:[tid,characterId,...(before===null?[]:[before]),HISTORY_LIMIT+1],
+      })
+      const page=rows.slice(0,HISTORY_LIMIT)
+      return NextResponse.json({
+        messages:await messagePresentation(page,tid,characterId),
+        history_before:rows.length>HISTORY_LIMIT?Number(page.at(-1)?.id):null,
+      },noStore)
+    }
+
     // ✅ Añadimos getActiveSubscription y countVipMessagesToday al Promise.all
     const [
-      character,
       messages,
       count,
       purchase,
@@ -42,29 +80,41 @@ async function bl12_GET(
       activePass,
       vipSub,
       vipMessagesToday,
+      profile,
     ] = await Promise.all([
-      getCharacter(characterId, tid),
-      getAllMessages(tid, characterId, 50),
+      getAllMessages(tid, characterId, HISTORY_LIMIT),
       countUserMessages(tid, characterId),
       getLastPurchase(tid),
       getSeenImageCount(tid, characterId),
       getActivePass(tid),
       getActiveSubscription(tid),
       countVipMessagesToday(tid),
+      queryOne<{conversation_style:string|null;language:string|null;gender:string|null}>(
+        'SELECT conversation_style,language,gender FROM users WHERE telegram_id=?',[tid]),
     ])
 
-    if (!character) {
-      return NextResponse.json({ error: 'Personaje no encontrado' }, { status: 404 })
-    }
+    const style=effectiveConversationStyle(profile?.conversation_style)
+    const modeMessages=await getModeChatHistory(db,tid,characterId,style,HISTORY_LIMIT)
+    // Retain the original window and first acquired photo for existing callers.
+    const completeMessages=[...new Map([...modeMessages,...messages]
+      .map(message=>[Number(message.id),message])).values()]
 
-    const presentationId=Number(new URL(request.url).searchParams.get('presentation_message_id'))
-    if(Number.isSafeInteger(presentationId)&&presentationId>0&&!messages?.some(message=>Number(message.id)===presentationId)){
+    const presentationId=Number(paramsUrl.get('presentation_message_id'))
+    if(Number.isSafeInteger(presentationId)&&presentationId>0&&!completeMessages.some(message=>Number(message.id)===presentationId)){
       const published=await queryOne<Record<string,any>>(
         "SELECT * FROM conversation_history WHERE id=? AND telegram_id=? AND character_id=? AND role='assistant'",
         [presentationId,tid,characterId],
       )
-      if(published)messages.push(published)
+      if(published)completeMessages.push(published)
     }
+    completeMessages.sort((a,b)=>String(a.created_at??'').localeCompare(String(b.created_at??''))||Number(a.id)-Number(b.id))
+
+    const conversationLanguage=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',profile?.language)
+      .then(result=>result.language).catch(()=>profile?.language==='en'?'en':'es')
+    const immersiveTemplate=OPENING_LINES[character.archetype]?.[conversationLanguage]
+    const styleIntro=style==='natural'?naturalOpening(conversationLanguage,character):
+      immersiveTemplate?renderOpeningLine(immersiveTemplate,character.character_name,character.gender,profile?.gender):
+      (conversationLanguage==='es'?'Elige cómo comienza la escena.':'Choose how the scene begins.')
 
     // Verificamos si el usuario tiene un Pase de Fantasía
     const fantasyPass = await queryOne<{ item_key: string }>(
@@ -84,10 +134,9 @@ async function bl12_GET(
       ...commercialState,
       commercial_events_enabled:commercialEventsEnabled,
       character,
-      messages: (messages||[]).map(({display_bubbles_json,...message})=>{
-        const display_bubbles=message.role==='assistant'?readDisplayBubbles(display_bubbles_json,message.content):undefined
-        return display_bubbles?{...message,display_bubbles}:message
-      }),
+      messages:await messagePresentation(completeMessages,tid,characterId),
+      conversation_style:style,
+      style_intro:styleIntro,
       user_message_count: count,
       is_premium: !!purchase || isVip, // ✅ Si es VIP, también es premium
       seen_image_count: seenCount,
@@ -96,7 +145,7 @@ async function bl12_GET(
       has_photo_token: Number(photoStock?.n||0)>0,
       is_vip: isVip,                        // ✅ NUEVO: Para pintar el badge VIP
       vip_messages_today: vipMessagesToday, // ✅ NUEVO: Para la barra de progreso
-    }, { headers: { 'Cache-Control': 'no-store' } })
+    },noStore)
   } catch (e: any) {
     console.error('[character/[id]] error:')
     return NextResponse.json(

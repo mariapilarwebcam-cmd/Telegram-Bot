@@ -3,17 +3,18 @@ import {readMemory,saveMemory,redactSource,suppressed,sourceGeneration,type Stat
 import {explicitFact,importantDeclarations,normalize,bytes,safeSource,type Memory,type Fact} from './narrative-memory-policy'
 import {policyFor,RESOURCE_LIMITS,type EconomicProfile} from './chat-resource-policy'
 import {verifyLearningDelta,parseLearningDelta,type LearningDelta,type LearningSource} from './narrative-learning-protocol'
+import type {ConversationStyle} from './conversation-style'
 export type LearningFrame={epoch:string;nonce:string;sources:LearningSource[]}
 export type LearningReceipt={v:2;epoch:string;status:'complete'|'invalid'|'excluded'|'paused';map:number[];delta?:LearningDelta}
 const one=async(db:SQL,sql:string,args:any[]=[]) => (await db.execute({sql,args})).rows[0] as any
-export async function prepareLearning(db:SQL,state:State|null,message:string,history:readonly any[],count:number,profile:EconomicProfile):Promise<LearningFrame|null>{
+export async function prepareLearning(db:SQL,state:State|null,message:string,history:readonly any[],count:number,profile:EconomicProfile,style?:ConversationStyle):Promise<LearningFrame|null>{
  if(!state?.enabled||state.memory.paused)return null
  const current={id:0,userId:0,text:message,excluded:!safeSource(message),contextIndex:history.length}
  const sources:LearningSource[]=[current]
  // Bounded legacy/malformed catch-up only on the existing consolidation cadence.
  if(count>0&&count%policyFor(profile).consolidate===0){
   const row=await one(db,`SELECT o.assistant_message_id AS id,o.user_message_id AS userId,h.content AS text,o.request_id,o.metadata_json FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id
-  WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>? AND (json_extract(COALESCE(o.metadata_json,'{}'),'$.learning.status') IS NULL OR json_extract(o.metadata_json,'$.learning.status')='invalid') ORDER BY o.assistant_message_id LIMIT 1`,[state.user_id,state.character_id,state.cursor])
+  WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>? AND (json_extract(COALESCE(o.metadata_json,'{}'),'$.learning.status') IS NULL OR json_extract(o.metadata_json,'$.learning.status')='invalid') ${style?'AND o.conversation_style=?':''} ORDER BY o.assistant_message_id LIMIT 1`,[state.user_id,state.character_id,state.cursor,...(style?[style]:[])])
   if(row&&sourceGeneration(row)===state.epoch){
    const masked=redactSource(state,row.userId,row.text),index=history.findIndex(m=>m.id===row.userId)
    if(!masked.excluded&&safeSource(masked.text)&&bytes(masked.text)<=RESOURCE_LIMITS.catchupBytes)sources.push({id:Number(row.id),userId:Number(row.userId),text:masked.text,...(index>=0?{contextIndex:index}:{})})

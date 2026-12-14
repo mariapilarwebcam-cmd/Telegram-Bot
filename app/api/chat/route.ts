@@ -7,11 +7,13 @@ import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commerc
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,visibleCharacterBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
-import {relevantMemory} from '@/lib/narrative-memory-selection'
+import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,readChatMoments} from '@/lib/chat-mode-context'
+import {digitalVoice} from '@/lib/chat-digital-profiles'
+import {recentPhoneRhythm,remoteChatBubbles} from '@/lib/chat-phone-presentation'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
 import {consolidateFeedback} from '@/lib/narrative-feedback'
-import {readVisualState,visualSummary,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
+import {readVisualState,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
 import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
@@ -33,7 +35,6 @@ import {
   setHookRemaining,
   setHookUsed,
   insertGemTransaction,
-  getRecentMessages,
   countUserMessages,
   insertMessages,
   getActiveSubscription,
@@ -287,7 +288,9 @@ async function bl12_POST(request: Request) {
     const isHookModeAfter = operation.mode === 'hook_initial' || operation.mode === 'hook'
     const resource=await economicProfile(db,tid,isVip),profile=resource.profile
     const historyProfile=advancedMemory||profile==='recurring_free'?profile:'new_free'
-    const rawHistory = memoryUnavailable?[]:await getRecentMessages(tid, character_id, policyFor(historyProfile).historyRows,natural)
+    const mode=natural?'natural':'immersive'
+    const historyLimit=policyFor(historyProfile).historyRows
+    const rawHistory = memoryUnavailable?[]:await getModeChatHistory(db,tid,character_id,mode,natural?Math.max(8,historyLimit):historyLimit,true)
     const userMsgCount = await countUserMessages(tid, character_id)
 
     const currentUserMsgCount = userMsgCount || 0
@@ -324,10 +327,11 @@ async function bl12_POST(request: Request) {
       return (a.id || 0) - (b.id || 0)
     })
 
+    const authorizedModeHistory=sortedHistory
     sortedHistory=selectRecentContext(sortedHistory,historyProfile)
     const messages = sortedHistory.map((m: any) => ({
       role: m.role,
-      content: m.content,
+      content: natural?m.content:immersiveTurnText(m),
     }))
     messages.push({ role: 'user', content: message })
 
@@ -335,7 +339,7 @@ async function bl12_POST(request: Request) {
     const personalityAt = (level: number) => composeCharacterPersonality({
       gender: character.gender, archetype: character.archetype, name: character.character_name,
       language: lang, level, channel: natural ? 'natural-chat' : 'chat',
-    })
+    })+(natural?'\n'+(digitalVoice(character.gender+'_'+character.archetype,lang)??''):'')
     const personality = personalityAt(narrativePolicy.effectiveLevel)
     const lowMessages =
       !isVip &&
@@ -376,7 +380,7 @@ async function bl12_POST(request: Request) {
     let systemPrompt = withResponseBudget(buildTurnPrompt(lang, intensity, newLevel.level, characterPrompt),profile,newLevel.level)
 
 
-    if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+relevantMemory(memory.memory,message,profile)
+    if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile)
     let commercialSignal:CommercialSignal|undefined
     let fFrame:Awaited<ReturnType<typeof mediaPreflight>>=null
     try{
@@ -387,7 +391,7 @@ async function bl12_POST(request: Request) {
     if(fFrame?.eligible)try{
      const photosReady=!fFrame.state.blocked.includes('photo')&&await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
      const audioReady=!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character,languageContext)
-     if(!photosReady&&!audioReady||sensitiveCommercialContext(messages))fFrame={...fFrame,eligible:false}
+      if(!photosReady&&!audioReady||sensitiveCommercialContext(messages))fFrame={...fFrame,eligible:false}
      else fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
 
      if(nextUserMsgCount%12===0){await matureCommercialExposures(db,tid,character_id);await synchronizeAudioCommerce(db,tid,character_id)}
@@ -402,6 +406,7 @@ async function bl12_POST(request: Request) {
     let contextRows=sortedHistory
     let providerHistory=sortedHistory
     let providerMessages=messages
+    let rhythmHistory=authorizedModeHistory
     try{
 
       if(advancedMemory){
@@ -410,15 +415,17 @@ async function bl12_POST(request: Request) {
         if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==memory.revision):!!admitted.current)){
           batch=null;memory=admitted.current
           if(memory){
-            const fresh=selectRecentContext(filterRecentMemory(memory,rawHistory).sort((a:any,b:any)=>(a.id||0)-(b.id||0)),profile)
+            rhythmHistory=filterRecentMemory(memory,rawHistory).sort((a:any,b:any)=>(a.id||0)-(b.id||0))
+            const fresh=selectRecentContext(rhythmHistory,historyProfile)
             sortedHistory=fresh
-            messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:m.content})),{role:'user',content:message})
+            messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:natural?m.content:immersiveTurnText(m)})),{role:'user',content:message})
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
             const identity=personalityAt(policy.effectiveLevel)
-            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)+(memory.enabled?'\n'+relevantMemory(memory.memory,message,profile):'')
+            systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)+(memory.enabled?'\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):'')
           }else{
             sortedHistory=[]
+            rhythmHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
             const identity=personalityAt(1)
@@ -443,41 +450,53 @@ async function bl12_POST(request: Request) {
       // Project only after the memory admission check, using the same authorized rows.
       contextRows=providerHistory=sortedHistory
       if(natural){
-        providerHistory=naturalChatHistory(sortedHistory)
+        providerHistory=naturalChatHistory(sortedHistory).flatMap(row=>{
+          if(row.role==='user')return [row]
+          const content=remoteChatBubbles(row.content,undefined,lang).join('\n\n')
+          return content?[{...row,content}]:[]
+        })
         contextRows=providerHistory.map(row=>sortedHistory.find(original=>original.id===row.id)!)
         providerMessages=[...providerHistory.map(({role,content})=>({role,content})),{role:'user',content:message}]
+        systemPrompt+='\n'+recentPhoneRhythm(naturalChatHistory(rhythmHistory),lang)
       }
       if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
-      if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
-      if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory);const latest=Math.max(0,...sortedHistory.map((m:any)=>Number(m.id)||0));if(visualSnapshot&&latest>visualSnapshot.through){await db.execute({sql:'UPDATE visual_context_states SET state_json=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify({v:1,fields:{}}),tid,character_id,visualSnapshot.revision]});visualSnapshot=await readVisualState(db,tid,character_id,memory)}}catch{/* Optional migration unavailable: preserve ordinary chat. */}
+       if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
+       if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory)}catch{/* Optional context never prevents ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
       if(sensitiveCommercialContext(messages)){fNonce=undefined;if(fFrame)fFrame={...fFrame,eligible:false}}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
-      if(relationship&&visualSnapshot)systemPrompt+=relationshipInstruction((relationship as RelationshipSnapshot).view)
-      if(natural){
-       const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level)})
-       responseText=generated.reply;displayBubbles=generated.bubbles
-       delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
-       if(commercialSignal){
-        const {turn,start,end}=commercialSignal.source
-        const original=contextRows[turn]?.content
-        const projected=providerMessages[turn].content
-        if(original!==undefined&&original!==projected){
-         // Projection must not make a negated or hypothetical statement eligible.
-         const quote=projected.slice(start,end)
-         const offset=original.indexOf(quote)
-         commercialSignal=offset>=0&&offset===original.lastIndexOf(quote)
-           ? validateCommercialSignal({...commercialSignal,source:{turn,start:offset,end:offset+quote.length}},contextRows)
-           : undefined
-        }
+       const moments=memory?.enabled&&!memory.memory.paused?readChatMoments(rhythmHistory,memory.epoch):undefined
+       const visualContext=visualSnapshot?await modeVisualContext(db,tid,character_id,mode,visualSnapshot):{}
+       const localScene=!natural&&moments?Object.fromEntries(Object.entries({...visualContext,...moments.scene}).filter(([,value])=>value!==null)):visualContext
+       if(relationship&&visualSnapshot){
+         const mood=moments?.emotion
+         systemPrompt+=relationshipInstruction(mood?{...mood,familiarity:0}:await modeRelationshipContext(db,tid,character_id,mode,relationship))
        }
+       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+(natural?'\nFor F in phone chat, cite only explicit multimedia interest or an activity the character texted about. Roleplay is no evidence of real-time activity.':''):''
+      if(natural){
+        const auxiliary=mediaInstruction+(visualSnapshot?visualInstruction(vNonce,{})+'\nFor the private V appendix, record only the character’s own activity explicitly shared by phone. No shared physical scene.':'')
+        const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+auxiliary,intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level),phoneBubbles:(text,max)=>remoteChatBubbles(text,max,lang)})
+       responseText=generated.reply;displayBubbles=generated.bubbles
+        delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial
+        visualDelta=generated.visual&&{...generated.visual,ops:generated.visual.ops.filter(change=>change.subject!=='both')}
+        relationshipDelta=generated.relationship
       }else if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
-       const generated=await generateCommercialChatResponse(messages,systemPrompt+(fNonce?fInstruction(fNonce,true,fHints):'')+(visualSnapshot?visualInstruction(vNonce,visualSummary(visualSnapshot)):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
+        const generated=await generateCommercialChatResponse(messages,systemPrompt+mediaInstruction+(visualSnapshot?visualInstruction(vNonce,localScene):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
        responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
       }else if(advancedMemory){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
        responseText=generated.reply;delta=generated.delta
-      }else responseText=await generateChatResponse(messages,systemPrompt,intensity,resources)
+       }else responseText=await generateChatResponse(messages,systemPrompt,intensity,resources)
+      if(commercialSignal){
+        const {turn}=commercialSignal.source
+        const original=contextRows[turn]?.content
+        const projected=providerMessages[turn]?.content
+        if(original!==undefined&&projected!==undefined&&original!==projected){
+          // Projection must not turn a negation or a hypothetical into evidence.
+          const source=originalChatSpan(commercialSignal.source,projected,original)
+          commercialSignal=source?validateCommercialSignal({...commercialSignal,source},contextRows):undefined
+        }
+      }
     }catch(error:any){
       if(!started)throw error
       if(error?.definiteNoResult===true){
@@ -488,7 +507,8 @@ async function bl12_POST(request: Request) {
       const saved=await getChatOperation(db,tid,request_id)
       return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
-    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles}:{}),is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
+    const modeMoment=memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
+    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles}:{}),mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
       learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
@@ -502,7 +522,14 @@ async function bl12_POST(request: Request) {
       const evidence=contextRows.map(({id,role,content})=>({id:Number(id),role,content}))
       evidence.push({id:Number(published.user_message_id),role:'user',content:message})
       evidence.push({id:Number(published.assistant_message_id),role:'assistant',content:responseText})
-      await applyVisualDelta(db,tid,character_id,operation!.id,visualSnapshot,visualDelta,evidence)
+      const ops=visualDelta.ops.flatMap(change=>{
+        const turn=change.source.turn
+        const projected=providerMessages[turn]?.content??responseText
+        const original=evidence[turn]?.content
+        const source=original!==undefined?originalChatSpan(change.source,projected,original):undefined
+        return source?[{...change,source}]:[]
+      })
+      await applyVisualDelta(db,tid,character_id,operation!.id,visualSnapshot,{...visualDelta,ops},evidence)
     })
     if(relationship)await afterPublishedMemory(()=>applyRelationship(db,relationship!,operation!.id,relationshipDelta,providerMessages,responseText))
     let learnedState:State|undefined
@@ -558,7 +585,7 @@ async function bl12_POST(request: Request) {
       const opportunities=await import('@/lib/commercial-opportunities')
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
-        profile,explicit:fFrame?.explicit,sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,COMMERCIAL_INTELLIGENCE_ENABLED?messages:sortedHistory),eligible:wasEligible,lang,privateReady:ready})
+        profile,explicit:fFrame?.explicit,sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode})
       if(prepared.enabled){
         if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity
           commercialOffer={id:String(o.id),mode:String(o.mode),invitation:String(o.invitation),message_id:Number(o.message_id),...('price' in o?{price:Number(o.price)}:{})}

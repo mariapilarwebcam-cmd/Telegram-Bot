@@ -1,3 +1,25 @@
+## Fase 7 · Bloque 1 · Aislamiento de conversación · 14/12/2026
+
+Bloque 1 reabierto tras las observaciones de cuatro respuestas de Maya con una burbuja y emoji, y cinco de Camila con una burbuja y presencia física en natural. Los bloques 2 y 3 conservan su aprobación. Base local publicada: `4e090896dfbc3a2f59bea756205c012257caae0a`.
+
+El turno usa el estilo de la reserva y consulta su historial antes del límite de contexto. La vista activa separa los diálogos y ofrece un historial paginado con los mensajes anteriores de procedencia desconocida. La introducción del segundo modo es visual. La primera apertura conserva su regla de consumo. El perfil escrito de los 72 personajes tiene versiones ES/EN, con ritmo y emoji según personalidad y contexto. El filtro de mensajería conserva citas, recuerdos, planes y expresiones remotas y rechaza patrones explícitos de copresencia. La presentación limita a tres burbujas y usa la racha reciente como orientación de emojis.
+
+La memoria respeta las comprobaciones existentes de admisión y supresión. El contexto momentáneo de chat se proyecta por estilo y se vincula a texto acreditado, generación de consentimiento y caducidad. D/F/V conservan su formato y la vinculación de evidencia a los turnos originales. Los derechos y los contratos de captura, síntesis y economía mantienen su formato. La migración aditiva 041 atribuye las nuevas aperturas, conserva las filas anteriores sin etiquetar y admite al escritor anterior. El propietario confirmó el 14/12/2026 la instalación y verificación en Turso Production con `{"installed":true,"verified":true,"objects":4}`.
+
+La validación inicial cubrió 1.440 combinaciones y regresiones de cambio de modo, reanudación, privacidad, cobro único, recuperación, apertura y presentación. Maya y Camila se probaron con diálogos sintéticos que reproducen los síntomas informados. Las transcripciones completas de Production no estaban disponibles. Fase 7 abierta. Fase 8 sin iniciar.
+
+### Reproducción local de la evaluación cualitativa
+
+El propietario no aprobó la evaluación de 13 llamadas. El operador original omitió el esquema local 029. `readMemoryPrivacy` devolvió `memory_schema_invalid` y la ruta excluyó el historial por privacidad, aunque los turnos ya estaban publicados con su procedencia 039. La reproducción confirma que con 029 en la copia desechable vuelven los turnos autorizados del hilo y que los cambios de modo conservan su continuidad. El operador corregido usa una cuenta sintética con nombre explícito y género femenino, mantiene el perfil gratuito inicial acreditado por el clasificador real y comprueba el contexto de cada turno.
+
+El respaldo de presentación natural separa cambios claros de intención y preserva las divisiones explícitas, la puntuación y el límite visible. Con las 13 respuestas archivadas, solo los primeros turnos de cada hilo tuvieron contexto vacío en la reproducción local. La pauta de emojis usó las respuestas recientes de Camila en natural y excluyó el modo inmersivo y las fuentes suprimidas. Las diez respuestas naturales se mostraron en una burbuja en seis casos, en dos en tres casos y en tres en un caso, con el límite visible activo. Las capturas originales quedaron intactas. Sin nuevas llamadas ni instalación de 041. La calidad conversacional con el contexto corregido sigue pendiente de una evaluación autorizada.
+
+### Segunda evaluación y separación de párrafos
+
+El propietario aprobó el aislamiento, la continuidad, la personalidad y ambos modos tras 13 turnos con DeepSeek 0731, la cuenta sintética Luis y un coste de US$0.0007191038. Camila recordó la cerveza de trigo en natural y el atlas azul en inmersivo. El ajuste posterior reconoce dobles saltos de línea fuera de citas y bloques protegidos, después del límite visible y con un máximo de tres burbujas. Los turnos naturales 6, 7, 8, 9 y 12 pasan de una a dos burbujas sin cambiar el texto persistido. Pasaron las dos pruebas focalizadas y la reproducción local de las 13 respuestas originales. Las capturas anteriores se conservan. Sin nuevas llamadas, instalación de 041 ni publicación.
+
+El Bloque 1 queda cerrado en desarrollo local con el ajuste de párrafos aprobado. El candidato sobre `4e090896dfbc3a2f59bea756205c012257caae0a` está autorizado para publicación. Queda pendiente la validación en Production. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 · Candidato integral de publicación · 12/12/2026
 
 Los bloques de conversación, fotografías y audio están cerrados funcionalmente en desarrollo local. El propietario aprobó la prueba V3 de audio. El candidato sobre `643d25631e317b8e888e086bad0bb63b4fc8b5f3` comprende 51 archivos. El inventario coincide con los parches aprobados y el cierre posterior del parser de audio. Incluye únicamente código, pruebas, un fixture de diálogos sintéticos y este estado. Las evidencias WAV, JSON de operaciones, claves, copias SQLite, operadores y cachés quedan fuera del inventario. TypeScript y `git diff --check` correctos. Se mantiene limpio el índice.

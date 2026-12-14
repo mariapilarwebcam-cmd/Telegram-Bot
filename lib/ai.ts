@@ -62,8 +62,8 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
   const shape=language==='es'
-    ? `Escribe desde tu teléfono en español. El historial y los datos visuales aportan temas, sin presencia física. No ves ni tocas al usuario. Mensajes directos, sin comillas exteriores, narración, pensamientos ni acotaciones. Conserva citas internas. Una idea breve puede bastar. Si enviarías por separado una reacción y otra idea, escribe así:\nQué bueno\n${NATURAL_BUBBLE_MARKER}\nLuego me cuentas.\nUsa hasta tres mensajes según el ritmo. Emojis ocasionales según tu voz; también vale solo texto. Maximo ${getCharLimit(level)} caracteres.`
-    : `Text from your phone in English. History and visual data give you topics, without shared physical presence. You cannot see or touch the user. Direct messages, no outer quotes, narration, thoughts or actions. Keep inner quotes. One brief thought can suffice. If a reaction and a follow-up belong in separate texts, use this format:\nNice\n${NATURAL_BUBBLE_MARKER}\nTell me later.\nUp to three messages when it flows. Occasional emoji if it fits your voice; plain text is fine. Maximum ${getCharLimit(level)} characters.`
+    ? `Escribe desde tu teléfono en español. Solo mensajes a distancia. No ves ni tocas al usuario. Recuerdos, planes y metáforas sí. Escribe sin comillas exteriores, narración, pensamientos ni acotaciones. Conserva citas internas. Una idea breve puede bastar. Separa ideas independientes, mantén juntas las frases ligadas:\nQué bueno\n${NATURAL_BUBBLE_MARKER}\nLuego me cuentas.\nUsa hasta tres mensajes. Emojis ocasionales según tu voz. Máximo ${getCharLimit(level)} caracteres.`
+    : `Text from your phone in English. You are texting at a distance. You cannot see or touch the user. Memories, plans and metaphors are fine. Direct messages, no outer quotes, narration, thoughts or actions. Keep inner quotes. One brief thought can suffice. Separate independent ideas and keep connected sentences together:\nNice\n${NATURAL_BUBBLE_MARKER}\nTell me later.\nUp to three messages. Occasional emoji if it fits your voice. Maximum ${getCharLimit(level)} characters.`
   return [shape,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
@@ -633,11 +633,11 @@ export async function generateCommercialChatResponse(messages:Array<{role:string
  throw new ChatGenerationError('chat_provider_failed',false)
 }
 
-export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
+export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions&{phoneBubbles?:(visible:string,maxChars?:number)=>string[]}){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
  let bubbles:string[]=[]
  const parsed=splitChatAuxiliary(withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text)),messages,dNonce,fNonce,vNonce,visible=>{
-  bubbles=naturalBubbles(visible,options?.maxVisibleChars)
+  bubbles=(options?.phoneBubbles??naturalBubbles)(visible,options?.maxVisibleChars)
   return bubbles.join('\n\n')
  })
  if(!parsed.reply)throw new ChatGenerationError('chat_no_publishable_dialogue',result.finishReason==='stop')

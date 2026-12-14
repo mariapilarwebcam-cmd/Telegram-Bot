@@ -17,6 +17,7 @@ import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clear
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
 import { displayDialogue, presentNaturalBubbles, validatedBubbles } from '@/lib/natural-chat'
+import {isConversationStyle,type ConversationStyle} from '@/lib/conversation-style'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
@@ -47,10 +48,17 @@ interface Message {
   id?: number
   role: 'user' | 'assistant'
   content: string
+  conversation_style?: ConversationStyle | null
   display_bubbles?:string[]
   created_at?: string
   reaction?: string | null
   individualFeedback?: number
+}
+
+// Cross-mode media keeps the authorized reference without carrying dialogue into the thread.
+function sharedChatMedia(message:Message):string|undefined {
+  if(message.role!=='assistant'||message.conversation_style)return
+  return message.content.match(/!\[[^\]]*\]\(((?:[^()]|\([^()]*\))+)\)|\[\[audio:\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*\]\]/g)?.join('\n\n')
 }
 
 const GRADIENTS = [
@@ -143,6 +151,19 @@ export default function ChatPage() {
   },[narrativeScope])
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [conversation, setConversation] = useState<{style:ConversationStyle;intro:string}>({style:'natural',intro:''})
+  const [archiveOpen,setArchiveOpen] = useState(false)
+  const [archiveBefore,setArchiveBefore] = useState<number|'latest'|null>('latest')
+  const [archiveLoading,setArchiveLoading] = useState(false)
+  const [archiveError,setArchiveError] = useState(false)
+  const archiveRequest=useRef<AbortController|null>(null)
+  const activeTranscript=messages.flatMap(message=>{
+    if(message.conversation_style===conversation.style)return [message]
+    const media=sharedChatMedia(message)
+    return media?[{...message,content:media,display_bubbles:undefined}]:[]
+  })
+  const visibleMessages=archiveOpen?messages:activeTranscript
+  const hasModeDialogue=activeTranscript.some(message=>message.conversation_style===conversation.style)
   const [commercialEnabled,setCommercialEnabled]=useState(false)
   const [commercialOffer,setCommercialOffer]=useState<{id:string;mode:string;invitation:string;message_id:number;expires_at?:number;status?:string;price?:number}|null>(null)
   const [commercialReminders,setCommercialReminders]=useState<Record<number,number>>({})
@@ -243,7 +264,7 @@ export default function ChatPage() {
   useEffect(()=>{
     if(!commercialEnabled||!commercialRoot.current)return
     return observeCommercialPhotos(commercialRoot.current.parentElement??commercialRoot.current,tgFetch,commercialSeen.current)
-  },[commercialEnabled,messages,photoBlobs,offerMetadata,commercialOpportunity,commercialReminders])
+  },[commercialEnabled,messages,photoBlobs,offerMetadata,commercialOpportunity,commercialReminders,archiveOpen,conversation.style])
   useEffect(()=>{commercialSeen.current.clear()},[user?.telegram_id,characterId])
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
@@ -407,8 +428,12 @@ export default function ChatPage() {
     setHistoryLoaded(false)
     setCharacter(null)
     setMessages([])
+    setArchiveOpen(false)
+    setArchiveBefore('latest')
+    setArchiveLoading(false)
+    setArchiveError(false)
 
-    tgFetch(`/api/character/${characterId}`)
+    tgFetch(`/api/character/${characterId}`,{cache:'no-store'})
       .then(async (res) => {
         if (!active) return
         if (!res.ok) {
@@ -424,6 +449,7 @@ export default function ChatPage() {
           setCharacter(data.character)
           setHasPhotoToken(data.has_photo_token===true)
           applyCommercialHistory(data)
+          applyStyleHistory(data)
           setNewName(getDisplayName(data.character))
         }
 
@@ -471,18 +497,20 @@ export default function ChatPage() {
         setCharacterError(lang === 'es' ? 'Error de conexión al cargar el personaje.' : 'Connection error loading character.')
         setCharacterLoading(false)
       })
-    return () => { active = false }
-  }, [characterId, user?.telegram_id, userLoading, lang])
+    return () => { active = false; archiveRequest.current?.abort(); archiveRequest.current=null }
+  }, [characterId, user?.telegram_id, userLoading, lang, sessionVersion])
 
   useEffect(() => {
+    if(archiveOpen)return
     const t = setTimeout(() => {
       endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
     }, 50)
     return () => clearTimeout(t)
-  }, [messages, loading])
+  }, [messages, loading, archiveOpen])
 
   useEffect(() => {
     const handleVisibility = () => {
+      if(archiveOpen)return
       if (document.visibilityState === 'visible') {
         setTimeout(() => {
           endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
@@ -495,7 +523,7 @@ export default function ChatPage() {
       document.removeEventListener('visibilitychange', handleVisibility)
       window.removeEventListener('focus', handleVisibility)
     }
-  }, [])
+  }, [archiveOpen])
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -521,10 +549,39 @@ export default function ChatPage() {
     setCommercialReminders(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.offer_id])))
     setCommercialReminderExpires(Object.fromEntries((data.commercial_reminders??[]).map((r:any)=>[r.message_id,r.expires_at])))
   }
+  function applyStyleHistory(data:Record<string,unknown>){
+    if(isConversationStyle(data.conversation_style)&&typeof data.style_intro==='string'){
+      setConversation({style:data.conversation_style,intro:data.style_intro})
+    }
+  }
+  async function loadArchive(before:number|'latest'){
+    if(archiveRequest.current)return
+    const controller=new AbortController()
+    archiveRequest.current=controller
+    setArchiveLoading(true)
+    setArchiveError(false)
+    try{
+      const response=await tgFetch('/api/character/'+characterId+'?history_before='+before,{
+        signal:controller.signal,cache:'no-store',redirect:'error',
+      })
+      if(!response.ok)throw Error('archive_unavailable')
+      const data=await response.json()
+      if(controller.signal.aborted)return
+      if(!Array.isArray(data.messages)||!data.messages.every((message:Message)=>
+        Number.isSafeInteger(message?.id)&&Number(message.id)>0&&['user','assistant'].includes(message.role)&&
+        typeof message.content==='string')||
+        (data.history_before!==null&&(!Number.isSafeInteger(data.history_before)||data.history_before<=0||
+          (before!=='latest'&&data.history_before>=before))))throw Error('archive_unavailable')
+      setMessages(current=>mergeOpeningMessages(current,data.messages))
+      setArchiveBefore(data.history_before)
+    }catch{if(!controller.signal.aborted)setArchiveError(true)}
+    finally{if(archiveRequest.current===controller){archiveRequest.current=null;setArchiveLoading(false)}}
+  }
   const applyOpeningHistory=(data:OpeningSnapshot)=>{
     setCharacter(data.character)
     setMessages(current=>mergeOpeningMessages(current,data.messages))
     applyCommercialHistory(data)
+    applyStyleHistory(data)
     if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
     if(data.active_pass===null||typeof data.active_pass==='object')setActivePass(data.active_pass)
     if(Number.isSafeInteger(data.user_message_count)&&data.user_message_count>=0)setTotalUserMessages(data.user_message_count)
@@ -549,7 +606,8 @@ export default function ChatPage() {
         await refresh().catch(()=>{})
       }else if(result.kind==='opened'){
         const data=result.data
-        setMessages(current=>appendUniqueMessage(current,{id:data.assistant_message_id,role:'assistant',content:data.response,display_bubbles:validatedBubbles(data.display_bubbles)}))
+        setMessages(current=>appendUniqueMessage(current,{id:data.assistant_message_id,role:'assistant',content:data.response,
+          conversation_style:isConversationStyle(data.conversation_style)?data.conversation_style:null,display_bubbles:validatedBubbles(data.display_bubbles)}))
         if(Number.isFinite(data.remaining_gems))setGems(data.remaining_gems)
         if(Number.isFinite(data.hook_messages_remaining))setHookRemaining(data.hook_messages_remaining)
         if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
@@ -610,7 +668,8 @@ export default function ChatPage() {
     
     if (!acceptPenalty && !reconcileOnly && !messages.some(m=>!m.id&&m.request_id===requestIdForView)) {
       setInput('')
-      setMessages((p) => [...p, { role: 'user', content: text,request_id:requestIdForView }])
+      setArchiveOpen(false)
+      setMessages((p) => [...p, { role: 'user', content: text,request_id:requestIdForView,conversation_style:conversation.style }])
     }
     
     setLoading(true)
@@ -668,16 +727,16 @@ export default function ChatPage() {
             setBlocked(true)
           }
         } else {
+          const turnStyle=isConversationStyle(data.conversation_style)?data.conversation_style:null
           setMessages((p)=>{
-            const copy=[...p]
+            const copy=p.filter(m=>!!m.id||m.request_id!==requestIdForView)
             if(!copy.some(m=>m.id===data.user_message_id)){
-              const optimistic=copy.findIndex(m=>m.role==='user'&&!m.id&&m.request_id===requestIdForView)
-              if(optimistic>=0)copy[optimistic]={...copy[optimistic],id:data.user_message_id}
-              else copy.push({id:data.user_message_id,role:'user',content:text})
+              copy.push({id:data.user_message_id,role:'user',content:text,conversation_style:turnStyle})
             }
             if(!copy.some(m=>m.id===data.assistant_message_id))copy.push({id:data.assistant_message_id,role:'assistant',content:data.response,
-              display_bubbles:validatedBubbles(data.display_bubbles)})
-            return copy
+              conversation_style:turnStyle,display_bubbles:validatedBubbles(data.display_bubbles)})
+            return turnStyle?copy.map(message=>(message.id===data.user_message_id||message.id===data.assistant_message_id)
+              &&!message.conversation_style?{...message,conversation_style:turnStyle}:message):copy
           })
 
           setGems(data.remaining_gems)
@@ -708,6 +767,7 @@ export default function ChatPage() {
                 if(Number(snapshot.character?.id)===characterId&&Array.isArray(snapshot.messages)){
                   setMessages(current=>mergeOpeningMessages(current,snapshot.messages))
                   applyCommercialHistory(snapshot)
+                  applyStyleHistory(snapshot)
                 }
               }
             }catch{if(!isCurrent())return}
@@ -1270,7 +1330,7 @@ export default function ChatPage() {
     finally{reactionBusy.current.delete(id)}
   }
 
-  const startPress = (i: number, e: React.PointerEvent<HTMLDivElement>) => {
+  const startPress = (messageId: number, e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('[data-reaction-ui], [data-photo-retry]')) return
     cancelPress()
     longPressFired.current = false
@@ -1281,7 +1341,7 @@ export default function ChatPage() {
       const nearTop = rect.top < 150
       const nearBottom = window.innerHeight - rect.bottom < 150
       setMenuDirection(nearTop && !nearBottom ? 'bottom' : 'top')
-      setActiveReactionMsg(i)
+      setActiveReactionMsg(messageId)
       navigator.vibrate?.(50)
     }, 400)
   }
@@ -1740,6 +1800,9 @@ export default function ChatPage() {
     ? Math.min(100, (vipMessagesToday / VIP_DAILY_MESSAGE_LIMIT) * 100)
     : 0
 
+  const immersiveIntro=conversation.style==='immersive'?
+    /^\*([^*\n]+)\*\n\n([\s\S]+)$/u.exec(conversation.intro):null
+
   return (
     <div className="chat-page">
       <header className="chat-header">
@@ -2014,6 +2077,24 @@ export default function ChatPage() {
           </div>
         </div>
       </header>
+      {historyLoaded&&<div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-xs">
+        <span>{archiveOpen?(lang==='es'?'Historial completo':'Full history'):
+          conversation.style==='natural'?(lang==='es'?'Chat natural':'Natural chat'):
+          (lang==='es'?'Modo inmersivo':'Immersive mode')}</span>
+        {(messages.length>0||archiveOpen)&&<button type="button"
+          className="rounded-lg border border-purple-700 px-3 py-2 text-purple-200"
+          aria-controls="chat-transcript" aria-expanded={archiveOpen}
+          onClick={()=>{
+            setArchiveOpen(!archiveOpen)
+            setActiveReactionMsg(null)
+            if(archiveOpen){
+              archiveRequest.current?.abort()
+            }else{
+              commercialRoot.current?.scrollTo({top:0})
+              if(archiveBefore==='latest')void loadArchive(archiveBefore)
+            }
+          }}>{archiveOpen?(lang==='es'?'Volver al chat':'Back to chat'):(lang==='es'?'Ver historial':'View history')}</button>}
+      </div>}
 
       {historyLoaded && photoPending() && <div role="status">
         {lang === 'es' ? 'Hay una foto pendiente.' : 'A photo is pending.'}
@@ -2026,7 +2107,7 @@ export default function ChatPage() {
         <button type="button" onClick={()=>requestPhotoRecovery()}>{lang==='es'?'Volver al historial':'Return to history'}</button>
       </div>}
       <div 
-        className="chat-messages" ref={commercialRoot}
+        id="chat-transcript" className="chat-messages" ref={commercialRoot}
         onClick={(e) => {
           const target = e.target as HTMLElement
           
@@ -2061,7 +2142,7 @@ export default function ChatPage() {
           }
         }}
       >
-        {characterDescription && (
+        {!archiveOpen&&characterDescription && (
           <div className="character-intro">
             <div className="character-intro-header">
               <span className="character-intro-icon">✨</span>
@@ -2075,7 +2156,28 @@ export default function ChatPage() {
           </div>
         )}
 
-        {openingNotice&&messages.length===0&&(
+        {!archiveOpen&&historyLoaded&&messages.length>0&&!hasModeDialogue&&conversation.intro&&(
+          <div className="character-intro">
+            <p className="character-intro-text whitespace-pre-wrap">
+              {immersiveIntro?<><span className="chat-action">{immersiveIntro[1]}</span>{'\n\n'}{immersiveIntro[2]}</>:conversation.intro}
+            </p>
+          </div>
+        )}
+
+        {archiveOpen&&archiveBefore!==null&&(
+          <div className="mb-4 flex flex-col items-center gap-2">
+            <button type="button" className="rounded-lg border border-purple-700 px-3 py-2 text-sm text-purple-200"
+              disabled={archiveLoading} onClick={()=>void loadArchive(archiveBefore)}>
+              {archiveLoading?(lang==='es'?'Cargando historial…':'Loading history…'):
+                archiveError?(lang==='es'?'Reintentar historial':'Retry history'):(lang==='es'?'Cargar mensajes anteriores':'Load older messages')}
+            </button>
+            {archiveError&&<p role="alert" className="text-sm text-red-300">
+              {lang==='es'?'No se pudo cargar el historial.':'Could not load the history.'}
+            </p>}
+          </div>
+        )}
+
+        {!archiveOpen&&openingNotice&&messages.length===0&&(
           <div role="status" aria-live="polite" style={{padding:16,marginBottom:16,borderRadius:12,background:'rgba(124,92,255,0.1)',fontSize:14}}>
             {openingNotice==='messages_required' ? messageBalanceActions : <>
               <p>{openingNotice==='first_reply'
@@ -2090,7 +2192,7 @@ export default function ChatPage() {
           </div>
         )}
 
-        {loading && messages.length === 0 && (
+        {!archiveOpen&&loading && visibleMessages.length === 0 && (
           <div style={{ textAlign: 'center', padding: '32px 24px' }}>
             <div className="avatar-xl" style={{ background: gradient, margin: '0 auto 16px', overflow: 'hidden', position: 'relative' }}>
               {characterAvatar ? (
@@ -2105,9 +2207,11 @@ export default function ChatPage() {
           </div>
         )}
 
-        {messages.map((m, i) => {
+        {visibleMessages.map((m, i) => {
           const isUser = m.role === 'user'
           const dialogue=isUser?undefined:displayDialogue(m.display_bubbles,m.content)
+          const audioReference=m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1]
+          const displayedContent=m.content.replace(/\[\[audio:[^\]]*\]\]/g,'')
           return (
             <div
               key={m.id ?? `tmp-${i}`} data-commercial-message-id={m.id} data-commercial-reminder-offer-id={m.id?commercialReminders[m.id]:undefined}
@@ -2127,7 +2231,7 @@ export default function ChatPage() {
                   WebkitUserSelect: 'none',
                   userSelect: 'none',
                 }}
-                onPointerDown={(e) => startPress(i, e)}
+                onPointerDown={(e) => {if(m.id)startPress(m.id, e)}}
                 onPointerMove={movePress}
                 onPointerUp={cancelPress}
                 onPointerLeave={cancelPress}
@@ -2141,20 +2245,20 @@ export default function ChatPage() {
                   {dialogue.tail&&<div className="mt-2 whitespace-pre-wrap text-sm"
                     onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
                     {...renderChatMessage(dialogue.tail.replace(/\[\[audio:[^\]]*\]\]/g,''))}/>}
-                </> : <div
+                </> : displayedContent.trim()&&<div
                   className={isUser ? 'bubble-user' : 'bubble-ai'}
                   style={{ maxWidth: '100%' }}
                   onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
-                  {...renderChatMessage(m.content.replace(/\[\[audio:[^\]]*\]\]/g,''))}
+                  {...renderChatMessage(displayedContent)}
                 />}
 
-                {m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1] &&
-                  <PrivateAudio source={m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)![1]}
+                {audioReference&&
+                  <PrivateAudio source={audioReference}
                     scope={imageScope} language={lang} characterId={characterId} />}
                 {m.reaction && (
                   <button
                     data-reaction-ui
-                    onClick={() => setActiveReactionMsg(activeReactionMsg === i ? null : i)}
+                    onClick={() => setActiveReactionMsg(activeReactionMsg===m.id ? null : m.id??null)}
                     style={{
                       position: 'absolute',
                       bottom: -14,
@@ -2175,7 +2279,7 @@ export default function ChatPage() {
                   </button>
                 )}
 
-                {activeReactionMsg === i && (
+                {m.id&&activeReactionMsg===m.id&&(
                   <>
                     <div
                       data-reaction-ui
@@ -2227,7 +2331,7 @@ export default function ChatPage() {
           )
         })}
 
-        {loading && messages.length > 0 && (
+        {!archiveOpen&&loading && visibleMessages.length>0 && (
           <div className="bubble-ai" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
             <span className="dot" />
             <span className="dot" />
