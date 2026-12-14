@@ -60,6 +60,42 @@ test('chat list orders published messages by UTC instant and keeps the matching 
 
 const formatChatTime = loadFunction('app/chats/page.tsx', 'formatChatTime', { Date })
 
+test('relationship count matches between list and chat across styles, characters and owners', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE user_characters (id INTEGER, telegram_id TEXT, character_name TEXT, archetype TEXT, gender TEXT);
+    CREATE TABLE conversation_history (id INTEGER PRIMARY KEY, telegram_id TEXT, character_id INTEGER, role TEXT, content TEXT, created_at TEXT, style TEXT);
+    INSERT INTO user_characters VALUES (1, 'owner', 'Maya', 'nurse', 'female'), (2, 'owner', 'Alex', 'actor', 'male');
+    INSERT INTO conversation_history (telegram_id,character_id,role,created_at,style) VALUES
+      ('owner',1,'assistant','2026-12-10 12:00:00','natural'),
+      ('owner',2,'assistant','2026-12-10 12:00:00','immersive'),
+      ('owner',1,'system','2026-12-10 12:00:00',null),
+      ('other',1,'user','2026-12-10 12:00:00','natural');
+  `)
+  const insert = db.prepare("INSERT INTO conversation_history (telegram_id,character_id,role,created_at,style) VALUES ('owner',?,'user','2026-12-11 12:00:00',?)")
+  for (const [character, count] of [[1,28],[2,40]]) {
+    for (let turn = 0; turn < count; turn++) insert.run(character, [null,'natural','immersive'][turn % 3])
+  }
+  const countUserMessages = loadFunction('lib/db-queries.ts', 'countUserMessages', {
+    queryOne: async (sql, args) => db.prepare(sql).get(...args),
+  })
+  const getChatListData = loadFunction('lib/db-queries.ts', 'getChatListData', {
+    query: async (sql, args) => db.prepare(sql).all(...args),
+  })
+  const {getLevelFromMessages,getNextLevelThreshold} = require('./helpers/narrative-memory-harness.cjs').loader()('lib/levels.ts')
+  const chats = await getChatListData('owner')
+  for (const [character, count, badge, next] of [[1,28,'levelClose',40],[2,40,'levelIntimate',90]]) {
+    const chatCount = await countUserMessages('owner', character)
+    const listCount = chats.find(chat => chat.id === character).messageCount
+    assert.equal(chatCount, count)
+    assert.equal(listCount, chatCount)
+    const level = getLevelFromMessages(listCount)
+    assert.equal(level.badgeKey, badge)
+    assert.equal(getNextLevelThreshold(level.level), next)
+  }
+})
+
 test('the latest chat and the explicitly selected Home character can differ', async t => {
   const db = new DatabaseSync(':memory:')
   t.after(() => db.close())

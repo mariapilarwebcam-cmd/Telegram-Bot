@@ -53,7 +53,7 @@ function nodes(node) {
 
 function text(node) {
   if (Array.isArray(node)) return node.map(text).join('')
-  return typeof node === 'string' ? node : node?.props ? text(node.props.children) : ''
+  return typeof node === 'string' || typeof node === 'number' ? String(node) : node?.props ? text(node.props.children) : ''
 }
 
 function button(tree, name) {
@@ -61,6 +61,45 @@ function button(tree, name) {
   assert.ok(found, name)
   return found.props
 }
+
+test('chat context card stays out of the transcript while the opening and history remain available', () => {
+  assert.doesNotMatch(chat, /character-intro-badge|characterDescription|ABOUT HIM|ABOUT HER/)
+  assert.match(element('div','conversation.intro'), /immersiveIntro/)
+  assert.match(element('button','aria-controls="chat-transcript"'), /Ver historial.*View history/)
+})
+
+test('chat header derives relationship progress from the published count even when recovery omits the level threshold', () => {
+  const levels = require('./helpers/narrative-memory-harness.cjs').loader()('lib/levels.ts')
+  const declarations = ['currentLevel', 'nextLevelAt', 'levelProgressPercent'].map(name =>
+    'const ' + findSource(node => ts.isVariableDeclaration(node) && node.name.getText(ast) === name))
+  const applyCount = findSource(node => ts.isFunctionDeclaration(node) && node.name?.text === 'applyPublishedMessageCount')
+  const progress = element('span','{totalUserMessages}/{nextLevelAt}')
+  const badge = element('span','t[currentLevel.badgeKey')
+  const { exports, context } = load(
+    applyCount + '\nexports.applyCount=applyPublishedMessageCount\nexports.header=()=>{\n' +
+    declarations.join('\n') + '\nreturn {badge:(' + badge + '),progress:nextLevelAt===null?null:(' + progress + '),levelProgressPercent}}',
+    {
+      ...levels,
+      lang:'es',
+      totalUserMessages:28,
+      t:{levelClose:'Cercanos',levelIntimate:'Íntimos',levelSpecial:'Especial'},
+      setTotalUserMessages:update=>{context.totalUserMessages=update(context.totalUserMessages)},
+    },
+  )
+  const readHeader = () => [text(exports.header().badge), text(exports.header().progress)]
+  assert.deepEqual(readHeader(), ['Cercanos', '28/40 Nivel'])
+  assert.equal(exports.header().levelProgressPercent, 70)
+  exports.applyCount(40)
+  exports.applyCount(28)
+  exports.applyCount(undefined)
+  assert.deepEqual(readHeader(), ['Íntimos', '40/90 Nivel'])
+  context.lang='en'
+  assert.equal(text(exports.header().progress), '40/90 Level')
+  exports.applyCount(90)
+  assert.deepEqual(readHeader(), ['Especial', ''])
+  assert.match(chat, /applyPublishedMessageCount\(snapshot\.user_message_count\)/)
+  assert.doesNotMatch(chat, /data\.next_level_at|setLevelProgress/)
+})
 
 test('the archive remains accessible without a standalone history notice in ES and EN', () => {
   const archiveControl = element('button','aria-controls="chat-transcript"')

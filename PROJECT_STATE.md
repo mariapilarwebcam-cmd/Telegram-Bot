@@ -1,5 +1,15 @@
 ## Fase 7 · Bloque 1 · Aislamiento de conversación · 14/12/2026
 
+### Revisión focalizada de la cabecera y el contexto visible
+
+GitHub `main` verificado en `af4fd1c818a26a2bcc4b41eb5227bfa470fa4b8c`. El trabajo continúa sobre el candidato local aprobado `e6bbcd0cef1b22e67b34686a91b71f8d2df4b03e` en `work/chat-independent-review`. Se retiró la tarjeta informativa «Sobre ella / Sobre él» del cuerpo de la conversación. La apertura de estilo, el acceso y la paginación del historial y los controles de memoria y privacidad se conservan.
+
+La diferencia original de umbrales del listado ya estaba corregida en el candidato local y sigue presente en el SHA publicado. Quedaba un segundo desfase en el chat: el distintivo usaba el conteo persistido y la barra mantenía otro estado que dependía de `next_level_at`. Una recuperación puede omitir ese campo. Ahora ambos derivan del mismo conteo de mensajes publicados del usuario por personaje, sumando los dos modos y el historial previo, y de los umbrales de `lib/levels.ts`. El distintivo de relación también se muestra junto al de VIP. Tres pruebas focalizadas, TypeScript y `git diff --check` pasaron. El caso de Maya a 28 mensajes muestra Cercanos y 28/40 y se verificó otro personaje en el umbral de 40.
+
+Se conservan las 18 pruebas acreditadas del candidato anterior, las dos de Home y la muestra cualitativa aprobada. La evidencia local de concordancia cubre la frase reportada con género masculino persistido en SQLite. Quedan por comprobar la concordancia, la concreción de recomendaciones y el ritmo del parche posterior en la Mini App, además de Home tras reabrirla y la actualización de progreso al recuperar un turno. No se dispone del género persistido ni de la respuesta original del caso de Production.
+
+Lanzamiento solo inmersivo evaluado, sin cambios de modo. La vía reversible es ocultar el selector en registro y Ajustes y aplicar una política de lanzamiento del lado servidor al iniciar, admitir y leer hilos activos. Conservar la preferencia guardada, el historial paginado y los estilos ya fijados en las operaciones pendientes. El endpoint de preferencias y el registro deben respetar la pausa aunque el cliente esté desactualizado. Revisar la propagación del estilo a nuevas ofertas y los consumidores compartidos de foto y audio antes de adoptar la política. La pausa no requiere una migración ni reclasificar mensajes. Fase 7 abierta. Fase 8 sin iniciar.
+
 ### Correcciones locales sobre el cierre publicado
 
 La rama independiente `work/chat-independent-review` partió de `af4fd1c818a26a2bcc4b41eb5227bfa470fa4b8c`. Se retiró la etiqueta informativa del historial del chat y se conservaron el botón de acceso, la paginación y la separación por estilo. El listado usaba umbrales antiguos y mostraba Amigos a los 28 mensajes. Usa ahora los niveles de `lib/levels.ts`, igual que la conversación, que sigue mostrando Cercanos y 28/40.

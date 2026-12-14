@@ -31,7 +31,6 @@ import {
   GEM_COSTS,
   getDisplayName,
   getCharacterImageUrl,
-  getCharacterDescription,
   VIP_DAILY_MESSAGE_LIMIT,
 } from '@/lib/constants'
 import { getLevelFromMessages, getNextLevelThreshold, getImageCost, getAudioCost } from '@/lib/levels'
@@ -284,11 +283,6 @@ export default function ChatPage() {
   const [lowGemsWarning, setLowGemsWarning] = useState(false)
   const [lowGemsCount, setLowGemsCount] = useState(0)
 
-  const [levelProgress, setLevelProgress] = useState<{ current: number; next: number | null }>({
-    current: 0,
-    next: 15,
-  })
-
   const [rotationIndex, setRotationIndex] = useState(0)
 
   const [levelUpModal, setLevelUpModal] = useState<{
@@ -476,13 +470,7 @@ export default function ChatPage() {
         if (data.is_vip !== undefined) setIsVip(!!data.is_vip)
         if (data.vip_messages_today !== undefined) setVipMessagesToday(data.vip_messages_today)
 
-        const count = data.user_message_count || 0
-        setTotalUserMessages(count)
-
-        setLevelProgress({
-          current: count,
-          next: getNextLevelThreshold(getLevelFromMessages(count).level),
-        })
+        setTotalUserMessages(data.user_message_count ?? 0)
 
         setCharacterLoading(false)
         setHistoryLoaded(true)
@@ -550,6 +538,11 @@ export default function ChatPage() {
       setConversation({style:data.conversation_style,intro:data.style_intro})
     }
   }
+  function applyPublishedMessageCount(count: unknown) {
+    if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) {
+      setTotalUserMessages(previous => Math.max(previous, count))
+    }
+  }
   async function loadArchive(before:number|'latest'){
     if(archiveRequest.current)return
     const controller=new AbortController()
@@ -580,7 +573,7 @@ export default function ChatPage() {
     applyStyleHistory(data)
     if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
     if(data.active_pass===null||typeof data.active_pass==='object')setActivePass(data.active_pass)
-    if(Number.isSafeInteger(data.user_message_count)&&data.user_message_count>=0)setTotalUserMessages(data.user_message_count)
+    applyPublishedMessageCount(data.user_message_count)
     if(Number.isSafeInteger(data.vip_messages_today))setVipMessagesToday(data.vip_messages_today)
     setHistoryLoaded(true)
   }
@@ -737,7 +730,7 @@ export default function ChatPage() {
 
           setGems(data.remaining_gems)
           setHookRemaining(data.hook_messages_remaining ?? 0)
-          setTotalUserMessages(prev=>Math.max(prev,data.total_user_messages))
+          applyPublishedMessageCount(data.total_user_messages)
           
           if (typeof data.remaining_bonus_gems === 'number') {
             await refresh()
@@ -764,6 +757,7 @@ export default function ChatPage() {
                   setMessages(current=>mergeOpeningMessages(current,snapshot.messages))
                   applyCommercialHistory(snapshot)
                   applyStyleHistory(snapshot)
+                  applyPublishedMessageCount(snapshot.user_message_count)
                 }
               }
             }catch{if(!isCurrent())return}
@@ -781,13 +775,6 @@ export default function ChatPage() {
             if (typeof data.vip_messages_today === 'number') {
               setVipMessagesToday(data.vip_messages_today)
             }
-          }
-
-          if (data.total_user_messages !== undefined) {
-            setLevelProgress(prev=>data.total_user_messages<prev.current?prev:{
-              current: data.total_user_messages,
-              next: data.next_level_at ?? null,
-            })
           }
 
           if(data.level_up&&data.new_level&&data.new_level_badge)setLevelUpModal({level:data.new_level,badgeKey:data.new_level_badge})
@@ -1760,7 +1747,6 @@ export default function ChatPage() {
     />
   )
   const characterAvatar = getCharacterImageUrl(character.archetype, character.gender)
-  const characterDescription = getCharacterDescription(character.archetype, character.gender, lang)
 
   const isFirstImage = seenImageCount === 0
   const fantasyPassReady = canUseFantasyPass()
@@ -1782,15 +1768,8 @@ export default function ChatPage() {
     headerBadgeVariant = 'low-gems'
   }
 
-  const showLevelProgress =
-    levelProgress.next !== null &&
-    levelProgress.current < levelProgress.next &&
-    levelProgress.current > 0
-
-  const levelProgressPercent =
-    levelProgress.next && levelProgress.next > 0
-      ? Math.min(100, (levelProgress.current / levelProgress.next) * 100)
-      : 0
+  const nextLevelAt = getNextLevelThreshold(currentLevel.level)
+  const levelProgressPercent = nextLevelAt ? Math.min(100, totalUserMessages / nextLevelAt * 100) : 0
 
   const vipUsagePercent = isVip
     ? Math.min(100, (vipMessagesToday / VIP_DAILY_MESSAGE_LIMIT) * 100)
@@ -1833,7 +1812,10 @@ export default function ChatPage() {
             {displayName}
           </p>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-            {isVip ? (
+            <span className="level-badge" style={{ color: currentLevel.color, background: `${currentLevel.color}20` }}>
+              {t[currentLevel.badgeKey as keyof typeof t]}
+            </span>
+            {isVip && (
               <span
                 className="level-badge"
                 style={{
@@ -1846,10 +1828,6 @@ export default function ChatPage() {
                 }}
               >
                 👑 VIP
-              </span>
-            ) : (
-              <span className="level-badge" style={{ color: currentLevel.color, background: `${currentLevel.color}20` }}>
-                {t[currentLevel.badgeKey as keyof typeof t]}
               </span>
             )}
 
@@ -1903,13 +1881,13 @@ export default function ChatPage() {
               </div>
             )}
 
-            {showLevelProgress && (
+            {nextLevelAt !== null && totalUserMessages > 0 && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                 <div style={{ flex: 1, height: 3, background: 'rgba(168, 85, 247, 0.15)', borderRadius: 2, overflow: 'hidden', maxWidth: 70 }}>
                   <div style={{ height: '100%', width: `${levelProgressPercent}%`, background: 'linear-gradient(90deg, #a855f7, #ec4899)', transition: 'width 0.4s ease' }} />
                 </div>
                 <span style={{ fontSize: 9, color: '#8b8b9e', fontWeight: 600, letterSpacing: '0.02em' }}>
-                  {levelProgress.current}/{levelProgress.next} Nivel
+                  {totalUserMessages}/{nextLevelAt} {lang === 'es' ? 'Nivel' : 'Level'}
                 </span>
               </div>
             )}
@@ -2135,20 +2113,6 @@ export default function ChatPage() {
           }
         }}
       >
-        {!archiveOpen&&characterDescription && (
-          <div className="character-intro">
-            <div className="character-intro-header">
-              <span className="character-intro-icon">✨</span>
-              <span className="character-intro-badge">
-                {lang === 'es'
-                  ? (character.gender === 'male' ? 'SOBRE ÉL' : 'SOBRE ELLA')
-                  : (character.gender === 'male' ? 'ABOUT HIM' : 'ABOUT HER')}
-              </span>
-            </div>
-            <p className="character-intro-text">{characterDescription}</p>
-          </div>
-        )}
-
         {!archiveOpen&&historyLoaded&&messages.length>0&&!hasModeDialogue&&conversation.intro&&(
           <div className="character-intro">
             <p className="character-intro-text whitespace-pre-wrap">
