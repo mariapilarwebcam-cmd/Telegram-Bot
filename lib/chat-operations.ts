@@ -217,13 +217,18 @@ export async function chatPresentation(db:ChatSQL,op:ChatOperation,body:Row){
 export async function recoverChatPresentation(db:ChatSQL,op:ChatOperation,immediate=false){
  const age=Date.now()-Date.parse(op.updated_at.replace(' ','T')+'Z')
  if(op.status==='published'&&!op.presentation_json&&(immediate||Number.isFinite(age)&&age>=120000)){
-  return chatPresentation(db,op,{...JSON.parse(op.result_json||'{}'),refresh_presentation:true})
+  const body=JSON.parse(op.result_json||'{}')
+  if(body.commercial_diagnostic?.code==='pending')body.commercial_diagnostic={code:'offer_not_finalized'}
+  return chatPresentation(db,op,{...body,refresh_presentation:true})
  }
  return op
 }
 export const chatOperationStatus=(op:ChatOperation,refundedStatus=409)=>op.status==='published'&&op.presentation_json?200:op.status==='refunded'?refundedStatus:202
 export function chatOperationBody(op:ChatOperation){
- if(op.status==='published'&&op.presentation_json)return {...JSON.parse(op.presentation_json||op.result_json||'{}'),conversation_style:op.conversation_style}
+ if(op.status==='published'&&op.presentation_json){
+  const {commercial_diagnostic:_diagnostic,...body}=JSON.parse(op.presentation_json||op.result_json||'{}')
+  return {...body,conversation_style:op.conversation_style}
+ }
  return {status:op.status==='refunded'?'refunded':'pending',request_id:op.request_id,operation_id:op.id,
   review_required:op.status==='review',reason:op.reason}
 }

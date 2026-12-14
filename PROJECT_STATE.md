@@ -1,5 +1,15 @@
 ## Fase 7 · Bloque 1 · Aislamiento de conversación · 14/12/2026
 
+### Variación del chat natural y solicitudes fotográficas
+
+Candidato local sobre `5beef004833a8c09ca2c80da234bf9064dd05550`. Dos selecciones independientes por ID de operación orientan emojis (75/23/2) y burbujas (45/40/15). La presentación conserva los marcadores explícitos y solo agrupa o separa ideas en límites ya admisibles. Puede eliminar caras de adorno que repiten una risa o alegría ya escritas. Conserva el texto con significado, los grafemas completos y la presentación persistida. Si una variante desplaza evidencia de salida válida, se conserva la presentación anterior a esa variación. Los cinco niveles naturales ES/EN diferencian iniciativa y expresión de afecto bajo los límites de la relación. La repetición de temas laborales se comprueba en el historial natural ya autorizado, manteniendo el presupuesto de contexto.
+
+Un clasificador ES/EN de solicitudes fotográficas naturales se comparte entre preflight, evidencia F y reconocimiento de petición positiva. Las expresiones ambiguas no reciben trato explícito y las negativas no habilitan ofertas. Se conservan vetos, ventanas, privilegios económicos y familiaridad emocional en cero. Los códigos de diagnóstico se guardan únicamente en JSON ya existente de la operación. La API pública no los devuelve y no se guardan citas ni prompts en el diagnóstico.
+
+Pasaron siete pruebas nuevas de variación, progresión, detección, evidencia y recuperación con SQLite y proveedor simulado. Pendiente de aprobación y una comprobación breve en Telegram para evaluar la variación real, contrastar un caso bilingüe positivo con una insinuación y un rechazo, y reabrir el chat para comparar la presentación. No se realizaron inferencias pagadas, cambios remotos, commit ni despliegue. Fase 7 abierta. Fase 8 sin iniciar.
+
+El cierre de la revisión exige que la fotografía sea el objeto de la petición ES/EN. Pedir instrucciones, otro objeto o una conversación sobre fotos no activa la vía explícita. Los bloqueos de preflight ya se registran aunque no se solicite F, y los descartes internos distinguen preferencias, afinidad, escenas incompatibles y política. Se conservan los controles de consentimiento y economía. Pasaron seis pruebas directamente afectadas, incluidas tres nuevas, TypeScript y `git diff --check`. Queda pendiente la comprobación funcional en Telegram tras una publicación autorizada.
+
 ### Ajuste focalizado de naturalidad
 
 Base publicada `6213aa45c4bef227043466623d037cedf96d2d3a`. En `recurring_free`, el contexto del proveedor suele contener un solo turno previo del personaje. La pauta de emojis se activaba desde dos y por ello podía quedar inoperante. Ahora deriva una señal desde la primera respuesta reciente del personaje con emoji y la refuerza si detecta repetición. Usa la ventana ya autorizada del mismo hilo después de las exclusiones de privacidad. El proveedor conserva el mismo presupuesto y los mismos turnos de contexto. No se eliminan emojis de la respuesta.

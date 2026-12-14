@@ -9,7 +9,7 @@ import {prepareCommercialAudio} from './commercial-audio'
 import type {EconomicProfile} from './chat-resource-policy'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,readCommercialContext,commercialVisualLevel,revalidateCommercialTerms,commercialAcceptanceReady} from './commercial-context'
 import {commercialInvitation} from './commercial-copy'
-import type {CommercialSignal} from './commercial-signals'
+import {naturalPhotoIntent,type CommercialSignal,type CommercialBlockReason} from '@/lib/commercial-signals'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady,commercialPhotoGenerationReady } from '@/lib/commercial-events'
 import { loadCommercialLearning,commercialAffinity,knownReuseCost,commercialExperiment,LEARNING_POLICY,type CommercialExperiment } from '@/lib/commercial-learning'
@@ -79,9 +79,9 @@ function invitation(character:any,mode:string,scene:string|null,lang:string,expl
  return (lang==='en'?`${character.character_name}: ${persona}${mode==='pool'?`I have a photo ${place} that fits our conversation. Would you like to see it?`:`Would you like us to prepare a new photo ${place}? It has not been generated yet.`}`:`${character.character_name}: ${persona}${mode==='pool'?`Tengo una fotografia ${place} que encaja con nuestra conversacion. ¿Te apetece verla?`:`¿Te apetece que preparemos una foto nueva ${place}? Todavia no esta generada.`}`)+ending
 }
 /** Selection, invitation, frequency state and opportunity fact are one local SQL commit. No economics/provider. */
-export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>,input:{userId:string;character:any;level:number;messageId:number;sequence:number;text:string;contextText:string;eligible:boolean;lang:string;privateReady:boolean;f?:boolean;presentationLevel?:number;faceLevel?:number;signal?:CommercialSignal;now?:number;profile?:EconomicProfile;explicit?:boolean;conversationStyle?:ConversationStyle}){
+export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>,input:{userId:string;character:any;level:number;messageId:number;sequence:number;text:string;contextText:string;eligible:boolean;lang:string;privateReady:boolean;f?:boolean;presentationLevel?:number;faceLevel?:number;signal?:CommercialSignal;now?:number;profile?:EconomicProfile;explicit?:boolean;conversationStyle?:ConversationStyle;onBlocked?:(reason:CommercialBlockReason)=>void}){
  if(!isOfficialCharacter(input.character?.gender,input.character?.archetype))return {enabled:false} as const
- if(!commercialPhotosEnabled())return {enabled:false} as const
+ if(!commercialPhotosEnabled()){input.onBlocked?.('storage');return {enabled:false} as const}
  if(input.profile&&input.signal?.v===2&&input.signal.media==='audio')return prepareCommercialAudio(db as any,input)
  const storageReady=input.privateReady&&await commercialPhotoStorageReady()&&(!input.f||await commercialAcceptanceReady(db as any))
  const generationReady=storageReady&&await commercialPhotoGenerationReady(input.character)
@@ -93,26 +93,29 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
   if(existing.rows.length){const rejected=input.f?await tx.execute({sql:"SELECT id FROM commercial_events WHERE user_id=? AND character_id=? AND kind='explicit_rejection' AND operation_ref=? LIMIT 1",args:[userId,characterId,'opportunity:'+existing.rows[0].id]}):{rows:[]};await tx.rollback();if(rejected.rows.length)return {enabled:true} as const;const row=existing.rows[0];if(row.status==='ready'&&Number(row.expires_at)<=now)return {enabled:true} as const;return (storageReady&&(row.mode==='generate'?generationReady:commercialPhotoPoolEnabled()))?{enabled:true,opportunity:row} as const:{enabled:true} as const}
   await tx.execute({sql:'INSERT OR IGNORE INTO commercial_controls(user_id,character_id) VALUES(?,?)',args:[userId,characterId]})
   const mediaFrame=input.profile?await mediaPreflight(tx,userId,characterId,input.profile,sequence,input.explicit===true):null
-  if(input.profile&&!mediaFrame?.eligible){await tx.rollback();return {enabled:true} as const}
-  if(mediaFrame?.state.blocked.includes('photo')){await tx.rollback();return {enabled:true} as const}
+  if(input.profile&&!mediaFrame?.eligible){input.onBlocked?.(mediaFrame?.reason??'schema');await tx.rollback();return {enabled:true} as const}
+  if(mediaFrame?.state.blocked.includes('photo')){input.onBlocked?.('preference');await tx.rollback();return {enabled:true} as const}
   if(!input.explicit&&await mediaSchema(tx)){
    const preference=await commercialState(tx,userId,characterId)
    if(preference.state.vip_photo_pause&&(await vipPhotoOfferAccess(tx,userId,true,now)).ordinaryPhotosPaused){
-    await tx.rollback();return {enabled:true} as const
+    input.onBlocked?.('preference');await tx.rollback();return {enabled:true} as const
    }
   }
   const intent=photoIntent(input.text)
   if(!input.f&&(intent.negative||intent.positive))await tx.execute({sql:'UPDATE commercial_controls SET blocked=? WHERE user_id=? AND character_id=?',args:[intent.negative?1:0,userId,characterId]})
   const control=(await tx.execute({sql:'SELECT * FROM commercial_controls WHERE user_id=? AND character_id=?',args:[userId,characterId]})).rows[0]
-  if(Number(control.blocked)||!storageReady){await tx.commit();return {enabled:true} as const}
+  if(Number(control.blocked)||!storageReady){input.onBlocked?.(Number(control.blocked)?'preference':'storage');await tx.commit();return {enabled:true} as const}
   const fContext=input.f?await readCommercialContext(tx,userId,characterId):null
-  if(input.f&&(!COMMERCIAL_INTELLIGENCE_ENABLED||input.signal?.fit!=='yes'||fContext?.blocked)){await tx.commit();return {enabled:true} as const}
+  if(input.f&&(!COMMERCIAL_INTELLIGENCE_ENABLED||input.signal?.fit!=='yes'||fContext?.blocked)){
+    input.onBlocked?.(fContext?.blocked?'preference':'policy');await tx.commit();return {enabled:true} as const
+  }
   const rejected=await tx.execute({sql:"SELECT created_at FROM commercial_events WHERE user_id=? AND character_id=? AND kind='explicit_rejection' ORDER BY id DESC LIMIT 1",args:[userId,characterId]})
-  const cooling=!intent.positive&&rejected.rows.length&&now-Number(rejected.rows[0].created_at)<86400
-  if(cooling){await tx.commit();return {enabled:true} as const}
+  const positive=input.f&&input.conversationStyle==='natural'?naturalPhotoIntent(input.text)==='positive':intent.positive
+  const cooling=!(input.f&&input.conversationStyle==='natural'?input.explicit&&positive:positive)&&rejected.rows.length&&now-Number(rejected.rows[0].created_at)<86400
+  if(cooling){input.onBlocked?.('cooldown');await tx.commit();return {enabled:true} as const}
   const experiment=commercialExperiment({userId,characterId})
   // One reminder per offer ever; at most one per character/day, and never an inferred rejection.
-  if((!input.f||(fContext?.state.pace.value==='usual'&&fContext.state.preferences.length===0))&&!intent.positive&&now-Number(control.last_reminder_at)>=COMMERCIAL_LIMITS.reminderSeconds&&sequence-Number(control.last_offer_sequence)>=COMMERCIAL_LIMITS.offerMessages){
+  if((!input.f||(fContext?.state.pace.value==='usual'&&fContext.state.preferences.length===0))&&!positive&&now-Number(control.last_reminder_at)>=COMMERCIAL_LIMITS.reminderSeconds&&sequence-Number(control.last_offer_sequence)>=COMMERCIAL_LIMITS.offerMessages){
    const epoch=await commercialEpoch(tx)
    const offer=await tx.execute({sql:`SELECT o.*,a.photo_id FROM photo_offers o JOIN photo_asset_aliases a ON a.image_id=o.image_id
     WHERE o.user_id=? AND o.character_id=? AND (o.source IS NOT 'pool' OR ?=1) AND o.state='locked' AND o.id>? AND o.image_id>? AND typeof(o.created_at)='integer' AND o.created_at>0 AND o.created_at<=9007199254740991 AND o.created_at<=? AND o.created_at>=?
@@ -135,22 +138,32 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
     await tx.execute({sql:'UPDATE commercial_controls SET last_reminder_at=?,last_offer_sequence=?,last_offer_at=? WHERE user_id=? AND character_id=?',args:[now,sequence,now,userId,characterId]})
     await tx.execute({sql:'UPDATE conversation_history SET content=content||? WHERE id=?',args:['\n\n'+text,messageId]});await tx.commit();return {enabled:true,reminder:{offer_id:Number(o.id),message_id:messageId,text,expires_at:Math.min(now+86400,Number(o.created_at)+86400)}} as const}
   }
-  if(!mediaFrame&&((!input.explicit&&!input.eligible)||!input.explicit&&(sequence-Number(control.last_offer_sequence)<COMMERCIAL_LIMITS.offerMessages||now-Number(control.last_offer_at)<COMMERCIAL_LIMITS.offerSeconds))){await tx.commit();return {enabled:true} as const}
-  if(input.f&&input.signal?.scene&&contextScene(input.contextText)&&input.signal.scene!==contextScene(input.contextText)){await tx.commit();return {enabled:true} as const}
+  if(!mediaFrame&&((!input.explicit&&!input.eligible)||!input.explicit&&(sequence-Number(control.last_offer_sequence)<COMMERCIAL_LIMITS.offerMessages||now-Number(control.last_offer_at)<COMMERCIAL_LIMITS.offerSeconds))){
+    input.onBlocked?.(!input.eligible?'policy':'cooldown');await tx.commit();return {enabled:true} as const
+  }
+  if(input.f&&input.signal?.scene&&contextScene(input.contextText)&&input.signal.scene!==contextScene(input.contextText)){
+    input.onBlocked?.('scene');await tx.commit();return {enabled:true} as const
+  }
   const renderLevel=fContext?Math.min(input.presentationLevel??input.level,commercialVisualLevel(input.level,fContext.state)):input.level
   const context=await commercialContext(tx,character,input.level,input.signal?.scene??input.contextText,input.f?{presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level}:undefined,input.conversationStyle??await readPhotoConversationStyle(tx,userId))
   if(mediaFrame)Object.assign(context,{media_revision:mediaFrame.revision})
   if(input.f)Object.assign(context,{f_version:1,context_revision:fContext!.revision,presentationLevel:renderLevel,faceLevel:input.faceLevel??input.level})
-  if(fContext?.state.preferences.some(t=>t.tag==='scene:'+context.scene&&t.choice==='avoid')){await tx.commit();return {enabled:true} as const}
+  if(fContext?.state.preferences.some(t=>t.tag==='scene:'+context.scene&&t.choice==='avoid')){
+    input.onBlocked?.('preference');await tx.commit();return {enabled:true} as const
+  }
   if(input.f){const pending=await tx.execute({sql:"SELECT pending.id FROM commercial_opportunities pending WHERE user_id=? AND character_id=? AND status IN('ready','started') AND (status='started' OR expires_at>?) AND (status='started' OR NOT EXISTS(SELECT 1 FROM commercial_events rejected WHERE rejected.user_id=pending.user_id AND rejected.character_id=pending.character_id AND rejected.kind='explicit_rejection' AND rejected.operation_ref='opportunity:'||pending.id)) AND json_extract(context_json,'$.scene') IS ? AND json_extract(context_json,'$.outfit') IS ? LIMIT 1",args:[userId,characterId,now,context.scene,context.outfit]});if(pending.rows.length){await tx.commit();return {enabled:true} as const}}
 
   // An inventory product promises a NEW generation, including invalid legacy rows which must not fall through economically.
   const tokens=await tx.execute({sql:"SELECT id FROM user_inventory WHERE user_id=? AND item_type IN('photo_token','fantasy_pass') LIMIT 1",args:[userId]})
   let selected:any=null,selectedScene:string|null=context.scene,selectedAffinity=0,explicitPreference=false
   const learning=await loadCommercialLearning(tx,{userId,characterId},now,mediaFrame?(await commercialState(tx,userId,characterId)).state.barriers?.photoEvent??0:undefined)
-  if(mediaFrame&&(await mediaAffinity(tx,userId,characterId,'photo',context.scene)).veto){await tx.commit();return {enabled:true} as const}
-  if(mediaFrame?.state.preferences.some(t=>t.tag==='scene:'+context.scene&&t.choice==='avoid')){await tx.commit();return {enabled:true} as const}
-  if(context.scene&&commercialAffinity(learning,['scene:'+context.scene]).veto){await tx.commit();return {enabled:true} as const}
+  if(mediaFrame&&(await mediaAffinity(tx,userId,characterId,'photo',context.scene)).veto){input.onBlocked?.('preference');await tx.commit();return {enabled:true} as const}
+  if(mediaFrame?.state.preferences.some(t=>t.tag==='scene:'+context.scene&&t.choice==='avoid')){
+    input.onBlocked?.('preference');await tx.commit();return {enabled:true} as const
+  }
+  if(context.scene&&commercialAffinity(learning,['scene:'+context.scene]).veto){
+    input.onBlocked?.('affinity');await tx.commit();return {enabled:true} as const
+  }
   if(!tokens.rows.length){const options=await candidates(tx,userId,context)
    const epoch=await commercialEpoch(tx),tagsByPhoto=await batchCommercialPhotoTags(tx,options,epoch!)
    const ranked=[]
@@ -168,7 +181,7 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
    ranked.sort((a,b)=>b.relevance-a.relevance||b.preference.affinity-a.preference.affinity||(a.cost!==null&&b.cost!==null?a.cost-b.cost:0)||Number(a.row.times_used??0)-Number(b.row.times_used??0)||Number(a.row.id)-Number(b.row.id));if(ranked[0]){selected=ranked[0].row;selectedScene=ranked[0].scene;selectedAffinity=ranked[0].preference.affinity;explicitPreference=ranked[0].preference.explicit}
   }
   const decision={policy_version:LEARNING_POLICY.version,affinity:selectedAffinity,explicit_preference:explicitPreference,projection_consistent:learning?.projectionConsistent??false,experiment}
-  if(!selected&&!generationReady){await tx.rollback();return {enabled:true} as const}
+  if(!selected&&!generationReady){input.onBlocked?.('storage');await tx.rollback();return {enabled:true} as const}
   const mode=selected?'pool':'generate',id=commercialNonce(),text=input.f?commercialInvitation(character,mode,selectedScene,input.lang,renderLevel):invitation(character,mode,selectedScene,input.lang,explicitPreference,experiment)
   await tx.execute({sql:'INSERT INTO commercial_opportunities(id,user_id,character_id,message_id,mode,image_id,context_json,invitation,expires_at) VALUES(?,?,?,?,?,?,?,?,?)',args:[id,userId,characterId,messageId,mode,selected?Number(selected.id):null,JSON.stringify({...context,...(input.f?{opportunity_id:id}:{}),scene:selectedScene,...(selected?{photoId:String(selected.canonical_id)}:{}),decision}),text,now+COMMERCIAL_LIMITS.opportunitySeconds]})
   if(mediaFrame)await recordAction(tx,userId,characterId,'photo',id,messageId,sequence,mediaFrame.explicit)

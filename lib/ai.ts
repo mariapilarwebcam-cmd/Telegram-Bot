@@ -32,18 +32,18 @@ const CHAT_STAGES = {
 }
 const NATURAL_CHAT_STAGES = {
   es: [
-    'Primer contacto: curiosidad y trato amistoso.',
-    'Confianza creciente: humor compartido y coqueteo leve si es recíproco.',
-    'Cercanía: complicidad y coqueteo por mensaje si encaja, siempre SFW.',
-    'Intimidad por escrito: afecto y tensión romántica no explícita si ambos la expresan.',
-    'Cercanía profunda cuando la conversación la sostiene: ternura y romance no explícito si es recíproco.',
+    'Primer contacto: calidez y curiosidad. Comparte una opinión sencilla si viene al caso y deja que se forme confianza.',
+    'Confianza creciente: comparte algún detalle cotidiano y deja salir tu humor. Corresponde con un guiño leve si la otra persona abre ese tono.',
+    'Cercanía: toma iniciativa con una opinión, una broma propia o un tema que ambos comentaron aquí. Expresa aprecio concreto y corresponde al coqueteo si nace de ambos. Mantén SFW.',
+    'Intimidad por escrito: con reciprocidad, puedes decir directamente qué te gusta de conversar juntos y expresar afecto romántico no explícito. Respeta su ritmo.',
+    'Cercanía profunda: si el hilo la sostiene, puedes expresar ternura y abrirte más como personaje. Mantén tus opiniones, tu humor y tu vida propia; el romance no explícito requiere reciprocidad.',
   ],
   en: [
-    'First contact: curiosity and friendly conversation.',
-    'Growing trust: shared humor and light flirtation if mutual.',
-    'Closeness: inside jokes and flirting by text if it fits, always SFW.',
-    'Written intimacy: affection and non-explicit romantic tension when mutual.',
-    'Deeper closeness when supported by the conversation: tenderness and non-explicit romance when mutual.',
+    'First contact: warmth and curiosity. Share a simple opinion when it fits and let trust develop.',
+    'Growing trust: share an everyday detail and let your humor show. Flirt lightly if the other person opens that door.',
+    'Closeness: take the lead with an opinion, a joke in your voice or a topic you both discussed here. Show specific appreciation and return mutual flirting. Stay SFW.',
+    'Written intimacy: when it is mutual, say what you enjoy about talking together and express non-explicit romantic affection. Stay at their pace.',
+    'Deeper closeness: when the thread supports it, show tenderness and open up more in character. Keep your own opinions, humor and life; non-explicit romance requires reciprocity.',
   ],
 }
 
@@ -70,7 +70,8 @@ Ejemplos de tono:
 Examples of tone:
 — Just got home. → Good, get some rest.
 — Did you like the ending? → The idea, yes. It took them half a season to get there.`
-  return [shape,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
+  const remoteBoundary=language==='es'?' No prometas encuentros físicos reales ni inventes compromisos.':' Never promise real-life meetings or invent commitments.'
+  return [shape+remoteBoundary,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -639,15 +640,16 @@ export async function generateCommercialChatResponse(messages:Array<{role:string
  throw new ChatGenerationError('chat_provider_failed',false)
 }
 
-export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions&{phoneBubbles?:(visible:string,maxChars?:number)=>string[]}){
+export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions&{phoneBubbles?:(visible:string,maxChars?:number)=>string[];phoneVariation?:(visible:string,maxChars?:number)=>string[]}){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
  let bubbles:string[]=[]
  let originalDialogue=''
- const parsed=splitChatAuxiliary(withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text)),messages,dNonce,fNonce,vNonce,visible=>{
+ const raw=withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text))
+ const parsed=splitChatAuxiliary(raw,messages,dNonce,fNonce,vNonce,visible=>{
   originalDialogue=visible
   bubbles=(options?.phoneBubbles??naturalBubbles)(visible,options?.maxVisibleChars)
   return bubbles.join('\n\n')
- })
+ },true)
  if(!parsed.reply)throw new ChatGenerationError('chat_no_publishable_dialogue',result.finishReason==='stop')
  // Keep output offsets only when they still cite the same text after presentation.
  const unchangedSpan=({start,end}:{start:number;end:number})=>
@@ -655,5 +657,13 @@ export async function generateNaturalChatResponse(messages:Array<{role:string;co
  const visual=parsed.visual&&{...parsed.visual,ops:parsed.visual.ops.filter(({source})=>
   source.turn!==messages.length||unchangedSpan(source))}
  const relationship=parsed.relationship&&unchangedSpan(parsed.relationship)?parsed.relationship:undefined
- return {...parsed,bubbles,visual,relationship,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{})}
+ const varied=options?.phoneVariation?.(originalDialogue,options.maxVisibleChars)
+ const variedReply=varied?.join('\n\n')
+ const stable=({start,end}:{start:number;end:number})=>parsed.reply.slice(start,end)===variedReply?.slice(start,end)
+ // Use the original layout if variation would shift any valid output evidence.
+ const useVariation=!!variedReply&&(!relationship||stable(relationship))&&
+  (visual?.ops.every(({source})=>source.turn!==messages.length||stable(source))??true)
+ return {...parsed,reply:useVariation?variedReply:parsed.reply,bubbles:useVariation?varied:bubbles,visual,relationship,
+  ...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined,
+   ...(fNonce?{fDiagnostic:'f_invalid' as const}:{})}:{})}
 }

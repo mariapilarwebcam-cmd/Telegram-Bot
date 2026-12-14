@@ -50,7 +50,7 @@ function route(db,options={}){
     return 'Synthetic response'
   }},
   ...(options.realTransport?{'@/lib/ai':realNatural}:{}),
-  '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false},
+  '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false,...options.commercialEvents},
   '@/lib/commercial-opportunities':options.opportunities??{prepareCommercialOpportunity:async()=>({enabled:false})},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
  }).call(null,'app/api/chat/route.ts').POST

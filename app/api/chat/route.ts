@@ -8,7 +8,7 @@ import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/li
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,visibleCharacterBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
 import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,readChatMoments} from '@/lib/chat-mode-context'
-import {recentPhoneRhythm,remoteChatBubbles} from '@/lib/chat-phone-presentation'
+import {phoneRhythmInstruction,phoneRhythmPreference,recentPhoneRhythm,remoteChatBubbles} from '@/lib/chat-phone-presentation'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
 import {consolidateFeedback} from '@/lib/narrative-feedback'
@@ -16,7 +16,7 @@ import {readVisualState,applyVisualDelta,preserveVisualAfterAdditiveLearning,typ
 import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
-import {sensitiveCommercialContext,fInstruction,validateCommercialSignal,type CommercialSignal} from '@/lib/commercial-signals'
+import {sensitiveCommercialContext,fInstruction,naturalPhotoIntent,validateCommercialSignal,type CommercialSignal,type CommercialDiagnostic,type CommercialBlockReason} from '@/lib/commercial-signals'
 import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
 import {readMemory,readMemoryPrivacy,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
 import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
@@ -275,6 +275,7 @@ async function bl12_POST(request: Request) {
       return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved)})
     }
     const natural=operation.conversation_style==='natural'
+    const phoneRhythm=natural?phoneRhythmPreference(operation.id):undefined
     const advancedMemory=NARRATIVE_MEMORY_ENABLED&&reservation.advancedMemory===true
     const balances=await queryOne<{gems:number;bonus_gems:number;hook_messages_remaining:number}>(
       'SELECT gems,bonus_gems,hook_messages_remaining FROM users WHERE telegram_id=?',[tid])
@@ -385,20 +386,30 @@ async function bl12_POST(request: Request) {
 
     if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile)
     let commercialSignal:CommercialSignal|undefined
+    const photoIntent=natural?naturalPhotoIntent(message):'none'
+    const audioExplicit=/\b(?:quiero|want|send|mandame|enviame)\b[^.!?]{0,40}\b(?:audio|voice|voz)\b/i.test(message)
+    let commercialDiagnostic:CommercialDiagnostic='preflight_blocked'
+    let commercialBlock:CommercialBlockReason|undefined
     let fFrame:Awaited<ReturnType<typeof mediaPreflight>>=null
     try{
-     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,detectPhotoRequest(message,lang)||/\b(?:quiero|want|send|mandame|enviame)\b[^.!?]{0,40}\b(?:audio|voice|voz)\b/i.test(message))
-    }catch{/* Optional 035 never prevents ordinary dialogue. */}
+     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,(natural?photoIntent==='positive':detectPhotoRequest(message,lang))||audioExplicit)
+     if(!fFrame?.eligible)commercialBlock=fFrame?.reason??'schema'
+    }catch{commercialBlock='schema' /* Optional 035 never prevents ordinary dialogue. */}
     if(fFrame&&vipUpsellPrompt)systemPrompt=systemPrompt.replace(vipUpsellPrompt,'')
     let fHints=''
+    let photosReady=false,audioReady=false
     if(fFrame?.eligible)try{
-     const photosReady=!fFrame.state.blocked.includes('photo')&&await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
-     const audioReady=!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character,languageContext)
-      if(!photosReady&&!audioReady||sensitiveCommercialContext(messages))fFrame={...fFrame,eligible:false}
+     photosReady=photoIntent!=='negative'&&!fFrame.state.blocked.includes('photo')&&await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
+     audioReady=(photoIntent!=='positive'||audioExplicit)&&!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character,languageContext)
+      const sensitive=sensitiveCommercialContext(messages)
+      if(!photosReady&&!audioReady||sensitive){
+        commercialBlock=sensitive?'policy':photoIntent==='negative'||fFrame.state.blocked.includes('photo')?'preference':'storage'
+        fFrame={...fFrame,eligible:false}
+      }
      else fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
 
      if(nextUserMsgCount%12===0){await matureCommercialExposures(db,tid,character_id);await synchronizeAudioCommerce(db,tid,character_id)}
-    }catch{fFrame=null}
+    }catch{fFrame=null;commercialBlock='schema'}
     let fNonce=COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible?randomUUID():undefined
     let relationship:RelationshipSnapshot|null=null,relationshipDelta:EmotionalChange|undefined
     let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
@@ -460,14 +471,14 @@ async function bl12_POST(request: Request) {
         })
         contextRows=providerHistory.map(row=>sortedHistory.find(original=>original.id===row.id)!)
         providerMessages=[...providerHistory.map(({role,content})=>({role,content})),{role:'user',content:message}]
-        // Derive an emoji hint from the authorized window without sending extra turns.
-        systemPrompt+=recentPhoneRhythm(providerHistory,lang,message,rhythmHistory)
+        // Derive style guidance locally from the same authorized window.
+        systemPrompt+=recentPhoneRhythm(providerHistory,lang,message,rhythmHistory)+phoneRhythmInstruction(phoneRhythm!,lang)
       }
       if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
        if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
        if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory)}catch{/* Optional context never prevents ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
-      if(sensitiveCommercialContext(messages)){fNonce=undefined;if(fFrame)fFrame={...fFrame,eligible:false}}
+      if(sensitiveCommercialContext(messages)){fNonce=undefined;commercialBlock='policy';if(fFrame)fFrame={...fFrame,eligible:false}}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
        const moments=memory?.enabled&&!memory.memory.paused?readChatMoments(rhythmHistory,memory.epoch):undefined
        const visualContext=visualSnapshot?await modeVisualContext(db,tid,character_id,mode,visualSnapshot):{}
@@ -476,12 +487,15 @@ async function bl12_POST(request: Request) {
          const mood=moments?.emotion
          systemPrompt+=relationshipInstruction(mood?{...mood,familiarity:0}:await modeRelationshipContext(db,tid,character_id,mode,relationship))
        }
-       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+(natural?'\nFor F in phone chat, cite only explicit multimedia interest or an activity the character texted about. Roleplay is no evidence of real-time activity.':''):''
+       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+(natural?'\nFor F in phone chat, quote the full clear request (including the requested medium), or cite an activity the character texted about. Roleplay is no evidence of real-time activity. Acknowledge clear interest without promising delivery or inventing a refusal.':''):''
       if(natural){
         const auxiliary=mediaInstruction+(visualSnapshot?visualInstruction(vNonce,{})+'\nFor the private V appendix, record only the character’s own activity explicitly shared by phone. No shared physical scene.':'')
-        const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+auxiliary,intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level),phoneBubbles:(text,max)=>remoteChatBubbles(text,max,lang,user.gender)})
+        const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+auxiliary,intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level),
+          phoneBubbles:(text,max)=>remoteChatBubbles(text,max,lang,user.gender),
+          phoneVariation:(text,max)=>remoteChatBubbles(text,max,lang,user.gender,false,phoneRhythm)})
        responseText=generated.reply;displayBubbles=generated.bubbles
         delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial
+        if(fNonce)commercialDiagnostic=generated.fDiagnostic??(commercialSignal?.fit==='yes'?'offer_unavailable':'f_no_fit')
         visualDelta=generated.visual&&{...generated.visual,ops:generated.visual.ops.filter(change=>change.subject!=='both')}
         relationshipDelta=generated.relationship
       }else if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
@@ -498,8 +512,14 @@ async function bl12_POST(request: Request) {
         if(original!==undefined&&projected!==undefined&&original!==projected){
           // Projection must not turn a negation or a hypothetical into evidence.
           const source=originalChatSpan(commercialSignal.source,projected,original)
-          commercialSignal=source?validateCommercialSignal({...commercialSignal,source},contextRows):undefined
+          commercialSignal=source?validateCommercialSignal({...commercialSignal,source},contextRows,natural):undefined
+          if(!commercialSignal&&natural)commercialDiagnostic='f_invalid'
         }
+      }
+      if(natural&&commercialSignal?.fit==='yes'&&(commercialSignal.media==='photo'?!photosReady:!audioReady)){
+        commercialSignal=undefined
+        commercialDiagnostic='offer_unavailable'
+        commercialBlock=photoIntent==='negative'||fFrame?.state.blocked.includes('photo')?'preference':'storage'
       }
     }catch(error:any){
       if(!started)throw error
@@ -512,7 +532,10 @@ async function bl12_POST(request: Request) {
       return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
     const modeMoment=memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
-    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles,display_bubbles_final:true}:{}),mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
+    const traceCommercial=natural&&(!!fNonce||photoIntent!=='none'||commercialBlock!==undefined)
+    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles,display_bubbles_final:true}:{}),
+      ...(traceCommercial?{commercial_diagnostic:{code:commercialDiagnostic==='offer_unavailable'&&commercialSignal?'pending':commercialDiagnostic,reason:commercialBlock}}:{}),
+      mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
       learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
@@ -585,20 +608,25 @@ async function bl12_POST(request: Request) {
     if(fFrame)try{await applyMediaDeclaration(db,tid,character_id,published.user_message_id!,message)}catch{/* Optional commercial declarations never affect published dialogue. */}
     const wasEligible=shouldShowPhotoBanner
     shouldShowPhotoBanner=false
+    if(natural&&!fReady&&commercialSignal?.fit==='yes')commercialBlock='schema'
     if(assistantMessageId&&fReady&&fFrame?.eligible&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')){try{
       const opportunities=await import('@/lib/commercial-opportunities')
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
-        profile,explicit:fFrame?.explicit,sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode})
+        profile,explicit:natural?(commercialSignal?.media==='audio'?audioExplicit:
+          photoIntent==='positive'&&commercialSignal?.source.turn===providerMessages.length-1):fFrame?.explicit,
+        sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode,
+        ...(traceCommercial?{onBlocked:(reason:CommercialBlockReason)=>{commercialBlock=reason}}:{})})
       if(prepared.enabled){
         if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity
           commercialOffer={id:String(o.id),mode:String(o.mode),invitation:String(o.invitation),message_id:Number(o.message_id),...('price' in o?{price:Number(o.price)}:{})}
           commercialOpportunityMessageId=Number(o.message_id);shouldShowPhotoBanner=true
+          commercialDiagnostic='offer_created';commercialBlock=undefined
           finalText+='\n\n'+String(o.invitation)
         }
         if('reminder' in prepared&&prepared.reminder){commercialReminder=prepared.reminder;finalText+='\n\n'+prepared.reminder.text}
       }
-    }catch{ /* Missing/partial schema or storage must not invent a commercial selection. Camera stays explicit. */ }}
+    }catch{commercialBlock??='error' /* Optional errors never invent a selection. */ }}
 
     // ✅ FIX #6: passMessage era código muerto (siempre ''). Eliminado.
 
@@ -613,6 +641,8 @@ async function bl12_POST(request: Request) {
     // Si el mensaje consumió slot VIP → vipUsed + totalVipCost.
     // Si el mensaje cayó a bonus_gems → vipUsed (sin sumar, el cupo ya estaba agotado).
     const presented=await chatPresentation(db,operation,{...baseResult,response:finalText,
+      ...(traceCommercial?{commercial_diagnostic:{code:commercialDiagnostic,
+        reason:commercialBlock??(commercialDiagnostic==='offer_unavailable'?'policy':undefined)}}:{}),
       ...(displayBubbles&&finalText!==responseText?{display_tail:finalText.slice(responseText.length).trim()}:{}),
       photo_offer_available:shouldShowPhotoBanner,commercial_opportunity_message_id:commercialOpportunityMessageId,
       commercial_offer:commercialOffer,commercial_reminder:commercialReminder,
