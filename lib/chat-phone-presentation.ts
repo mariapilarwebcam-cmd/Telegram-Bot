@@ -34,8 +34,6 @@ function withoutPhysicalPresence(bubble: string, language: Language): string {
 }
 
 const greetingOrAcknowledgment = /^(?:[¡!])?(?:(?:uf+|oh|ah|wow|vaya)[,!]\s*)?(?:hola|buenas|hi|hello|hey|buena pregunta|good question)[.!¡]+$/iu
-const dependentQuestion = /^(?:[¿¡]\s*)?(?:pero|porque|aunque|o sea|es decir|but|because|although|i mean|in other words)\b/iu
-const questionSetup = /\b(?:una pregunta|te pregunto|mi pregunta|this question|a question|i ask|i wonder)\s*[.:…]*$/iu
 
 function hasProtectedSpan(text: string, allowInlineTitles: boolean): boolean {
   // A short inline title does not obscure sentence boundaries outside it.
@@ -61,12 +59,9 @@ function splitPhoneIntents(bubble: string, language: Language, allowInlineTitles
   const parts: string[] = []
   let start = 0
   for (let i = 1; i < sentences.length && parts.length < 2; i++) {
-    const {index,segment} = sentences[i]
-    const previous = sentences[i-1].segment.trim()
-    const standaloneOpening = i === 1 && greetingOrAcknowledgment.test(previous)
-    const asksAfterAnswer = segment.includes('?') && !previous.includes('?')
-      && !questionSetup.test(previous) && !dependentQuestion.test(segment.trim())
-    if (!topicStarts.has(index) && !standaloneOpening && !asksAfterAnswer) continue
+    const {index} = sentences[i]
+    const standaloneOpening = i === 1 && greetingOrAcknowledgment.test(sentences[0].segment.trim())
+    if (!topicStarts.has(index) && !standaloneOpening) continue
     parts.push(bubble.slice(start,index).trim())
     start = index
   }
@@ -87,12 +82,31 @@ function splitPhoneParagraphs(bubbles: string[], allowInlineTitles: boolean): st
   })
 }
 
+// Limit agreement repair to an explicit second-person predicate with an
+// unambiguous adjective. Quoted speech and nominal phrases keep their wording.
+const directSpanishAddress = new RegExp(innerQuotes.source+String.raw`|\b(?:(el|la)(\s+)(complicad|cansad|preocupad|equivocad|nervios|confundid|molest)([oa])(?=\s+eres\s+t[úu](?![\p{L}\p{N}_]))|((?:eres|estás)\s+(?:muy\s+)?)(complicad|cansad|preocupad|equivocad|nervios|confundid|molest)([oa])(?![\p{L}\p{N}_]))`,'giu')
+
+function agreeWithSpanishAddressee(text: string, userGender?: string | null): string {
+  if (userGender !== 'male' && userGender !== 'female') return text
+  const ending = userGender === 'male' ? 'o' : 'a'
+  const article = userGender === 'male' ? 'el' : 'la'
+  return text.replace(directSpanishAddress,(match,determiner,space,fronted,frontedEnding,predicate,adjective,predicateEnding)=>{
+    const matchCase = (value: string, original: string) =>
+      original === original.toUpperCase() ? value.toUpperCase()
+        : original[0] === original[0].toUpperCase() ? value[0].toUpperCase()+value.slice(1) : value
+    if (determiner) return matchCase(article,determiner)+space+fronted+matchCase(ending,frontedEnding)
+    if (predicate) return predicate+adjective+matchCase(ending,predicateEnding)
+    return match
+  })
+}
+
 /** New natural replies only. Keep explicit groups and separate clear changes of intent. */
-export function remoteChatBubbles(visible: string, maxChars?: number, language: Language = 'en'): string[] {
+export function remoteChatBubbles(visible: string, maxChars?: number, language: Language = 'en', userGender?: string | null): string[] {
   const written = naturalBubbles(visible,undefined,true).map(bubble=>withoutPhysicalPresence(bubble,language)).filter(Boolean)
-  const bounded = maxChars !== undefined && written.join('\n\n').length > maxChars
-    ? naturalBubbles(written.join('\n[[bubble]]\n'),maxChars,true)
-    : written
+  const dialogue = language === 'es' && userGender ? written.map(bubble=>agreeWithSpanishAddressee(bubble,userGender)) : written
+  const bounded = maxChars !== undefined && dialogue.join('\n\n').length > maxChars
+    ? naturalBubbles(dialogue.join('\n[[bubble]]\n'),maxChars,true)
+    : dialogue
   // New replies have a visible budget. Keep the quoted groups of history unchanged.
   const allowInlineTitles = maxChars !== undefined
   const paragraphs = splitPhoneParagraphs(bounded,allowInlineTitles)

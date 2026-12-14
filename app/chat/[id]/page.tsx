@@ -34,7 +34,7 @@ import {
   getCharacterDescription,
   VIP_DAILY_MESSAGE_LIMIT,
 } from '@/lib/constants'
-import { getLevelFromMessages, getImageCost, getAudioCost } from '@/lib/levels'
+import { getLevelFromMessages, getNextLevelThreshold, getImageCost, getAudioCost } from '@/lib/levels'
 import { getTranslations } from '@/lib/i18n'
 import { useUser,BootstrapNotice } from '@/lib/UserContext'
 import { Analytics } from '@/lib/posthog'
@@ -479,13 +479,9 @@ export default function ChatPage() {
         const count = data.user_message_count || 0
         setTotalUserMessages(count)
 
-        const currentLvl = getLevelFromMessages(count)
-        const thresholds: Record<number, number | null> = {
-          1: 5, 2: 15, 3: 40, 4: 90, 5: null,
-        }
         setLevelProgress({
           current: count,
-          next: thresholds[currentLvl.level] ?? null,
+          next: getNextLevelThreshold(getLevelFromMessages(count).level),
         })
 
         setCharacterLoading(false)
@@ -2077,11 +2073,8 @@ export default function ChatPage() {
           </div>
         </div>
       </header>
-      {historyLoaded&&<div className="flex shrink-0 items-center justify-between gap-2 px-4 py-2 text-xs">
-        <span>{archiveOpen?(lang==='es'?'Historial completo':'Full history'):
-          conversation.style==='natural'?(lang==='es'?'Chat natural':'Natural chat'):
-          (lang==='es'?'Modo inmersivo':'Immersive mode')}</span>
-        {(messages.length>0||archiveOpen)&&<button type="button"
+      {historyLoaded&&(messages.length>0||archiveOpen)&&<div className="flex shrink-0 justify-end px-4 py-2 text-xs">
+        <button type="button"
           className="rounded-lg border border-purple-700 px-3 py-2 text-purple-200"
           aria-controls="chat-transcript" aria-expanded={archiveOpen}
           onClick={()=>{
@@ -2093,7 +2086,7 @@ export default function ChatPage() {
               commercialRoot.current?.scrollTo({top:0})
               if(archiveBefore==='latest')void loadArchive(archiveBefore)
             }
-          }}>{archiveOpen?(lang==='es'?'Volver al chat':'Back to chat'):(lang==='es'?'Ver historial':'View history')}</button>}
+          }}>{archiveOpen?(lang==='es'?'Volver al chat':'Back to chat'):(lang==='es'?'Ver historial':'View history')}</button>
       </div>}
 
       {historyLoaded && photoPending() && <div role="status">

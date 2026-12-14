@@ -1028,22 +1028,6 @@ export function getHybridCryptoReward(pkg: typeof HYBRID_PACKAGES[0]) {
   return { gems: pkg.crypto_final_gems, messages: pkg.crypto_final_messages }
 }
 
-export const RELATIONSHIP_LEVELS = [
-  { min: 0, key: 'levelStranger', color: '#8b8b9e' },
-  { min: 14, key: 'levelFriend', color: '#22c55e' },
-  { min: 40, key: 'levelClose', color: '#7c5cff' },
-  { min: 90, key: 'levelIntimate', color: '#a855f7' },
-  { min: 180, key: 'levelSpecial', color: '#ec4899' },
-]
-
-export function getRelationshipLevel(messageCount: number) {
-  let current = RELATIONSHIP_LEVELS[0]
-  for (const lvl of RELATIONSHIP_LEVELS) {
-    if (messageCount >= lvl.min) current = lvl
-  }
-  return current
-}
-
 export const TON_RECIPIENT_WALLET =
   process.env.NEXT_PUBLIC_TON_RECIPIENT_WALLET ||
   'UQCt76T3JPW3WrpsfIz6Tc1eVrvkrQpwV0-3sk1so4P8Vd4-'

@@ -60,6 +60,29 @@ test('chat list orders published messages by UTC instant and keeps the matching 
 
 const formatChatTime = loadFunction('app/chats/page.tsx', 'formatChatTime', { Date })
 
+test('the latest chat and the explicitly selected Home character can differ', async t => {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE user_characters (id INTEGER, telegram_id TEXT, character_name TEXT, archetype TEXT, gender TEXT, created_at TEXT, is_active INTEGER);
+    CREATE TABLE conversation_history (id INTEGER, telegram_id TEXT, character_id INTEGER, role TEXT, content TEXT, created_at TEXT);
+    INSERT INTO user_characters VALUES
+      (1, 'owner', 'Victoria', 'boss', 'female', '2026-12-01', 1),
+      (2, 'owner', 'Maya', 'nurse', 'female', '2026-12-02', 0);
+    INSERT INTO conversation_history VALUES
+      (1, 'owner', 1, 'assistant', 'Earlier reply', '2026-12-09 15:00:00'),
+      (2, 'owner', 2, 'assistant', 'Latest reply', '2026-12-09 16:00:00');
+  `)
+  const getActiveCharacter = loadFunction('lib/db-queries.ts', 'getActiveCharacter', {
+    queryOne: async (sql, args) => db.prepare(sql).get(...args),
+  })
+  const getChatListData = loadFunction('lib/db-queries.ts', 'getChatListData', {
+    query: async (sql, args) => db.prepare(sql).all(...args),
+  })
+  assert.equal((await getActiveCharacter('owner')).character_name, 'Victoria')
+  assert.equal((await getChatListData('owner'))[0].character_name, 'Maya')
+})
+
 function withTimeZone(zone, check) {
   const previous = process.env.TZ
   process.env.TZ = zone
@@ -93,4 +116,65 @@ test('chat dates count calendar days across both daylight saving transitions', (
     const fall = new Date('2026-11-02T05:10:00Z')
     assert.equal(formatChatTime('2026-11-01T04:05:00Z', fall, labels), 'Yesterday')
   })
+})
+
+function homeRecommendationFixture(t) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec(`
+    CREATE TABLE user_characters (id INTEGER, telegram_id TEXT, character_name TEXT, archetype TEXT, gender TEXT, created_at TEXT, is_active INTEGER);
+    CREATE TABLE conversation_history (id INTEGER, telegram_id TEXT, character_id INTEGER, role TEXT, created_at TEXT, chat_opening_style TEXT);
+    INSERT INTO user_characters VALUES
+      (1, 'owner', 'Victoria', 'boss', 'female', '2026-12-01', 1),
+      (2, 'owner', 'Maya', 'nurse', 'female', '2026-12-02', 0),
+      (3, 'owner', 'Camila', 'chef', 'female', '2026-12-03', 0),
+      (4, 'other', 'Private', 'artist', 'female', '2026-12-04', 1);
+  `)
+  const queryOne = async (sql, args) => db.prepare(sql).get(...args) ?? null
+  const handler = () => loadFunction('app/api/characters/route.ts', 'bl12_GET', {
+    URL, NextResponse: Response,
+    getActiveCharacter: loadFunction('lib/db-queries.ts', 'getActiveCharacter', { queryOne }),
+    getLastConversationCharacter: loadFunction('lib/db-queries.ts', 'getLastConversationCharacter', { queryOne }),
+  })
+  const request = (search, owner) => new Request('https://example.test/api/characters?' + search, {
+    headers: owner ? { 'x-telegram-id-validated': owner } : {},
+  })
+  const get = async (search = 'recentConversation=1', owner = 'owner') =>
+    (await handler()(request(search, owner))).json()
+  const add = db.prepare('INSERT INTO conversation_history VALUES (?, ?, ?, ?, ?, ?)')
+  return { db, get, add, handler, request }
+}
+
+test('Home recommendation uses persisted conversation turns across modes and keeps manual selection independent', async t => {
+  const { db, get, add } = homeRecommendationFixture(t)
+  assert.equal((await get()).character.character_name, 'Victoria')
+  assert.equal((await get()).hasConversation, false)
+  add.run(1, 'owner', 1, 'user', '2026-12-09T18:00:00+03:00', null)
+  add.run(2, 'owner', 2, 'user', '2026-12-09 16:00:00', null)
+  add.run(3, 'owner', 2, 'assistant', '2026-12-09 16:00:00', null)
+  db.exec('UPDATE user_characters SET is_active = (id = 3) WHERE telegram_id = \'owner\'')
+  add.run(4, 'owner', 3, 'assistant', '2026-12-10 17:00:00', 'natural')
+  add.run(5, 'owner', 1, 'assistant', '2026-12-10 17:30:00', 'immersive')
+  const recent = await get()
+  assert.equal(recent.character.character_name, 'Maya')
+  assert.equal(recent.hasConversation, true)
+  assert.deepEqual(await get(), recent)
+  assert.equal((await get('active=1')).character.character_name, 'Camila')
+
+  add.run(6, 'owner', 1, 'user', '2026-12-09T12:00:00-04:00', null)
+  add.run(7, 'owner', 1, 'assistant', '2026-12-09T12:00:00-04:00', null)
+  assert.equal((await get()).character.character_name, 'Victoria')
+  assert.equal((await get('active=1')).character.character_name, 'Camila')
+})
+
+test('Home recommendation isolates accounts and preserves the empty initial result', async t => {
+  const { get, add, handler, request } = homeRecommendationFixture(t)
+  add.run(1, 'owner', 2, 'user', '2026-12-09 16:00:00', null)
+  add.run(2, 'other', 4, 'user', '2026-12-09 17:00:00', null)
+  add.run(3, 'other', 1, 'user', '2026-12-10 17:00:00', null)
+  add.run(4, 'owner', 4, 'user', '2026-12-11 17:00:00', null)
+  assert.equal((await get()).character.character_name, 'Maya')
+  assert.equal((await get('recentConversation=1', 'other')).character.character_name, 'Private')
+  assert.deepEqual(await get('recentConversation=1', 'empty'), { character: null, hasConversation: false })
+  assert.equal((await handler()(request('recentConversation=1'))).status, 401)
 })

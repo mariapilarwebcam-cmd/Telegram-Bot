@@ -31,8 +31,9 @@ export function buildGenderRules(
     const c = charIsMale ? 'hombre' : 'mujer'
 
     if (style === 'natural') {
-      const address = unknown ? 'Usa un trato neutro.' : 'Respeta la concordancia al dirigirte a él o ella.'
-      return `El USUARIO es ${u}. Tú eres ${c}. Escribe en primera persona y háblale directamente. ${address} El género no implica orientación, atracción ni relación.`
+      const address = unknown ? 'Háblale en segunda persona con expresiones neutras.' :
+        `Si en la respuesta escribes «tú», te refieres al usuario y usas ${normalizedUser === 'male' ? 'masculino («estás cansado»)' : 'femenino («estás cansada»)'}.`
+      return `El USUARIO es ${u}. Tú (personaje) eres ${c}. Usa el género del personaje al hablar de ti en primera persona. ${address} El género no implica orientación, atracción ni relación.`
     }
 
     return `REGLA DE GÉNERO (CRÍTICA):

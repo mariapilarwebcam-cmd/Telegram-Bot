@@ -31,8 +31,8 @@ test('all 72 digital characters retain their own profile in both languages at al
       const immersive = buildSystemPrompt(language,intensity,level,composeCharacterPersonality({...input,channel:'chat'}))
       assert.equal(natural.split(digital).length,2)
       assert.ok(!natural.includes(original.identity))
-      assert.match(natural,language==='es'?/Responde al mensaje actual.*Unas palabras bastan/:/Answer the current message.*A few words can be enough/)
-      assert.match(natural,language==='es'?/gustos, emociones, intenciones y recuerdos/:/tastes, feelings, intentions and memories/)
+      assert.match(natural,language==='es'?/último mensaje.*Una respuesta completa puede ser breve/:/latest message.*A complete reply can be brief/)
+      assert.match(natural,language==='es'?/No inventes recuerdos compartidos.*gustos, emociones o intenciones/:/Don't invent shared memories.*tastes, feelings or intentions/)
       assert.ok(natural.includes(String(CHAT_LEVEL_CHAR_LIMITS[level])+(language==='es'?' caracteres.':' characters.')))
       assert.ok(natural.includes(contentPolicyInstruction(level,language)))
       assert.ok(immersive.includes(original.identity))
@@ -72,8 +72,8 @@ test('repeated background details inform rhythm only across authorized replies',
   assert.equal(recentPhoneRhythm([hobby[0],row('Voy a salir.'),row('Está lloviendo.'),row('Voy en camino.')],'es','Hola'),'')
 })
 
-test('inline titles allow an independent message without fragmenting protected quotes or greetings', () => {
-  const reply = 'Bossa nova de Tom Jobim, algo como "Águas de Março". Ideal para paso lento y despejar la mente. ¿Tú qué llevas en tus audífonos?'
+test('inline titles allow an explicit message break without fragmenting protected quotes or greetings', () => {
+  const reply = 'Bossa nova de Tom Jobim, algo como "Águas de Março". Ideal para paso lento y despejar la mente.\n\n¿Tú qué llevas en tus audífonos?'
   const before = 'Bossa nova de Tom Jobim, algo como "Águas de Março". Ideal para paso lento y despejar la mente.'
   assert.deepEqual(Array.from(remoteChatBubbles(reply,180,'es')),[before,'¿Tú qué llevas en tus audífonos?'])
   assert.deepEqual(Array.from(remoteChatBubbles(reply,undefined,'es')),[reply])
@@ -109,7 +109,7 @@ test('the 14-turn Maya plan exercises the actual natural route and only one deli
     assert.equal(payload.max_tokens,480)
     assert.equal(payload.messages.at(-1).content,scenario[sent])
     assert.match(payload.messages[0].content,/Su serie favorita es Dark/)
-    assert.match(payload.messages[0].content,/Responde al mensaje actual/)
+    assert.match(payload.messages[0].content,/Resuelve primero lo que pidió en el último mensaje/)
     assert.match(payload.messages[0].content,/Nombre del usuario: "Luis"/)
     assert.doesNotMatch(payload.messages[0].content,/vocabulario llano|humor de guardias largas/)
     if (sent) assert.deepEqual(history.slice(-2).map(row=>row.role),['user','assistant'])

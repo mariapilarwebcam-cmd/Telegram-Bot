@@ -29,6 +29,13 @@ interface Char {
   gradient: string
 }
 
+interface HomeRecommendation {
+  owner: string
+  session: number
+  character: { id: number; archetype: string; character_name: string; gender: 'male' | 'female' }
+  hasConversation: boolean
+}
+
 const GRADIENTS = [
   'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
   'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)',
@@ -57,7 +64,11 @@ export default function HomePage() {
   const router = useRouter()
   const { user, loading: userLoading, lang, isTelegram, sessionVersion } = useUser()
 
-  const [activeChar, setActiveChar] = useState<any>(null)
+  const [recommendation, setRecommendation] = useState<HomeRecommendation | null>(null)
+  const owner = user?.telegram_id
+  const currentRecommendation = recommendation?.owner === owner && recommendation?.session === sessionVersion
+    ? recommendation : null
+  const recommendedCharacter = currentRecommendation?.character
   const [search, setSearch] = useState('')
   const [tab, setTab] = useState<'all' | 'male' | 'female' | 'vip' | 'gacha'>('all')
   const [creating, setCreating] = useState<string | null>(null)
@@ -132,15 +143,21 @@ export default function HomePage() {
   }, [user?.telegram_id, userLoading])
 
   useEffect(() => {
-    if (!user?.telegram_id) return
-    tgFetch('/api/characters?active=1')
+    if (!owner) return
+    const controller = new AbortController()
+    tgFetch('/api/characters?recentConversation=1', { signal: controller.signal, cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) return
         const data = await res.json()
-        if (data?.character) setActiveChar(data.character)
+        if (!controller.signal.aborted) {
+          setRecommendation(data.character ? {
+            owner, session: sessionVersion, character: data.character, hasConversation: data.hasConversation,
+          } : null)
+        }
       })
-      .catch((e) => console.warn('[home] active char error:', e))
-  }, [user?.telegram_id])
+      .catch((e) => { if (!controller.signal.aborted) console.warn('[home] recommendation error:', e) })
+    return () => controller.abort()
+  }, [owner, sessionVersion])
 
   // ✅ FIX 2: Cargar los personajes de ruleta que el usuario ya posee
   useEffect(() => {
@@ -553,10 +570,10 @@ export default function HomePage() {
         </section>
       )}
 
-      {activeChar && (
+      {recommendedCharacter && (
         <section style={{ padding: '16px 16px 0' }}>
           <button
-            onClick={() => router.push(`/chat/${activeChar.id}`)}
+            onClick={() => router.push(`/chat/${recommendedCharacter.id}`)}
             style={{
               width: '100%',
               display: 'flex',
@@ -584,14 +601,14 @@ export default function HomePage() {
                 borderRadius: '50%',
                 overflow: 'hidden',
                 position: 'relative',
-                background: getGradient(activeChar.archetype),
+                background: getGradient(recommendedCharacter.archetype),
                 flexShrink: 0,
                 border: '2px solid rgba(240, 171, 252, 0.3)',
                 boxShadow: '0 0 20px rgba(168, 85, 247, 0.5)',
               }}
             >
               {(() => {
-                const img = getCharacterImageUrl(activeChar.archetype, activeChar.gender)
+                const img = getCharacterImageUrl(recommendedCharacter.archetype, recommendedCharacter.gender)
                 return img ? (
                   <img
                     src={img}
@@ -617,7 +634,7 @@ export default function HomePage() {
                       fontSize: 18,
                     }}
                   >
-                    {getDisplayName(activeChar)?.[0]?.toUpperCase()}
+                    {getDisplayName(recommendedCharacter)?.[0]?.toUpperCase()}
                   </div>
                 )
               })()}
@@ -633,7 +650,9 @@ export default function HomePage() {
                   margin: 0,
                 }}
               >
-                {t.activeCharacter}
+                {currentRecommendation?.hasConversation
+                  ? (lang === 'es' ? 'Continuar conversación' : 'Continue chatting')
+                  : t.activeCharacter}
               </p>
               <p
                 style={{
@@ -644,7 +663,7 @@ export default function HomePage() {
                   whiteSpace: 'nowrap',
                 }}
               >
-                {getDisplayName(activeChar)}
+                {getDisplayName(recommendedCharacter)}
               </p>
             </div>
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ flexShrink: 0 }}>

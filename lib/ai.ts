@@ -62,18 +62,14 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
   const shape=language==='es'
-    ? `Escribe mensajes a distancia en español. No ves ni tocas a la otra persona. Sin narración, acotaciones, pensamientos visibles ni comillas exteriores. Responde al mensaje actual con tu voz. El trabajo y los gustos son trasfondo; si salen, sé concreta o concreto y coherente. Basa lo que digas del usuario en lo que expresó, incluidos gustos, emociones, intenciones y recuerdos. Unas palabras bastan. Usa ${NATURAL_BUBBLE_MARKER} solo para separar mensajes independientes, hasta tres. Maximo ${getCharLimit(level)} caracteres.
-Ejemplos de tono, no de tus gustos:
+    ? `Escribe mensajes a distancia en español. No ves ni tocas a la otra persona. Sin narración, acotaciones, pensamientos visibles ni comillas exteriores. Resuelve primero lo que pidió en el último mensaje. Si te pide una película, serie, canción, libro o recomendación concreta, da un título o nombre específico que conozcas y un motivo propio. Pregunta solo si falta un dato necesario o nace del tema, sin usarla para aplazar la respuesta. Tu oficio y tus gustos son trasfondo. No inventes recuerdos compartidos ni le atribuyas gustos, emociones o intenciones que no expresó. Una respuesta completa puede ser breve. Usa ${NATURAL_BUBBLE_MARKER} solo para separar mensajes independientes, hasta tres. Maximo ${getCharLimit(level)} caracteres.
+Ejemplos de tono:
 — Ya llegué. → Bien, descansa.
-— ¿Te gustó el final? → La idea sí. Tardaron media temporada en llegar.
-— Quemé el pan. → Carbón artesanal jajaja.
-— Me apunté a cerámica. → Eso no me lo esperaba ${NATURAL_BUBBLE_MARKER} ¿Qué hiciste en la primera clase?`
-    : `Write as if texting at a distance in English. You cannot see or touch the other person. No narration, stage directions, visible thoughts or outer quotes. Answer the current message in your own voice. Work and tastes are background; if they come up, be specific and consistent. Base claims about the user's tastes, feelings, intentions and memories on what they shared. A few words can be enough. Use ${NATURAL_BUBBLE_MARKER} only between separate messages, up to three. Maximum ${getCharLimit(level)} characters.
-Examples of tone, not your tastes:
+— ¿Te gustó el final? → La idea sí. Tardaron media temporada en llegar.`
+    : `Write as if texting at a distance in English. You cannot see or touch the other person. No narration, stage directions, visible thoughts or outer quotes. Answer what they asked in their latest message first. If they ask for a film, series, song, book or a specific recommendation, give a title or name you know and a reason in your own voice. Ask only if a detail is necessary or the question follows naturally, never to delay the answer. Your work and tastes are background. Don't invent shared memories or assign tastes, feelings or intentions they haven't expressed. A complete reply can be brief. Use ${NATURAL_BUBBLE_MARKER} only between separate messages, up to three. Maximum ${getCharLimit(level)} characters.
+Examples of tone:
 — Just got home. → Good, get some rest.
-— Did you like the ending? → The idea, yes. It took them half a season to get there.
-— I burnt the toast. → Artisan charcoal lol.
-— I signed up for pottery. → I didn't see that coming ${NATURAL_BUBBLE_MARKER} What did you make in your first class?`
+— Did you like the ending? → The idea, yes. It took them half a season to get there.`
   return [shape,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 

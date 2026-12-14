@@ -4,7 +4,7 @@ import { withPrivateRoute } from '@/lib/private-route'
 // GET /api/characters?active=1 → solo el activo
 
 import { NextResponse } from 'next/server'
-import { getAllUserCharacters, getActiveCharacter } from '@/lib/db-queries'
+import { getAllUserCharacters, getActiveCharacter, getLastConversationCharacter } from '@/lib/db-queries'
 
 export const dynamic = 'force-dynamic'
 
@@ -16,6 +16,14 @@ async function bl12_GET(request: Request) {
     }
 
     const url = new URL(request.url)
+    if (url.searchParams.get('recentConversation') === '1') {
+      const recent = await getLastConversationCharacter(tid)
+      return NextResponse.json({
+        character: recent ?? await getActiveCharacter(tid),
+        hasConversation: recent != null,
+      })
+    }
+
     const onlyActive = url.searchParams.get('active') === '1'
 
     if (onlyActive) {

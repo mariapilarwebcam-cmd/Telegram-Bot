@@ -20,14 +20,15 @@ function harness(file,options={}){
   if(id==='next/navigation')return {useRouter:()=>({push:route=>routes.push(route)})}
   if(id==='@/lib/UserContext')return {useUser:()=>identity,BootstrapNotice}
   if(id==='@/lib/telegram-fetch')return {tgFetch:fetch}
-  if(id==='@/lib/i18n')return {getTranslations:()=>({noChatsYet:'EMPTY-CONFIRMED',chats:'Chats',viewCharacters:'Characters'})}
+  if(id==='@/lib/i18n')return {getTranslations:()=>({noChatsYet:'EMPTY-CONFIRMED',chats:'Chats',viewCharacters:'Characters',levelFriend:'AMIGOS',levelClose:'CERCANOS'})}
   if(id==='@/lib/gacha-request-client')return {
    hasPendingGacha:()=>options.pendingSpin??false,
    requestGacha:async input=>input.recoverOnly
     ? options.recoverSpin?.(input)??Response.json({error:'none'},{status:409})
     : options.spin(input),
   }
-  if(id==='@/lib/constants')return {GACHA_ARCHETYPES:[],CHARACTER_NAMES_FEMALE:{},CHARACTER_NAMES_MALE:{},getRelationshipLevel:()=>({color:'#fff',key:'level'}),getDisplayName:x=>x.character_name,getCharacterImageUrl:()=>''}
+  if(id==='@/lib/constants')return {GACHA_ARCHETYPES:[],CHARACTER_NAMES_FEMALE:{},CHARACTER_NAMES_MALE:{},getDisplayName:x=>x.character_name,getCharacterImageUrl:()=>''}
+  if(id==='@/lib/levels')return require('./helpers/narrative-memory-harness.cjs').loader()('lib/levels.ts')
   if(id==='@/lib/outfits')return {getItemImageUrl:()=>'',groupOutfitInventory:x=>x,getOutfitName:x=>x}
   if(id==='@/lib/posthog')return {optionalAnalyticsEnabled:()=>false,setOptionalAnalyticsEnabled(){},ANALYTICS_PREFERENCE_EVENT:'none'}
   if(id.startsWith('@/components/'))return new Proxy({},{get:()=>()=>null})
@@ -42,6 +43,14 @@ function harness(file,options={}){
  return {requests,writes,routes,BootstrapNotice,get tree(){return tree},get afterUnmountWrites(){return afterUnmountWrites},get timers(){return timers},async mount(){render();flush();await settle()},settle,async update(context){identity={...identity,...context};render();flush();await settle()},async advance(ms){now+=ms;for(let n=0;n<20;n++){const due=[...timers].filter(([,t])=>t.at<=now);if(!due.length)break;for(const[id,t]of due){timers.delete(id);t.fn()}await settle()}},unmount(){mounted=false;for(const e of effects.values())e.cleanup?.()},buttons(){return elements(tree,n=>n.type==='button')},find(predicate){return elements(tree,predicate)[0]}}
 }
 const chat=(id,name)=>({id,character_name:name,archetype:'actor',gender:'female',messageCount:1,lastMessage:name})
+test('chat list uses the conversation level for Maya at 28 messages',async()=>{
+ const {getLevelFromMessages,getNextLevelThreshold}=require('./helpers/narrative-memory-harness.cjs').loader()('lib/levels.ts')
+ const h=harness('app/chats/page.tsx',{fetch:async()=>Response.json({chats:[{...chat(1,'Maya'),messageCount:28}]})})
+ await h.mount()
+ assert.equal(text(h.find(node=>node.props?.className==='level-badge')),'CERCANOS')
+ assert.equal(getNextLevelThreshold(getLevelFromMessages(28).level),40)
+ h.unmount()
+})
 test('chat list rejects delayed previous-owner responses and preserves only the current list',async()=>{const a=deferred(),b=deferred();let count=0;const h=harness('app/chats/page.tsx',{fetch:()=>++count===1?a.promise:b.promise});await h.mount();await h.update({user:profile('B')});b.resolve(Response.json({chats:[chat(2,'CURRENT-B')]}));await h.settle();a.resolve(Response.json({chats:[chat(1,'PRIVATE-A')]}));await h.settle();assert(text(h.tree).includes('CURRENT-B'));assert(!text(h.tree).includes('PRIVATE-A'));h.unmount()})
 test('chat list differentiates HTTP failures from a durably confirmed empty list',async()=>{let ok=false;const h=harness('app/chats/page.tsx',{fetch:async()=>ok?Response.json({chats:[]}):Response.json({error:'down'},{status:503})});await h.mount();assert(h.find(n=>n.props?.role==='alert'));assert(!text(h.tree).includes('EMPTY-CONFIRMED'));ok=true;h.buttons().find(n=>text(n)==='Reintentar').props.onClick();await h.settle();assert(text(h.tree).includes('EMPTY-CONFIRMED'));h.unmount()})
 test('chat list refuses malformed successful responses and exposes a retry',async()=>{const h=harness('app/chats/page.tsx',{fetch:async()=>Response.json({})});await h.mount();assert(h.find(n=>n.props?.role==='alert'));h.unmount()})

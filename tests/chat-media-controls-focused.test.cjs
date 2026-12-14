@@ -62,6 +62,32 @@ function button(tree, name) {
   return found.props
 }
 
+test('the archive remains accessible without a standalone history notice in ES and EN', () => {
+  const archiveControl = element('button','aria-controls="chat-transcript"')
+  for (const lang of ['es','en']) {
+    const actions=[]
+    const props={
+      lang, archiveOpen:false, archiveBefore:'latest',
+      archiveRequest:{current:{abort:()=>actions.push('abort')}},
+      commercialRoot:{current:{scrollTo:()=>actions.push('scroll')}},
+      setArchiveOpen:value=>actions.push(value),
+      setActiveReactionMsg:value=>actions.push(value),
+      loadArchive:value=>actions.push(value),
+    }
+    const {exports,context}=load('exports.control=()=>('+archiveControl+')',props)
+    const open=button(exports.control(),lang==='es'?'Ver historial':'View history')
+    assert.equal(open['aria-controls'],'chat-transcript')
+    open.onClick()
+    assert.deepEqual(actions,[true,null,'scroll','latest'])
+    context.archiveOpen=true
+    const close=button(exports.control(),lang==='es'?'Volver al chat':'Back to chat')
+    assert.equal(close['aria-expanded'],true)
+    close.onClick()
+    assert.deepEqual(actions.slice(4),[false,null,'abort'])
+  }
+  assert.doesNotMatch(chat,/'Historial completo'|'Full history'/)
+})
+
 function chatTools(lang, overrides = {}) {
   const events = []
   const handlers = ['useFantasyPass', 'canUseFantasyPass', 'openImageTool', 'closeChatTool', 'chooseImage'].map(name =>

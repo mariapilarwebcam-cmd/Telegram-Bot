@@ -25,12 +25,12 @@ test('natural reply removes unequivocal laugh cues but keeps typed laughter and 
 test('natural composition uses contrasting examples and a single length limit in Spanish and English', () => {
   for (const language of ['es','en']) {
     const grammar=buildGenderRules(undefined,'female',language,'natural')
-    assert.match(grammar,language==='es'?/trato neutro/:/neutral forms/)
+    assert.match(grammar,language==='es'?/expresiones neutras/:/neutral forms/)
     assert.ok(grammar.length<buildGenderRules(undefined,'female',language).length)
     const prompt=withResponseBudget(buildNaturalSystemPrompt(language,'NORMAL',1,'Maya.\n'+grammar),'recurring_free',1)
     assert.match(prompt,language==='es'?/Bien, descansa\./:/Good, get some rest\./)
-    assert.match(prompt,language==='es'?/Carbón artesanal jajaja\./:/Artisan charcoal lol\./)
-    assert.match(prompt,language==='es'?/\[\[bubble\]\] ¿Qué hiciste/:/\[\[bubble\]\] What did you make/)
+    assert.match(prompt,language==='es'?/título o nombre específico que conozcas/:/give a title or name you know/)
+    assert.match(prompt,language==='es'?/sin usarla para aplazar la respuesta/:/never to delay the answer/)
     assert.doesNotMatch(prompt,/Visible reply:/)
     assert.match(prompt,language==='es'?/Maximo 140 caracteres/:/Maximum 140 characters/)
   }

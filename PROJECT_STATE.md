@@ -1,5 +1,19 @@
 ## Fase 7 · Bloque 1 · Aislamiento de conversación · 14/12/2026
 
+### Correcciones locales sobre el cierre publicado
+
+La rama independiente `work/chat-independent-review` partió de `af4fd1c818a26a2bcc4b41eb5227bfa470fa4b8c`. Se retiró la etiqueta informativa del historial del chat y se conservaron el botón de acceso, la paginación y la separación por estilo. El listado usaba umbrales antiguos y mostraba Amigos a los 28 mensajes. Usa ahora los niveles de `lib/levels.ts`, igual que la conversación, que sigue mostrando Cercanos y 28/40.
+
+El prompt natural pide dar una recomendación concreta al responder una petición de título y evita usar preguntas para aplazarla. El parser conserva las preguntas del diálogo sin convertirlas automáticamente en burbujas separadas. La regla de género distingue la voz del personaje de la segunda persona del texto. Una corrección limitada a predicados inequívocos usa el género persistido antes de guardar la respuesta natural en español, conservando las citas y la autorreferencia. Se reprodujo «la complicada eres tú» con el proveedor simulado y el turno se publicó como «el complicado eres tú» al leer un usuario masculino de SQLite. Falta confirmar el dato persistido y la salida original del turno de Production. La calidad de las recomendaciones y del nuevo ritmo requiere validación real.
+
+Pasaron 18 pruebas focalizadas, TypeScript y `git diff --check`. Sin inferencias pagadas, acceso a bases remotas, commits ni despliegue. Fase 7 abierta. Fase 8 sin iniciar.
+
+### Recomendación de Home
+
+Inicio recupera el personaje del último turno del usuario publicado en su historial, sin distinguir entre estilo natural, inmersivo e historial anterior. Las fechas se comparan en UTC y el ID del mensaje resuelve empates. Una visita, un saludo automático o una selección manual no cuentan como conversación. La selección manual conserva su función y sirve de alternativa inicial cuando la cuenta aún no tiene turnos. Home consulta de nuevo al abrirse y descarta respuestas de sesiones anteriores.
+
+Pasaron dos pruebas nuevas con SQLite y el handler de personajes, TypeScript y `git diff --check`. Las pruebas acreditan prioridad del historial, selección independiente, cambio de Maya a Victoria, reconsulta, desempate y aislamiento de cuentas. Pendiente comprobar en la Mini App la tarjeta tras conversar con otro personaje y reabrir la aplicación, además de la concordancia y la calidad conversacional del parche anterior. El siguiente paso es la revisión del commit local. Fase 7 abierta, Fase 8 sin iniciar.
+
 ### Muestra representativa completada y recuperación de Roland
 
 El propietario aprobó la calidad conversacional observada y congeló los prompts, los 72 perfiles y DeepSeek 0731. La reparación focalizada normaliza los bordes de las burbujas después del recorte y recupera las operaciones ya persistidas solo cuando sus burbujas originales coinciden con la respuesta guardada. La operación de Roland se publicó una sola vez en una copia de su SQLite aislado. El uso VIP quedó en 4, no cambiaron los débitos y se reutilizó la respuesta original sin inferencias nuevas. Pasaron las tres pruebas focalizadas, incluida la comprobación del límite visible en los 25 cruces de nivel y perfil económico.

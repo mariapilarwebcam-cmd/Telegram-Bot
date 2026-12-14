@@ -174,11 +174,6 @@ export function getFaceVisibility(level: number): FaceVisibility {
 
 // ✅ Helper: siguiente nivel con los nuevos límites
 export function getNextLevelThreshold(currentLevel: number): number | null {
-  switch (currentLevel) {
-    case 1: return 5
-    case 2: return 15
-    case 3: return 40
-    case 4: return 90
-    default: return null
-  }
+  const index = LEVELS.findIndex(level => level.level === currentLevel)
+  return index < 0 ? null : LEVELS[index + 1]?.minMessages ?? null
 }

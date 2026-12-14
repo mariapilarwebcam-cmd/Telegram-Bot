@@ -244,6 +244,21 @@ export async function getAllUserCharacters(telegram_id: string) {
   )
 }
 
+export async function getLastConversationCharacter(telegram_id: string) {
+  // A published user turn distinguishes a conversation from a visit or an opening.
+  return queryOne(
+    `SELECT c.id, c.character_name, c.archetype, c.gender
+     FROM conversation_history h
+     JOIN user_characters c ON c.id = h.character_id AND c.telegram_id = h.telegram_id
+     WHERE h.telegram_id = ? AND h.role = 'user'
+     ORDER BY CASE WHEN substr(h.created_at, 11, 1) IN (' ', 'T')
+                   THEN strftime('%Y-%m-%dT%H:%M:%fZ', h.created_at) END DESC,
+              h.id DESC
+     LIMIT 1`,
+    [telegram_id]
+  )
+}
+
 export async function findCharacterByArchetype(
   telegram_id: string,
   archetype: string,

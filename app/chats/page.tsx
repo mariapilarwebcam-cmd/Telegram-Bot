@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { getTranslations } from '@/lib/i18n'
-import { getRelationshipLevel, getDisplayName, getCharacterImageUrl } from '@/lib/constants'
+import { getDisplayName, getCharacterImageUrl } from '@/lib/constants'
+import { getLevelFromMessages } from '@/lib/levels'
 import { useUser, BootstrapNotice } from '@/lib/UserContext'
 
 interface ChatRow {
@@ -120,7 +121,7 @@ export default function ChatsPage() {
       ) : (
         <div className="chat-list">
           {chats.map((c) => {
-            const level = getRelationshipLevel(c.messageCount)
+            const level = getLevelFromMessages(c.messageCount)
             const avatar = getCharacterImageUrl(c.archetype, c.gender)
             const time = formatChatTime(c.lastAt, now, t)
             const displayName = getDisplayName({
@@ -170,7 +171,7 @@ export default function ChatsPage() {
                       className="level-badge"
                       style={{ color: level.color, background: `${level.color}20` }}
                     >
-                      {t[level.key as keyof typeof t]}
+                      {t[level.badgeKey as keyof typeof t]}
                     </span>
                     <p className="chat-row-preview">
                       {c.lastMessage == null ? t.startChat : cleanPreview(c.lastMessage)}

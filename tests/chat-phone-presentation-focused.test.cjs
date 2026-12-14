@@ -58,9 +58,9 @@ const archivedNaturalReplies = [
   [12,"¿Esa IPA artesanal que nombraste del tiendita? La anoté mentalmente pero mi memoria es un colador 😅. Mejor me la repites y la fijo."],
 ]
 
-test('independent questions split in English while alternatives, leads and quotations stay grouped',()=>{
-  assert.deepEqual(render('I had a quiet weekend. What have you been reading?'),['I had a quiet weekend.','What have you been reading?'])
-  assert.deepEqual(render('I’ve just got home. How was work?'),['I’ve just got home.','How was work?'])
+test('questions alone do not force a bubble break, while explicit shifts remain available',()=>{
+  assert.deepEqual(render('I had a quiet weekend. What have you been reading?'),['I had a quiet weekend. What have you been reading?'])
+  assert.deepEqual(render('I’ve just got home. By the way, how was work?'),['I’ve just got home.','By the way, how was work?'])
   for (const text of [
     'I have a question. Can we reschedule?',
     'One option is tea. The other is coffee.',
@@ -73,14 +73,10 @@ test('independent questions split in English while alternatives, leads and quota
 })
 
 test('ten archived natural replies split by intent without changing words or punctuation',()=>{
-  const same = [2,7,8,12]
+  const same = [1,2,4,6,7,8,9,12]
   const expectedAfter = {
-    1:['hasta las seis.'],
     3:['buena pregunta.'],
-    4:['soltar el día.'],
-    5:['¡Hola!','solo tengo té.'],
-    6:['cuando no está ocupada.'],
-    9:['tapear por el centro.'],
+    5:['¡Hola!'],
   }
   assert.equal(archivedNaturalReplies.length,10)
   for (const [turn,raw] of archivedNaturalReplies) {

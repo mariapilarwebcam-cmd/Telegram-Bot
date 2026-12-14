@@ -474,7 +474,7 @@ async function bl12_POST(request: Request) {
        const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+(natural?'\nFor F in phone chat, cite only explicit multimedia interest or an activity the character texted about. Roleplay is no evidence of real-time activity.':''):''
       if(natural){
         const auxiliary=mediaInstruction+(visualSnapshot?visualInstruction(vNonce,{})+'\nFor the private V appendix, record only the character’s own activity explicitly shared by phone. No shared physical scene.':'')
-        const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+auxiliary,intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level),phoneBubbles:(text,max)=>remoteChatBubbles(text,max,lang)})
+        const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+auxiliary,intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level),phoneBubbles:(text,max)=>remoteChatBubbles(text,max,lang,user.gender)})
        responseText=generated.reply;displayBubbles=generated.bubbles
         delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial
         visualDelta=generated.visual&&{...generated.visual,ops:generated.visual.ops.filter(change=>change.subject!=='both')}
