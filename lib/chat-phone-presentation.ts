@@ -1,4 +1,4 @@
-import {naturalBubbles, presentNaturalBubbles} from './natural-chat'
+import {naturalBubbles, presentNaturalBubbles, readDisplayBubbles} from './natural-chat'
 
 type Language = 'es' | 'en'
 
@@ -43,12 +43,12 @@ function hasProtectedSpan(text: string, allowInlineTitles: boolean): boolean {
   return /["“”‘«»()[\]`]|(?:^|[^\p{L}\p{M}\p{N}])'(?=\S)/u.test(outsideTitles)
 }
 
-function splitPhoneIntents(bubble: string, language: Language, allowInlineTitles: boolean): string[] {
+function splitPhoneIntents(bubble: string, language: Language, allowInlineTitles: boolean, legacyReactions: boolean): string[] {
   // Leave dialogue with embedded quotes, asides or manual line breaks grouped.
   if (hasProtectedSpan(bubble,allowInlineTitles) || /[\r\n]/.test(bubble)) return [bubble]
   const reader = sentenceReaders[language] ??= new Intl.Segmenter(language,{granularity:'sentence'})
   const sentences = [...reader.segment(bubble)]
-  const topicGroups = presentNaturalBubbles([bubble],language)
+  const topicGroups = presentNaturalBubbles([bubble],language,legacyReactions)
   const topicStarts = new Set<number>()
   let end = 0
   for (const group of topicGroups.slice(0,-1)) {
@@ -60,7 +60,7 @@ function splitPhoneIntents(bubble: string, language: Language, allowInlineTitles
   let start = 0
   for (let i = 1; i < sentences.length && parts.length < 2; i++) {
     const {index} = sentences[i]
-    const standaloneOpening = i === 1 && greetingOrAcknowledgment.test(sentences[0].segment.trim())
+    const standaloneOpening = legacyReactions && i === 1 && greetingOrAcknowledgment.test(sentences[0].segment.trim())
     if (!topicStarts.has(index) && !standaloneOpening) continue
     parts.push(bubble.slice(start,index).trim())
     start = index
@@ -101,7 +101,7 @@ function agreeWithSpanishAddressee(text: string, userGender?: string | null): st
 }
 
 /** New natural replies only. Keep explicit groups and separate clear changes of intent. */
-export function remoteChatBubbles(visible: string, maxChars?: number, language: Language = 'en', userGender?: string | null): string[] {
+export function remoteChatBubbles(visible: string, maxChars?: number, language: Language = 'en', userGender?: string | null, legacyReactions = false): string[] {
   const written = naturalBubbles(visible,undefined,true).map(bubble=>withoutPhysicalPresence(bubble,language)).filter(Boolean)
   const dialogue = language === 'es' && userGender ? written.map(bubble=>agreeWithSpanishAddressee(bubble,userGender)) : written
   const bounded = maxChars !== undefined && dialogue.join('\n\n').length > maxChars
@@ -111,13 +111,14 @@ export function remoteChatBubbles(visible: string, maxChars?: number, language: 
   const allowInlineTitles = maxChars !== undefined
   const paragraphs = splitPhoneParagraphs(bounded,allowInlineTitles)
   if (paragraphs.length !== 1) return paragraphs.map(bubble=>bubble.trim()).filter(Boolean)
-  const grouped = splitPhoneIntents(bounded[0],language,allowInlineTitles)
+  const grouped = splitPhoneIntents(bounded[0],language,allowInlineTitles,legacyReactions)
   // Optional formatting cannot consume the remaining budget of the message.
   const selected = maxChars === undefined || grouped.join('\n\n').length <= maxChars ? grouped : bounded
   return selected.map(bubble=>bubble.trim()).filter(Boolean)
 }
 
-const visibleEmoji = /[\p{Emoji_Presentation}]|\p{Extended_Pictographic}\uFE0F|[0-9#*]\uFE0F?\u20E3/u
+const visibleEmoji = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F|[0-9#*]\uFE0F?\u20E3|[❤☺☹]/u
+const emojiGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
 
 function recurringDetails(replies: readonly {content:string}[], input: string): boolean {
   const words = (text: string) => text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().match(/\p{L}{4,}/gu) ?? []
@@ -138,12 +139,28 @@ function recurringDetails(replies: readonly {content:string}[], input: string): 
   return false
 }
 
-export function recentPhoneRhythm(history: readonly {role:string;content:string}[], language: Language, input = ''): string {
+export function recentPhoneRhythm(
+  history: readonly {role:string;content:string}[],
+  language: Language,
+  input = '',
+  authorizedHistory: readonly {role:string;content:string;display_bubbles_json?:unknown}[] = history,
+): string {
   const replies = history.filter(turn=>turn.role==='assistant').slice(-3)
+  const recentEmoji = authorizedHistory.filter(turn=>turn.role==='assistant').slice(-3).map(turn=>{
+    const dialogue = readDisplayBubbles(turn.display_bubbles_json,turn.content)?.join('\n\n') ?? turn.content
+    return [...emojiGraphemes.segment(dialogue)].map(({segment})=>segment).filter(segment=>visibleEmoji.test(segment))
+  })
   const reminders: string[] = []
-  if (replies.filter(turn=>visibleEmoji.test(turn.content)).length >= 2) reminders.push(language === 'es'
-    ? 'Ya usaste emojis en mensajes recientes. Elige según lo que estés expresando ahora y tu forma de escribir.'
-    : 'You used emoji in recent messages. Let this message guide you.')
+  const used = recentEmoji.flat()
+  if (recentEmoji.filter(emoji=>emoji.length).length >= 2 || new Set(used).size < used.length) {
+    reminders.push(language === 'es'
+      ? 'Ya usaste emojis varias veces. Evita repetirlos por costumbre; úsalos si aportan al mensaje.'
+      : 'You used emoji repeatedly. Avoid repeating them out of habit; use them when they add meaning.')
+  } else if (recentEmoji.at(-1)?.length) {
+    reminders.push(language === 'es'
+      ? 'Tu último mensaje usó emoji. No lo repitas por inercia.'
+      : 'Your last message used emoji. Don’t repeat it out of habit.')
+  }
   if (recurringDetails(replies,input)) reminders.push(language === 'es'
     ? 'Ya repetiste detalles. Sigue el tema actual sin volver a ellos por costumbre.'
     : 'Some details have come up repeatedly. Follow the current topic without bringing them back by habit.')

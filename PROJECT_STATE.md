@@ -1,5 +1,15 @@
 ## Fase 7 · Bloque 1 · Aislamiento de conversación · 14/12/2026
 
+### Ajuste focalizado de naturalidad
+
+Base publicada `6213aa45c4bef227043466623d037cedf96d2d3a`. En `recurring_free`, el contexto del proveedor suele contener un solo turno previo del personaje. La pauta de emojis se activaba desde dos y por ello podía quedar inoperante. Ahora deriva una señal desde la primera respuesta reciente del personaje con emoji y la refuerza si detecta repetición. Usa la ventana ya autorizada del mismo hilo después de las exclusiones de privacidad. El proveedor conserva el mismo presupuesto y los mismos turnos de contexto. No se eliminan emojis de la respuesta.
+
+En la generación natural se conservan los marcadores, párrafos, citas y cambios claros de tema. Una reacción inicial ya no basta para abrir otra burbuja. Las burbujas nuevas quedan definitivas en `display_bubbles_json` con un indicador en los metadatos de la operación. El archivo y la recuperación reutilizan las burbujas guardadas. Las respuestas anteriores conservan la presentación anterior. Una evidencia visual o emocional de la respuesta nueva se descarta si su posición ya no cita el mismo texto tras la presentación.
+
+El prompt natural en ES/EN conserva un solo límite mediante `withResponseBudget` y orienta respuestas directas, opiniones propias y un ritmo sin cierres, vocativos o explicaciones inventadas por costumbre. La instrucción condicional de poca disponibilidad y del hook conserva sus guardas y evita pedir un cierre en natural. No se modificaron el modo inmersivo, los 72 perfiles, DeepSeek 0731, los límites económicos ni la lógica de memoria.
+
+Pasaron 13 pruebas focalizadas con el proveedor simulado y respuestas archivadas. Queda pendiente comprobar en conversación real la reducción de rachas de emojis y la espontaneidad de agrupaciones y cierres. Sin llamadas pagadas, migraciones, commit ni despliegue. Fase 7 abierta. Fase 8 sin iniciar.
+
 ### Revisión focalizada de la cabecera y el contexto visible
 
 GitHub `main` verificado en `af4fd1c818a26a2bcc4b41eb5227bfa470fa4b8c`. El trabajo continúa sobre el candidato local aprobado `e6bbcd0cef1b22e67b34686a91b71f8d2df4b03e` en `work/chat-independent-review`. Se retiró la tarjeta informativa «Sobre ella / Sobre él» del cuerpo de la conversación. La apertura de estilo, el acceso y la paginación del historial y los controles de memoria y privacidad se conservan.

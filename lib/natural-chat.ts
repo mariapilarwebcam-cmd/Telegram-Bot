@@ -27,7 +27,7 @@ function withoutPhoneStarDirections(text:string) {
   const control=/^(?:stage direction|narrat(?:or|ion)|action|thought|scene|narrador|narracion|accion|pensamiento|acotacion|gesto)\s*:/u
   const gesture=/^(?:(?:i|she|he|they|yo|ella|el)\s+)?(?:(?:slowly|gently|softly|quietly|despacio|suavemente)\s+)?(?:smiles?|grins?|nods?|sighs?|laughs?|laughter|chuckles?|waves?|winks?|risas|sonri[oe]|asient[oe]|suspir[oa]|me rio|se rie)(?:\s+(?:softly|quietly|nervously|out loud|en voz baja|nerviosamente|despacio))?[.!…]*$/u
   const movement=/^(?:con (?:una |la |un )?(?:sonrisa|risa|mirada|gesto|suspiro)|with (?:a |an |her |his )?(?:smile|grin|laugh|sigh|wink)|(?:i |she |he )?(?:rais(?:e|es) (?:an?|her|his|my) eyebrow|(?:wave|smile|nod)s? (?:at|to) you|hugs? you|takes? your hand|takes? a deep breath|leans? (?:in|closer|back)|sits? (?:beside|next to) you)|(?:yo )?(?:levanto una ceja|se ajusta (?:la|el) \p{L}+|me acomodo en la silla|me acerco|te abrazo|te tomo de la mano))(?:\s|[,.!?…]|$)/u
-  return text.replace(/\*\*([^*\r\n]+)\*\*|\*([^*\r\n]+)\*|\*{1,2}(\S[^*\r\n]*)(?=\r?$)/gmu,(_match,bold,italic,open)=>{
+  return text.replace(/\*\*((?:[^*\r\n]|\*(?=\uFE0F?\u20E3))+)\*\*|\*(?!\uFE0F?\u20E3)((?:[^*\r\n]|\*(?=\uFE0F?\u20E3))+)\*(?!\uFE0F?\u20E3)|\*{1,2}(?!\uFE0F?\u20E3)(\S(?:[^*\r\n]|\*(?=\uFE0F?\u20E3))*)(?=\r?$)/gmu,(_match,bold,italic,open)=>{
     const content:string=bold??italic??open
     const cue=content.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
     return control.test(cue)||gesture.test(cue)||movement.test(cue)?'':content
@@ -144,7 +144,7 @@ const continuation=/^(?:y|o|pero|porque|aunque|como|sino|que|entonces|and|or|but
 const sentenceSegmenters:Partial<Record<'es'|'en',Intl.Segmenter>>={}
 
 /** Presentation only. Keep stored text, evidence offsets and explicit bubbles intact. */
-export function presentNaturalBubbles(bubbles: readonly string[],language:'es'|'en'):readonly string[] {
+export function presentNaturalBubbles(bubbles: readonly string[],language:'es'|'en',legacyReactions=true):readonly string[] {
   if(bubbles.length!==1||typeof Intl.Segmenter!=='function')return bubbles
   const content=bubbles[0]
   // Quoted or parenthetical spans can extend across sentence boundaries.
@@ -157,7 +157,7 @@ export function presentNaturalBubbles(bubbles: readonly string[],language:'es'|'
   for(let i=1;i<sentences.length&&parts.length<2;i++){
     const {index,segment}=sentences[i]
     const next=segment.trim()
-    const isOpeningReaction=i===1&&briefReaction.test(sentences[0].segment.trim())&&!continuation.test(next)
+    const isOpeningReaction=legacyReactions&&i===1&&briefReaction.test(sentences[0].segment.trim())&&!continuation.test(next)
     if(!isOpeningReaction&&!newTopic.test(next))continue
     // Slice at a sentence boundary and keep even the original whitespace.
     parts.push(content.slice(start,index))
@@ -193,11 +193,12 @@ export function displayDialogue(value:unknown,content:unknown) {
  * scene prose. Preserve unmarked dialogue and remove identifiable stage beats.
  * The returned rows retain IDs for D/F/V evidence and never change storage.
  */
-export function naturalChatHistory<T extends {role:string;content:string;display_bubbles_json?:unknown}>(history:readonly T[]):T[] {
+export function naturalChatHistory<T extends {role:string;content:string;display_bubbles_json?:unknown;final_bubbles?:number|null}>(history:readonly T[]):T[] {
   return history.flatMap(row=>{
     if(row.role==='user')return [row]
     if(row.role!=='assistant')return []
     const bubbles=readDisplayBubbles(row.display_bubbles_json,row.content)
+    if(bubbles&&row.final_bubbles===1)return [{...row,content:bubbles.join('\n\n')}]
     const dialogue=bubbles?.join('\n\n')??cleanDialogue(withoutProviderReasoning(row.content))
       .split('\n')
       .map(line=>line.trim())

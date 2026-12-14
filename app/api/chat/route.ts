@@ -61,7 +61,7 @@ import {
 } from '@/lib/levels'
 import { generateChatResponse, generateCommercialChatResponse, generateNarrativeChatResponse, generateNaturalChatResponse, getIntensity, buildSystemPrompt, buildNaturalSystemPrompt } from '@/lib/ai'
 import { effectiveConversationStyle } from '@/lib/conversation-style'
-import { naturalChatHistory } from '@/lib/natural-chat'
+import { naturalChatHistory, readDisplayBubbles } from '@/lib/natural-chat'
 import { composeCharacterPersonality } from '@/lib/character-personalities'
 import { preference,resolveContentPolicy } from '@/lib/content-policy'
 
@@ -347,7 +347,11 @@ async function bl12_POST(request: Request) {
       newBonusGems <= LOW_GEMS_THRESHOLD &&
       !isHookModeAfter
     const provocativeHint = (lowMessages || isHookModeAfter)
-      ? lang === 'es'
+      ? natural
+        ? (lang === 'es'
+          ? '\n\nRespeta el nivel y el ritmo elegido. Evita urgencia, culpa o promesas de contenido.'
+          : '\n\nRespect the level and the user-selected pace. Avoid urgency, guilt or promises of content.')
+        : lang === 'es'
         ? PROVOCATIVE_HINT_ES
         : PROVOCATIVE_HINT_EN
       : ''
@@ -450,13 +454,14 @@ async function bl12_POST(request: Request) {
       contextRows=providerHistory=sortedHistory
       if(natural){
         providerHistory=naturalChatHistory(sortedHistory).flatMap(row=>{
-          if(row.role==='user')return [row]
-          const content=remoteChatBubbles(row.content,undefined,lang).join('\n\n')
+          if(row.role==='user'||(row.final_bubbles===1&&readDisplayBubbles(row.display_bubbles_json,row.content)))return [row]
+          const content=remoteChatBubbles(row.content,undefined,lang,undefined,true).join('\n\n')
           return content?[{...row,content}]:[]
         })
         contextRows=providerHistory.map(row=>sortedHistory.find(original=>original.id===row.id)!)
         providerMessages=[...providerHistory.map(({role,content})=>({role,content})),{role:'user',content:message}]
-        systemPrompt+=recentPhoneRhythm(providerHistory,lang,message)
+        // Derive an emoji hint from the authorized window without sending extra turns.
+        systemPrompt+=recentPhoneRhythm(providerHistory,lang,message,rhythmHistory)
       }
       if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
        if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
@@ -507,7 +512,7 @@ async function bl12_POST(request: Request) {
       return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
     const modeMoment=memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
-    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles}:{}),mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
+    await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles,display_bubbles_final:true}:{}),mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
       learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,

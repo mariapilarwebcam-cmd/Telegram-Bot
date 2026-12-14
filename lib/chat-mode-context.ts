@@ -9,7 +9,7 @@ import {EMOTIONS,RELATIONSHIP_LIMITS,type EmotionalChange} from './relationship-
 import {renderVisual,VISUAL_SLOTS,type VisualDelta,type Components,type Slot} from './visual-context-protocol'
 
 type ModeDB = {execute: (statement: {sql:string;args: Array<string|number>}) => Promise<{rows: readonly unknown[]}>}
-type Message = {id:number;role:string;content:string;created_at:string;display_bubbles_json?:string|null;mode_moment_json?:string|null;mode_reply?:string|null;mode_epoch?:string|null}
+type Message = {id:number;role:string;content:string;created_at:string;display_bubbles_json?:string|null;final_bubbles?:number|null;mode_moment_json?:string|null;mode_reply?:string|null;mode_epoch?:string|null}
 const digest=(text:string)=>createHash('sha256').update(text).digest('hex')
 
 export async function hasChatOpeningStyle(db:ModeDB) {
@@ -22,20 +22,22 @@ async function hasChatTurnStyle(db:ModeDB) {
   return result.rows.length===1
 }
 
-export async function readChatMessageStyles(db:ModeDB,owner:string,character:number,ids:readonly number[]) {
+export async function readChatMessageStyles(db:ModeDB,owner:string,character:number,ids:readonly number[],finalBubbleIds?:Set<number>) {
   const selected=[...new Set(ids.filter(id=>Number.isSafeInteger(id)&&id>0))]
   const styles=new Map<number,ConversationStyle>()
   if(!selected.length||!await hasChatTurnStyle(db))return styles
   const opening=await hasChatOpeningStyle(db)
   const marks=selected.map(()=>'?').join(',')
-  const base=`SELECT h.id,${opening?'COALESCE(o.conversation_style,h.chat_opening_style)':'o.conversation_style'} AS style
+  const finalBubbles=finalBubbleIds?", CASE WHEN h.role='assistant' AND json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.display_bubbles_final') END AS final_bubbles":""
+  const base=`SELECT h.id,${opening?'COALESCE(o.conversation_style,h.chat_opening_style)':'o.conversation_style'} AS style${finalBubbles}
     FROM conversation_history h LEFT JOIN chat_operations o
       ON o.user_id=h.telegram_id AND o.character_id=h.character_id AND o.status='published'
       AND ((h.role='user' AND h.id=o.user_message_id) OR (h.role='assistant' AND h.id=o.assistant_message_id))
     WHERE h.telegram_id=? AND h.character_id=? AND h.id IN (${marks})`
   const result=await db.execute({sql:base,args:[owner,character,...selected]})
-  for(const row of result.rows as {id:number;style:unknown}[]){
+  for(const row of result.rows as {id:number;style:unknown;final_bubbles?:number}[]){
     if(isConversationStyle(row.style))styles.set(Number(row.id),row.style)
+    if(row.style==='natural'&&row.final_bubbles===1)finalBubbleIds?.add(Number(row.id))
   }
   return styles
 }
@@ -55,7 +57,7 @@ export async function getModeChatHistory(db:ModeDB,owner:string,character:number
       ${opening?"UNION SELECT id,'assistant' FROM conversation_history WHERE telegram_id=? AND character_id=? AND chat_opening_style=?":""}
     )
     SELECT h.id,h.role,h.content,h.created_at,h.display_bubbles_json
-    ${includeMoments?",o.response_text AS mode_reply,CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.mode_moment') END AS mode_moment_json,CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.narrative_epoch') END AS mode_epoch":""}
+    ${includeMoments?",o.response_text AS mode_reply,CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.mode_moment') END AS mode_moment_json,CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.narrative_epoch') END AS mode_epoch,CASE WHEN json_valid(o.metadata_json) THEN json_extract(o.metadata_json,'$.display_bubbles_final') END AS final_bubbles":""}
     FROM eligible e JOIN conversation_history h ON h.id=e.id AND h.role=e.role
     ${includeMoments?"LEFT JOIN chat_operations o ON h.role='assistant' AND o.assistant_message_id=h.id AND o.user_id=h.telegram_id AND o.character_id=h.character_id AND o.status='published'":""}
     WHERE h.telegram_id=? AND h.character_id=?

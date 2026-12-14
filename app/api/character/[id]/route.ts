@@ -26,10 +26,12 @@ const noStore={headers:{'Cache-Control':'no-store'}}
 type HistoryMessage={id?:number;role?:string;content?:string;display_bubbles_json?:string|null;[key:string]:unknown}
 
 async function messagePresentation(messages:readonly HistoryMessage[],owner:string,characterId:number){
-  const styles=await readChatMessageStyles(db,owner,characterId,messages.map(message=>Number(message.id)))
+  const finalBubbleIds=new Set<number>()
+  const styles=await readChatMessageStyles(db,owner,characterId,messages.map(message=>Number(message.id)),finalBubbleIds)
   return messages.map(({display_bubbles_json,...message})=>{
     const display_bubbles=message.role==='assistant'?readDisplayBubbles(display_bubbles_json,message.content):undefined
-    return {...message,conversation_style:styles.get(Number(message.id))??null,...(display_bubbles?{display_bubbles}:{})}
+    return {...message,conversation_style:styles.get(Number(message.id))??null,
+      ...(display_bubbles?{display_bubbles,...(finalBubbleIds.has(Number(message.id))?{display_bubbles_final:true}:{})}:{})}
   })
 }
 

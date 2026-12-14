@@ -40,8 +40,9 @@ test('recent emoji guidance is contextual and ignores emoji in user messages',()
   const plain = {role:'assistant',content:'See you later.'}
   const reaction = {role:'assistant',content:'Sure 🙂'}
   assert.equal(recentPhoneRhythm([reaction,user,plain,user],'en'),'')
-  assert.match(recentPhoneRhythm([reaction,user,reaction,plain],'en'),/used emoji in recent messages/)
-  assert.match(recentPhoneRhythm([reaction,reaction],'es'),/según lo que estés expresando ahora/)
+  assert.match(recentPhoneRhythm([reaction,user],'en'),/last message used emoji/)
+  assert.match(recentPhoneRhythm([reaction,user,reaction,plain],'en'),/used emoji repeatedly/)
+  assert.match(recentPhoneRhythm([reaction,reaction],'es'),/si aportan al mensaje/)
 })
 
 // Only the generated dialogue from the 14 Dec 2026 qualitative validation.
@@ -73,19 +74,16 @@ test('questions alone do not force a bubble break, while explicit shifts remain 
 })
 
 test('ten archived natural replies split by intent without changing words or punctuation',()=>{
-  const same = [1,2,4,6,7,8,9,12]
-  const expectedAfter = {
+  const legacyBoundaries = {
     3:['buena pregunta.'],
     5:['¡Hola!'],
   }
   assert.equal(archivedNaturalReplies.length,10)
   for (const [turn,raw] of archivedNaturalReplies) {
     const bubbles = render(raw,undefined,'es')
-    assert.equal(bubbles.join(' '),raw,'same content on turn '+turn)
-    if (same.includes(turn)) assert.deepEqual(bubbles,[raw],'connected intent on turn '+turn)
-    else {
-      assert.equal(bubbles.length,expectedAfter[turn].length+1,'bubble count on turn '+turn)
-      expectedAfter[turn].forEach((ending,i)=>assert.ok(bubbles[i].endsWith(ending),'intent boundary on turn '+turn))
-    }
+    assert.deepEqual(bubbles,[raw],'connected intent on turn '+turn)
+    const legacy = render(raw,undefined,'es',undefined,true)
+    assert.equal(legacy.join(' '),raw,'same historical content on turn '+turn)
+    for (const [i,ending] of (legacyBoundaries[turn] ?? []).entries()) assert.ok(legacy[i].endsWith(ending))
   }
 })

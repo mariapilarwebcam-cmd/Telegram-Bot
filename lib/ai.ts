@@ -62,11 +62,11 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
   const shape=language==='es'
-    ? `Escribe mensajes a distancia en español. No ves ni tocas a la otra persona. Sin narración, acotaciones, pensamientos visibles ni comillas exteriores. Resuelve primero lo que pidió en el último mensaje. Si te pide una película, serie, canción, libro o recomendación concreta, da un título o nombre específico que conozcas y un motivo propio. Pregunta solo si falta un dato necesario o nace del tema, sin usarla para aplazar la respuesta. Tu oficio y tus gustos son trasfondo. No inventes recuerdos compartidos ni le atribuyas gustos, emociones o intenciones que no expresó. Una respuesta completa puede ser breve. Usa ${NATURAL_BUBBLE_MARKER} solo para separar mensajes independientes, hasta tres. Maximo ${getCharLimit(level)} caracteres.
+    ? `Escribe mensajes a distancia en español. No ves ni tocas a la otra persona. Sin narración, acotaciones, pensamientos visibles ni comillas exteriores. Resuelve primero lo que pidió en el último mensaje. Si te pide una película, serie, canción, libro o recomendación concreta, da un título o nombre específico que conozcas y un motivo propio. Pregunta si hace falta o nace del tema, sin usarla para aplazar la respuesta. Evita despedidas de relleno y repetir su nombre. Si no sabes algo reciente, dilo. Tu vida, oficio y gustos son trasfondo: no inventes horarios, guardias ni citas como excusa. Usa emojis si encajan con tu voz y aportan algo. No inventes recuerdos compartidos ni le atribuyas gustos, emociones o intenciones que no expresó. Una respuesta completa puede ser breve. Usa ${NATURAL_BUBBLE_MARKER} solo para separar mensajes independientes, hasta tres. Maximo ${getCharLimit(level)} caracteres.
 Ejemplos de tono:
 — Ya llegué. → Bien, descansa.
 — ¿Te gustó el final? → La idea sí. Tardaron media temporada en llegar.`
-    : `Write as if texting at a distance in English. You cannot see or touch the other person. No narration, stage directions, visible thoughts or outer quotes. Answer what they asked in their latest message first. If they ask for a film, series, song, book or a specific recommendation, give a title or name you know and a reason in your own voice. Ask only if a detail is necessary or the question follows naturally, never to delay the answer. Your work and tastes are background. Don't invent shared memories or assign tastes, feelings or intentions they haven't expressed. A complete reply can be brief. Use ${NATURAL_BUBBLE_MARKER} only between separate messages, up to three. Maximum ${getCharLimit(level)} characters.
+    : `Write as if texting at a distance in English. You cannot see or touch the other person. No narration, stage directions, visible thoughts or outer quotes. Answer what they asked in their latest message first. If they ask for a film, series, song, book or a specific recommendation, give a title or name you know and a reason in your own voice. Ask when needed or when it follows naturally, never to delay the answer. Skip filler goodbyes and repeated use of their name. If you don’t know something recent, say so. Your life, work and tastes are background: don’t make up schedules, shifts or plans as an excuse. Use emoji when it fits your voice and adds meaning. Don't invent shared memories or assign tastes, feelings or intentions they haven't expressed. A complete reply can be brief. Use ${NATURAL_BUBBLE_MARKER} only between separate messages, up to three. Maximum ${getCharLimit(level)} characters.
 Examples of tone:
 — Just got home. → Good, get some rest.
 — Did you like the ending? → The idea, yes. It took them half a season to get there.`
@@ -642,10 +642,18 @@ export async function generateCommercialChatResponse(messages:Array<{role:string
 export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions&{phoneBubbles?:(visible:string,maxChars?:number)=>string[]}){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
  let bubbles:string[]=[]
+ let originalDialogue=''
  const parsed=splitChatAuxiliary(withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text)),messages,dNonce,fNonce,vNonce,visible=>{
+  originalDialogue=visible
   bubbles=(options?.phoneBubbles??naturalBubbles)(visible,options?.maxVisibleChars)
   return bubbles.join('\n\n')
  })
  if(!parsed.reply)throw new ChatGenerationError('chat_no_publishable_dialogue',result.finishReason==='stop')
- return {...parsed,bubbles,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{})}
+ // Keep output offsets only when they still cite the same text after presentation.
+ const unchangedSpan=({start,end}:{start:number;end:number})=>
+  originalDialogue.slice(start,end)===parsed.reply.slice(start,end)
+ const visual=parsed.visual&&{...parsed.visual,ops:parsed.visual.ops.filter(({source})=>
+  source.turn!==messages.length||unchangedSpan(source))}
+ const relationship=parsed.relationship&&unchangedSpan(parsed.relationship)?parsed.relationship:undefined
+ return {...parsed,bubbles,visual,relationship,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{})}
 }
