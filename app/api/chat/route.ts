@@ -16,7 +16,7 @@ import {readVisualState,applyVisualDelta,preserveVisualAfterAdditiveLearning,typ
 import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
-import {sensitiveCommercialContext,fInstruction,naturalPhotoIntent,validateCommercialSignal,type CommercialSignal,type CommercialDiagnostic,type CommercialBlockReason} from '@/lib/commercial-signals'
+import {declinesPhotoDelivery,sensitiveCommercialContext,fInstruction,immersivePhotoIntent,naturalPhotoIntent,validateCommercialSignal,type CommercialSignal,type CommercialDiagnostic,type CommercialBlockReason} from '@/lib/commercial-signals'
 import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
 import {readMemory,readMemoryPrivacy,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
 import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
@@ -82,28 +82,6 @@ const PHOTO_INVITES_EN: Array<(name: string) => string> = [
   (name) => `📸 *${name} looks at you with gleaming eyes...*\n_"Trust me. I have something prepared for you."_`,
   (name) => `📸 *${name} tucks their hair back and gives you a look...*\n_"Want to see what I was thinking about? Just ask."_`,
 ]
-
-const PHOTO_KEYWORDS_ES = [
-  'foto', 'selfie', 'imagen', 'picture', 'fotito',
-  'mándame', 'mandame', 'envíame', 'enviame',
-  'muéstrame', 'muestrame', 'enséñame', 'ensename',
-  'manda una', 'envía una', 'envia una', 'mandame una',
-]
-
-const PHOTO_KEYWORDS_EN = [
-  'photo', 'selfie', 'picture', 'pic',
-  'send me', 'show me', 'give me',
-]
-
-function detectPhotoRequest(message: string, lang: 'es' | 'en'): boolean {
-  const lower = message.toLowerCase()
-  const keywords = lang === 'es' ? PHOTO_KEYWORDS_ES : PHOTO_KEYWORDS_EN
-  return keywords.some((k) => lower.includes(k))
-}
-
-const PROVOCATIVE_HINT_ES = '\n\nManten una conversacion atractiva con curiosidad, humor y un cierre natural, dentro del nivel y del ritmo elegido por el usuario. No uses urgencia, culpa ni promesas de contenido.'
-
-const PROVOCATIVE_HINT_EN = '\n\nKeep the conversation engaging with curiosity, humor and a natural ending, within the level and the user-selected pace. Do not use urgency, guilt or promises of content.'
 
 // Las reglas de concordancia de género viven en lib/gender.ts (buildGenderRules)
 // para poder probarlas sin cargar el handler completo.
@@ -300,19 +278,6 @@ async function bl12_POST(request: Request) {
     const newLevel = getLevelFromMessages(nextUserMsgCount)
     const levelUp = newLevel.level > prevLevel.level
 
-    const lastAssistantMsg = await queryOne<{ id: number; reaction: string }>(
-      `SELECT id, reaction FROM conversation_history
-       WHERE telegram_id = ? AND character_id = ? AND role = 'assistant'
-       ORDER BY id DESC LIMIT 1`,
-      [tid, character_id]
-    )
-
-    const hotEmojis = ['❤️', '🔥', '😈', '💦', '🍆', '🍑', '🥵', '💋']
-    const hadRecentHotReaction =
-      lastAssistantMsg?.reaction && hotEmojis.includes(lastAssistantMsg.reaction)
-
-    const isPeakDesire = hadRecentHotReaction || levelUp
-
     let verifiedRecommendationSpend:number|null=0
     try{verifiedRecommendationSpend=await (await import('@/lib/commercial-events')).commercialVipRecommendationSpend(db,tid)}catch{/* Optional recommendation fails closed without interrupting a paid chat or reading legacy image tests. */}
     const spend7dRow=verifiedRecommendationSpend===null?await queryOne<{total:number}>(
@@ -328,6 +293,21 @@ async function bl12_POST(request: Request) {
     })
 
     const authorizedModeHistory=sortedHistory
+    const immersiveAssistant = authorizedModeHistory.slice().reverse().find(row=>row.role==='assistant')
+    const lastAssistantMsg = natural||immersiveAssistant ? await queryOne<{ id: number; reaction: string }>(
+      `SELECT id, reaction FROM conversation_history
+       WHERE telegram_id = ? AND character_id = ? AND role = 'assistant'
+       ${natural?'':'AND id = ?'}
+       ORDER BY id DESC LIMIT 1`,
+      natural?[tid,character_id]:[tid,character_id,immersiveAssistant!.id]
+    ) : null
+
+    const hotEmojis = ['❤️', '🔥', '😈', '💦', '🍆', '🍑', '🥵', '💋']
+    const hadRecentHotReaction =
+      lastAssistantMsg?.reaction && hotEmojis.includes(lastAssistantMsg.reaction)
+
+    const isPeakDesire = hadRecentHotReaction || levelUp
+
     sortedHistory=selectRecentContext(sortedHistory,historyProfile)
     const messages = sortedHistory.map((m: any) => ({
       role: m.role,
@@ -340,21 +320,17 @@ async function bl12_POST(request: Request) {
       gender: character.gender, archetype: character.archetype, name: character.character_name,
       language: lang, level, channel: natural ? 'natural-chat' : 'chat',
     })
-    const personality = personalityAt(narrativePolicy.effectiveLevel)
+    const personality = personalityAt(natural?narrativePolicy.effectiveLevel:newLevel.level)
     const lowMessages =
       !isVip &&
       !usedPass &&
       newBonusGems > 0 &&
       newBonusGems <= LOW_GEMS_THRESHOLD &&
       !isHookModeAfter
-    const provocativeHint = (lowMessages || isHookModeAfter)
-      ? natural
+    const provocativeHint = natural && (lowMessages || isHookModeAfter)
         ? (lang === 'es'
           ? '\n\nRespeta el nivel y el ritmo elegido. Evita urgencia, culpa o promesas de contenido.'
           : '\n\nRespect the level and the user-selected pace. Avoid urgency, guilt or promises of content.')
-        : lang === 'es'
-        ? PROVOCATIVE_HINT_ES
-        : PROVOCATIVE_HINT_EN
       : ''
     const genderRules = buildGenderRules(user.gender, character.gender, lang, natural ? 'natural' : undefined)
 
@@ -363,6 +339,10 @@ async function bl12_POST(request: Request) {
     const salesPrompt=lang==='es'
       ? '\nNo afirmes tener, haber generado o enviado fotografias. No hagas ofertas ni recordatorios por tu cuenta: el sistema los publica tras verificar contenido y preferencias. Respeta cualquier negativa a fotos; continua la conversacion sin insistir.'
       : '\nDo not claim to have, generate or send photos. Do not invent photo offers or reminders: the system publishes them after verifying content and preferences. Respect refusal of photos and continue without pressure.'
+    const photoIntent=(natural?naturalPhotoIntent:immersivePhotoIntent)(message)
+    const photoAcknowledgment=natural||photoIntent!=='positive'?'':lang==='es'
+      ? '\nReconoce la petición de foto en el diálogo. No anuncies una entrega ni inventes una negativa. Mantén cualquier límite justificado.'
+      : '\nAcknowledge the photo request in dialogue. Do not announce delivery or invent a refusal. Keep any justified boundary.'
 
     let vipUpsellPrompt = ''
     if (shouldUpsellVip) {
@@ -376,8 +356,8 @@ async function bl12_POST(request: Request) {
 
     const characterPrompt =
       lang === 'es'
-        ? `${personality}\nNombre del usuario: ${JSON.stringify(user.first_name)}\n\n${genderRules}${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
-        : `${personality}\nUser name: ${JSON.stringify(user.first_name)}\n\n${genderRules}${provocativeHint}${photoNudge}${salesPrompt}${vipUpsellPrompt}`
+        ? `${personality}\nNombre del usuario: ${JSON.stringify(user.first_name)}\n\n${genderRules}${provocativeHint}${photoNudge}${salesPrompt}${photoAcknowledgment}${vipUpsellPrompt}`
+        : `${personality}\nUser name: ${JSON.stringify(user.first_name)}\n\n${genderRules}${provocativeHint}${photoNudge}${salesPrompt}${photoAcknowledgment}${vipUpsellPrompt}`
 
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
     const buildTurnPrompt=natural?buildNaturalSystemPrompt:buildSystemPrompt
@@ -386,13 +366,12 @@ async function bl12_POST(request: Request) {
 
     if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile)
     let commercialSignal:CommercialSignal|undefined
-    const photoIntent=natural?naturalPhotoIntent(message):'none'
     const audioExplicit=/\b(?:quiero|want|send|mandame|enviame)\b[^.!?]{0,40}\b(?:audio|voice|voz)\b/i.test(message)
     let commercialDiagnostic:CommercialDiagnostic='preflight_blocked'
     let commercialBlock:CommercialBlockReason|undefined
     let fFrame:Awaited<ReturnType<typeof mediaPreflight>>=null
     try{
-     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,(natural?photoIntent==='positive':detectPhotoRequest(message,lang))||audioExplicit)
+     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,photoIntent==='positive'||audioExplicit)
      if(!fFrame?.eligible)commercialBlock=fFrame?.reason??'schema'
     }catch{commercialBlock='schema' /* Optional 035 never prevents ordinary dialogue. */}
     if(fFrame&&vipUpsellPrompt)systemPrompt=systemPrompt.replace(vipUpsellPrompt,'')
@@ -415,6 +394,7 @@ async function bl12_POST(request: Request) {
     let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
     const vNonce=randomUUID()
     let responseText:string
+    let photoDeclinedByCharacter=false
     let displayBubbles:string[]|undefined
     let started=false
     let contextRows=sortedHistory
@@ -435,14 +415,14 @@ async function bl12_POST(request: Request) {
             messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:natural?m.content:immersiveTurnText(m)})),{role:'user',content:message})
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
-            const identity=personalityAt(policy.effectiveLevel)
+            const identity=personalityAt(natural?policy.effectiveLevel:newLevel.level)
             systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)+(memory.enabled?'\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):'')
           }else{
             sortedHistory=[]
             rhythmHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
-            const identity=personalityAt(1)
+            const identity=personalityAt(natural?1:newLevel.level)
             systemPrompt=withResponseBudget(buildTurnPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)
           }
         }
@@ -475,6 +455,10 @@ async function bl12_POST(request: Request) {
         systemPrompt+=recentPhoneRhythm(providerHistory,lang,message,rhythmHistory)+phoneRhythmInstruction(phoneRhythm!,lang)
       }
       if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
+      if(!natural&&/\b(?:regalos?|obsequios?|gifts?|outfits?|atuendos?)\b/i.test(message))try{
+        const {confirmedOutfitGiftContext}=await import('@/lib/gift-events')
+        systemPrompt+=await confirmedOutfitGiftContext(db,{userId:tid,characterId:character_id},message,lang)
+      }catch{/* An unavailable gift record never becomes a delivery claim. */}
        if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
        if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory)}catch{/* Optional context never prevents ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
@@ -483,11 +467,14 @@ async function bl12_POST(request: Request) {
        const moments=memory?.enabled&&!memory.memory.paused?readChatMoments(rhythmHistory,memory.epoch):undefined
        const visualContext=visualSnapshot?await modeVisualContext(db,tid,character_id,mode,visualSnapshot):{}
        const localScene=!natural&&moments?Object.fromEntries(Object.entries({...visualContext,...moments.scene}).filter(([,value])=>value!==null)):visualContext
-       if(relationship&&visualSnapshot){
+       if(relationship&&(visualSnapshot||!natural))try{
+         const view=await modeRelationshipContext(db,tid,character_id,mode,relationship,!natural)
          const mood=moments?.emotion
-         systemPrompt+=relationshipInstruction(mood?{...mood,familiarity:0}:await modeRelationshipContext(db,tid,character_id,mode,relationship))
-       }
-       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+(natural?'\nFor F in phone chat, quote the full clear request (including the requested medium), or cite an activity the character texted about. Roleplay is no evidence of real-time activity. Acknowledge clear interest without promising delivery or inventing a refusal.':''):''
+         systemPrompt+=relationshipInstruction(mood&&view?{...mood,familiarity:view.familiarity}:view,!!visualSnapshot)
+       }catch{/* Unverified relationship provenance is omitted. */}
+       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+(natural
+         ?'\nFor F in phone chat, quote the full clear request (including the requested medium), or cite an activity the character texted about. Roleplay is no evidence of real-time activity. Acknowledge clear interest without promising delivery or inventing a refusal.'
+         :'\nFor a user photo request, cite the full request in the current user turn, with the photo as its object. For a spontaneous photo, cite the character’s compatible present activity in the fictional scene. Camera talk and ambiguous interest are not photo requests.'):''
       if(natural){
         const auxiliary=mediaInstruction+(visualSnapshot?visualInstruction(vNonce,{})+'\nFor the private V appendix, record only the character’s own activity explicitly shared by phone. No shared physical scene.':'')
         const generated=await generateNaturalChatResponse(providerMessages,systemPrompt+auxiliary,intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,{...resources,maxVisibleChars:visibleCharacterBudget(profile,newLevel.level),
@@ -501,6 +488,7 @@ async function bl12_POST(request: Request) {
       }else if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
         const generated=await generateCommercialChatResponse(messages,systemPrompt+mediaInstruction+(visualSnapshot?visualInstruction(vNonce,localScene):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
        responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
+        if(fNonce)commercialDiagnostic=generated.fDiagnostic??(commercialSignal?.fit==='yes'?'offer_unavailable':'f_no_fit')
       }else if(advancedMemory){
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
        responseText=generated.reply;delta=generated.delta
@@ -513,13 +501,26 @@ async function bl12_POST(request: Request) {
           // Projection must not turn a negation or a hypothetical into evidence.
           const source=originalChatSpan(commercialSignal.source,projected,original)
           commercialSignal=source?validateCommercialSignal({...commercialSignal,source},contextRows,natural):undefined
-          if(!commercialSignal&&natural)commercialDiagnostic='f_invalid'
+          if(!commercialSignal)commercialDiagnostic='f_invalid'
         }
       }
-      if(natural&&commercialSignal?.fit==='yes'&&(commercialSignal.media==='photo'?!photosReady:!audioReady)){
+      if(!natural&&commercialSignal?.fit==='yes'&&commercialSignal.media!=='audio'&&
+         providerMessages[commercialSignal.source.turn]?.role==='user'&&
+         (commercialSignal.source.turn!==providerMessages.length-1||photoIntent!=='positive')){
+        commercialSignal=undefined
+        commercialDiagnostic='f_invalid'
+        commercialBlock='policy'
+      }
+      if(commercialSignal?.fit==='yes'&&(commercialSignal.media==='audio'?!audioReady:!photosReady)){
         commercialSignal=undefined
         commercialDiagnostic='offer_unavailable'
         commercialBlock=photoIntent==='negative'||fFrame?.state.blocked.includes('photo')?'preference':'storage'
+      }
+      photoDeclinedByCharacter=!natural&&declinesPhotoDelivery(responseText)
+      if(photoDeclinedByCharacter&&commercialSignal?.fit==='yes'&&commercialSignal.media!=='audio'){
+        commercialSignal=undefined
+        commercialDiagnostic='offer_unavailable'
+        commercialBlock='policy'
       }
     }catch(error:any){
       if(!started)throw error
@@ -532,7 +533,9 @@ async function bl12_POST(request: Request) {
       return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
     const modeMoment=memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
-    const traceCommercial=natural&&(!!fNonce||photoIntent!=='none'||commercialBlock!==undefined)
+    const traceCommercial=natural
+      ? !!fNonce||photoIntent!=='none'||commercialBlock!==undefined
+      : !!fNonce||photoIntent!=='none'||audioExplicit||commercialBlock!=='cooldown'&&commercialBlock!==undefined
     await storeChatResponse(db,operation,responseText,{...(displayBubbles?{display_bubbles:displayBubbles,display_bubbles_final:true}:{}),
       ...(traceCommercial?{commercial_diagnostic:{code:commercialDiagnostic==='offer_unavailable'&&commercialSignal?'pending':commercialDiagnostic,reason:commercialBlock}}:{}),
       mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
@@ -569,7 +572,7 @@ async function bl12_POST(request: Request) {
     })
     let fReady=!COMMERCIAL_INTELLIGENCE_ENABLED
     if(COMMERCIAL_INTELLIGENCE_ENABLED)await afterPublishedMemory(async()=>{
-      const tx=await db.transaction('write');try{await updateCommercialContext(tx,tid,character_id,published.user_message_id!,message);await tx.commit();fReady=true}catch(error){await tx.rollback().catch(()=>{});throw error}finally{tx.close?.()}
+      const tx=await db.transaction('write');try{await updateCommercialContext(tx,tid,character_id,published.user_message_id!,message,!natural);await tx.commit();fReady=true}catch(error){await tx.rollback().catch(()=>{});throw error}finally{tx.close?.()}
     })
     const baseResult=JSON.parse(published.result_json||'{}')
     const userMessageId=published.user_message_id||undefined
@@ -589,7 +592,7 @@ async function bl12_POST(request: Request) {
       newBonusGems <= LOW_GEMS_THRESHOLD &&
       !isHookModeAfter &&
       newHookRemaining === 0
-    const userRequestedPhoto = detectPhotoRequest(message, lang)
+    const userRequestedPhoto = photoIntent==='positive'
     const imageCost = getImageCost(newLevel.level)
     const hasEnoughPurchased = (user.purchased_gems || 0) >= imageCost
     const isMilestone = isPhotoMilestone(nextUserMsgCount, hasEnoughPurchased)
@@ -608,13 +611,14 @@ async function bl12_POST(request: Request) {
     if(fFrame)try{await applyMediaDeclaration(db,tid,character_id,published.user_message_id!,message)}catch{/* Optional commercial declarations never affect published dialogue. */}
     const wasEligible=shouldShowPhotoBanner
     shouldShowPhotoBanner=false
-    if(natural&&!fReady&&commercialSignal?.fit==='yes')commercialBlock='schema'
-    if(assistantMessageId&&fReady&&fFrame?.eligible&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')){try{
+    if(!fReady&&commercialSignal?.fit==='yes')commercialBlock='schema'
+    if(assistantMessageId&&fReady&&fFrame?.eligible&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')&&
+       (natural||commercialSignal?.media==='audio'||photosReady&&!photoDeclinedByCharacter)){try{
       const opportunities=await import('@/lib/commercial-opportunities')
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
-        profile,explicit:natural?(commercialSignal?.media==='audio'?audioExplicit:
-          photoIntent==='positive'&&commercialSignal?.source.turn===providerMessages.length-1):fFrame?.explicit,
+        profile,explicit:commercialSignal?.media==='audio'?(natural?audioExplicit:fFrame?.explicit):
+          photoIntent==='positive'&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.source.turn===providerMessages.length-1),
         sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode,
         ...(traceCommercial?{onBlocked:(reason:CommercialBlockReason)=>{commercialBlock=reason}}:{})})
       if(prepared.enabled){

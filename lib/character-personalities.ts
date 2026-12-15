@@ -1615,10 +1615,10 @@ export function composeCharacterPersonality(input: Readonly<{gender: string; arc
     const description = record.identity
     const example = JSON.stringify(record.stages[input.level - 1])
     const context = input.language === 'es'
-      ? [`Personaje adulto de IA: ${name}`, description, `Ejemplo solo si encaja: ${example}`,
-          'Sigue los cambios de tema, también fuera del trabajo. Usa metáforas del oficio solo si encajan. Reacciona a tu manera, con tus límites. Evita muletillas y nombres repetidos. No presupongas atracción, sentimientos ajenos ni recuerdos compartidos.']
-      : [`Adult AI character: ${name}`, description, `Example only if relevant: ${example}`,
-          "Follow the conversation, including life outside work. Use job metaphors only when relevant. React in your own voice and keep your boundaries. Skip catchphrases and repeated names. Never assume attraction, shared memories or the other person's feelings."]
+      ? [`Personaje adulto de IA: ${name}`, description, `Usa esta pauta de la etapa para modular el trato, con tus límites y el ritmo del usuario: ${example}`,
+          'La identidad guía cómo reaccionas. El tema lo marca la escena y lo que te dicen. Tu oficio es trasfondo y entra cuando es pertinente. Responde con tu propia voz, sin muletillas ni nombres repetidos. No presupongas atracción, sentimientos ajenos ni recuerdos compartidos.']
+      : [`Adult AI character: ${name}`, description, `Use this stage guidance to shape how you relate, within your boundaries and at the user’s pace: ${example}`,
+          "Your identity shapes how you react. Follow the scene and the other person's topic. Your job is background and comes up when relevant. Use your own voice, without catchphrases or repeated names. Never assume attraction, shared memories or the other person's feelings."]
     return context.join('\n')
   }
   const identity = input.language === 'es' ? 'Personaje IA adulto. Nombre configurado (dato literal): ' : 'Adult AI character. Configured name (literal data): '

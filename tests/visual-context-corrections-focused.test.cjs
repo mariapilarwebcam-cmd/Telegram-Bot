@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
-const {loader}=require('./helpers/narrative-memory-harness.cjs'),load=loader();
+const {loader,dualModeStyle}=require('./helpers/narrative-memory-harness.cjs'),load=loader();
 const proto=load('lib/visual-context-protocol.ts'),split=load('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary,compose=load('lib/runware-turbo-compositor.ts').composeTurboPrompt,profiles=load('lib/character-image-profiles.ts').CHARACTER_IMAGE_PROFILES;
 const turns=[{role:'assistant',content:'I am at the gym now.'}];
 const compact={v:2,o:[[0,2,[],0,0,0,[0,0,19]],[1,2,[0,8],0,0,0,[0,0,19]]]};
@@ -51,7 +51,7 @@ function context(){
  let memory={user_id:'u',character_id:1,epoch:'a'.repeat(32),revision:1,enabled:1,memory:{...policy.emptyMemory(),items:[{kind:'preference',text:'Me gusta el jazz',source:1,confirmed:true}]}};
  let semantic={fields:{scene:'gym interior'},semantic:true,privateScope:'scope'};
  const overrides={'readMemory':async()=>memory,filterRecentMemory:(_state,rows)=>rows};
- const local=loader({'@/lib/narrative-memory':overrides,'@/lib/narrative-memory-policy':{...policy,NARRATIVE_MEMORY_ENABLED:true},'./acquired-messages':{hasActiveMemoryVip:async()=>true},'./visual-context-state':{loadVisualPresentation:async()=>semantic}});
+ const local=loader({'./conversation-style':dualModeStyle,'@/lib/narrative-memory':overrides,'@/lib/narrative-memory-policy':{...policy,NARRATIVE_MEMORY_ENABLED:true},'./acquired-messages':{hasActiveMemoryVip:async()=>true},'./visual-context-state':{loadVisualPresentation:async()=>semantic}});
  const lib=local('lib/turbo-visual-context.ts'),db={execute:async()=>({rows:[{id:1,role:'user',content:'hello'}]})};
  return {lib,db,get memory(){return memory},set memory(m){memory=m},get semantic(){return semantic},set semantic(s){semantic=s},read:()=>lib.loadTurboVisualContext(db,'u',1,4,undefined,'female')};
 }

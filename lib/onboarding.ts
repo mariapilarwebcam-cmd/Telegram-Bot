@@ -1,7 +1,7 @@
 import {onboardingState,onboardingFlag,validOnboardingGender,validOnboardingInterest} from './onboarding-state'
 import {USER_COLS} from './db-queries'
 import {validateLinguisticPreferences,writeLinguisticPreferences} from './linguistic-preferences'
-import {isConversationStyle} from './conversation-style'
+import {isConversationStyle,NATURAL_CONVERSATION_ENABLED} from './conversation-style'
 type SQL={execute(input:any):Promise<{rows:any[];rowsAffected:number}>}
 type Tx=SQL&{commit():Promise<void>;rollback():Promise<void>;close?():void}
 type DB=SQL&{transaction(mode:'write'):Promise<Tx>}
@@ -48,7 +48,11 @@ export async function advanceOnboarding(db:DB,owner:string,step:unknown,value:un
     if(error instanceof Error&&error.message==='linguistic_revision_conflict')throw new OnboardingError(409,'linguistic_revision_conflict',before)
     throw error
    }
-   update="UPDATE users SET conversation_style=?,onboarding_complete=1,updated_at=? WHERE telegram_id=?";args=[preferences.style,now,owner]
+   if(NATURAL_CONVERSATION_ENABLED){
+    update="UPDATE users SET conversation_style=?,onboarding_complete=1,updated_at=? WHERE telegram_id=?";args=[preferences.style,now,owner]
+   }else{
+    update="UPDATE users SET onboarding_complete=1,updated_at=? WHERE telegram_id=?";args=[now,owner]
+   }
   }
   if(update){const result=await tx.execute({sql:update,args});if(result.rowsAffected!==1)throw new OnboardingError(409,'onboarding_out_of_order',before)}
   const user=await readUser(tx,owner)

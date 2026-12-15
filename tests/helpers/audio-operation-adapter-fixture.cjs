@@ -2,6 +2,7 @@
 // Real SQL contract + HTTP adapter/publisher/storage; only auth/provider/R2 IO is synthetic.
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto'),assert=require('node:assert/strict')
 const base=require('./audio-legacy-fixture.cjs'),root=path.resolve(__dirname,'../..')
+const {dualModeStyle}=require('./narrative-memory-harness.cjs')
 function fixture(t,settings={}){
  const h=base.fixture(t);for(const file of ['018_chat_operations.sql','029_narrative_memory.sql'])h.native.exec(fs.readFileSync(path.join(root,'migrations',file),'utf8'))
  const env=h.env,raw=h.db,objects=new Map(),calls={phrase:0,tts:0,put:0,get:0,oldEconomy:0,auth:0},faults=[]
@@ -24,6 +25,7 @@ function fixture(t,settings={}){
   const source=ts.transpileModule(fs.readFileSync(path.join(root,file),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
   vm.runInNewContext(source,{exports,process:{env},Buffer,URL,Response,Request,TextEncoder,Uint8Array,structuredClone,AbortSignal,AbortController,Date,Error,AggregateError,console:{error(){},warn(){},log(){}},setTimeout,clearTimeout,fetch(){assert.fail('Real network forbidden')},require(id){if(id==='@/lib/private-route')return require('./private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
    if(id==='node:crypto')return crypto
+   if(id==='./conversation-style')return dualModeStyle
    if(id==='next/server')return {NextResponse:{json:(body,init)=>Response.json(body,init)}}
    if(id==='@/lib/telegram-auth')return {authenticateTelegramRequest:async request=>{calls.auth++;const value=request.headers.get('Authorization');return value==='synthetic-u'?{ok:true,telegramId:'u'}:value==='synthetic-other'?{ok:true,telegramId:'other'}:{ok:false,status:401,error:'unauthorized'}}}
    if(id==='@/lib/turso')return {db,queryOne:async(sql,args=[])=>(await db.execute({sql,args})).rows[0]??null,query:async(sql,args=[])=>(await db.execute({sql,args})).rows,execute:(sql,args=[])=>db.execute({sql,args})}

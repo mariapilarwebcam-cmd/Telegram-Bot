@@ -1,5 +1,6 @@
 import {mediaSchema,commercialState} from './commercial-media'
 import {preference,resolveContentPolicy} from './content-policy'
+import {immersivePhotoIntent} from './commercial-signals'
 // Owner-authorized activation in the isolated final-test copy only.
 import {COMMERCIAL_INTELLIGENCE_ENABLED} from './commercial-flags'
 export {COMMERCIAL_INTELLIGENCE_ENABLED} from './commercial-flags'
@@ -23,7 +24,7 @@ export async function readCommercialContext(tx:SQL,owner:string,character:number
  const state=JSON.parse(row.context_json);if(!validContext(state)||!id(row.context_revision))throw Error('commercial_context_invalid')
  return {state,revision:Number(row.context_revision),blocked:Number(row.blocked),exists:true}
 }
-export async function updateCommercialContext(tx:SQL,owner:string,character:number,source:number,text:string){
+export async function updateCommercialContext(tx:SQL,owner:string,character:number,source:number,text:string,strictPhotoRequest=false){
  const verified=await one(tx,"SELECT content FROM conversation_history WHERE id=? AND telegram_id=? AND character_id=? AND role='user'",[source,owner,character])
  if(!verified||verified.content!==text)throw Error('commercial_source_invalid')
 
@@ -34,7 +35,10 @@ export async function updateCommercialContext(tx:SQL,owner:string,character:numb
  const pace=preference(text)
  if(pace&&source>state.pace.source){state.pace={value:pace==='reset'?'usual':pace,source};changed=true}
  const match=/^(me gustan? las fotos (?:en|de)|i (?:like|dislike) photos (?:in|at)|no me gustan las fotos (?:en|de)) (el |la )?(jardin|garden|habitacion|bedroom|bano|bathroom|playa|beach)[.!]?$/i.exec(norm.trim())
- const negative=!match&&/\b(?:no|sin|stop|never|don't|dont|not interested in|deja de)\b[^.!?]{0,55}\b(?:foto|fotos|fotografias|photo|photos|pics|pictures)\b/.test(norm),positive=!negative&&/\b(?:quiero|want|resume|volver a ofrecer|send|show)\b[^.!?]{0,40}\b(?:fotos?|photos?|pictures?|pics?)\b/.test(norm)
+ const negative=!match&&/\b(?:no|sin|stop|never|don't|dont|not interested in|deja de)\b[^.!?]{0,55}\b(?:foto|fotos|fotografias|photo|photos|pics|pictures)\b/.test(norm)
+ const positive=!negative&&(strictPhotoRequest
+  ? immersivePhotoIntent(text)==='positive'||/^(?:quiero volver a recibir|vuelve a ofrecerme|resume(?: offering| sending)?) (?:las )?(?:fotos|fotografias|photos|pictures)[.!]?$/.test(norm.trim())
+  : /\b(?:quiero|want|resume|volver a ofrecer|send|show)\b[^.!?]{0,40}\b(?:fotos?|photos?|pictures?|pics?)\b/.test(norm))
  if((negative||positive)&&source>state.control_source){blocked=negative?1:0;state.control_source=source;changed=true}
  if(match){const scenes:Record<string,string>={jardin:'garden',garden:'garden',habitacion:'bedroom',bedroom:'bedroom',bano:'bathroom',bathroom:'bathroom',playa:'sunset_beach',beach:'sunset_beach'},tag='scene:'+scenes[match[3]],old=state.preferences.find(t=>t.tag===tag)
  if(!old||source>old.source){if(!old&&state.preferences.length>=16)throw Error('commercial_context_capacity');state.preferences=state.preferences.filter(t=>t.tag!==tag);state.preferences.push({tag,choice:/no me|dislike/.test(match[1])?'avoid':'prefer',source});changed=true}}

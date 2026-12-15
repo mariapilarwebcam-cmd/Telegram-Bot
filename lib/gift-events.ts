@@ -9,6 +9,22 @@ type DB = Pick<Client, 'execute' | 'transaction'>
 type SQL = Pick<Client, 'execute'>
 type Row = Record<string, unknown>
 export type Scope = { userId: string; characterId: number }
+export async function confirmedOutfitGiftContext(db:SQL,{userId,characterId}:Scope,message:string,language:'es'|'en') {
+  if(!/\b(?:regalos?|obsequios?|gift|gifts|outfits?|atuendos?)\b/i.test(message))return ''
+  const {rows}=await db.execute({sql:`SELECT e.id,
+    e.photo_status='ready' AND EXISTS (SELECT 1 FROM conversation_history p
+      JOIN photo_asset_aliases a ON a.image_id=e.image_id
+      JOIN photo_access_grants g ON g.photo_id=a.photo_id AND g.user_id=e.user_id AND g.source='gift' AND g.source_ref='message:'||p.id
+      WHERE p.id=e.photo_message_id AND p.telegram_id=e.user_id AND p.character_id=e.character_id AND p.role='assistant') AS delivered
+    FROM gift_events e JOIN conversation_history h ON h.id=e.thank_you_message_id AND h.telegram_id=e.user_id
+      AND h.character_id=e.character_id AND h.role='assistant'
+    WHERE e.user_id=? AND e.character_id=? ORDER BY e.id DESC LIMIT 1`,args:[userId,characterId]})
+  const gift=rows[0]
+  if(!gift)return ''
+  return language==='es'
+    ? '\nHecho verificado del sistema: el usuario regaló un atuendo al personaje.'+(Number(gift.delivered)===1?' La foto de ese regalo ya está publicada.':' Todavía no consta una foto publicada para ese regalo.')+' Reconócelo si se refiere a ese regalo, sin ofrecer otra foto ni atribuirlo al nivel.'
+    : '\nVerified system event: the user gave the character an outfit.'+(Number(gift.delivered)===1?' Its gift photo is already published.':' No photo is recorded as published for that gift yet.')+' Acknowledge it if they mean that gift, without offering another photo or attributing it to the level.'
+}
 export type Identity = Scope & { eventId: number }
 export type Artifact = { r2Key: string; blurR2Key: string; imageUrl: string; promptUsed: string; level: number }
 export type Context = Readonly<Identity & { outfitKey: string; outfitName: string; outfitPrompt: string;
@@ -288,8 +304,8 @@ export function createGiftEventService(db: DB, options: {
           await tx.execute({ sql: 'UPDATE user_characters SET equipped_outfit=?,owned_outfits=? WHERE id=? AND telegram_id=?',
             args: [s.outfitKey, JSON.stringify([...owned, s.outfitKey]), s.characterId, s.userId] })
           const thanks = c.language === 'en'
-            ? `${c.character_name}: Thank you, ${c.first_name || 'my dear'}, for ${outfit.name}! I want to show you how it looks on me.`
-            : `${c.character_name}: ¡Gracias, ${c.first_name || 'cariño'}, por ${outfit.name}! Me hace ilusión enseñarte cómo me queda.`
+            ? `${c.character_name}: Thank you for ${outfit.name}! I'll keep it in my wardrobe.`
+            : `${c.character_name}: ¡Gracias por ${outfit.name}! Lo guardaré en mi armario.`
           const thanksId = await message(tx, s, thanks)
           const inserted = await tx.execute({ sql: `INSERT INTO gift_events
             (user_id,character_id,outfit_key,idempotency_key,consumed_inventory_id,thank_you_message_id)

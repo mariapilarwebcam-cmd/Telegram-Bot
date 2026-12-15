@@ -12,14 +12,14 @@ function loader(overrides={}){
  }
  return load
 }
-function fixture(t,file=':memory:'){
+function fixture(t,file=':memory:',overrides={}){
  if(file!==':memory:'){const resolved=path.resolve(file);if(!resolved.startsWith(root+path.sep))throw Error('SQLite fixture must be inside repository');fs.mkdirSync(path.dirname(resolved),{recursive:true})}
  const native=new DatabaseSync(file);t.after(()=>native.close())
  native.exec("CREATE TABLE users(telegram_id TEXT PRIMARY KEY);CREATE TABLE user_characters(id INTEGER PRIMARY KEY,telegram_id TEXT,gender TEXT DEFAULT 'female',archetype TEXT DEFAULT 'best_friends_gf');CREATE TABLE conversation_history(id INTEGER PRIMARY KEY AUTOINCREMENT,telegram_id TEXT,character_id INTEGER,role TEXT,content TEXT);INSERT INTO users VALUES('u'),('other');INSERT INTO user_characters(id,telegram_id) VALUES(1,'u'),(2,'other');")
  native.exec(fs.readFileSync(path.join(root,'migrations/018_chat_operations.sql'),'utf8'))
  native.exec(fs.readFileSync(path.join(root,'migrations/029_narrative_memory.sql'),'utf8'))
  const db={async execute(q){if(typeof q==='string')q={sql:q};const rows=native.prepare(q.sql).all(...(q.args||[]));return {rows,rowsAffected:native.prepare('SELECT changes() n').get().n,lastInsertRowid:native.prepare('SELECT last_insert_rowid() n').get().n}}}
- const load=loader(),lib=load('lib/narrative-memory.ts'),policy=load('lib/narrative-memory-policy.ts'),protocol=load('lib/narrative-memory-protocol.ts')
+ const load=loader(overrides),lib=load('lib/narrative-memory.ts'),policy=load('lib/narrative-memory-policy.ts'),protocol=load('lib/narrative-memory-protocol.ts')
  async function state(){let s=await lib.createMemory(db,'u',1);return lib.mutateMemory(db,s,{type:'enabled',value:true})}
  function publish(s,text='Me gusta el cafe.',requestId,operationId,metadata={}){
   const id=operationId??require('node:crypto').randomUUID(),rid=requestId??'m1_'+s.epoch+'_'+require('node:crypto').randomUUID()
@@ -36,4 +36,7 @@ function fixture(t,file=':memory:'){
 function connect(native){
  const db={async execute(q){if(typeof q==='string')q={sql:q};const rows=native.prepare(q.sql).all(...(q.args||[]));return {rows,rowsAffected:native.prepare('SELECT changes() n').get().n}},async transaction(){native.exec('BEGIN IMMEDIATE');let active=true;return {execute:db.execute,async commit(){native.exec('COMMIT');active=false},async rollback(){if(active){native.exec('ROLLBACK');active=false}},close(){if(active){native.exec('ROLLBACK');active=false}}}}};return db
 }
-module.exports={loader,fixture,root,connect}
+// Fixtures built on schemas before 039/041 exercise the original dual-mode readers.
+const dualModeStyle={...loader()('lib/conversation-style.ts'),NATURAL_CONVERSATION_ENABLED:true,
+ effectiveConversationStyle:value=>value==='immersive'?'immersive':'natural'}
+module.exports={loader,fixture,root,connect,dualModeStyle}

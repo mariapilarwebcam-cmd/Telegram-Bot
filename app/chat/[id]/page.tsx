@@ -17,7 +17,7 @@ import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clear
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
 import { displayDialogue, presentNaturalBubbles, validatedBubbles } from '@/lib/natural-chat'
-import {isConversationStyle,type ConversationStyle} from '@/lib/conversation-style'
+import {effectiveConversationStyle,isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from '@/lib/conversation-style'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
 import { loadAuthorizedAudio } from '@/lib/audio-playback'
@@ -103,16 +103,16 @@ const LOW_GEMS_ROTATIONS_EN: Array<(n: number) => string> = [
 ]
 
 const LEVEL_UP_COPY_ES: Record<number, (name: string) => string> = {
-  2: (n) => `✨ ${n} empieza a abrirse contigo. Sus mensajes serán más cercanos.`,
-  3: (n) => `🔥 ${n} ya no te ve como un desconocido. Esto se pone interesante...`,
-  4: (n) => `💜 Confianza absoluta. Ahora ${n} sí te muestra quién es de verdad.`,
-  5: (n) => `😈 Algo prohibido. Nadie ha llegado tan lejos con ${n}.`,
+  2: (n) => `Has dado otro paso en tu amistad con ${n}.`,
+  3: (n) => `Tu relación con ${n} ha ganado cercanía.`,
+  4: (n) => `Tu relación con ${n} ha alcanzado el nivel Íntimos.`,
+  5: (n) => `Tu vínculo con ${n} ha alcanzado el nivel más alto.`,
 }
 const LEVEL_UP_COPY_EN: Record<number, (name: string) => string> = {
-  2: (n) => `✨ ${n} is opening up to you. Her messages will be closer.`,
-  3: (n) => `🔥 ${n} no longer sees you as a stranger. Things are getting interesting...`,
-  4: (n) => `💜 Absolute trust. Now ${n} truly shows you who she is.`,
-  5: (n) => `😈 Something forbidden. No one has gotten this far with ${n}.`,
+  2: (n) => `Your friendship with ${n} has taken another step.`,
+  3: (n) => `Your relationship with ${n} has grown closer.`,
+  4: (n) => `Your relationship with ${n} has reached the Intimate level.`,
+  5: (n) => `Your bond with ${n} has reached the highest level.`,
 }
 
 const REPORT_REASONS = [
@@ -151,7 +151,7 @@ export default function ChatPage() {
   },[narrativeScope])
   const [character, setCharacter] = useState<any>(null)
   const [messages, setMessages] = useState<Message[]>([])
-  const [conversation, setConversation] = useState<{style:ConversationStyle;intro:string}>({style:'natural',intro:''})
+  const [conversation, setConversation] = useState<{style:ConversationStyle;intro:string}>(()=>({style:effectiveConversationStyle(undefined),intro:''}))
   const [archiveOpen,setArchiveOpen] = useState(false)
   const [archiveBefore,setArchiveBefore] = useState<number|'latest'|null>('latest')
   const [archiveLoading,setArchiveLoading] = useState(false)
@@ -762,7 +762,7 @@ export default function ChatPage() {
                 }
               }
             }catch{if(!isCurrent())return}
-          }else{
+          }else if(NATURAL_CONVERSATION_ENABLED||turnStyle!=='natural'){
             setPhotoOfferActive(!!data.photo_offer_available)
             setCommercialOpportunity(data.commercial_opportunity_message_id)
             setCommercialOffer(data.commercial_offer??null)
@@ -1155,19 +1155,7 @@ export default function ChatPage() {
     if (!user || !character || generatingImage || usingFantasyPass) return
 
     const isCurrent=viewScope.current.capture()
-    const isFirstImage = seenImageCount === 0
     const reconcileOnly = recovery !== undefined || photoPending()
-
-    if (isDirect && !reconcileOnly && !hasPhotoToken && !isFirstImage && !isPremium && !isVip) {
-      setPremiumModalReason('image')
-      setShowPremiumModal(true)
-      return
-    }
-
-    const purchasedGems = user.purchased_gems || 0
-    if (isDirect && !reconcileOnly && !hasPhotoToken && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
-      return alert(`Necesitas ${currentImageCost} gemas compradas`)
-    }
 
     setGeneratingImage(true)
     try {
@@ -1222,6 +1210,8 @@ export default function ChatPage() {
         })
       } else if (recovery === 'silent') {
         return
+      } else if(isDirect&&!reconcileOnly&&res.status===402&&data.error==='insufficient_gems'){
+        if(window.confirm(lang==='es'?'No tienes suficientes gemas compradas. ¿Abrir la tienda?':'You do not have enough purchased gems. Open the shop?'))router.push('/shop')
       } else if (data.error === 'premium_required') {
         setPremiumModalReason('image')
         setShowPremiumModal(true)
@@ -1351,20 +1341,7 @@ export default function ChatPage() {
   }
 
   const handleCameraTap = () => {
-    const isFirstImage = seenImageCount === 0
-    const purchasedGems = user?.purchased_gems || 0
-
-    if (!photoPending() && !hasPhotoToken && !isFirstImage && !isPremium && !isVip) {
-      setPremiumModalReason('image')
-      setShowPremiumModal(true)
-      return
-    }
-    
-    if (!photoPending() && !hasPhotoToken && !isFirstImage && !isVip && purchasedGems < currentImageCost) {
-      router.push('/shop')
-      return
-    }
-    generateImage(true)
+    void generateImage(true)
   }
 
   const canUseFantasyPass = () => hasFantasyPass && !generatingImage && !usingFantasyPass && !photoPending()
@@ -1391,11 +1368,6 @@ export default function ChatPage() {
     } else if (canUseFantasyPass()) {
       void useFantasyPass()
     }
-  }
-
-  const handleLevelUpCTA = () => {
-    setLevelUpModal(null)
-    setTimeout(() => handleCameraTap(), 200)
   }
 
   const doRename = async () => {
@@ -2316,7 +2288,7 @@ export default function ChatPage() {
               border: isFirstImage 
                 ? '1.5px solid rgba(34, 197, 94, 0.6)' 
                 : '1.5px solid rgba(236, 72, 153, 0.6)',
-              animation: isFirstImage || (canAfford && isPremium) 
+              animation: canAfford
                 ? 'pulseGlow 1.8s ease-in-out infinite' 
                 : 'pulseSoft 2.4s ease-in-out infinite',
             }}
@@ -2440,9 +2412,10 @@ export default function ChatPage() {
               ? (lang === 'es' ? 'Usando Pase de Fantasía…' : 'Using Fantasy Pass…')
               : fantasyPassReady
                 ? (lang === 'es' ? 'Imagen o Pase de Fantasía' : 'Image or Fantasy Pass')
-                : lang === 'es' ? t.imageTooltip + ' (' + currentImageCost + ' gemas)' : t.imageTooltip + ' (' + currentImageCost + ' gems)'}
+                : photoPending() ? (lang === 'es' ? 'Recuperar foto pendiente' : 'Recover pending photo')
+                  : hasPhotoToken ? (lang === 'es' ? 'Usar una ficha de foto' : 'Use a photo token')
+                    : lang === 'es' ? `Solicitar foto (${currentImageCost} gemas si es de pago)` : `Request photo (${currentImageCost} gems if paid)`}
             style={fantasyPassReady ? undefined : {
-              opacity: usingFantasyPass ? undefined : !isFirstImage && !isVip && isPremium && purchasedGems < currentImageCost ? 0.4 : 1,
               boxShadow: photoOfferActive ? '0 0 20px rgba(236,72,153,0.9), 0 0 30px rgba(168,85,247,0.6)' : undefined,
               borderColor: photoOfferActive ? '#ec4899' : undefined,
             }}
@@ -2588,9 +2561,6 @@ export default function ChatPage() {
             <div className="modal-btn-row" style={{ marginTop: 20 }}>
               <button onClick={() => setLevelUpModal(null)} className="modal-btn secondary">
                 {lang === 'es' ? 'Seguir' : 'Continue'}
-              </button>
-              <button onClick={handleLevelUpCTA} className="modal-btn primary" style={{ background: 'linear-gradient(135deg, #ec4899 0%, #a855f7 100%)', boxShadow: '0 4px 24px rgba(236,72,153,0.7)' }}>
-                {lang === 'es' ? '📸 Ver sorpresa' : '📸 See surprise'}
               </button>
             </div>
           </div>

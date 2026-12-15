@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import CommercialPreferences from '@/components/CommercialPreferences'
 import LanguageVoicePreferences from '@/components/LanguageVoicePreferences'
 import ConversationStylePreference from '@/components/ConversationStylePreference'
+import {NATURAL_CONVERSATION_ENABLED} from '@/lib/conversation-style'
 import { useRouter } from 'next/navigation'
 import { tgFetch } from '@/lib/telegram-fetch'
 import { useUser, BootstrapNotice, validatedOnboardingUser, responseRetryAfter } from '@/lib/UserContext'
@@ -419,7 +420,7 @@ export default function SettingsPage() {
           ✅ NUEVA SECCIÓN 3: LEGAL
       ═══════════════════════════════════════════════ */}
       <LanguageVoicePreferences />
-      <ConversationStylePreference />
+      {NATURAL_CONVERSATION_ENABLED&&<ConversationStylePreference />}
       <section style={{ padding: '40px 16px 0' }}>
         <p
           style={{

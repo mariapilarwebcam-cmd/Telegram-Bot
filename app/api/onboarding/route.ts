@@ -7,7 +7,7 @@ import {advanceOnboarding,validateOnboardingInput,OnboardingError} from '@/lib/o
 import {onboardingState} from '@/lib/onboarding-state'
 import {readLinguisticPreferences} from '@/lib/linguistic-preferences'
 import {publicVoiceOptions} from '@/lib/audio-launch-catalog'
-import {effectiveConversationStyle,isConversationStyle} from '@/lib/conversation-style'
+import {effectiveConversationStyle,isConversationStyle,NATURAL_CONVERSATION_ENABLED} from '@/lib/conversation-style'
 export const dynamic='force-dynamic'
 async function onboarding(request:Request){
  try{
@@ -46,6 +46,9 @@ export const PUT=withPrivateRoute('write',async(request:Request)=>{
  const body=await request.json().catch(()=>null)
  if(!body||typeof body!=='object'||Object.keys(body).join()!=='style'||!isConversationStyle(body.style))
   return NextResponse.json({error:'conversation_style_invalid'},{status:400})
+ if(!NATURAL_CONVERSATION_ENABLED)return body.style==='immersive'
+  ?NextResponse.json({ok:true,style:'immersive'})
+  :NextResponse.json({error:'conversation_style_unavailable'},{status:409})
  const {rows}=await db.execute({sql:'UPDATE users SET conversation_style=? WHERE telegram_id=? RETURNING conversation_style',args:[body.style,owner]})
  if(rows.length!==1)return NextResponse.json({error:'account_unavailable'},{status:503})
  return NextResponse.json({ok:true,style:rows[0].conversation_style})

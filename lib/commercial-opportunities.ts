@@ -1,5 +1,5 @@
 import {readPhotoConversationStyle} from './photo-conversation-style'
-import type {ConversationStyle} from './conversation-style'
+import {NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {composeWardrobePhoto} from './image-presentation-selection'
 import type {PoolMatchDescriptor} from './photo-pool-matching'
 import type {WardrobeResolution} from './visual-wardrobe'
@@ -9,7 +9,7 @@ import {prepareCommercialAudio} from './commercial-audio'
 import type {EconomicProfile} from './chat-resource-policy'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,readCommercialContext,commercialVisualLevel,revalidateCommercialTerms,commercialAcceptanceReady} from './commercial-context'
 import {commercialInvitation} from './commercial-copy'
-import {naturalPhotoIntent,type CommercialSignal,type CommercialBlockReason} from '@/lib/commercial-signals'
+import {immersivePhotoIntent,naturalPhotoIntent,type CommercialSignal,type CommercialBlockReason} from '@/lib/commercial-signals'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady,commercialPhotoGenerationReady } from '@/lib/commercial-events'
 import { loadCommercialLearning,commercialAffinity,knownReuseCost,commercialExperiment,LEARNING_POLICY,type CommercialExperiment } from '@/lib/commercial-learning'
@@ -80,6 +80,7 @@ function invitation(character:any,mode:string,scene:string|null,lang:string,expl
 }
 /** Selection, invitation, frequency state and opportunity fact are one local SQL commit. No economics/provider. */
 export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>,input:{userId:string;character:any;level:number;messageId:number;sequence:number;text:string;contextText:string;eligible:boolean;lang:string;privateReady:boolean;f?:boolean;presentationLevel?:number;faceLevel?:number;signal?:CommercialSignal;now?:number;profile?:EconomicProfile;explicit?:boolean;conversationStyle?:ConversationStyle;onBlocked?:(reason:CommercialBlockReason)=>void}){
+ if(!NATURAL_CONVERSATION_ENABLED&&input.conversationStyle==='natural')return {enabled:false} as const
  if(!isOfficialCharacter(input.character?.gender,input.character?.archetype))return {enabled:false} as const
  if(!commercialPhotosEnabled()){input.onBlocked?.('storage');return {enabled:false} as const}
  if(input.profile&&input.signal?.v===2&&input.signal.media==='audio')return prepareCommercialAudio(db as any,input)
@@ -110,8 +111,9 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
     input.onBlocked?.(fContext?.blocked?'preference':'policy');await tx.commit();return {enabled:true} as const
   }
   const rejected=await tx.execute({sql:"SELECT created_at FROM commercial_events WHERE user_id=? AND character_id=? AND kind='explicit_rejection' ORDER BY id DESC LIMIT 1",args:[userId,characterId]})
-  const positive=input.f&&input.conversationStyle==='natural'?naturalPhotoIntent(input.text)==='positive':intent.positive
-  const cooling=!(input.f&&input.conversationStyle==='natural'?input.explicit&&positive:positive)&&rejected.rows.length&&now-Number(rejected.rows[0].created_at)<86400
+  const strictPhotoRequest=input.f&&(input.conversationStyle==='natural'||input.conversationStyle==='immersive')
+  const positive=strictPhotoRequest?(input.conversationStyle==='natural'?naturalPhotoIntent:immersivePhotoIntent)(input.text)==='positive':intent.positive
+  const cooling=!(strictPhotoRequest?input.explicit&&positive:positive)&&rejected.rows.length&&now-Number(rejected.rows[0].created_at)<86400
   if(cooling){input.onBlocked?.('cooldown');await tx.commit();return {enabled:true} as const}
   const experiment=commercialExperiment({userId,characterId})
   // One reminder per offer ever; at most one per character/day, and never an inferred rejection.
@@ -204,6 +206,7 @@ export async function validatePoolOpportunity(tx:PhotoSQL,userId:string,characte
  const inventory=await tx.execute({sql:"SELECT id FROM user_inventory WHERE user_id=? AND item_type IN('photo_token','fantasy_pass') LIMIT 1",args:[userId]});if(inventory.rows.length)throw Error('commercial_opportunity_context_changed')
  const latest=(await tx.execute({sql:'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',args:[Number(character.id),userId]})).rows[0];if(!latest)throw Error('commercial_context_not_found')
  const stored=JSON.parse(String(row.context_json)) as Context
+ if(!NATURAL_CONVERSATION_ENABLED&&stored.photoStyle==='natural')throw Error('commercial_opportunity_context_changed')
  await revalidateCommercialTerms(tx,userId,Number(character.id),stored)
  const current=await commercialContext(tx,latest,level,stored.scene??'',stored.f_version?{presentationLevel:stored.presentationLevel!,faceLevel:stored.faceLevel!}:undefined,stored.photoStyle)
  const {decision:_decision,media_revision,f_version,context_revision,presentationLevel,faceLevel,opportunity_id,...identity}=stored
@@ -227,7 +230,12 @@ export async function claimGenerationOpportunityTx(tx:PhotoSQL,userId:string,cha
  if(row.mode!=='generate'||Number(row.expires_at)<=Math.floor(Date.now()/1000))throw Error('commercial_opportunity_expired')
  const blocked=await tx.execute({sql:'SELECT blocked FROM commercial_controls WHERE user_id=? AND character_id=?',args:[userId,Number(character.id)]});if(Number(blocked.rows[0]?.blocked))throw Error('commercial_opportunity_declined')
  const latest=(await tx.execute({sql:'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',args:[Number(character.id),userId]})).rows[0];if(!latest)throw Error('commercial_context_not_found')
- const c=JSON.parse(String(row.context_json));await revalidateCommercialTerms(tx,userId,Number(character.id),c);const current=await commercialContext(tx,latest,level,c.scene??'',c.f_version?{presentationLevel:c.presentationLevel,faceLevel:c.faceLevel}:undefined,c.photoStyle);const {decision:_decision,media_revision,f_version,context_revision,presentationLevel,faceLevel,opportunity_id,...identity}=c;if(JSON.stringify(identity)!==JSON.stringify(current))throw Error('commercial_opportunity_context_changed')
+ const c=JSON.parse(String(row.context_json)) as Context
+ if(!NATURAL_CONVERSATION_ENABLED&&c.photoStyle==='natural')throw Error('commercial_opportunity_context_changed')
+ await revalidateCommercialTerms(tx,userId,Number(character.id),c)
+ const current=await commercialContext(tx,latest,level,c.scene??'',c.f_version?{presentationLevel:c.presentationLevel!,faceLevel:c.faceLevel!}:undefined,c.photoStyle)
+ const {decision:_decision,media_revision,f_version,context_revision,presentationLevel,faceLevel,opportunity_id,...identity}=c
+ if(JSON.stringify(identity)!==JSON.stringify(current))throw Error('commercial_opportunity_context_changed')
  const claimed=await tx.execute({sql:"UPDATE commercial_opportunities SET status='started',request_id=? WHERE id=? AND status='ready'",args:[requestId,id]})
  if(claimed.rowsAffected!==1)throw Error('commercial_opportunity_pending')
  return row
@@ -243,7 +251,9 @@ export async function activeCommercialState(tx:PhotoSQL,userId:string,characterI
  const catalogOwner=character??(await tx.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,userId]})).rows[0]
  if(!catalogOwner||!isOfficialCharacter(catalogOwner.gender,catalogOwner.archetype))return {}
  if(!await opportunitySchema(tx))return {}
- const rows=await tx.execute({sql:"SELECT o.id,o.mode,o.invitation,o.message_id,o.expires_at,o.status FROM commercial_opportunities o JOIN commercial_controls c ON c.user_id=o.user_id AND c.character_id=o.character_id WHERE o.user_id=? AND o.character_id=? AND c.blocked=0 AND NOT EXISTS(SELECT 1 FROM commercial_events rejected WHERE rejected.user_id=o.user_id AND rejected.character_id=o.character_id AND rejected.kind='explicit_rejection' AND rejected.operation_ref='opportunity:'||o.id) AND o.status IN('ready','started') AND (o.status='started' OR o.expires_at>unixepoch()) ORDER BY o.created_at DESC,o.message_id DESC LIMIT 1",args:[userId,characterId]})
+ const launchFilter=NATURAL_CONVERSATION_ENABLED?'':
+  " AND (o.status='started' OR CASE WHEN json_valid(o.context_json) THEN COALESCE(json_extract(o.context_json,'$.photoStyle'),'immersive')<>'natural' ELSE 0 END)"
+ const rows=await tx.execute({sql:"SELECT o.id,o.mode,o.invitation,o.message_id,o.expires_at,o.status FROM commercial_opportunities o JOIN commercial_controls c ON c.user_id=o.user_id AND c.character_id=o.character_id WHERE o.user_id=? AND o.character_id=? AND c.blocked=0 AND NOT EXISTS(SELECT 1 FROM commercial_events rejected WHERE rejected.user_id=o.user_id AND rejected.character_id=o.character_id AND rejected.kind='explicit_rejection' AND rejected.operation_ref='opportunity:'||o.id) AND o.status IN('ready','started') AND (o.status='started' OR o.expires_at>unixepoch())"+launchFilter+" ORDER BY o.created_at DESC,o.message_id DESC LIMIT 1",args:[userId,characterId]})
  const reminders=await tx.execute({sql:"SELECT r.offer_id,r.message_id,MIN(r.expires_at,o.created_at+86400-599) expires_at FROM commercial_reminders r JOIN commercial_controls c ON c.user_id=r.user_id AND c.character_id=r.character_id JOIN photo_offers o ON o.id=r.offer_id JOIN photo_asset_aliases a ON a.image_id=o.image_id WHERE r.user_id=? AND r.character_id=? AND (o.source IS NOT 'pool' OR ?=1) AND c.blocked=0 AND o.state='locked' AND typeof(o.created_at)='integer' AND o.created_at>0 AND o.created_at<=unixepoch()-43200 AND o.created_at>=unixepoch()+600-86400 AND r.expires_at>unixepoch() AND NOT EXISTS(SELECT 1 FROM commercial_events e WHERE e.user_id=r.user_id AND e.photo_id=a.photo_id AND e.kind IN('acquisition_confirmed','explicit_rejection'))",args:[userId,characterId,commercialPhotoPoolEnabled()?1:0]})
  const selected=rows.rows[0],owner=character??(await tx.execute({sql:'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,userId]})).rows[0]
  const available=selected?.mode==='pool'?commercialPhotoPoolEnabled():!!owner&&await commercialPhotoGenerationReady(owner)

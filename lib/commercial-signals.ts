@@ -9,19 +9,22 @@ const photoHypothesis=/\b(?:yesterday|tomorrow|would|if|ayer|manana|antes|podria
 const photoObject=/^\s+(?:(?:un|una|unos|unas|la|las|el|los|otra|otras|tu|tus|a|an|the|your|another|some)\s+)?(?:(?:buena|bonita|nueva|reciente|casual|actual|nice|new|recent|latest|current|candid)\s+)?(?:fotos?|fotografias?|imagenes?|selfies?|photos?|photographs?|pictures?|pics?|images?)\b/u
 const photoObjectTail=/^\s*[?.!]*$|^\s+(?:tuy[oa]s?|yours)\b(?:\s*[?.!]*$|\s+(?:de|del|en|con)\s+\S)|^\s+(?:de|del|en|con|of|from|in|at|with)\s+\S/u
 const photoRequest=/^[¿¡\s]*(?:por favor\s*,?\s*|please\s*,?\s*)?(?:(?:(?:me puedes|me podrias|puedes|podrias)\s+)?(?:manda(?:r(?:me)?|me)?|envia(?:r(?:me)?|me)?|muestra(?:r(?:me)?|me)?|ensena(?:r(?:me)?|me)?)|me\s+(?:mandas|envias|muestras|ensenas|dejas ver)|(?:quiero|puedo)\s+ver|(?:(?:can|could|will)\s+you\s+(?:please\s+)?)?(?:send|show|give)\s+me|(?:can|could)\s+i\s+see|let me see|i want to see)\b/u
-export function naturalPhotoIntent(text:string):'positive'|'negative'|'ambiguous'|'none' {
+const immersivePhotoRequest=/^[¿¡\s]*(?:por favor\s*,?\s*|please\s*,?\s*)?(?:quiero|me gustaria|i want|i'd like|(?:can|could) i (?:get|have))\b/u
+function classifyPhotoRequest(text:string,immersive:boolean):'positive'|'negative'|'ambiguous'|'none' {
  const normalized=text.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('’',"'")
  if(!photoNoun.test(normalized))return 'none'
  if(photoVeto.test(normalized))return 'negative'
  if(photoHypothesis.test(normalized))return 'ambiguous'
- const request=photoRequest.exec(normalized)
- if(!request)return 'ambiguous'
- const rest=normalized.slice(request[0].length)
+ const request=photoRequest.exec(normalized)??(immersive?immersivePhotoRequest.exec(normalized):null)
+ const politeShortRequest=immersive&&/(?:por favor|please)[?.!\s]*$/u.test(normalized)
+ const rest=request?normalized.slice(request[0].length):politeShortRequest?' '+normalized.replace(/^[¿¡\s]+/u,''):''
  const object=photoObject.exec(rest)
  if(!object)return 'ambiguous'
  const tail=rest.slice(object[0].length).replace(/(?:,\s*|\s+)(?:por favor|please)(?=\s*[?.!]*$)/u,'')
  return photoObjectTail.test(tail)?'positive':'ambiguous'
 }
+export const naturalPhotoIntent=(text:string)=>classifyPhotoRequest(text,false)
+export const immersivePhotoIntent=(text:string)=>classifyPhotoRequest(text,true)
 const patterns:Record<string,RegExp>={garden:/\b(jardin|garden|flores|flowers)\b/,bedroom:/\b(habitacion|bedroom|dormitorio)\b/,bathroom:/\b(bano|bathroom|ducha|shower)\b/,sunset_beach:/\b(playa|beach|mar|ocean)\b/,kitchen_intimacy:/\b(cocina|cooking|kitchen|cocinar)\b/,post_workout:/\b(gym|gimnasio|workout|entrenar)\b/}
 export function validateCommercialSignal(x:any,turns:readonly {role:string;content:string}[],natural=false):CommercialSignal|undefined{
  if(x?.v===2){
@@ -30,12 +33,13 @@ export function validateCommercialSignal(x:any,turns:readonly {role:string;conte
   if(!source||!['user','assistant'].includes(source.role))return
   // Public visual activity may belong to the character; never derive purchasing propensity.
   const quoted=source.content.slice(x.source?.start,x.source?.end)
-  const naturalPhoto=natural&&x.media==='photo'&&source.role==='user'
-  if(x.fit==='yes'&&source.role==='user'&&(naturalPhoto?
-      naturalPhotoIntent(source.content)!=='positive'||naturalPhotoIntent(quoted)!=='positive'||sensitiveCommercialContext([source]):
+  const requestedPhoto=x.media==='photo'&&source.role==='user'
+  const photoIntent=natural?naturalPhotoIntent:immersivePhotoIntent
+  if(x.fit==='yes'&&source.role==='user'&&(requestedPhoto?
+      photoIntent(source.content)!=='positive'||photoIntent(quoted)!=='positive'||sensitiveCommercialContext([source]):
       !/\b(audio|audios|voice|voz|foto|fotos|photo|photos|picture|pictures)\b/i.test(quoted)))return
   if(x.fit==='yes'&&source.role==='assistant'&&!/\b(i am|i'm|estoy|me encuentro|estamos|we are)\b/i.test(quoted))return
-  if(x.fit==='yes'&&x.scene===null&&!naturalPhoto&&!/\b(audio|voice|voz|foto|photo|picture)\b/i.test(quoted))return
+  if(x.fit==='yes'&&x.scene===null&&!requestedPhoto&&!/\b(audio|voice|voz|foto|photo|picture)\b/i.test(quoted))return
   if(/\b(yesterday|tomorrow|would|if |ayer|manana|antes|podria|hipotet|ojala|no estoy|not at|not in)\b/i.test(source.content.normalize('NFD').replace(/[\u0300-\u036f]/g,'')))return
   const without={v:1,fit:x.fit,scene:x.scene,source:x.source}
   const ordinary=validateCommercialSignal(without,turns.map((t,i)=>i===x.source.turn?{...t,role:'user'}:t))
@@ -55,4 +59,9 @@ export function fInstruction(nonce:string,multimedia=false,hints=''){if(multimed
 export function sensitiveCommercialContext(turns:readonly {role:string;content:string}[]){
  const latest=[...turns].reverse().find(t=>t.role==='user')?.content??''
  return /\b(lonel|depress|suicid|trauma|grief|soledad|deprim|abandono|abuso|desesper|sad|triste|vulnerab)/i.test(latest.normalize('NFD').replace(/[\u0300-\u036f]/g,''))
+}
+
+export function declinesPhotoDelivery(text:string){
+ const normalized=text.toLowerCase().normalize('NFD').replace(/\p{M}/gu,'').replaceAll('’',"'")
+ return /\b(?:(?:prefiero )?no (?:te )?(?:puedo |quiero |voy a )?(?:mandar|enviar|mostrar|compartir)(?:te)?|(?:i (?:won't|can't|cannot|don't want to|will not|prefer not to)|i'd rather not) (?:send|share|show))\b[^.!?\n]{0,60}\b(?:fotos?|fotografias?|imagenes?|selfies?|photos?|photographs?|pictures?|pics?|images?)\b/u.test(normalized)
 }

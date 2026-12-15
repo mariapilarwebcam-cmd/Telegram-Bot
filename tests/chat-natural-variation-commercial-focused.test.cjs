@@ -71,7 +71,7 @@ test('natural photo requests and F share the same bilingual positive span, with 
   assert.equal(validateCommercialSignal(photoSignal(text),[{role:'user',content:text}],true),undefined)
  }
  const selfie='Send me a selfie.'
- assert.equal(validateCommercialSignal(photoSignal(selfie),[{role:'user',content:selfie}]),undefined)
+ assert.deepEqual(validateCommercialSignal(photoSignal(selfie),[{role:'user',content:selfie}]),photoSignal(selfie))
  const note='Show me a photo. I feel sad.'
  assert.equal(validateCommercialSignal(photoSignal(note,0,16),[{role:'user',content:note}],true),undefined)
  assert.equal(splitChatAuxiliary('Hello.',[] ,undefined,'proof',undefined,undefined,true).fDiagnostic,'f_missing')
@@ -180,6 +180,7 @@ function photoOpportunityFixture(t,learningOverride={}){
  for(const file of ['014_commercial_events_preferences.sql','015_commercial_opportunities.sql','030_commercial_context.sql'])
   h.native.exec(fs.readFileSync('migrations/'+file,'utf8'))
  const op=loader({
+  './conversation-style':{...load('lib/conversation-style.ts'),NATURAL_CONVERSATION_ENABLED:true},
   './commercial-context':{...load('lib/commercial-context.ts'),commercialAcceptanceReady:async()=>true},
   './commercial-audio':{},
   './image-presentation-selection':{},

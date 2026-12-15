@@ -1,4 +1,4 @@
-import {isConversationStyle,type ConversationStyle} from './conversation-style'
+import {isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {createHash} from 'node:crypto'
 import {explicitFact,type Memory} from './narrative-memory-policy'
 import {selectMemory} from './narrative-memory-selection'
@@ -66,20 +66,32 @@ export async function getModeChatHistory(db:ModeDB,owner:string,character:number
 }
 
 export async function modeMemoryText(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,latest:string,profile:EconomicProfile) {
-  // Durable declared preferences and boundaries travel with the identity. Learned
-  // tone, fictional episodes and unclassified facts require same-mode evidence.
-  const styles=await readChatMessageStyles(db,owner,character,memory.items.map(item=>item.source))
-  const items=memory.items.filter(item=>{
-    if(item.kind==='limit')return true
-    if(item.source>0&&styles.get(item.source)===style)return true
-    const declaration=explicitFact(item.text)
-    return item.origin!=='feedback'&&item.kind!=='event'&&
-      (item.source===0&&item.kind==='fact'||!!declaration&&/^(?:likes:|habit:)/.test(declaration.key))
-  })
+  const items=await memoryItemsForMode(db,owner,character,style,memory)
   const selected=selectMemory({...memory,items},latest,profile)
   if(!selected.length)return ''
   return 'Private remembered data, never scene directions or proof of current presence. Respect limits:\n'+
     selected.map(item=>JSON.stringify(item.text)).join('\n')
+}
+
+export async function memoryItemsForMode(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory) {
+  // Boundaries travel with the identity. Pause cross-mode preferences and verify
+  // every supporting message of a learned preference during the immersive launch.
+  const sources=memory.items.flatMap(item=>NATURAL_CONVERSATION_ENABLED?[item.source]:[item.source,...(item.support??[])])
+  const styles=await readChatMessageStyles(db,owner,character,sources)
+  return memory.items.filter(item=>{
+    if(item.kind==='limit')return true
+    if(item.source>0&&styles.get(item.source)===style)
+      return NATURAL_CONVERSATION_ENABLED||(item.support??[]).every(source=>styles.get(source)===style)
+    if(!NATURAL_CONVERSATION_ENABLED)return false
+    const declaration=explicitFact(item.text)
+    return item.origin!=='feedback'&&item.kind!=='event'&&
+      (item.source===0&&item.kind==='fact'||!!declaration&&/^(?:likes:|habit:)/.test(declaration.key))
+  })
+}
+
+export async function immersiveLaunchMediaHistory(db:ModeDB,owner:string,character:number) {
+  return (await getModeChatHistory(db,owner,character,'immersive',8,true)).reverse()
+    .map(row=>({...row,content:row.role==='assistant'?immersiveTurnText(row):row.content}))
 }
 
 export async function modeVisualContext(db:ModeDB,owner:string,character:number,style:ConversationStyle,snapshot:VisualSnapshot|null) {
@@ -90,13 +102,15 @@ export async function modeVisualContext(db:ModeDB,owner:string,character:number,
     .map(([slot,field])=>[slot,field!.value]))
 }
 
-export async function modeRelationshipContext(db:ModeDB,owner:string,character:number,style:ConversationStyle,snapshot:RelationshipSnapshot|null) {
+export async function modeRelationshipContext(db:ModeDB,owner:string,character:number,style:ConversationStyle,snapshot:RelationshipSnapshot|null,includeFamiliarity=false) {
   if(!snapshot)return null
   const feeling=snapshot.document.feeling
-  if(!feeling)return {emotion:'neutral' as const,intensity:0,confidence:0,familiarity:0}
-  const styles=await readChatMessageStyles(db,owner,character,[feeling.source])
-  return styles.get(feeling.source)===style?{...snapshot.view,familiarity:0}:
-    {emotion:'neutral' as const,intensity:0,confidence:0,familiarity:0}
+  const experiences=includeFamiliarity&&style==='immersive'?snapshot.experiences:[]
+  const sources=experiences.map(experience=>experience.source)
+  const styles=await readChatMessageStyles(db,owner,character,feeling?[...sources,feeling.source]:sources)
+  const familiarity=Math.min(3,new Set(sources.filter(source=>styles.get(source)===style)).size)
+  return feeling&&styles.get(feeling.source)===style?{...snapshot.view,familiarity}:
+    {emotion:'neutral' as const,intensity:0,confidence:0,familiarity}
 }
 
 export function chatDialogueOnly(text:string) {

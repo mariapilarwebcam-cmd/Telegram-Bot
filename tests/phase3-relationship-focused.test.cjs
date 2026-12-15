@@ -81,6 +81,7 @@ test('one situation retains distinctive approved personalities and shared contex
 });
 test('audio preparation and photograph context consume the same view without changing provider parameters',async t=>{
  const h=await begin(t);await apply(h);
+ h.a.exec("CREATE TABLE subscriptions(telegram_id TEXT,status TEXT,expires_at TEXT);INSERT INTO subscriptions VALUES('u','active','2099-01-01')");
  const audio=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.A,'u',1,4);
  const photo=await h.load('lib/turbo-visual-context.ts').loadTurboVisualContext(h.A,'u',1,4,undefined,'female');
  assert(audio.relationshipPrompt.includes('"emotion":"joy"'));assert(['gentle smile','appreciative smile','playful smile'].includes(photo.semanticFields.expression));

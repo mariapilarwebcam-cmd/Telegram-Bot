@@ -8,7 +8,8 @@ import {NARRATIVE_MEMORY_ENABLED,sensitive} from '@/lib/narrative-memory-policy'
 import {hasActiveMemoryVip} from './acquired-messages'
 import {readMemory,readMemoryPrivacy,filterRecentMemory,type SQL} from '@/lib/narrative-memory'
 import {ARM_SELFIE,MIRROR_SELFIE,naturalActivity,naturalCasualCamera,naturalClothing} from './natural-photo-composition'
-import type {ConversationStyle} from './conversation-style'
+import {NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
+import {immersiveLaunchMediaHistory,memoryItemsForMode,modeRelationshipContext} from './chat-mode-context'
 export type VisualFields=Partial<Record<'scene'|'pose'|'expression'|'clothing'|'hairstyle'|'lighting'|'camera',string>>
 const tables:Record<keyof VisualFields,readonly (readonly [string,string])[]>={
  scene:[['sunset_beach','sunset beach with the sea in the background'],['kitchen_intimacy|cocina|kitchen|cooking','kitchen interior'],['post_workout|gym|gimnasio|workout','gym interior'],['garden|jardin','green garden with flowers'],['park|parque','green park with trees'],['bedroom|habitacion|dormitorio','bedroom interior'],['bathroom|bano','bathroom interior'],['tropical beach|playa tropical','tropical beach beside the sea'],['beach|playa','beach beside the sea'],['forest|bosque|hiking|senderismo','forest trail'],['library|biblioteca|reading|leer','library with bookshelves'],['observatory|observatorio','observatory terrace'],['waterfall|cascada','waterfall in a natural landscape'],['museum|museo','museum gallery'],['cafe|cafeteria','cafe interior'],['music studio|jazz|rock','music studio'],['studio|estudio','portrait studio'],['rooftop|azotea','rooftop terrace'],['city|ciudad|street|calle','city street'],['mountain|montana','mountain landscape'],['lake|lago','lakeside'],['office|oficina','office interior'],['restaurant|restaurante','restaurant interior'],['balcony|balcon','balcony'],['castle|castillo','castle courtyard']],
@@ -160,7 +161,8 @@ export function resolveVisualPresentation(input:{characterKey:string;photoStyle?
 // Image-only acquisition. Shared multimedia/audio loader is deliberately untouched.
 export async function loadTurboVisualContext(db:SQL,owner:string,characterId:number,level:number,latestText?:string,gender='female'){
 
- const rows=(await db.execute({sql:"SELECT h.id,h.role,h.content,c.gender,c.archetype FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
+ const rows=!NATURAL_CONVERSATION_ENABLED?await immersiveLaunchMediaHistory(db,owner,characterId):
+  (await db.execute({sql:"SELECT h.id,h.role,h.content,c.gender,c.archetype FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
  const advanced=NARRATIVE_MEMORY_ENABLED&&await hasActiveMemoryVip(db,owner)
  const state=advanced?await readMemory(db,owner,characterId):null
  const privacy=advanced?state:NARRATIVE_MEMORY_ENABLED?await readMemoryPrivacy(db,owner,characterId):null
@@ -168,7 +170,9 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
  const policy=resolveContentPolicy(level,{latestText,history:allowed,rememberedPreference:state?.enabled?state.memory.pace:undefined})
  const messages:Array<{role:string;content:string}>=allowed.filter((r:any)=>typeof r.content==='string').map((r:any)=>({role:r.role,content:r.content.replace(/https?:\/\/\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g,'').slice(0,600)}))
  const memoryPresentation:VisualFields={},memoryExclusions:VisualFields={}
- if(state?.enabled&&!state.memory.paused)for(const item of state.memory.items)if(item.confirmed&&!sensitive(item.text)){
+ const items=state?.enabled&&!state.memory.paused?(NATURAL_CONVERSATION_ENABLED?state.memory.items:
+  await memoryItemsForMode(db,owner,characterId,'immersive',state.memory)):[]
+ if(state)for(const item of items)if(item.confirmed&&!sensitive(item.text)){
   // No free memory text goes to the provider. Reuse the existing suppression filter.
   const filtered=filterRecentMemory(state,[{id:item.source,content:item.text}])[0]?.content??''
   // Past facts/events are not a present scene; the semantic chat interpreter may use authorized memory with temporal attribution.
@@ -179,9 +183,10 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
  }
  const privacyScope=Object.keys(memoryPresentation).length+Object.keys(memoryExclusions).length?createHash('sha256').update('visual-private-v1|'+owner+'|'+characterId).digest('hex'):undefined
  let semantic:{fields:VisualFields;semantic:boolean;privateScope?:string}={fields:{},semantic:true}
- try{semantic=await loadVisualPresentation(db,owner,characterId,policy.effectiveLevel,gender,state)}catch{/* Invalid or missing state never revives historical keyword guesses. */}
+ try{semantic=await loadVisualPresentation(db,owner,characterId,policy.effectiveLevel,gender,state,
+  NATURAL_CONVERSATION_ENABLED?undefined:'immersive')}catch{/* Invalid or missing state never revives historical keyword guesses. */}
  let relationshipStamp=''
- try{const r=await readRelationship(db,owner,characterId,-1,state);const e=r?.view.emotion;const expressions:Record<string,string>={joy:'gentle smile',enthusiasm:'gentle smile',calm:'calm attentive expression',sadness:'subdued reflective expression',concern:'calm attentive expression',annoyance:'serious expression',affection:'appreciative smile',playfulness:'playful smile'};if(r&&e&&e!=='neutral'&&!semantic.fields.expression&&expressions[e]){const who=rows[0] as any,identity=who?CHARACTER_PERSONALITIES[who.gender+'_'+who.archetype]?.en.identity??'':'';const choices=e==='joy'||e==='enthusiasm'?/reserved|precise|stoic|restrained/i.test(identity)?['confident expression','gentle smile']:/playful|teasing|jokes|humor/i.test(identity)?['playful smile','appreciative smile','gentle smile']:['gentle smile','appreciative smile']:[expressions[e]];semantic.fields.expression=variant(characterId+'|'+r.through+'|'+identity,choices);relationshipStamp=JSON.stringify([r.epoch,r.revision,r.view]);semantic.privateScope=createHash('sha256').update('relationship-private|'+owner+'|'+characterId).digest('hex')}}catch{/* Optional projection never widens rights. */}
+ try{const r=await readRelationship(db,owner,characterId,-1,state);const view=NATURAL_CONVERSATION_ENABLED?r?.view:await modeRelationshipContext(db,owner,characterId,'immersive',r);const e=view?.emotion;const expressions:Record<string,string>={joy:'gentle smile',enthusiasm:'gentle smile',calm:'calm attentive expression',sadness:'subdued reflective expression',concern:'calm attentive expression',annoyance:'serious expression',affection:'appreciative smile',playfulness:'playful smile'};if(r&&e&&e!=='neutral'&&!semantic.fields.expression&&expressions[e]){const who=(NATURAL_CONVERSATION_ENABLED?rows[0]:(await db.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,owner]})).rows[0]) as any,identity=who?CHARACTER_PERSONALITIES[who.gender+'_'+who.archetype]?.en.identity??'':'';const choices=e==='joy'||e==='enthusiasm'?/reserved|precise|stoic|restrained/i.test(identity)?['confident expression','gentle smile']:/playful|teasing|jokes|humor/i.test(identity)?['playful smile','appreciative smile','gentle smile']:['gentle smile','appreciative smile']:[expressions[e]];semantic.fields.expression=variant(characterId+'|'+r.through+'|'+identity,choices);relationshipStamp=JSON.stringify([r.epoch,r.revision,view]);semantic.privateScope=createHash('sha256').update('relationship-private|'+owner+'|'+characterId).digest('hex')}}catch{/* Optional projection never widens rights. */}
  const memoryStamp=state?createHash('sha256').update(JSON.stringify([state.epoch,state.revision,state.enabled,state.memory])+relationshipStamp).digest('hex'):'none'
  return {messages,policy,memoryPresentation,memoryExclusions,privacyScope,memoryStamp,semanticFields:semantic.fields,semantic:semantic.semantic,semanticScope:semantic.privateScope}
 }

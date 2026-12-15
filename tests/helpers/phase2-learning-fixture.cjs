@@ -1,4 +1,4 @@
-const fs=require('fs'),path=require('path'),crypto=require('crypto'),{DatabaseSync}=require('node:sqlite'),{loader}=require('./narrative-memory-harness.cjs');
+const fs=require('fs'),path=require('path'),crypto=require('crypto'),{DatabaseSync}=require('node:sqlite'),{loader,dualModeStyle}=require('./narrative-memory-harness.cjs');
 const root=path.resolve(__dirname,'../..'),temp=path.join(root,'.local-test-tmp');fs.mkdirSync(temp,{recursive:true});
 function fixture(t,{feedback=true}={}){
  const dir=fs.mkdtempSync(path.join(temp,'phase2-')),file=path.join(dir,'test.sqlite'),a=new DatabaseSync(file);
@@ -7,7 +7,7 @@ function fixture(t,{feedback=true}={}){
  if(feedback){a.exec('CREATE TABLE recovery_jobs(name TEXT PRIMARY KEY)');a.exec(fs.readFileSync(path.join(root,'migrations/033_individual_learning.sql'),'utf8'))}
  const b=new DatabaseSync(file);b.exec('PRAGMA foreign_keys=ON');
  const adapter=n=>({async execute(q){if(typeof q==='string')q={sql:q};const st=n.prepare(q.sql);if(st.columns().length)return {rows:st.all(...(q.args??[])),rowsAffected:n.prepare('SELECT changes() n').get().n};const r=st.run(...(q.args??[]));return {rows:[],rowsAffected:r.changes,lastInsertRowid:r.lastInsertRowid}},async transaction(){n.exec('BEGIN IMMEDIATE');let active=true;const self=adapter(n);return {execute:self.execute,async commit(){n.exec('COMMIT');active=false},async rollback(){if(active){n.exec('ROLLBACK');active=false}},close(){if(active){n.exec('ROLLBACK');active=false}}}}});
- const A=adapter(a),B=adapter(b),load=loader(),memory=load('lib/narrative-memory.ts'),learning=load('lib/narrative-learning.ts');
+ const A=adapter(a),B=adapter(b),load=loader({'./conversation-style':dualModeStyle}),memory=load('lib/narrative-memory.ts'),learning=load('lib/narrative-learning.ts');
  t.after(()=>{a.close();b.close();if(!dir.startsWith(temp+path.sep))throw Error('unsafe fixture path');fs.rmSync(dir,{recursive:true,force:true})});
  async function activate(owner='u',character=1){let s=await memory.createMemory(A,owner,character);return memory.mutateMemory(A,s,{type:'enabled',value:true})}
  function publish(state,text,delta,reply='Synthetic reply',extra={}){

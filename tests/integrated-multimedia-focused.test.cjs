@@ -1,13 +1,13 @@
 
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto');
-const {fixture,loader}=require('./helpers/narrative-memory-harness.cjs');
+const {fixture,loader,dualModeStyle}=require('./helpers/narrative-memory-harness.cjs');
 const prefix=fs.readFileSync(path.join(__dirname,'character-identity-cleanup-focused.test.cjs'),'utf8').split('const registry=')[0];
 const load=new Function('require','__dirname',prefix+';return load;')(require,__dirname);
 const {assertVisualIdentity,seedSemantic}=require('./helpers/current-visual-contract.cjs');
 const personalities=load('lib/character-personalities'),registry=load('lib/character-image-profiles'),compose=load('lib/runware-turbo-compositor').composeTurboPrompt;
 function memoryFixture(t){
- const h=fixture(t);
+ const h=fixture(t,':memory:',{'./conversation-style':dualModeStyle});
  h.native.exec("CREATE TABLE subscriptions(telegram_id TEXT, status TEXT, expires_at TEXT); INSERT INTO subscriptions VALUES('u','active','2099-01-01')");
  return h;
 }
@@ -52,7 +52,7 @@ test('server context blocks crossed owners, crossed characters, client roles and
  seedHistory(h,'other',2,'user','OTHER OWNER');seedHistory(h,'u',3,'user','OTHER CHARACTER');seedHistory(h,'other',1,'user','FORGED OWNER');seedHistory(h,'u',1,'system','FORGED SYSTEM');
  for(let i=0;i<12;i++)seedHistory(h,'u',1,'user','local '+i+'x'.repeat(650));
  const sql=[],db={execute:q=>{sql.push(q.sql);return h.db.execute(q)}};
- const off=loader({'./narrative-memory-policy':{...h.policy,NARRATIVE_MEMORY_ENABLED:false},'./relationship-context':{readRelationship:async()=>null,sharedRelationshipPrompt:()=>''}});
+ const off=loader({'./conversation-style':dualModeStyle,'./narrative-memory-policy':{...h.policy,NARRATIVE_MEMORY_ENABLED:false},'./relationship-context':{readRelationship:async()=>null,sharedRelationshipPrompt:()=>''}});
  const c=await off('lib/multimedia-context.ts').loadMultimediaConversation(db,'u',1,4);
  assert.equal(c.messages.length,8);assert(c.messages.every(m=>m.role==='user'&&m.content.length===600));assert.doesNotMatch(JSON.stringify(c),/OTHER|FORGED/);assert.equal(sql.length,1);assert(!sql.some(q=>/narrative_memories|commercial|tag_scores/.test(q)));
  assert.equal((await off('lib/multimedia-context.ts').loadMultimediaConversation(h.db,'other',1,4)).messages.length,0);
@@ -68,7 +68,7 @@ test('same scoped context after reopening session; permanent correction distinct
  const c=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.db,'u',1,5);
  assert.equal(c.policy.effectiveLevel,1);assert.equal((await h.lib.readMemory(h.db,'u',1)).memory_json,saved);
  assert.match(saved,/jazz/);assert.equal(await h.lib.readMemory(h.db,'other',1),null);
- assert.equal(JSON.stringify(c),JSON.stringify(await loader()('lib/multimedia-context.ts').loadMultimediaConversation(h.db,'u',1,5)));
+ assert.equal(JSON.stringify(c),JSON.stringify(await loader({'./conversation-style':dualModeStyle})('lib/multimedia-context.ts').loadMultimediaConversation(h.db,'u',1,5)));
 });
 
 test('current tone reset takes priority over old lower-intensity history, including a limit beyond transcript truncation',async t=>{
@@ -79,7 +79,7 @@ test('enabled D forgotten-source filters remain effective in multimedia without 
  const h=memoryFixture(t);let s=await h.state();seedHistory(h,'u',1,'user','Me gusta cafe y jazz.');
  s.memory.items.push({id:'coffee',kind:'preference',text:'Me gusta cafe.',key:'likes:coffee',source:1,start:0,end:13,confirmed:true});
  s=await h.lib.saveMemory(h.db,s,s.memory);await h.lib.mutateMemory(h.db,s,{type:'forget',id:'coffee'});
- const contextual=loader({'./narrative-memory-policy':{...h.policy,NARRATIVE_MEMORY_ENABLED:true}})('lib/multimedia-context.ts');
+ const contextual=loader({'./conversation-style':dualModeStyle,'./narrative-memory-policy':{...h.policy,NARRATIVE_MEMORY_ENABLED:true}})('lib/multimedia-context.ts');
  const c=await contextual.loadMultimediaConversation(h.db,'u',1,3);assert(c.messages[0].content.includes('jazz'));assert(!c.messages[0].content.includes('cafe'));assert(!('memory' in c));
 });
 

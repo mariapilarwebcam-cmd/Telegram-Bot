@@ -4,12 +4,14 @@ const {setup:baseSetup,loader,OWNER}=require('./crypto-invoice-harness.cjs')
 const {economicFixture}=require('../ton-gem-integration.test.cjs')
 const root=path.resolve(__dirname,'../..')
 const catalog=require('./character-catalog.cjs')
-function core(){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants})('lib/chat-operations.ts')}
+const launchStyle=require('./narrative-memory-harness.cjs').loader()('lib/conversation-style.ts')
+const bothStyles={...launchStyle,NATURAL_CONVERSATION_ENABLED:true,effectiveConversationStyle:value=>value==='immersive'?'immersive':'natural'}
+function core(launch=false){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants,'./conversation-style':launch?launchStyle:bothStyles})('lib/chat-operations.ts')}
 function route(db,options={}){
  const real=economicFixture().loadDbQueries(db).lib,counts={provider:0,personalityLevels:[]}
  const presentation=options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):null
  const sql=async(text,args=[])=>db.execute({sql:text,args})
- const chat=core()
+ const chat=core(options.launch)
  const naturalLoader=require('./narrative-memory-harness.cjs')
  const realNatural=naturalLoader.loader({fetch:options.realTransport??(async(_url,init)=>{
   const payload=JSON.parse(init.body)
@@ -22,6 +24,7 @@ function route(db,options={}){
    getActiveSubscription:async()=>options.vip?{id:1}:null,
    getRecentMessages:async(...args)=>{if(options.historyError)throw Error('synthetic history failure');return real.getRecentMessages(...args)}}
  const post=loader({
+  '@/lib/conversation-style':options.launch?launchStyle:bothStyles,
   '@/lib/narrative-learning':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-learning.ts'),...options.narrativeLearning},
   'node:crypto':require('node:crypto'),
   '@/lib/commercial-media':{...require('./narrative-memory-harness.cjs').loader()('lib/commercial-media.ts'),...options.media},
@@ -33,6 +36,7 @@ function route(db,options={}){
   '@/lib/chat-operations':options.beforeReserve?{...chat,reserveChat:async(...args)=>{await options.beforeReserve();return chat.reserveChat(...args)}}:chat,
   '@/lib/narrative-memory-policy':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-policy.ts'),...options.narrativePolicy},
   '@/lib/narrative-memory':{...require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory.ts'),...(options.historyError?{readMemory:async()=>null,readMemoryPrivacy:async()=>null}:{}),...options.narrativeMemory},
+  ...(options.relationship?{'@/lib/relationship-context':options.relationship}:{}),
   '@/lib/content-policy':require('./content-policy.cjs'),
   '@/lib/character-personalities':{...require('./character-personalities.cjs'),composeCharacterPersonality:input=>{counts.personalityLevels.push(input.level);return require('./character-personalities.cjs').composeCharacterPersonality(input)}},
   '@/lib/character-catalog':catalog,
@@ -74,7 +78,8 @@ async function setup(t,options={}){
  }
  await h.db.execute({sql:'UPDATE users SET bonus_gems=?,hook_messages_remaining=?,hook_used=? WHERE telegram_id=?',
   args:[options.bonus??10,options.hook??0,options.hookUsed===false?0:1,OWNER]})
- return {...h,chat:core(),route:opts=>route(h.db,opts),reserve:input=>core().reserveChat(h.db,{
+ const chat=core(options.launch)
+ return {...h,chat,route:opts=>route(h.db,{launch:options.launch,...opts}),reserve:input=>chat.reserveChat(h.db,{
   owner:OWNER,requestId:require('crypto').randomUUID(),characterId:1,message:'hola',penalty:0,isVip:false,vipLimit:200,hookGrant:5,...input
  })}
 }

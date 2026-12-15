@@ -1,6 +1,7 @@
 'use strict'
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),crypto=require('node:crypto'),{DatabaseSync}=require('node:sqlite')
 const base=require('./multimedia-existing-fixture.cjs')
+const {dualModeStyle}=require('./narrative-memory-harness.cjs')
 function fixture(t,{seed=false,providerMissing=false,provider='runware',identityLora=false,f=false}={}){
  const h=base.fixture(t,{seed});
  if(!h.native.prepare("SELECT name FROM sqlite_schema WHERE name='narrative_memories'").get()){if(!h.native.prepare("SELECT name FROM sqlite_schema WHERE name='chat_operations'").get())h.native.exec(fs.readFileSync(path.join(base.root,'migrations/018_chat_operations.sql'),'utf8'));h.native.exec(fs.readFileSync(path.join(base.root,'migrations/029_narrative_memory.sql'),'utf8'))}
@@ -31,6 +32,7 @@ h.native.exec("CREATE TABLE IF NOT EXISTS spend_state(user_id TEXT PRIMARY KEY,g
  function read(file,actualStorage=false){const cacheKey=file+(actualStorage?':actual':'');if(cache[cacheKey])return cache[cacheKey];const exports={};cache[cacheKey]=exports;const source=fs.readFileSync(path.join(base.root,file),'utf8').replace(file==='lib/commercial-context.ts'&&f?'COMMERCIAL_INTELLIGENCE_ENABLED=false':'__NO_GATE_OVERRIDE__','COMMERCIAL_INTELLIGENCE_ENABLED=true');const instrumented=file==='lib/image-operation-adapter.ts'?source.replace('const responseError=(e:unknown)=>{','const responseError=(e:unknown)=>{ __adapterError(e);'):source;const code=ts.transpileModule(instrumented,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS,esModuleInterop:true}}).outputText
   vm.runInNewContext(code,{exports,__adapterError:e=>{calls.error=String(e?.stack??e)},TextEncoder,structuredClone,Buffer,Uint8Array,URL,Response,Request,Error,AbortSignal,AbortController,process:{env},console,setTimeout,clearTimeout,fetch(){throw Error('Network forbidden')},require(id){if(id==='@/lib/private-route')return require('./private-route-fixture.cjs');if(id==='@/lib/request-limits')return {limitPrivateRequest:async()=>({ok:true})};
    if(id==='./audio-r2')return {privateAudioStorageReady:()=>false};if(id==='./ai')return {assertDurableAudioProvidersReady(){}};
+   if(id==='./conversation-style')return dualModeStyle
    if(id==='node:crypto')return crypto;if(id==='sharp')return ()=>{throw Error('Real sharp forbidden in adapter fixture')}
    if(id==='@/lib/turso')return {db};if(id==='@/lib/commercial-activation'||id==='./commercial-activation')return activation
    if(id==='@/lib/photo-r2'||id==='./photo-r2')return photoR2

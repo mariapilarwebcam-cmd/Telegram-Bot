@@ -23,5 +23,5 @@ export function splitChatAuxiliary(raw:string,turns:readonly {role:string;conten
    try{const x=JSON.parse(json);if(JSON.stringify(x)===json)f=validateCommercialSignal(x,turns,natural)}catch{/* Optional hints fail closed. */}
   }
  }
- return {reply,delta:d,learning,commercial:f,visual,relationship,...(natural&&fNonce&&!f?{fDiagnostic:fSeen?'f_invalid' as const:'f_missing' as const}:{})}
+ return {reply,delta:d,learning,commercial:f,visual,relationship,...(fNonce&&!f?{fDiagnostic:fSeen?'f_invalid' as const:'f_missing' as const}:{})}
 }

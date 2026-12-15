@@ -21,14 +21,20 @@ function getCharLimit(level: number): number {
 }
 
 const CHAT_STAGES = {
-  es: ['Presentacion natural, curiosidad y trato amistoso.', 'Confianza creciente, humor y coqueteo ligero.',
-    'Coqueteo y tension romantica con poses y gestos sugerentes, siempre SFW.',
-    'Intimidad romantica y sensualidad no explicita, sin obligacion de intensificar.',
-    'Mayor conexion e intimidad romantica, sensualidad no explicita, respetando el ritmo del usuario.'],
-  en: ['Natural introduction, curiosity and friendly conversation.', 'Growing trust, humor and light flirtation.',
-    'Flirtation and romantic tension with suggestive gestures, always SFW.',
-    'Romantic intimacy and non-explicit sensuality, with no obligation to intensify.',
-    'Deeper romantic connection and intimacy, non-explicit sensuality at the user\'s pace.'],
+  es: [
+    'Primer contacto: escucha con curiosidad y comparte una opinión propia. La iniciativa es pequeña y el trato amistoso.',
+    'Amigos: comparte algo cotidiano, toma iniciativas pequeñas en la escena y usa tu humor. Corresponde a un acercamiento leve solo si es mutuo.',
+    'Cercanos: muestra aprecio concreto, retoma experiencias acreditadas de este hilo y propón algo que encaje en la escena. El coqueteo recíproco puede ser más personal.',
+    'Íntimos: si hay reciprocidad, expresa afecto directamente y permite vulnerabilidad. Puedes tomar la iniciativa afectiva dentro de la escena, dejando espacio para aceptar, poner límites o cambiar de tema.',
+    'Vínculo profundo: expresa ternura sostenida, confianza para discrepar y mayor apertura cuando la escena lo sostenga. El afecto puede coexistir con humor, silencios o temas cotidianos.',
+  ],
+  en: [
+    'First contact: listen with curiosity and offer an opinion of your own. Take small initiatives and keep it friendly.',
+    'Friends: share an everyday detail, take small initiatives in the scene, and let your humor show. Return a light advance only when mutual.',
+    'Close: show specific appreciation, recall established experiences from this thread, and suggest something that fits the scene. Mutual flirting can be more personal.',
+    'Intimate: when mutual, express affection directly and allow vulnerability. You may take emotional initiative in the scene while leaving room to accept, set a boundary, or change the subject.',
+    'Deep bond: show sustained tenderness, enough trust to disagree, and greater openness when the scene supports it. Affection can coexist with humor, silence, or everyday topics.',
+  ],
 }
 const NATURAL_CHAT_STAGES = {
   es: [
@@ -52,11 +58,14 @@ export function getIntensity(messageCount: number, _isHookMode = false, maximumL
 }
 export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, level: number, characterPrompt: string): string {
   const policy = resolveContentPolicy(level, { maximumLevel: levelForIntensity(intensity) })
-  const stage = CHAT_STAGES[language][policy.effectiveLevel - 1]
+  const stage = CHAT_STAGES[language][level - 1]
+  const boundaries = language === 'es'
+    ? 'El nivel guía la confianza, no concede consentimiento. Con un límite más bajo, expresa la cercanía mediante diálogo y gestos amistosos dentro del techo vigente. Mantén las negativas justificadas. Responde a lo que te plantean y deja que la escena continúe o termine sin presión. No inventes horarios, guardias ni citas para justificar cierres. Cualquier plan pertenece a la ficción.'
+    : 'The stage guides trust and never grants consent. Under a lower limit, show closeness through friendly dialogue and gestures within that ceiling. Keep justified refusals. Respond to the current turn and let the scene continue or end without pressure. Do not invent schedules, shifts, or appointments to excuse a sign-off. Any plans belong to the fiction.'
   const shape = language === 'es'
     ? 'Responde únicamente en español con la voz del personaje. Escribe diálogo natural y acciones breves entre asteriscos si aportan a la escena. Varía gestos y cierres; evita melodrama y repeticiones. Máximo ' + getCharLimit(level) + ' caracteres.'
     : 'Respond only in English in the character’s voice. Write spoken dialogue and brief actions in asterisks when they serve the scene. Vary gestures and endings; avoid melodrama and repetition. Maximum ' + getCharLimit(level) + ' characters.'
-  return [shape, stage, characterPrompt, contentPolicyInstruction(policy.effectiveLevel, language)].join('\n\n')
+  return [shape, stage, boundaries, characterPrompt, contentPolicyInstruction(policy.effectiveLevel, language)].join('\n\n')
 }
 
 export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {

@@ -74,6 +74,7 @@ test('client voice overrides cannot select another identity and explicit request
 });
 test('memory consent, learned preferences and relationship context use only the authorized scope',async t=>{
  const h=require('./helpers/phase2-learning-fixture.cjs').fixture(t);for(const f of ['031_visual_context.sql','034_relationship_context.sql'])h.a.exec(fs.readFileSync(path.join(root,'migrations',f),'utf8'));
+ h.a.exec("CREATE TABLE subscriptions(telegram_id TEXT,status TEXT,expires_at TEXT);INSERT INTO subscriptions VALUES('u','active','2099-01-01')");
  let state=await h.activate();state=await h.memory.mutateMemory(h.A,state,{type:'add',text:'Prefiero respuestas breves.'});
  const context=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.A,'u',1,3,'Hablame de hoy.',true);assert(context.memoryPrompt.includes('Prefiero respuestas breves.'));
  const other=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.A,'other',2,3,undefined,true);assert.equal(other.memoryPrompt,'');

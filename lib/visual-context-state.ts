@@ -2,6 +2,8 @@ import {createHash} from 'node:crypto'
 import {readMemory,filterRecentMemory,type SQL,type State} from '@/lib/narrative-memory'
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
 import {VISUAL_SLOTS,renderVisual,type Components,type Slot,type VisualDelta} from './visual-context-protocol'
+import {readChatMessageStyles} from './chat-mode-context'
+import type {ConversationStyle} from './conversation-style'
 type Field={value:Components;sources:number[]}
 type Document={v:1;fields:Partial<Record<Slot,Field>>;evidence?:Record<string,string>}
 export type VisualSnapshot={revision:number;through:number;stamp:string;document:Document;guard?:{epoch:string;revision:number;enabled:number}}
@@ -91,13 +93,14 @@ export async function applyVisualDelta(db:SQL,owner:string,character:number,oper
  const result=await db.execute({sql:'UPDATE visual_context_states SET memory_stamp=?,state_json=?,through_id=?,operation_id=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=? AND through_id<? AND (SELECT MAX(id) FROM conversation_history WHERE telegram_id=? AND character_id=?)=?'+memoryCondition,args:[...args,before.revision,through,owner,character,through,...memoryArgs]})
  return result.rowsAffected===1
 }
-export async function loadVisualPresentation(db:SQL,owner:string,character:number,level:number,gender:string,m?:State|null){
+export async function loadVisualPresentation(db:SQL,owner:string,character:number,level:number,gender:string,m?:State|null,style?:ConversationStyle){
  const state=await readVisualState(db,owner,character,m)
  if(!state)return {fields:{},privateScope:undefined,semantic:true}
  const latest=(await db.execute({sql:'SELECT MAX(id) n FROM conversation_history WHERE telegram_id=? AND character_id=?',args:[owner,character]})).rows[0]
  if(Number(latest?.n??0)>state.through)return {fields:{},privateScope:undefined,semantic:true}
  const fields:Partial<Record<Slot,string>>={}
- for(const slot of VISUAL_SLOTS){const f=state.document.fields[slot];if(f){const text=renderVisual(slot,f.value,level,gender);if(text)fields[slot]=text}}
+ const styles=style?await readChatMessageStyles(db,owner,character,Object.values(state.document.fields).flatMap(f=>f?.sources??[])):undefined
+ for(const slot of VISUAL_SLOTS){const f=state.document.fields[slot];if(f&&(!styles||f.sources.length&&f.sources.every(source=>styles.get(source)===style))){const text=renderVisual(slot,f.value,level,gender);if(text)fields[slot]=text}}
  return {fields,semantic:true,privateScope:Object.keys(fields).length?hash('visual|'+owner+'|'+character):undefined}
 }
 

@@ -12,7 +12,8 @@ export function relationshipChange(x:any,turns:readonly {role:string;content:str
  if(!safeSource(quote)||bytes(quote)>480||!/\b(?:estoy|me siento|me alegra|me preocupa|me emociona|siento|i am|i'm|i feel|i find|i love|i care)\b/.test(text)||/\b(?:no estoy|no me siento|not|was|were|estaba|estuve|ayer|yesterday|tomorrow|manana|si fuera|if i|would|will|buy|compra|paga|pay|saldo|gems?|stars?|vip|dinero)\b/.test(text))return
  return {emotion:EMOTIONS[code],intensity,turn,start,end,...(confidence!==undefined?{confidence}:{})}
 }
-export function relationshipInstruction(state:{emotion:Emotion;intensity:number;familiarity:number;confidence:number}|null){
+export function relationshipInstruction(state:{emotion:Emotion;intensity:number;familiarity:number;confidence:number}|null,includeEvidence=true){
  const r=state?[EMOTIONS.indexOf(state.emotion),state.intensity,state.confidence,state.familiarity]:[0,0,0,0]
- return '\nFiction CHARACTER R='+JSON.stringify(r)+' [mood,intensity,confidence,familiarity]. Personality first; vary expression. No real suffering, user diagnosis or purchase/absence pressure. V3 optional e=[mood,intensity,replyTurn,start,end,confidence?], changed/new evidence only. mood=neutral,joy,curious,excited,surprised,calm,sad,worried,annoyed,affection,shy,playful(0..11);intensity/confidence=0..2. Omit uncertainty; dialogue first.'
+ const context='\nFiction CHARACTER R='+JSON.stringify(r)+' [mood,intensity,confidence,familiarity]. Personality first; vary expression. No real suffering, user diagnosis or purchase/absence pressure.'
+ return context+(includeEvidence?' V3 optional e=[mood,intensity,replyTurn,start,end,confidence?], changed/new evidence only. mood=neutral,joy,curious,excited,surprised,calm,sad,worried,annoyed,affection,shy,playful(0..11);intensity/confidence=0..2. Omit uncertainty; dialogue first.':'')
 }

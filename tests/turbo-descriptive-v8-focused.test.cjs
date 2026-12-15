@@ -1,7 +1,7 @@
 
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),vm=require('node:vm'),ts=require('typescript');
-const {loader,fixture:memoryFixture}=require('./helpers/narrative-memory-harness.cjs'),load=loader();
+const {loader,fixture:memoryFixture,dualModeStyle}=require('./helpers/narrative-memory-harness.cjs'),load=loader({'./conversation-style':dualModeStyle});
 function memory(t){
  const h=memoryFixture(t)
  h.native.exec("CREATE TABLE subscriptions(telegram_id TEXT, status TEXT, expires_at TEXT); INSERT INTO subscriptions VALUES('u','active','2099-01-01')")
