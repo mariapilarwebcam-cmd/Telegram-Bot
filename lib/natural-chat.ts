@@ -1,28 +1,7 @@
+import {cleanDialogue,cleanUnnarratedDialogue,dialogueParts,isStageDirection,naturalAsides,withoutProviderReasoning} from './dialogue-format'
+export {withoutImmersiveProviderArtifacts,withoutProviderReasoning} from './dialogue-format'
+
 export const NATURAL_BUBBLE_MARKER = '[[bubble]]'
-const withoutFencedBlocks=(value:string)=>value.replace(/(?:```|~~~)[\s\S]*?(?:```|~~~|$)/g,'')
-
-export function withoutProviderReasoning(raw:string):string {
-  return raw
-    .replace(/<\s*(think(?:ing)?|reasoning|analysis|thoughts?|pensamientos?)(?:\s[^<>]*)?>[\s\S]*?(?:<\/\s*\1\s*>|$)/gi,'')
-    .replace(/^[\s\S]*<\/\s*(?:think(?:ing)?|reasoning|analysis|thoughts?|pensamientos?)\s*>/i,'')
-    .replace(/(?:<\s*\/?\s*(?:think(?:ing)?|reasoning|analysis|thoughts?|pensamientos?)\b[^\n]*|^\s*(?:thinking|reasoning|analysis|thoughts?|pensamientos?|razonamiento)\s*:)[\s\S]*$/gim,'')
-}
-
-const withoutStarDirections=(text:string)=>text
-  .replace(/\*\*[^*]*\*\*/g,'')
-  .replace(/\*[^*]*\*/g,'')
-  .replace(/\*[^*\n]*(?:\*|$)/gm,'')
-
-function cleanDialogue(segment:string, written = false, phoneChat = false) {
-  const unfenced=withoutFencedBlocks(segment)
-  return (phoneChat?unfenced:withoutStarDirections(unfenced))
-    .split('\n')
-    .filter(line=>!/^\s*(?:narrator|narrador|narraci[oó]n|narration|action|acci[oó]n|system|sistema|metadata)\s*:/i.test(line)
-      && !/(?:<\s*[!/?a-z]|\x60\x60\x60|\[\[|!\[|\/api\/|^\s*[{}]|^\s*"[^"]+"\s*:|^\s*_[^\n]*_\s*$)/i.test(line)
-      && (written || !/^\s*\([^\n]*\)\s*$/.test(line)))
-    .join('\n').trim()
-}
-
 function withoutPhoneStarDirections(text:string) {
   const control=/^(?:stage direction|narrat(?:or|ion)|action|thought|scene|narrador|narracion|accion|pensamiento|acotacion|gesto)\s*:/u
   const gesture=/^(?:(?:i|she|he|they|yo|ella|el)\s+)?(?:(?:slowly|gently|softly|quietly|despacio|suavemente)\s+)?(?:smiles?|grins?|nods?|sighs?|laughs?|laughter|chuckles?|waves?|winks?|risas|sonri[oe]|asient[oe]|suspir[oa]|me rio|se rie)(?:\s+(?:softly|quietly|nervously|out loud|en voz baja|nerviosamente|despacio))?[.!…]*$/u
@@ -34,58 +13,21 @@ function withoutPhoneStarDirections(text:string) {
   })
 }
 
-// Only classify as a stage direction when its wording signals a physical
-// beat or private thought. Ordinary inline asides remain part of the text.
-function isStageDirection(text:string) {
-  const cue=text.trim().normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
-  return /^(?:stage direction|narrat(?:or|ion)|action|thought|scene|narrador|narracion|accion|pensamiento|acotacion|gesto)\s*:/u.test(cue)
-    || /^(?:con (?:una |la |un )?(?:sonrisa|risa|mirada|ceja|gesto|suspiro)|with (?:a |an |her |his )?(?:(?:warm|gentle|professional|soft|playful) )?(?:smile|grin|laugh|look|sigh|wink)|entre risas|in a whisper|en voz baja)(?:\s|[,.!?]|$)/u.test(cue)
-    || /^(?:(?:i|she|he|they|ella|el|yo)\s+)?(?:(?:slowly|gently|softly|slightly|quietly|despacio|suavemente)\s+)?(?:lift(?:s|ing)? (?:an?|her|his|my) eyebrow|rais(?:e[sd]?|ing) (?:an?|her|his|my) eyebrow|(?:levant[oa]|alz[oa]|arque[oa]) (?:una?|la) ceja|smil(?:e[sd]?|ing)|grin(?:s|ning)?|nod(?:s|ding)?|sigh(?:s|ing)?|laugh(?:s|ing)?|chuckl(?:e[sd]?|ing)|lean(?:s|ing)? (?:in|back|closer)|sit(?:s|ting)? (?:beside|next to|down)|stand(?:s|ing)? (?:beside|next to|up)|sonri(?:o|e|endo)|asient[oe]|suspir[oa]|me rio|se rie|me acerco|se acerca|pienso para mi|thinks? to (?:myself|herself|himself))(?:\s|[,.!?]|$)/u.test(cue)
-}
-
-const naturalAsides = /\((?:[^()]|\([^()]*\))*\)|\uFF08[^\uFF09]*\uFF09|\[[^\[\]\n]*\]/g
 const phoneAsides = new RegExp(
   String.raw`"[^"\r\n]*"|“[^”\r\n]*”|«[^»\r\n]*»|(?<![\p{L}\p{N}])'[^'\r\n]*'|` + naturalAsides.source,
   'gu',
 )
 
-function cleanNaturalDialogue(segment:string,phoneChat:boolean) {
+
+function cleanPhoneDialogue(segment:string) {
   const isDirection = (aside: string) => {
     const cue = aside.trim()
-    if (phoneChat && /^(?:risas|laughs|laughter)\b/i.test(cue)) {
+    if (/^(?:risas|laughs|laughter)\b/i.test(cue)) {
       return /^(?:risas(?: (?:suaves|nerviosas|contenidas))?|laughs(?: (?:softly|nervously|quietly|out loud))?|laughter)[.!…]*$/iu.test(cue)
     }
     return isStageDirection(aside)
   }
-  return cleanDialogue(segment
-    .replace(/(?:^|(?<=[\s,.!?]))_{1,2}[^_\n]+_{1,2}(?=$|[\s,.!?])/g,'')
-    .replace(phoneChat?phoneAsides:naturalAsides,span=>
-      /^[([\uFF08]/u.test(span)&&isDirection(span.slice(1,-1))?'':span)
-    .replace(/[(\uFF08\[][^)\uFF09\]\n]*$/gm,aside=>isDirection(aside.slice(1))?'':aside)
-    .replace(/[ \t]+(?=[,.!?])/g,'')
-    .replace(/(?<=\S)[ \t]{2,}(?=\S)/g,' '), true,phoneChat)
-}
-
-const dialogueQuotes:Record<string,string>={'"':'"',"'":"'","“":"”","‘":"’","«":"»"}
-
-function unwrapDialogue(text:string) {
-  const opening=text[0]
-  const closing=dialogueQuotes[opening]
-  const last=text.length-1
-  if(!closing||last<1||text[last]!==closing)return text
-
-  let depth=1
-  // Stop at the first closing pair so separate quotations keep their own marks.
-  for(let index=1;index<=last;index++){
-    const char=text[index]
-    const before=text[index-1]
-    const after=text[index+1]
-    if(index<last&&char===opening&&
-      (opening!==closing||(/[\s([{<—–]/u.test(before)&&!/\s/u.test(after))))depth++
-    else if(char===closing&&(index===last||/[\s.,!?;:)\]}>…—–]/u.test(after)))depth--
-    if(depth===0)return index===last?text.slice(1,last).trim():text
-  }
-  return text
+  return cleanUnnarratedDialogue(segment,phoneAsides,isDirection,true)
 }
 
 function limitBubbleText(bubbles:string[],maxChars:number) {
@@ -126,13 +68,7 @@ function limitBubbleText(bubbles:string[],maxChars:number) {
 }
 
 export function naturalBubbles(visible:string,maxChars?:number,phoneChat=false):string[] {
-  const dialogue=(phoneChat?withoutPhoneStarDirections:withoutStarDirections)(withoutFencedBlocks(visible)).trim()
-  const unwrapped=unwrapDialogue(dialogue)
-  const parts=unwrapped.split(/\s*\[\[bubble\]\]\s*/gi).map(part=>{
-    const cleaned=cleanNaturalDialogue(part,phoneChat)
-    const message=unwrapped===dialogue?unwrapDialogue(cleaned):cleaned
-    return message===cleaned?cleaned:cleanNaturalDialogue(message,phoneChat)
-  }).filter(Boolean)
+  const parts=phoneChat?dialogueParts(visible,cleanPhoneDialogue,withoutPhoneStarDirections):dialogueParts(visible)
   const bubbles=parts.length>3?[...parts.slice(0,2),parts.slice(2).join('\n\n')]:parts
   return maxChars===undefined?bubbles:limitBubbleText(bubbles,maxChars)
 }
@@ -209,14 +145,4 @@ export function naturalChatHistory<T extends {role:string;content:string;display
     const content=dialogue.split(/\n{2,}/u).flatMap(part=>naturalBubbles(part)).join('\n\n')
     return content?[{...row,content}]:[]
   })
-}
-
-// Only machine-shaped markup. Fictitious thoughts, stage directions and prose
-// never go through the natural-dialogue filter in immersive mode.
-export function withoutImmersiveProviderArtifacts(raw:string) {
-  return raw
-    .replace(/<\s*(think(?:ing)?|reasoning(?:_content|_details)?|analysis(?:_content)?|chain_of_thought|provider_metadata|tool_calls)(?:\s[^<>]*)?>[\s\S]*?(?:<\/\s*\1\s*>|$)/gi,'')
-    .replace(/^[\s\S]*<\/\s*(?:think(?:ing)?|reasoning(?:_content|_details)?|analysis(?:_content)?|chain_of_thought|provider_metadata|tool_calls)\s*>/i,'')
-    .replace(/```json\s*\{\s*"(?:reasoning_(?:content|details)|analysis_content|provider_metadata|tool_calls)"\s*:[\s\S]*?(?:```|$)/gi,'')
-    .replace(/(?:^|\n)\s*\{\s*"(?:reasoning_(?:content|details)|analysis_content|provider_metadata|tool_calls)"\s*:[\s\S]*$/i,'')
 }

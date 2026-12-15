@@ -2,7 +2,8 @@ import {contentPolicyInstruction} from './content-policy'
 import {EMOTIONS} from './relationship-context-protocol'
 import {AUDIO_RENDER_POLICY} from './audio-render-policy'
 import type {ConversationStyle} from './conversation-style'
-import {naturalBubbles,naturalChatHistory,withoutImmersiveProviderArtifacts} from './natural-chat'
+import {naturalChatHistory} from './natural-chat'
+import {dialogueParts,withoutImmersiveProviderArtifacts} from './dialogue-format'
 export const audioPhraseErrors=[
  'audio_phrase_truncated','audio_phrase_filtered','audio_phrase_unexpected_finish','audio_phrase_empty',
  'audio_phrase_json_too_large','audio_phrase_json_invalid','audio_phrase_schema_invalid','audio_phrase_spoken_invalid',
@@ -51,11 +52,10 @@ export function parseAudioPreparation(raw:unknown,level:number,finishReason?:unk
   const before=original.slice(0,index).trimEnd()
   const line=fragment.trim()
   if(!before||/[.!?;:]$/u.test(before))return span
-  if(/\s/u.test(line)&&!naturalBubbles('('+line+')').length)return ''
+  if(/\s/u.test(line)&&!dialogueParts('('+line+')').length)return ''
   return fragment
  })
- const bubbles=naturalBubbles(spoken)
- let text=bubbles.join(' ').replace(/\s+/g,' ').trim()
+ let text=dialogueParts(spoken).join(' ').replace(/\s+/g,' ').trim()
  if(text.length>cap){
   const prefix=text.slice(0,cap),sentences=[...prefix.matchAll(/[.!?](?=\s|$)/g)],end=sentences.at(-1)?.index
   if(end===undefined||end<cap*0.4)throw Error('audio_phrase_spoken_invalid')

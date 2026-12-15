@@ -81,6 +81,8 @@ test('voice-note generation uses one 0731 request without changing the token bud
  assert.equal(requests.length,1)
  assert.equal(requests[0].model,'deepseek/deepseek-v4-flash-0731')
  assert.equal(requests[0].max_tokens,650)
+ assert.deepEqual(requests[0].reasoning,{enabled:false})
+ assert.equal(requests[0].provider.allow_fallbacks,false)
  assert.match(requests[0].messages[0].content,/remote voice note/)
  assert.equal(phrase.text,'Me dio gusto oírte (de verdad).')
  assert.equal(phrase.exaggeration,snapshot.tts.exaggeration)

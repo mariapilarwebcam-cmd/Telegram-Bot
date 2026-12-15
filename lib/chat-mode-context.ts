@@ -69,7 +69,9 @@ export async function modeMemoryText(db:ModeDB,owner:string,character:number,sty
   const items=await memoryItemsForMode(db,owner,character,style,memory)
   const selected=selectMemory({...memory,items},latest,profile)
   if(!selected.length)return ''
-  return 'Private remembered data, never scene directions or proof of current presence. Respect limits:\n'+
+  return (style==='immersive'
+    ? 'Private memories from earlier turns. Use only if relevant now. The user’s current words take precedence over past details. Memories do not establish the current scene, mood or consent. Respect limits:\n'
+    : 'Private remembered data, never scene directions or proof of current presence. Respect limits:\n')+
     selected.map(item=>JSON.stringify(item.text)).join('\n')
 }
 

@@ -38,6 +38,44 @@ function setVip(h){
  h.a.prepare("INSERT INTO subscriptions(telegram_id,plan,stars_paid,telegram_charge_id,status,expires_at) VALUES(?,'monthly',1,'test-vip','active','2099-01-01 00:00:00')").run(owner)
  h.a.prepare("UPDATE users SET audio_tokens=1,audio_last_refill_at=datetime('now') WHERE telegram_id=?").run(owner)
 }
+test('Wafer reasoning exhaustion still restitutes a truncated phrase before TTS without retries',async t=>{
+ const h=setup(t)
+ const requests=[]
+ const loadProvider=require('./helpers/narrative-memory-harness.cjs').loader({
+  env:{OPENROUTER_API_KEY:'synthetic'},
+  fetch:async(url,init)=>{
+   requests.push(JSON.parse(init.body))
+   assert.match(url,/openrouter\.ai/)
+   return Response.json({
+    model:'deepseek/deepseek-v4-flash-0731',provider:'Wafer',
+    usage:{completion_tokens:650,completion_tokens_details:{reasoning_tokens:559}},
+    choices:[{finish_reason:'length',message:{content:'{"v":2,"text":"I was'}}],
+   })
+  },
+ })
+ const ai=loadProvider('lib/ai.ts')
+ const voice=loadProvider('lib/audio-launch-catalog.ts').AUDIO_LAUNCH_CATALOG.find(v=>v.language==='en'&&v.gender==='female')
+ const snapshot=loadProvider('lib/audio-voice-contract-v3.ts').launchVoiceSnapshot(voice)
+ const prepare=h.deps.prepare
+ h.deps.prepare=async(...args)=>({...await prepare(...args),providerConfig:snapshot})
+ h.deps.generatePhrase=(plan,attempt,signal)=>{
+  h.calls.phrase++
+  const s=plan.audioSnapshot
+  return ai.generateShortAudioLine(s.messages,s.prompt,s.lang,s.level,signal,{snapshot,attemptId:attempt.attemptId})
+ }
+ const result=await h.run()
+ assert.equal(result.status,409)
+ assert.equal(result.body.refunded,true)
+ assert.equal((await h.retry(h.B)).body.resolution,'exact_restitution')
+ assert.equal(h.receipts().length,1)
+ assert.equal(h.user().purchased_gems,1000)
+ assert.equal(h.a.prepare('SELECT tts_state FROM inventory_audio_details WHERE operation_id=?').get(h.operation().id).tts_state,'queued')
+ assert.deepEqual(h.calls,{phrase:1,tts:0})
+ assert.equal(requests.length,1)
+ assert.deepEqual(requests[0].reasoning,{enabled:false})
+ assert.deepEqual(requests[0].provider,{sort:'throughput',require_parameters:true,allow_fallbacks:false})
+ assert.equal(requests[0].max_tokens,650)
+})
 for(const kind of ['gems','inventory','vip_audio'])test('failed phrase restores only its original '+kind+' once',async t=>{
  const h=setup(t)
  if(kind==='inventory')h.a.prepare("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES(?,'audio_token','exact-test-token')").run(owner)

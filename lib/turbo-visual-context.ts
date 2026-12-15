@@ -10,6 +10,7 @@ import {readMemory,readMemoryPrivacy,filterRecentMemory,type SQL} from '@/lib/na
 import {ARM_SELFIE,MIRROR_SELFIE,naturalActivity,naturalCasualCamera,naturalClothing} from './natural-photo-composition'
 import {NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {immersiveLaunchMediaHistory,memoryItemsForMode,modeRelationshipContext} from './chat-mode-context'
+import {immersiveStage} from './immersive-progression'
 export type VisualFields=Partial<Record<'scene'|'pose'|'expression'|'clothing'|'hairstyle'|'lighting'|'camera',string>>
 const tables:Record<keyof VisualFields,readonly (readonly [string,string])[]>={
  scene:[['sunset_beach','sunset beach with the sea in the background'],['kitchen_intimacy|cocina|kitchen|cooking','kitchen interior'],['post_workout|gym|gimnasio|workout','gym interior'],['garden|jardin','green garden with flowers'],['park|parque','green park with trees'],['bedroom|habitacion|dormitorio','bedroom interior'],['bathroom|bano','bathroom interior'],['tropical beach|playa tropical','tropical beach beside the sea'],['beach|playa','beach beside the sea'],['forest|bosque|hiking|senderismo','forest trail'],['library|biblioteca|reading|leer','library with bookshelves'],['observatory|observatorio','observatory terrace'],['waterfall|cascada','waterfall in a natural landscape'],['museum|museo','museum gallery'],['cafe|cafeteria','cafe interior'],['music studio|jazz|rock','music studio'],['studio|estudio','portrait studio'],['rooftop|azotea','rooftop terrace'],['city|ciudad|street|calle','city street'],['mountain|montana','mountain landscape'],['lake|lago','lakeside'],['office|oficina','office interior'],['restaurant|restaurante','restaurant interior'],['balcony|balcon','balcony'],['castle|castillo','castle courtyard']],
@@ -127,6 +128,7 @@ export function resolveVisualPresentation(input:{characterKey:string;photoStyle?
  if(!fields.expression){
   const mood=normal(input.mood??'')
   fields.expression=/vulnerable|sad|triste/.test(mood)?'subdued reflective expression':/argument|angry/.test(mood)?'firm restrained expression':/laugh|happy/.test(mood)?'lighthearted smile':input.isGiftPhoto?'appreciative smile':
+   input.photoStyle==='immersive'?pick('expression',immersiveStage(input.level).portrait[/reserved|quiet|stoic|restrained/.test(editorial)?1:0]):
    /reserved|quiet|stoic|restrained/.test(editorial)?pick('expression',['composed thoughtful expression','subtle attentive expression']):
    /playful|teasing|jokes|humor/.test(editorial)?pick('expression',['slight playful smile','warm amused expression']):
    pick('expression',['gentle attentive expression','quietly confident expression','thoughtful expression'])

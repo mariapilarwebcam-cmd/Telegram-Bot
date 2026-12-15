@@ -37,11 +37,12 @@ export async function composeWardrobePhoto(tx:WardrobeSQL,owner:string,character
   return {composition,quotaComposition,wardrobe:current}
  }
  const keepClothing=explicitClothing||probe.poolMatch.hard.includes('scene')
- const composition=recent.length?composeTurboPrompt({...resolved,recentPresentation,resolvedClothing:keepClothing?resolved.resolvedClothing:undefined}):quotaComposition
+ const composition=recent.length||input.photoStyle==='immersive'
+  ?composeTurboPrompt({...resolved,recentPresentation,resolvedClothing:!recent.length||keepClothing?resolved.resolvedClothing:undefined}):quotaComposition
  return {composition,quotaComposition,wardrobe}
 
  function composeWithoutWardrobe(){
   const quotaComposition=composeTurboPrompt({...input,photoStyle:undefined})
-  return {composition:recent.length||input.photoStyle==='natural'?composeTurboPrompt({...input,recentPresentation}):quotaComposition,quotaComposition,wardrobe:undefined as WardrobeResolution|undefined}
+  return {composition:recent.length||input.photoStyle!==undefined?composeTurboPrompt({...input,recentPresentation}):quotaComposition,quotaComposition,wardrobe:undefined as WardrobeResolution|undefined}
  }
 }

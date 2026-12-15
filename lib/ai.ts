@@ -5,11 +5,13 @@ import type {ConversationStyle} from './conversation-style'
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
 import {splitChatAuxiliary} from './chat-auxiliary-protocol'
-import {naturalBubbles,withoutProviderReasoning,withoutImmersiveProviderArtifacts,NATURAL_BUBBLE_MARKER} from './natural-chat'
+import {naturalBubbles,NATURAL_BUBBLE_MARKER} from './natural-chat'
+import {withoutProviderReasoning,withoutImmersiveProviderArtifacts} from './dialogue-format'
 // lib/ai.ts
 
 import { getLevelFromMessages, type Intensity } from './levels'
 import { resolveContentPolicy, levelForIntensity, contentPolicyInstruction } from './content-policy'
+import {immersiveStage} from './immersive-progression'
 
 // ═══════════════════════════════════════════════════════════════
 // ✅ LÍMITE DE CARACTERES POR NIVEL (como Polybuzz)
@@ -20,22 +22,6 @@ function getCharLimit(level: number): number {
   return CHAR_LIMITS[level] ?? 180
 }
 
-const CHAT_STAGES = {
-  es: [
-    'Primer contacto: escucha con curiosidad y comparte una opinión propia. La iniciativa es pequeña y el trato amistoso.',
-    'Amigos: comparte algo cotidiano, toma iniciativas pequeñas en la escena y usa tu humor. Corresponde a un acercamiento leve solo si es mutuo.',
-    'Cercanos: muestra aprecio concreto, retoma experiencias acreditadas de este hilo y propón algo que encaje en la escena. El coqueteo recíproco puede ser más personal.',
-    'Íntimos: si hay reciprocidad, expresa afecto directamente y permite vulnerabilidad. Puedes tomar la iniciativa afectiva dentro de la escena, dejando espacio para aceptar, poner límites o cambiar de tema.',
-    'Vínculo profundo: expresa ternura sostenida, confianza para discrepar y mayor apertura cuando la escena lo sostenga. El afecto puede coexistir con humor, silencios o temas cotidianos.',
-  ],
-  en: [
-    'First contact: listen with curiosity and offer an opinion of your own. Take small initiatives and keep it friendly.',
-    'Friends: share an everyday detail, take small initiatives in the scene, and let your humor show. Return a light advance only when mutual.',
-    'Close: show specific appreciation, recall established experiences from this thread, and suggest something that fits the scene. Mutual flirting can be more personal.',
-    'Intimate: when mutual, express affection directly and allow vulnerability. You may take emotional initiative in the scene while leaving room to accept, set a boundary, or change the subject.',
-    'Deep bond: show sustained tenderness, enough trust to disagree, and greater openness when the scene supports it. Affection can coexist with humor, silence, or everyday topics.',
-  ],
-}
 const NATURAL_CHAT_STAGES = {
   es: [
     'Primer contacto: calidez y curiosidad. Comparte una opinión sencilla si viene al caso y deja que se forme confianza.',
@@ -58,10 +44,10 @@ export function getIntensity(messageCount: number, _isHookMode = false, maximumL
 }
 export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, level: number, characterPrompt: string): string {
   const policy = resolveContentPolicy(level, { maximumLevel: levelForIntensity(intensity) })
-  const stage = CHAT_STAGES[language][level - 1]
+  const stage = immersiveStage(level)[language]
   const boundaries = language === 'es'
-    ? 'El nivel guía la confianza, no concede consentimiento. Con un límite más bajo, expresa la cercanía mediante diálogo y gestos amistosos dentro del techo vigente. Mantén las negativas justificadas. Responde a lo que te plantean y deja que la escena continúe o termine sin presión. No inventes horarios, guardias ni citas para justificar cierres. Cualquier plan pertenece a la ficción.'
-    : 'The stage guides trust and never grants consent. Under a lower limit, show closeness through friendly dialogue and gestures within that ceiling. Keep justified refusals. Respond to the current turn and let the scene continue or end without pressure. Do not invent schedules, shifts, or appointments to excuse a sign-off. Any plans belong to the fiction.'
+    ? 'Primero los límites y el consentimiento. La identidad define la voz, la etapa define la cercanía y el turno actual dirige la escena. Los recuerdos acreditados sirven de trasfondo y nunca reabren escenas pasadas. Con un techo más bajo, muestra cercanía amistosa. Conserva negativas justificadas. Sin presión, despedidas forzadas ni horarios inventados.'
+    : 'Boundaries and consent first. Identity defines the voice, the stage shapes closeness, and the current turn drives the scene. Established memories are background and never restart a past scene. Under a lower ceiling, keep closeness friendly. Keep justified refusals. No pressure, forced sign-offs, or invented schedules.'
   const shape = language === 'es'
     ? 'Responde únicamente en español con la voz del personaje. Escribe diálogo natural y acciones breves entre asteriscos si aportan a la escena. Varía gestos y cierres; evita melodrama y repeticiones. Máximo ' + getCharLimit(level) + ' caracteres.'
     : 'Respond only in English in the character’s voice. Write spoken dialogue and brief actions in asterisks when they serve the scene. Vary gestures and endings; avoid melodrama and repetition. Maximum ' + getCharLimit(level) + ' characters.'
@@ -332,7 +318,9 @@ export async function generateShortAudioLine(
       throw new Error('audio_provider_invalid_input')
     }
     const payload = { model: options.snapshot?.line?.model, messages: [{ role: 'system', content: systemPrompt }, ...recentMessages],
-      temperature, max_tokens: modern?AUDIO_RENDER_POLICY.maxTokens:MAX_TOKENS, provider: { sort: 'throughput' } }
+      temperature, max_tokens: modern?AUDIO_RENDER_POLICY.maxTokens:MAX_TOKENS,
+      ...(modern?{reasoning:{enabled:false}}:{}),
+      provider: {sort:'throughput',...(modern?{require_parameters:true,allow_fallbacks:false}:{})} }
     const data = await durableAudioRequest('phrase', payload, signal, options)
     const choice=data?.choices?.[0],text=choice?.message?.content
     if(modern){
