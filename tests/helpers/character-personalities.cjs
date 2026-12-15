@@ -16,4 +16,4 @@ function load(file, dependencies={}) {
   return exports
 }
 
-module.exports=load('character-personalities',{'./chat-digital-profiles':load('chat-digital-profiles')})
+module.exports=load('character-personalities')

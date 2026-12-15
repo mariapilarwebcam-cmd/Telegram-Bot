@@ -2,7 +2,7 @@ import {acquiredMessageUnits,reserveAcquiredMessages} from './acquired-messages'
 import {recoveryInstalled,one as recoveryOne} from './operational-recovery-schema'
 import {onboardingState} from './onboarding-state'
 import {effectiveConversationStyle,type ConversationStyle} from './conversation-style'
-import {validatedBubbles} from './natural-chat'
+import {validatedBubbles} from './chat-history-presentation'
 import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
 type Row=Record<string,any>

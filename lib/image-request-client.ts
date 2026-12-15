@@ -74,7 +74,7 @@ export async function requestImage(input: {
       // Never send an economic POST or invent a new ID to escape uncertainty.
       return pendingResponse()
     }
-    if (!audio && input.reconcileOnly) return Response.json({error:'operation_unknown'}, {status:409})
+    if (input.reconcileOnly) return Response.json({error:'operation_unknown'}, {status:409})
     // This helper never sends actions to the economic endpoint, even from a future caller.
     if (input.body.action !== undefined) return pendingResponse()
     const pending: Pending = {
@@ -130,7 +130,9 @@ export async function requestAudio(input: {
 }): Promise<Response> {
   try {
     const key='a33:last-audio:'+input.scope
-    if(!input.storage.getItem('a33:pending-audio:'+input.scope) && !input.newIntent) {
+    const pending=input.storage.getItem('a33:pending-audio:'+input.scope)
+    if(input.reconcileOnly&&!pending) return Response.json({error:'operation_unknown'},{status:409})
+    if(!pending && !input.newIntent && !input.body.commercial_opportunity_id) {
       const saved=input.storage.getItem(key)
       if(saved) {
         const data=JSON.parse(saved)
@@ -143,9 +145,6 @@ export async function requestAudio(input: {
         }
         return Response.json({...data, replay:true})
       }
-    }
-    if(input.reconcileOnly && !input.storage.getItem('a33:pending-audio:'+input.scope)) {
-      return Response.json({error:'operation_unknown'},{status:409})
     }
     const response=await requestImage({...input,media:'audio',onResult(data,requestId) {
       // Persist a small durable pointer before clearing pending. Legacy results remain session-only.

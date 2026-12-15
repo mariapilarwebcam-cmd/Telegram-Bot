@@ -32,7 +32,7 @@ test('all immersive paths remove provider artifacts and preserve the same biling
 })
 
 test('explicit technical framing covers truncated metadata and keeps fictional labels and thoughts',()=>{
- const {withoutImmersiveProviderArtifacts:clean}=loader()('lib/natural-chat.ts')
+ const {withoutImmersiveProviderArtifacts:clean}=loader()('lib/dialogue-format.ts')
  const legitimate='*Mira las notas.*\nAnalysis: The suspect took the train.\n<thought>Ojalá vuelva.</thought>\n"Estoy aquí."'
  assert.equal(clean(legitimate),legitimate)
  assert.equal(clean('PRIVATE\n</analysis>\n'+legitimate).trim(),legitimate)
@@ -83,7 +83,7 @@ test('invalid-code acknowledgement clears only that local intent and temporary f
 
 test('reopened and reconciled presentation uses one turn with attached offer, photo and audio references',async t=>{
  const h=await setup(t,{style:'natural',bonus:8})
- const {readDisplayBubbles,displayDialogue}=loader()('lib/natural-chat.ts')
+ const {readDisplayBubbles,displayDialogue}=loader()('lib/chat-history-presentation.ts')
  const op=(await h.reserve({})).operation
  await h.chat.beginChatProvider(h.db,op)
  const bubbles=['Vaya, qué detalle.','Guárdame una copia.']

@@ -1,3 +1,18 @@
+## Fase 7 - Candidato local de recuperación inmersiva - 15/12/2026
+
+Rama `work/chat-independent-review`, base publicada `ec5b90d7f99a997b6e4f63d948207e0e0f7a1a81`. Fase 7 abierta y Fase 8 sin iniciar.
+
+1. Retirada física de los cinco módulos exclusivos de generación casual y del selector público. El grafo de fuentes activas verifica que no quedan imports de esos módulos. El lector de burbujas históricas vive en `lib/chat-history-presentation.ts`. Se conservan preferencias guardadas, operaciones iniciadas, datos y derechos adquiridos. Las referencias de estilo aún presentes protegen contratos históricos y el aislamiento.
+2. Progresión bilingüe con curiosidad, complicidad, interés romántico, cercanía y vínculo profundo. La voz sigue siendo la del personaje y un techo de contenido menor no descarta la confianza ya establecida. Se mantienen los 72 perfiles, los umbrales y el consentimiento.
+3. Continuidad inmersiva con iniciativas proporcionadas y asteriscos exclusivos de acciones. El cambio de tema y la despedida siguen la intención del usuario. Se conserva el historial con procedencia acreditada; no se reclasificaron mensajes cuyo estilo no se puede demostrar.
+4. Fotos nuevas sin composición casual. Una ubicación presente indicada expresamente en el último turno autorizado puede completar una escena ausente. La petición explícita, la escena estructurada, la identidad, el vestuario equipado y los vetos conservan precedencia. Conservados cuotas, catálogo y planes congelados.
+5. Audio nuevo con historial inmersivo autorizado, personalidad y etapa. Objetivo de 10 a 15 segundos cuando el contexto lo permite y razonamiento desactivado. Las cuatro pruebas vocales previas quedaron corregidas y verificadas con el código explícito de truncamiento, el plazo de salida, el presupuesto y los parámetros reales del fixture. No se reprodujo con evidencia de producción el fallo específico de la cuenta de Luis.
+6. Reproductor oscuro integrado en el mensaje con pausa, progreso y duración. Las referencias privadas confirmadas se muestran al generar o reconciliar, sin descarga duplicada ni etiqueta «Nuevo audio». Se conserva la reproducción del formato legado y la confirmación antes de un nuevo consumo.
+
+Validación acumulada: 143 pruebas focalizadas aprobadas, TypeScript sin errores y `git diff --check` correcto. Build de producción de Next.js 15.5.29 con Node 22.23.5: salida 0 y 62/62 páginas estáticas, con configuración sintética y sin credenciales de producción. El build mantuvo los avisos de Sentry y de R2 sin configurar. No acredita lint. Se reforzó la prueba de dependencias y pasó de nuevo de forma aislada. Queda pendiente validar calidad narrativa, audio, imagen y controles del reproductor en Telegram. La comprobación de reproducción usó transporte simulado y no acredita la duración real de la voz ni el comportamiento de WebView.
+
+Respaldo externo existente en `C:/Users/user/TabooRealm-Backups/Casual-2.0-ec5b90d-20261215`. `source.bundle` SHA256 `2514fdeb87083e7eceda7c2f4be9aecef90cb98f1c62c46c90f39379beabdcfc`. `working-tree.patch` SHA256 `1a70aeb78c650342ad749ab20e6fad10f51f4c1293aee8a708f2d336cb999798`. Sin reinstalar migraciones ni acceder a producción.
+
 ## Fase 7 - Progresión global inmersiva y preparación de audio - 15/12/2026
 
 Base publicada `6e893d2467023856a33fbe65062dae07d2b9ba47` en GitHub main y en el proyecto telegram-bot. Este ajuste permanece local en `work/chat-independent-review`.

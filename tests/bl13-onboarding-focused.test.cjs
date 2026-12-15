@@ -60,7 +60,7 @@ test('already-active owned selection replays without onboarding mutation or anot
 
 function opening(h){return base.compile('app/api/start-chat/route.ts',{
  '@/lib/conversation-language':require('./helpers/narrative-memory-harness.cjs').loader()('lib/conversation-language.ts'),
- '@/lib/conversation-style':styleLoader('lib/conversation-style.ts'),'@/lib/natural-chat':styleLoader('lib/natural-chat.ts'),
+ '@/lib/conversation-style':styleLoader('lib/conversation-style.ts'),'@/lib/chat-history-presentation':styleLoader('lib/chat-history-presentation.ts'),
  '@/lib/onboarding':h,'@/lib/turso':{db:h.db},'@/lib/constants':require('./helpers/character-catalog.cjs').constants,
  '@/lib/db-queries':{getCharacter:async()=>h.native.prepare('SELECT * FROM user_characters WHERE id=1').get(),ensureUser:async()=>user(h),getActiveSubscription:async()=>null,getActivePass:async()=>null},
  'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}}).POST}

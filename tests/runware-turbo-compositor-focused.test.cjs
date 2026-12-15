@@ -67,6 +67,20 @@ test('Camila and Natalia keep portrait, expression and clothing across face leve
     assert.match(first.prompt,/fully dressed in conventional opaque clothing/)
   }
 })
+test('a direct present location supplies a missing scene without reviving old or assistant scenes',()=>{
+ const {resolveVisualPresentation}=load('@/lib/turbo-visual-context')
+ const inputs={characterKey:'female_singer',level:2,semantic:true,photoStyle:'immersive'}
+ const scene=text=>resolveVisualPresentation({...inputs,contextTurns:[
+  {role:'user',content:'Estabamos en la biblioteca.'},{role:'assistant',content:'Estamos en el gimnasio.'},
+  {role:'user',content:text},
+ ]})
+ assert.equal(scene('Estamos en el parque.').sourceScene,'green park with trees')
+ assert.equal(scene("We're at the beach.").sourceScene,'beach beside the sea')
+ assert.equal(scene('Antes estuvimos en el parque.').sourceScene,undefined)
+ assert.equal(scene('Seguimos hablando de libros.').sourceScene,undefined)
+ assert.equal(resolveVisualPresentation({...inputs,hint:'cafeteria',contextTurns:[{role:'user',content:'Estamos en el parque.'}]}).sourceScene,'cafe interior')
+})
+
 test('side-profile framing resolves a turn toward the camera without changing the expression', () => {
   const characterKey = 'female_best_friends_sister'
   const composed=composeTurboPrompt({characterKey,profile:registry.CHARACTER_IMAGE_PROFILES[characterKey],

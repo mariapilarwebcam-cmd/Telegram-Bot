@@ -14,8 +14,8 @@ test('launch hides both selectors and resolves saved or absent natural preferenc
  assert.equal(styles.NATURAL_CONVERSATION_ENABLED,false)
  for(const value of ['natural','immersive',null,undefined])assert.equal(styles.effectiveConversationStyle(value),'immersive')
  assert.equal(styles.isConversationStyle('natural'),true)
- assert.match(fs.readFileSync('app/settings/page.tsx','utf8'),/NATURAL_CONVERSATION_ENABLED&&<ConversationStylePreference/)
- assert.match(fs.readFileSync('components/LanguageVoicePreferences.tsx','utf8'),/onComplete&&NATURAL_CONVERSATION_ENABLED&&<ConversationStyleField/)
+ assert.doesNotMatch(fs.readFileSync('app/settings/page.tsx','utf8'),/ConversationStylePreference/)
+ assert.doesNotMatch(fs.readFileSync('components/LanguageVoicePreferences.tsx','utf8'),/ConversationStyleField/)
  assert.match(fs.readFileSync('app/chat/[id]/page.tsx','utf8'),/visibleMessages=archiveOpen\?messages:activeTranscript/)
 })
 
@@ -108,6 +108,38 @@ test('new direct requests use immersive while an admitted natural turn still pub
  }
 })
 
+test('the archive reads stored bubbles and tails without changing content',()=>{
+ const {displayDialogue,readDisplayBubbles}=load('lib/chat-history-presentation.ts')
+ const bubbles=['S\u00ed.','Una cita: \u201cClaro\u201d.','Hasta ma\u00f1ana \u{1F642}']
+ const original=bubbles.join('\n\n')
+ const tail='Contenido de una entrega anterior'
+ const json=JSON.stringify(bubbles)
+ assert.equal(JSON.stringify(readDisplayBubbles(json,original)),json)
+ const decoded=displayDialogue(bubbles,original+'\n\n'+tail)
+ assert.equal(decoded.tail,tail)
+ assert.equal(decoded.bubbles,bubbles)
+ assert.equal(readDisplayBubbles(json,'Texto diferente'),undefined)
+})
+
+test('pending historical chat is neither restarted nor charged again after immersive launch',async t=>{
+ const h=await setup(t,{style:'natural',launch:true,bonus:10})
+ const legacy=core(),requestId=randomUUID(),message='A prior casual request'
+ const {operation}=await legacy.reserveChat(h.db,{
+  owner:OWNER,requestId,characterId:1,message,penalty:0,isVip:false,vipLimit:200,hookGrant:5,
+ })
+ assert.equal(operation.conversation_style,'natural')
+ const route=h.route({realPrompts:true,narrativePolicy:{NARRATIVE_MEMORY_ENABLED:false},provider:async()=>{throw Error('unexpected provider')}})
+ const retry=()=>route.post({message,request_id:requestId})
+ const debits=await h.count('gem_transactions')
+ assert.equal((await retry()).status,202)
+ assert.equal((await h.chat.getChatOperation(h.db,OWNER,requestId)).status,'reserved')
+ await legacy.beginChatProvider(h.db,operation)
+ assert.equal((await retry()).status,202)
+ assert.equal((await h.chat.getChatOperation(h.db,OWNER,requestId)).status,'provider_started')
+ assert.equal(route.counts.provider,0)
+ assert.equal(await h.count('gem_transactions'),debits)
+})
+
 test('ready natural photos cannot be claimed while published results and started recovery remain visible',async t=>{
  const {room}=require('./helpers/photo-rights-harness.cjs')
  const h=room(t)
@@ -138,4 +170,21 @@ test('ready natural photos cannot be claimed while published results and started
  add('natural-started','generate','started')
  assert.equal((await op.activeCommercialState(h.db,'u',1,c)).commercial_offer.id,'natural-started')
  assert.equal(h.native.prepare('SELECT count(*) n FROM gem_ledger').get().n,0)
+})
+
+test('the active source tree has no production import of a retired casual producer',()=>{
+ const path=require('node:path')
+ const retired=['natural-chat','natural-chat-openings','chat-phone-presentation','chat-digital-profiles','natural-photo-composition']
+ for(const name of retired)assert.equal(fs.existsSync(path.join('lib',name+'.ts')),false,name)
+ let scanned=0
+ for(const root of ['app','lib','components']){
+  for(const entry of fs.readdirSync(root,{recursive:true,withFileTypes:true})){
+   if(!entry.isFile()||!(/\.tsx?$/).test(entry.name))continue
+   scanned++
+   const file=path.join(entry.parentPath,entry.name)
+   const source=fs.readFileSync(file,'utf8')
+   for(const name of retired)assert.doesNotMatch(source,new RegExp('/'+name+"(?:[.]ts)?['\"]"),file)
+  }
+ }
+ assert.ok(scanned>0,'No TypeScript sources were checked')
 })

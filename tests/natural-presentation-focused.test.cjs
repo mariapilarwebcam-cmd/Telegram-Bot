@@ -2,14 +2,13 @@ const {test}=require('node:test')
 const assert=require('node:assert/strict')
 const {loader}=require('./helpers/narrative-memory-harness.cjs')
 const fixture=require('./fixtures/natural-presentation-real-20261212.json')
-const {displayDialogue,naturalBubbles,presentNaturalBubbles,readDisplayBubbles}=loader()('lib/natural-chat.ts')
+const {displayDialogue,presentHistoricalBubbles:presentNaturalBubbles,readDisplayBubbles}=loader()('lib/chat-history-presentation.ts')
 const present=(bubbles,lang='es')=>Array.from(presentNaturalBubbles(bubbles,lang))
 
-test('the 21 original provider replies keep their text and only split clear reactions',()=>{
+test('the 21 persisted historical replies keep their text and only split clear reactions',()=>{
  assert.equal(fixture.length,21)
  const changed=[]
- for(const {request,raw,stored,expectedFirst} of fixture){
-  assert.deepEqual(Array.from(naturalBubbles(raw,180)),stored,'Original reply '+request)
+ for(const {request,stored,expectedFirst} of fixture){
   const content=stored.join('\n\n')
   const after=present(stored)
   assert.equal(after.join(''),content,'Original text '+request)

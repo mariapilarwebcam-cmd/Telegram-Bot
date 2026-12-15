@@ -42,3 +42,15 @@ test('playback honors cancellation without performing another operation',async()
  const api=load(),controller=new AbortController();controller.abort()
  await assert.rejects(()=>api.loadAuthorizedAudio({audio:wav().toString('base64')},async()=>assert.fail('No network'),controller.signal))
 })
+
+test('published notes add one playable message and never trust an external reference',()=>{
+ const {appendAudioMessage,audioMessageReference}=load()
+ const original=[{id:7,role:'user',content:'Hola'}]
+ const pointer={message_id:8,audio_url:'/api/audio-operations/content?operation_id=11'}
+ const messages=appendAudioMessage(original,pointer)
+ assert.equal(messages.length,2)
+ assert.equal(audioMessageReference(messages[1].content),pointer.audio_url)
+ assert.equal(appendAudioMessage(messages,pointer),messages)
+ assert.equal(appendAudioMessage(original,{...pointer,audio_url:'https://invalid.example/voice.wav'}),original)
+ assert.equal(original.length,1)
+})

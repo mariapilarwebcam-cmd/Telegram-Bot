@@ -1,9 +1,8 @@
 import { withPrivateRoute } from '@/lib/private-route'
-import {readDisplayBubbles} from '@/lib/natural-chat'
+import {readDisplayBubbles} from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle} from '@/lib/conversation-style'
 import {getModeChatHistory,readChatMessageStyles} from '@/lib/chat-mode-context'
 import {resolveConversationLanguage} from '@/lib/conversation-language'
-import {naturalOpening} from '@/lib/natural-chat-openings'
 import {OPENING_LINES,renderOpeningLine} from '@/lib/constants'
 // app/api/character/[id]/route.ts
 import { NextResponse } from 'next/server'
@@ -114,7 +113,7 @@ async function bl12_GET(
     const conversationLanguage=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',profile?.language)
       .then(result=>result.language).catch(()=>profile?.language==='en'?'en':'es')
     const immersiveTemplate=OPENING_LINES[character.archetype]?.[conversationLanguage]
-    const styleIntro=style==='natural'?naturalOpening(conversationLanguage,character):
+    const styleIntro=
       immersiveTemplate?renderOpeningLine(immersiveTemplate,character.character_name,character.gender,profile?.gender):
       (conversationLanguage==='es'?'Elige cómo comienza la escena.':'Choose how the scene begins.')
 

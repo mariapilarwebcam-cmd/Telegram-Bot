@@ -2,15 +2,14 @@ import {contentPolicyInstruction} from './content-policy'
 import {EMOTIONS} from './relationship-context-protocol'
 import {AUDIO_RENDER_POLICY} from './audio-render-policy'
 import type {ConversationStyle} from './conversation-style'
-import {naturalChatHistory} from './natural-chat'
 import {dialogueParts,withoutImmersiveProviderArtifacts} from './dialogue-format'
 export const audioPhraseErrors=[
  'audio_phrase_truncated','audio_phrase_filtered','audio_phrase_unexpected_finish','audio_phrase_empty',
  'audio_phrase_json_too_large','audio_phrase_json_invalid','audio_phrase_schema_invalid','audio_phrase_spoken_invalid',
 ] as const
 
-export function audioHistoryForStyle(messages:readonly {role:string;content:string;display_bubbles_json?:unknown}[],style:ConversationStyle){
- const history=style==='natural'?naturalChatHistory(messages):messages.map(message=>message.role==='assistant'
+export function immersiveAudioHistory(messages:readonly {role:string;content:string}[]){
+ const history=messages.map(message=>message.role==='assistant'
   ?{...message,content:withoutImmersiveProviderArtifacts(message.content).trim()}:message
  ).filter(message=>message.content)
  return history.map(({role,content})=>({role,content}))
@@ -20,7 +19,8 @@ export function audioPreparationInstruction(language:'es'|'en',level:number,dura
  const long=durationLevel>=4
  const perspective=style==='natural'?' Record a remote voice note. You know only what was shared with you.':
   style==='immersive'?' Keep the scene as context; say only the character’s direct speech.':''
- return '\n'+contentPolicyInstruction(level,language)+'\nPrepare a NEW spoken message for this character, never just read the last chat reply.'+perspective+' Current valid request first, then individual personality, authorized context, memories and character emotion. No real suffering, user diagnosis, purchase/absence pressure or default sensuality. Level is a ceiling. Language='+language+'; target '+(long?'38-45 words (~15s)':'25-30 words (~10s)')+'; <= '+(long?320:240)+' UTF16 characters. Complete sentences; natural punctuation; no forced laughs, sighs, stage directions, Markdown or internal tags. Return ONLY compact JSON {"v":2,"text":"spoken message","delivery":"neutral"}. delivery='+EMOTIONS.join('|')+'. Describe your own delivery, never the user. Dialogue quality first; no extra fields.'
+ const duration=long?'Aim for about 15 seconds (38–45 words in two or three connected sentences).':'Aim for about 10 seconds (25–30 words in two connected sentences).'
+ return '\n'+contentPolicyInstruction(level,language)+'\nRecord a new spoken message in '+language+'. '+duration+' Answer the current request and develop one relevant detail in the character’s own voice. If a brief acknowledgment is enough, keep it short. No filler or repeated wording.'+perspective+' Stay within '+(long?320:240)+' UTF16 characters and finish the thought. No real suffering, user diagnosis, purchase/absence pressure or default sensuality. Use natural punctuation. No forced laughs, sighs, stage directions, Markdown or internal tags. Return only compact JSON {"v":2,"text":"spoken message","delivery":"neutral"}. delivery='+EMOTIONS.join('|')+'. Describe your own delivery, never the user. No extra fields.'
 }
 
 export function parseAudioPreparation(raw:unknown,level:number,finishReason?:unknown,allowPlainSpeech=false){

@@ -26,7 +26,7 @@ for(const lang of ['es','en'])test('one preparation and one synthesis send exact
  const ai=load('lib/ai.ts'),snapshot=load('lib/audio-render-policy.ts').newAudioVoiceSnapshot('female','best_friends_gf'),options={attemptId:crypto.randomUUID(),snapshot};
  const line=await ai.generateShortAudioLine([{role:'user',content:'Hola'}],'Individual personality',lang,3,undefined,options);
  assert.equal(line.emotion,'joy');assert.equal(line.exaggeration,0.5);await ai.generateAudio(line.text,'female',lang,line.exaggeration,undefined,options);
- assert.equal(calls.length,2);assert.equal(calls[0].payload.max_tokens,650);assert(calls[0].payload.messages[0].content.includes('NEW spoken message'));assert(calls[0].payload.messages[0].content.includes('SFW'));
+ assert.equal(calls.length,2);assert.equal(calls[0].payload.max_tokens,650);assert(calls[0].payload.messages[0].content.includes('Record a new spoken message in '+lang));assert.equal(calls[0].payload.reasoning.enabled,false);assert(calls[0].payload.messages[0].content.includes('SFW'));
  const p=calls[1].payload;assert.equal(p.voice_id,'fixture_f_bright');assert.equal(p.language,lang);assert.equal(p.cfg,0.5);assert.equal(p.temperature,0.8);assert.equal(p.exaggeration,0.5);assert.equal(p.seed,undefined);
  assert.deepEqual(Object.keys(p).sort(),['text','language','voice_id','exaggeration','cfg','temperature'].sort());assert(!p.text.includes('"delivery"'));assert(!p.text.includes('"v"'));
 });
@@ -41,7 +41,7 @@ test('invalid/truncated preparation never reaches TTS or a repair/fallback reque
   let calls=0;const env=environment(),load=loader({env,fetch:async()=>{calls++;return Response.json({choices:[{finish_reason:'stop',message:{content:raw}}]})}}),ai=load('lib/ai.ts'),snapshot=load('lib/audio-render-policy.ts').newAudioVoiceSnapshot('male','writer');
   await assert.rejects(ai.generateShortAudioLine([{role:'user',content:'hello'}],'personality','en',1,undefined,{attemptId:crypto.randomUUID(),snapshot}),/invalid/);assert.equal(calls,1);
  }
- assert.throws(()=>protocol.parseAudioPreparation('{"v":2,"text":"Complete.","delivery":"neutral"}',1,'length'),/invalid/);
+ assert.throws(()=>protocol.parseAudioPreparation('{"v":2,"text":"Complete.","delivery":"neutral"}',1,'length'),{message:'audio_phrase_truncated'});
 });
 test('character ceilings preserve complete sentences and reject oversized runs without a safe boundary',()=>{
  const text='A complete sentence that fits comfortably. '.repeat(8),line=protocol.parseAudioPreparation(JSON.stringify({v:2,text,delivery:'calm'}),1);
@@ -76,6 +76,18 @@ test('memory consent, learned preferences and relationship context use only the 
  const h=require('./helpers/phase2-learning-fixture.cjs').fixture(t);for(const f of ['031_visual_context.sql','034_relationship_context.sql'])h.a.exec(fs.readFileSync(path.join(root,'migrations',f),'utf8'));
  h.a.exec("CREATE TABLE subscriptions(telegram_id TEXT,status TEXT,expires_at TEXT);INSERT INTO subscriptions VALUES('u','active','2099-01-01')");
  let state=await h.activate();state=await h.memory.mutateMemory(h.A,state,{type:'add',text:'Prefiero respuestas breves.'});
+ const conversation=h.load('lib/multimedia-context.ts').loadMultimediaConversation
+ const readContext=()=>conversation(h.A,'u',1,3,'Hablame de hoy.',true)
+ assert.doesNotMatch((await readContext()).memoryPrompt,/Prefiero respuestas breves/)
+ h.a.exec('ALTER TABLE chat_operations ADD COLUMN conversation_style TEXT')
+ h.a.exec('ALTER TABLE conversation_history ADD COLUMN display_bubbles_json TEXT')
+ const turn=h.publish(state,'Prefiero respuestas breves.')
+ h.a.prepare("UPDATE chat_operations SET conversation_style='immersive' WHERE id=?").run(turn.id)
+ for(const text of ['Hoy llueve.','Volvi a casa.']){
+  const later=h.publish(state,text)
+  h.a.prepare("UPDATE chat_operations SET conversation_style='immersive' WHERE id=?").run(later.id)
+ }
+ state=await h.memory.saveMemory(h.A,state,{...state.memory,items:state.memory.items.map(item=>({...item,source:turn.user}))})
  const context=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.A,'u',1,3,'Hablame de hoy.',true);assert(context.memoryPrompt.includes('Prefiero respuestas breves.'));
  const other=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.A,'other',2,3,undefined,true);assert.equal(other.memoryPrompt,'');
  await h.memory.mutateMemory(h.A,state,{type:'enabled',value:false});const revoked=await h.load('lib/multimedia-context.ts').loadMultimediaConversation(h.A,'u',1,3,undefined,true);assert.equal(revoked.memoryPrompt,'');assert.equal(revoked.relationshipPrompt,'');
@@ -126,8 +138,12 @@ test('actual compact preparation flows through durable 012 into one TTS with imm
  await h.generate(body);assert.equal(calls.length,2);
 });
 test('lower intensity preserves the acquired 15-second objective and the 320-character ceiling',async()=>{
- const env=environment(),load=loader({env,fetch:async(_url,init)=>{const p=JSON.parse(init.body),system=p.messages[0].content;assert(system.includes('SFW'));assert(system.includes('38-45 words (~15s)'));assert(system.includes('320 UTF16'));return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({v:2,text:'A complete calm and friendly message.',delivery:'calm'})}}]})}}),ai=load('lib/ai.ts'),snapshot=load('lib/audio-render-policy.ts').newAudioVoiceSnapshot('female','best_friends_gf');
+ let system
+ const env=environment(),load=loader({env,fetch:async(_url,init)=>{system=JSON.parse(init.body).messages[0].content;return Response.json({choices:[{finish_reason:'stop',message:{content:JSON.stringify({v:2,text:'A complete calm and friendly message.',delivery:'calm'})}}]})}}),ai=load('lib/ai.ts'),snapshot=load('lib/audio-render-policy.ts').newAudioVoiceSnapshot('female','best_friends_gf');
  await ai.generateShortAudioLine([{role:'user',content:'Less intensity, please.'}],'personality','en',5,undefined,{attemptId:crypto.randomUUID(),snapshot,presentationLevel:2});
+ assert.match(system,/SFW/)
+ assert.match(system,/about 15 seconds \(38[-–]45 words in two or three connected sentences\)/)
+ assert.match(system,/320 UTF16/)
 });
 
 test('historical v2 validates against frozen assignment and model contracts despite active catalog evolution',()=>{

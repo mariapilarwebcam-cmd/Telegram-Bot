@@ -224,6 +224,38 @@ body:has(.chat-page) {
   width: 100%;
 }
 
+.chat-audio-player {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  width: min(244px, 65vw);
+  padding: 9px 12px;
+  border: 1px solid #64418b;
+  border-radius: 16px;
+  background: #20152e;
+  color: #f4e6ff;
+}
+
+.chat-audio-toggle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: #562d80;
+  color: #fff;
+}
+
+.chat-audio-progress { min-width: 0; flex: 1; }
+.chat-audio-progress input { display: block; width: 100%; margin: 0; accent-color: #ce91ff; }
+.chat-audio-clock { display: flex; justify-content: space-between; font-size: 11px; font-variant-numeric: tabular-nums; color: #dbc5ef; }
+.chat-audio-error { flex-basis: 100%; font-size: 12px; }
+.chat-audio-spinner { width: 14px; height: 14px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: chat-audio-loading .8s linear infinite; }
+@keyframes chat-audio-loading { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .chat-audio-spinner { animation: none; } }
+
 /* ✅ Textarea auto-expandible
    - Empieza en 1 línea
    - Crece hasta 5 líneas (~120px)

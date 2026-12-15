@@ -1,9 +1,21 @@
 type Send = (url: string, init: RequestInit) => Promise<Response>
 const MAX_BYTES = 8 * 1024 * 1024
-function validReference(value: unknown): value is string {
+export function isPrivateAudioReference(value: unknown): value is string {
   if (typeof value !== 'string') return false
   const match = /^\/api\/audio-operations\/content\?(?:operation_id|message_id)=([1-9][0-9]*)$/.exec(value)
   return !!match && Number.isSafeInteger(Number(match[1]))
+}
+export function audioMessageReference(content:string) {
+  const source=/\[\[audio:([^\]]+)\]\]/.exec(content)?.[1]
+  return isPrivateAudioReference(source)?source:undefined
+}
+
+export function appendAudioMessage<T extends {id?:number;role:string;content:string}>(
+  messages:T[],result:{message_id?:unknown;audio_url?:unknown},
+): T[] | (T | {id:number;role:'assistant';content:string})[] {
+  const id=result.message_id
+  if(typeof id!=='number'||!Number.isSafeInteger(id)||id<=0||!isPrivateAudioReference(result.audio_url)||messages.some(message=>message.id===id))return messages
+  return [...messages,{id,role:'assistant',content:'[[audio:'+result.audio_url+']]'}]
 }
 // Never fetch an absolute/public URL, or use audio generation as a playback fallback.
 export async function loadAuthorizedAudio(
@@ -11,7 +23,7 @@ export async function loadAuthorizedAudio(
 ): Promise<Blob> {
   let bytes: Uint8Array
   if (data.audio_url !== undefined) {
-    if (!validReference(data.audio_url)) throw new Error('private_audio_reference_required')
+    if (!isPrivateAudioReference(data.audio_url)) throw new Error('private_audio_reference_required')
     const response = await send(data.audio_url, {
       method:'GET', cache:'no-store', redirect:'error', credentials:'same-origin',
       headers:{Accept:'audio/wav'}, ...(signal ? {signal} : {}),
@@ -25,7 +37,7 @@ export async function loadAuthorizedAudio(
     let size = 0
     try {
       while (true) {
-        signal?.throwIfAborted()
+        if(signal?.aborted)throw new Error('audio_playback_aborted')
         const part = await reader.read()
         if (part.done) break
         size += part.value.byteLength
@@ -47,7 +59,7 @@ export async function loadAuthorizedAudio(
     bytes = new Uint8Array(decoded.length)
     for (let i=0;i<decoded.length;i++) bytes[i]=decoded.charCodeAt(i)
   }
-  signal?.throwIfAborted()
+  if(signal?.aborted)throw new Error('audio_playback_aborted')
   if (bytes.length < 12 || String.fromCharCode(...bytes.slice(0,4))!=='RIFF' ||
       String.fromCharCode(...bytes.slice(8,12))!=='WAVE') throw new Error('invalid_audio_format')
   return new Blob([new Uint8Array(bytes)], {type:'audio/wav'})

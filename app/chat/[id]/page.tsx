@@ -16,11 +16,11 @@ import { tgFetch } from '@/lib/telegram-fetch'
 import {pendingReport,prepareReport,submitReportClient,recoverReportClient,clearRejectedReport,changeReactionClient,changeIndividualFeedbackClient,type PendingReport} from '@/lib/feedback-client'
 import { onboardingState } from '@/lib/onboarding-state'
 import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapshot } from '@/lib/chat-opening-client'
-import { displayDialogue, presentNaturalBubbles, validatedBubbles } from '@/lib/natural-chat'
+import { displayDialogue, presentHistoricalBubbles, validatedBubbles } from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle,isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from '@/lib/conversation-style'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
-import { loadAuthorizedAudio } from '@/lib/audio-playback'
+import { appendAudioMessage, audioMessageReference, isPrivateAudioReference, loadAuthorizedAudio } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
 import CommercialPreferences from '@/components/CommercialPreferences'
 import PrivateChatPhoto from '@/components/PrivateChatPhoto'
@@ -300,6 +300,7 @@ export default function ChatPage() {
   const playingAudio = useRef<HTMLAudioElement | null>(null)
   const playingAudioUrl = useRef<string | null>(null)
   const [lastAudio, setLastAudio] = useState<any>(null)
+  const [activeAudioReference, setActiveAudioReference] = useState<string | null>(null)
   
   const [unlockingPhoto, setUnlockingPhoto] = useState<number | null>(null)
   const [recentlyUnlocked, setRecentlyUnlocked] = useState<string | null>(null)
@@ -841,6 +842,7 @@ export default function ChatPage() {
   useEffect(() => {
     try { setLastAudio(JSON.parse(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:last-audio:'+imageScope)||'null')) }
     catch { setLastAudio(null) }
+    setActiveAudioReference(null)
     setIsPlayingAudio(false)
     setGeneratingAudio(false)
     playingAudio.current?.pause()
@@ -854,8 +856,7 @@ export default function ChatPage() {
           const data=await response.json()
           if(!currentView()||imageScopeRef.current!==imageScope||!response.ok)return
           setLastAudio(data)
-          if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
-            id:data.message_id,role:'assistant',content:(data.audio_text||'')+'\n\n[[audio:'+data.audio_url+']]'}))
+          setMessages(p=>appendAudioMessage(p,data))
         }).catch(()=>{})
       }
     } catch { /* Pending remains until it can be reconciled. */ }
@@ -1118,12 +1119,23 @@ export default function ChatPage() {
           audio_token_only:opportunityId&&commercialOffer?.mode==='audio_promo'?false:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
       const data=await res.json()
       if(!isCurrent())return
-      if(!res.ok) { alert(data.message||data.error||'Error'); return }
+      if(!res.ok||res.status===202) {
+        alert(res.status===202
+          ? (lang==='es'?'Tu audio aún se está procesando.':'Your audio is still processing.')
+          : (lang==='es'?'No se pudo obtener el audio.':'The audio could not be retrieved.'))
+        return
+      }
       confirmed=true
       if(opportunityId){setCommercialOffer(null);setPhotoOfferActive(false)}
       setLastAudio(data)
-      if(Number.isSafeInteger(data.message_id))setMessages(p=>appendUniqueMessage(p,{
-        id:data.message_id,role:'assistant',content:(data.audio_text||'')+'\n\n[[audio:'+data.audio_url+']]'}))
+      // A published private reference is playable in the message, including after reconciliation.
+      if(isPrivateAudioReference(data.audio_url)){
+        setMessages(p=>appendAudioMessage(p,data))
+        if(data.remaining_gems!==undefined)setGems(data.remaining_gems)
+        refresh().catch(()=>{})
+        if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost,level:data.level??currentLevel.level,event_id:'audio:'+data.message_id})
+        return
+      }
       playingAudio.current?.pause()
       const blob=await loadAuthorizedAudio(data,tgFetch)
       if(!isCurrent())return
@@ -1132,6 +1144,7 @@ export default function ChatPage() {
       playingAudioUrl.current=blobUrl
       const audio=new Audio(blobUrl)
       playingAudio.current=audio
+      setActiveAudioReference(null)
       setIsPlayingAudio(true)
       const audioRef=/operation_id=([1-9][0-9]*)/.exec(data.audio_url??'')?.[1]
       let observedAudio=Promise.resolve()
@@ -2140,7 +2153,7 @@ export default function ChatPage() {
         {visibleMessages.map((m, i) => {
           const isUser = m.role === 'user'
           const dialogue=isUser?undefined:displayDialogue(m.display_bubbles,m.content)
-          const audioReference=m.content.match(/\[\[audio:(\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*)\]\]/)?.[1]
+          const audioReference=isUser?undefined:audioMessageReference(m.content)
           const displayedContent=m.content.replace(/\[\[audio:[^\]]*\]\]/g,'')
           return (
             <div
@@ -2170,7 +2183,7 @@ export default function ChatPage() {
               >
                 {dialogue ? <>
                   <div className="flex flex-col items-start gap-1">
-                    {(m.display_bubbles_final?dialogue.bubbles:presentNaturalBubbles(dialogue.bubbles,lang)).map((bubble,index)=><div key={index} className="bubble-ai whitespace-pre-wrap" style={{maxWidth:'100%'}}>{bubble}</div>)}
+                    {(m.display_bubbles_final?dialogue.bubbles:presentHistoricalBubbles(dialogue.bubbles,lang)).map((bubble,index)=><div key={index} className="bubble-ai whitespace-pre-wrap" style={{maxWidth:'100%'}}>{bubble}</div>)}
                   </div>
                   {dialogue.tail&&<div className="mt-2 whitespace-pre-wrap text-sm"
                     onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
@@ -2184,7 +2197,9 @@ export default function ChatPage() {
 
                 {audioReference&&
                   <PrivateAudio source={audioReference}
-                    scope={imageScope} language={lang} characterId={characterId} />}
+                    scope={imageScope} language={lang} characterId={characterId}
+                    active={activeAudioReference===audioReference}
+                    onPlay={()=>{playingAudio.current?.pause();setIsPlayingAudio(false);setActiveAudioReference(audioReference)}} />}
                 {m.reaction && (
                   <button
                     data-reaction-ui
@@ -2380,7 +2395,10 @@ export default function ChatPage() {
         )}
 
         <div className="chat-input-row">
-          <button onClick={()=>playAudio()} disabled={generatingAudio||isPlayingAudio} className="chat-icon-btn" title={lastAudio ? (lang==='es'?'Reproducir audio gratis':'Replay audio free') : t.audioTooltip}>
+          <button onClick={()=>{
+            if(!isPrivateAudioReference(lastAudio?.audio_url)){void playAudio();return}
+            if(window.confirm(lang==='es'?'Generar otro audio puede consumir un token, cuota VIP o gemas. Continuar?':'Generate another audio using a token, VIP quota or gems?'))void playAudio(true)
+          }} disabled={generatingAudio||isPlayingAudio} className="chat-icon-btn" title={t.audioTooltip}>
             {isPlayingAudio ? (
               <div style={{ display: 'flex', gap: 2, alignItems: 'center', height: 20 }}>
                 <div className="audio-wave-bar" />
@@ -2396,10 +2414,6 @@ export default function ChatPage() {
             )}
           </button>
 
-          {lastAudio && <button disabled={generatingAudio||isPlayingAudio} className="chat-icon-btn"
-            onClick={()=>{if(window.confirm(lang==='es'?'Generar otro audio puede consumir un token, cuota VIP o gemas. Continuar?':'Generate another audio using a token, VIP quota or gems?'))void playAudio(true)}}>
-            {lang==='es'?'Nuevo audio':'New audio'}
-          </button>}
           <button
             type="button"
             ref={cameraTrigger}

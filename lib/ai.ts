@@ -5,8 +5,7 @@ import type {ConversationStyle} from './conversation-style'
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
 import {splitChatAuxiliary} from './chat-auxiliary-protocol'
-import {naturalBubbles,NATURAL_BUBBLE_MARKER} from './natural-chat'
-import {withoutProviderReasoning,withoutImmersiveProviderArtifacts} from './dialogue-format'
+import {withoutImmersiveProviderArtifacts} from './dialogue-format'
 // lib/ai.ts
 
 import { getLevelFromMessages, type Intensity } from './levels'
@@ -22,23 +21,6 @@ function getCharLimit(level: number): number {
   return CHAR_LIMITS[level] ?? 180
 }
 
-const NATURAL_CHAT_STAGES = {
-  es: [
-    'Primer contacto: calidez y curiosidad. Comparte una opinión sencilla si viene al caso y deja que se forme confianza.',
-    'Confianza creciente: comparte algún detalle cotidiano y deja salir tu humor. Corresponde con un guiño leve si la otra persona abre ese tono.',
-    'Cercanía: toma iniciativa con una opinión, una broma propia o un tema que ambos comentaron aquí. Expresa aprecio concreto y corresponde al coqueteo si nace de ambos. Mantén SFW.',
-    'Intimidad por escrito: con reciprocidad, puedes decir directamente qué te gusta de conversar juntos y expresar afecto romántico no explícito. Respeta su ritmo.',
-    'Cercanía profunda: si el hilo la sostiene, puedes expresar ternura y abrirte más como personaje. Mantén tus opiniones, tu humor y tu vida propia; el romance no explícito requiere reciprocidad.',
-  ],
-  en: [
-    'First contact: warmth and curiosity. Share a simple opinion when it fits and let trust develop.',
-    'Growing trust: share an everyday detail and let your humor show. Flirt lightly if the other person opens that door.',
-    'Closeness: take the lead with an opinion, a joke in your voice or a topic you both discussed here. Show specific appreciation and return mutual flirting. Stay SFW.',
-    'Written intimacy: when it is mutual, say what you enjoy about talking together and express non-explicit romantic affection. Stay at their pace.',
-    'Deeper closeness: when the thread supports it, show tenderness and open up more in character. Keep your own opinions, humor and life; non-explicit romance requires reciprocity.',
-  ],
-}
-
 export function getIntensity(messageCount: number, _isHookMode = false, maximumLevel?: number): Intensity {
   return resolveContentPolicy(getLevelFromMessages(messageCount).level, { maximumLevel }).intensity
 }
@@ -46,27 +28,12 @@ export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, l
   const policy = resolveContentPolicy(level, { maximumLevel: levelForIntensity(intensity) })
   const stage = immersiveStage(level)[language]
   const boundaries = language === 'es'
-    ? 'Primero los límites y el consentimiento. La identidad define la voz, la etapa define la cercanía y el turno actual dirige la escena. Los recuerdos acreditados sirven de trasfondo y nunca reabren escenas pasadas. Con un techo más bajo, muestra cercanía amistosa. Conserva negativas justificadas. Sin presión, despedidas forzadas ni horarios inventados.'
-    : 'Boundaries and consent first. Identity defines the voice, the stage shapes closeness, and the current turn drives the scene. Established memories are background and never restart a past scene. Under a lower ceiling, keep closeness friendly. Keep justified refusals. No pressure, forced sign-offs, or invented schedules.'
+    ? 'Primero los límites y el consentimiento. La identidad define la voz, la etapa define la cercanía y el turno actual dirige la escena. Los recuerdos acreditados sirven de trasfondo y nunca reabren escenas pasadas. Si baja el techo, conserva la confianza y adapta la expresión a la intensidad permitida. Conserva negativas justificadas. Sin presión, despedidas forzadas ni horarios inventados.'
+    : 'Boundaries and consent first. Identity defines the voice, the stage shapes closeness, and the current turn drives the scene. Established memories are background and never restart a past scene. When the ceiling is lower, preserve established trust and stay within the permitted intensity. Keep justified refusals. No pressure, forced sign-offs, or invented schedules.'
   const shape = language === 'es'
-    ? 'Responde únicamente en español con la voz del personaje. Escribe diálogo natural y acciones breves entre asteriscos si aportan a la escena. Varía gestos y cierres; evita melodrama y repeticiones. Máximo ' + getCharLimit(level) + ' caracteres.'
-    : 'Respond only in English in the character’s voice. Write spoken dialogue and brief actions in asterisks when they serve the scene. Vary gestures and endings; avoid melodrama and repetition. Maximum ' + getCharLimit(level) + ' characters.'
+    ? 'Responde únicamente en español con la voz del personaje. Escribe diálogo natural y acciones breves entre asteriscos si aportan a la escena. Reserva los asteriscos para acciones; deja el diálogo fuera. Continúa la escena con un gesto, una decisión o una reacción propia cuando aporte algo. Cambia de tema o termina cuando lo pida el usuario. Máximo ' + getCharLimit(level) + ' caracteres.'
+    : 'Respond only in English in the character’s voice. Write spoken dialogue and brief actions in asterisks when they serve the scene. Use asterisks only for actions and leave dialogue outside them. Move the scene forward with a gesture, choice, or reaction when it adds something. Change topic or end when the user asks. Maximum ' + getCharLimit(level) + ' characters.'
   return [shape, stage, boundaries, characterPrompt, contentPolicyInstruction(policy.effectiveLevel, language)].join('\n\n')
-}
-
-export function buildNaturalSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string) {
-  const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
-  const shape=language==='es'
-    ? `Escribe mensajes a distancia en español. No ves ni tocas a la otra persona. Sin narración, acotaciones, pensamientos visibles ni comillas exteriores. Resuelve primero lo que pidió en el último mensaje. Si te pide una película, serie, canción, libro o recomendación concreta, da un título o nombre específico que conozcas y un motivo propio. Pregunta si hace falta o nace del tema, sin usarla para aplazar la respuesta. Evita despedidas de relleno y repetir su nombre. Si no sabes algo reciente, dilo. Tu vida, oficio y gustos son trasfondo: no inventes horarios, guardias ni citas como excusa. Usa emojis si encajan con tu voz y aportan algo. No inventes recuerdos compartidos ni le atribuyas gustos, emociones o intenciones que no expresó. Una respuesta completa puede ser breve. Usa ${NATURAL_BUBBLE_MARKER} solo para separar mensajes independientes, hasta tres. Maximo ${getCharLimit(level)} caracteres.
-Ejemplos de tono:
-— Ya llegué. → Bien, descansa.
-— ¿Te gustó el final? → La idea sí. Tardaron media temporada en llegar.`
-    : `Write as if texting at a distance in English. You cannot see or touch the other person. No narration, stage directions, visible thoughts or outer quotes. Answer what they asked in their latest message first. If they ask for a film, series, song, book or a specific recommendation, give a title or name you know and a reason in your own voice. Ask when needed or when it follows naturally, never to delay the answer. Skip filler goodbyes and repeated use of their name. If you don’t know something recent, say so. Your life, work and tastes are background: don’t make up schedules, shifts or plans as an excuse. Use emoji when it fits your voice and adds meaning. Don't invent shared memories or assign tastes, feelings or intentions they haven't expressed. A complete reply can be brief. Use ${NATURAL_BUBBLE_MARKER} only between separate messages, up to three. Maximum ${getCharLimit(level)} characters.
-Examples of tone:
-— Just got home. → Good, get some rest.
-— Did you like the ending? → The idea, yes. It took them half a season to get there.`
-  const remoteBoundary=language==='es'?' No prometas encuentros físicos reales ni inventes compromisos.':' Never promise real-life meetings or invent commitments.'
-  return [shape+remoteBoundary,NATURAL_CHAT_STAGES[language][policy.effectiveLevel-1],characterPrompt,contentPolicyInstruction(policy.effectiveLevel,language)].join('\n\n')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -635,32 +602,4 @@ export async function generateCommercialChatResponse(messages:Array<{role:string
  const parsed=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages,dNonce,fNonce,vNonce)
  if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
  throw new ChatGenerationError('chat_provider_failed',false)
-}
-
-export async function generateNaturalChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions&{phoneBubbles?:(visible:string,maxChars?:number)=>string[];phoneVariation?:(visible:string,maxChars?:number)=>string[]}){
- const result=await generateDurableChat(messages,systemPrompt,intensity,options)
- let bubbles:string[]=[]
- let originalDialogue=''
- const raw=withoutProviderReasoning(withoutImmersiveProviderArtifacts(result.text))
- const parsed=splitChatAuxiliary(raw,messages,dNonce,fNonce,vNonce,visible=>{
-  originalDialogue=visible
-  bubbles=(options?.phoneBubbles??naturalBubbles)(visible,options?.maxVisibleChars)
-  return bubbles.join('\n\n')
- },true)
- if(!parsed.reply)throw new ChatGenerationError('chat_no_publishable_dialogue',result.finishReason==='stop')
- // Keep output offsets only when they still cite the same text after presentation.
- const unchangedSpan=({start,end}:{start:number;end:number})=>
-  originalDialogue.slice(start,end)===parsed.reply.slice(start,end)
- const visual=parsed.visual&&{...parsed.visual,ops:parsed.visual.ops.filter(({source})=>
-  source.turn!==messages.length||unchangedSpan(source))}
- const relationship=parsed.relationship&&unchangedSpan(parsed.relationship)?parsed.relationship:undefined
- const varied=options?.phoneVariation?.(originalDialogue,options.maxVisibleChars)
- const variedReply=varied?.join('\n\n')
- const stable=({start,end}:{start:number;end:number})=>parsed.reply.slice(start,end)===variedReply?.slice(start,end)
- // Use the original layout if variation would shift any valid output evidence.
- const useVariation=!!variedReply&&(!relationship||stable(relationship))&&
-  (visual?.ops.every(({source})=>source.turn!==messages.length||stable(source))??true)
- return {...parsed,reply:useVariation?variedReply:parsed.reply,bubbles:useVariation?varied:bubbles,visual,relationship,
-  ...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined,
-   ...(fNonce?{fDiagnostic:'f_invalid' as const}:{})}:{})}
 }

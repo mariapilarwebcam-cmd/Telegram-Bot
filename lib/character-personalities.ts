@@ -1,4 +1,3 @@
-import {digitalVoice} from './chat-digital-profiles'
 
 export type PersonalityLanguage = 'es' | 'en'
 export type PersonalityEntry = Readonly<{identity: string; stages: readonly string[]}>
@@ -1597,27 +1596,20 @@ for (const record of Object.values(records)) Object.freeze(record)
 export const CHARACTER_PERSONALITIES = Object.freeze(records)
 export const PERSONALITY_VERSION = 1
 
-export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat' | 'natural-chat'}>): string {
+export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat'}>): string {
   if (!Number.isInteger(input.level) || input.level < 1 || input.level > 5) throw new Error('personality_level_invalid')
   if (input.language !== 'es' && input.language !== 'en') throw new Error('personality_language_invalid')
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name)) throw new Error('personality_name_invalid')
   const key = input.gender + '_' + input.archetype
   if (!Object.prototype.hasOwnProperty.call(CHARACTER_PERSONALITIES,key)) throw new Error('personality_character_unavailable')
   const record = CHARACTER_PERSONALITIES[key][input.language]
-  if (input.channel === 'natural-chat') {
-    const profile = digitalVoice(key, input.language)
-    if (!profile) throw new Error('personality_digital_profile_unavailable')
-    const name = JSON.stringify(input.name)
-    return (input.language === 'es' ? 'Personaje adulto de IA: ' : 'Adult AI character: ') + name + '\n' + profile
-  }
   if (input.channel) {
     const name = JSON.stringify(input.name)
     const description = record.identity
-    const example = JSON.stringify(record.stages[input.level - 1])
     const context = input.language === 'es'
-      ? [`Personaje adulto de IA: ${name}`, description, `Usa esta pauta de la etapa para modular el trato, con tus límites y el ritmo del usuario: ${example}`,
+      ? [`Personaje adulto de IA: ${name}`, description,
           'La identidad guía cómo reaccionas. El tema lo marca la escena y lo que te dicen. Tu oficio es trasfondo y entra cuando es pertinente. Responde con tu propia voz, sin muletillas ni nombres repetidos. No presupongas atracción, sentimientos ajenos ni recuerdos compartidos.']
-      : [`Adult AI character: ${name}`, description, `Use this stage guidance to shape how you relate, within your boundaries and at the user’s pace: ${example}`,
+      : [`Adult AI character: ${name}`, description,
           "Your identity shapes how you react. Follow the scene and the other person's topic. Your job is background and comes up when relevant. Use your own voice, without catchphrases or repeated names. Never assume attraction, shared memories or the other person's feelings."]
     return context.join('\n')
   }

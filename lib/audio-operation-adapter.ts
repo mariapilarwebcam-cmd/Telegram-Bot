@@ -2,8 +2,7 @@ import {reviewPromotionAcceptance,synchronizeAudioCommerce} from './commercial-a
 import {AUDIO_OPERATION_WINDOW_MS,newAudioVoiceSnapshot} from './audio-render-policy'
 import {resolveConversationLanguage} from './conversation-language'
 import {launchVoiceSnapshot} from './audio-voice-contract-v3'
-import {audioHistoryForStyle,audioRequest} from './audio-preparation-protocol'
-import {effectiveConversationStyle} from './conversation-style'
+import {immersiveAudioHistory,audioRequest} from './audio-preparation-protocol'
 import {loadMultimediaConversation} from '@/lib/multimedia-context'
 import {audioCharacterPrompt} from '@/lib/multimedia-personality'
 // BL08 HTTP adapter. No provider work from replay/reconciliation and no legacy debit fallback.
@@ -34,13 +33,11 @@ function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')
    const character=s.character,languageContext=await resolveConversationLanguage(tx,i.owner,character.gender==='male'?'male':'female',s.user.language),lang=languageContext.language
    const providerConfig=languageContext.installed?launchVoiceSnapshot(languageContext.voice):newAudioVoiceSnapshot(character.gender,character.archetype),request=audioRequest(i.body)
-   const style=effectiveConversationStyle(s.user.conversation_style)
-   // 039 added the user's style and verified display bubbles in the same migration.
-   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true,
-    style==='natural'&&s.user.conversation_style!==undefined)
-   const history=audioHistoryForStyle(conversation.messages,style).slice(-3)
+   const style='immersive' as const
+   const conversation=await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,request,true)
+   const history=immersiveAudioHistory(conversation.messages).slice(-3)
    const effectiveLevel=Math.min(conversation.policy.effectiveLevel,s.commercial?.presentationLevel??s.level)
-   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name,userGender:s.user.gender,linguisticInstruction:languageContext.instruction,immersiveLevel:style==='immersive'?s.level:undefined})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
+   const prompt=audioCharacterPrompt({gender:character.gender,archetype:character.archetype,level:effectiveLevel,language:lang,name:character.character_name,userName:s.user.first_name,userGender:s.user.gender,linguisticInstruction:languageContext.instruction,immersiveLevel:s.level})+(conversation.relationshipPrompt?'\n'+conversation.relationshipPrompt:'')+(conversation.memoryPrompt?'\n'+conversation.memoryPrompt:'')
    return {...(s.commercial?{commercial:s.commercial}:{}),presentationLevel:effectiveLevel,audioSnapshot:{messages:[...(history.length?history:[{role:'user',content:'...'}]),...(request?[{role:'user',content:request}]:[])],prompt,level:s.level,lang,gender:character.gender==='male'?'male':'female',style},providerConfig,storageNamespace:privateAudioNamespace()}
   },
   generatePhrase:async(plan,attempt,phase,providerDeadlineAt)=>{

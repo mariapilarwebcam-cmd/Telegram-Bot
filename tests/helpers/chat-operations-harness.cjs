@@ -12,8 +12,8 @@ function route(db,options={}){
  const presentation=options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):null
  const sql=async(text,args=[])=>db.execute({sql:text,args})
  const chat=core(options.launch)
- const naturalLoader=require('./narrative-memory-harness.cjs')
- const realNatural=naturalLoader.loader({fetch:options.realTransport??(async(_url,init)=>{
+ const providerLoader=require('./narrative-memory-harness.cjs')
+ const realProvider=providerLoader.loader({fetch:options.realTransport??(async(_url,init)=>{
   const payload=JSON.parse(init.body)
   counts.provider++;counts.prompt=payload.messages[0].content;counts.messages=payload.messages.slice(1)
   const content=options.provider?await options.provider(counts.prompt):'Synthetic response'
@@ -44,8 +44,7 @@ function route(db,options={}){
   '@/lib/turso':{db,queryOne:async(s,a)=>(await sql(s,a)).rows[0]??null,query:async(s,a)=>(await sql(s,a)).rows,execute:sql},
   '@/lib/constants':{...catalog.constants,getLevelPersonality:(archetype,level,lang)=>{counts.personalityLevels.push(level);return catalog.constants.getLevelPersonality(archetype,level,lang)}},
   '@/lib/gender':require('./narrative-memory-harness.cjs').loader()('lib/gender.ts'),
-  '@/lib/natural-chat':require('./narrative-memory-harness.cjs').loader()('lib/natural-chat.ts'),
-  '@/lib/ai':{buildNaturalSystemPrompt:realNatural.buildNaturalSystemPrompt,generateNaturalChatResponse:realNatural.generateNaturalChatResponse,generateCommercialChatResponse:async(messages,prompt,intensity,dNonce,fNonce,vNonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'});const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary(raw,messages,dNonce,fNonce,vNonce)},generateNarrativeChatResponse:async(messages,prompt,intensity,nonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'});const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(presentation?{getIntensity:presentation.getIntensity,buildSystemPrompt:presentation.buildSystemPrompt}:{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity,resources)=>{
+  '@/lib/ai':{generateCommercialChatResponse:async(messages,prompt,intensity,dNonce,fNonce,vNonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'});const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary(raw,messages,dNonce,fNonce,vNonce)},generateNarrativeChatResponse:async(messages,prompt,intensity,nonce,resources)=>{counts.resources=resources;counts.messages=messages;counts.prompt=prompt;counts.intensity=intensity;counts.provider++;if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'});const raw=options.provider?await options.provider(prompt):'Synthetic response';return require('./narrative-memory-harness.cjs').loader()('lib/narrative-memory-protocol.ts').splitNarrative(raw,nonce)},...(presentation?{getIntensity:presentation.getIntensity,buildSystemPrompt:presentation.buildSystemPrompt}:{getIntensity:()=> 'NORMAL',buildSystemPrompt:()=> 'synthetic prompt'}),generateChatResponse:async(_messages,prompt,intensity,resources)=>{
     counts.resources=resources
     counts.prompt=prompt;counts.intensity=intensity
     counts.provider++
@@ -53,7 +52,7 @@ function route(db,options={}){
     if(options.failure)throw Object.assign(Error('synthetic provider failure'),{definiteNoResult:options.failure==='definite'})
     return 'Synthetic response'
   }},
-  ...(options.realTransport?{'@/lib/ai':realNatural}:{}),
+  ...(options.realTransport?{'@/lib/ai':realProvider}:{}),
   '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false,...options.commercialEvents},
   '@/lib/commercial-opportunities':options.opportunities??{prepareCommercialOpportunity:async()=>({enabled:false})},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
