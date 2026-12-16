@@ -46,3 +46,30 @@ test('form stays between interest and legal, is offered in onboarding and import
  const compiled=ts.transpileModule(fs.readFileSync(path.join(root,'components/LanguageVoicePreferences.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX}}).outputText
  assert(!compiled.includes('require("@/lib/linguistic-preferences")'));assert(!compiled.includes('audio-launch-catalog'));assert(!compiled.includes('voice_id'));assert(!compiled.includes('deepinfra.com'))
 })
+
+test('gender and interest buttons keep the confirmed value through a rejected save',async()=>{
+ const [fs,path,{default:ts},vm]=await Promise.all([import('node:fs'),import('node:path'),import('typescript'),import('node:vm')])
+ const text=fs.readFileSync(path.join(__dirname,'../app/settings/page.tsx'),'utf8')
+ const ast=ts.createSourceFile('settings.tsx',text,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX)
+ const handlers=[]
+ let save
+ function visit(node){
+  if(ts.isJsxAttribute(node)&&node.name.getText(ast)==='onClick'&&/saveField\(/.test(node.getText(ast)))handlers.push(node.initializer.expression.getText(ast))
+  if(ts.isVariableDeclaration(node)&&node.name.getText(ast)==='saveField')save=node.initializer.getText(ast)
+  ts.forEachChild(node,visit)
+ }
+ visit(ast)
+ assert.equal(handlers.length,3)
+ const compile=code=>ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText
+ for(const [index,handler] of handlers.entries()){
+  let failure,calls=0
+  const user={telegram_id:'u',gender:index===0?'female':'male',interested_in:'both'}
+  const sandbox={user,opt:{id:'female'},saving:null,retrySeconds:0,lang:'en',setSaving(){},setError(v){failure=v},responseRetryAfter:()=>0,setRetrySeconds(){},
+   setGender(){assert.fail('Unconfirmed gender became selected')},setInterest(){assert.fail('Unconfirmed interest became selected')},
+   async tgFetch(url,init){assert.equal(url,'/api/onboarding');calls++;const {step,value}=JSON.parse(init.body);assert.notEqual(value,user[step==='gender'?'gender':'interested_in']);return Response.json({error:'failed'},{status:503})},
+   setUser(){assert.fail('Rejected server state was applied')},refresh(){assert.fail('Explicit rejection should not need a refresh')}}
+  await vm.runInNewContext(compile('const saveField='+save+'; ('+handler+')();'),sandbox)
+  assert.equal(calls,1)
+  assert.match(failure,/Could not save/)
+ }
+})

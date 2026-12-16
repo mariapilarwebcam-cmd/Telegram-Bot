@@ -1,3 +1,11 @@
+## Fase 7 — Progresión inmersiva global y confirmación de preferencias — 16/12/2026
+
+Candidato local sobre el SHA publicado `2f49bbc3e5f30f06a6783d35db9b8b4059850b03`. La tabla común ES/EN distingue curiosidad, complicidad, iniciativa romántica, sensualidad recíproca y mayor franqueza emocional. El prompt conserva hechos del historial y deja al usuario sus acciones y sentimientos. El turno actual determina qué parte del carácter o del oficio es pertinente. Sin cambios a los 72 perfiles, umbrales, presupuestos, memoria, consentimiento ni techo efectivo.
+
+La preparación vocal usa la misma progresión. El vestuario fotográfico de niveles 4 y 5 se distingue cuando el contexto ya habilita una composición sensual. Se conserva la cobertura opaca, la prioridad del vestuario seleccionado y los derechos anteriores. Ajustes muestra la selección confirmada de género e interés durante el guardado y tras un rechazo.
+
+Pasaron 41 pruebas focalizadas. Una prueba de huella histórica queda pendiente de mantenimiento. El SHA256 de lib/chat-operations.ts en HEAD y en el candidato es idéntico y difiere de la referencia de esa prueba. TypeScript correcto, cero diagnósticos nuevos de ESLint en ocho archivos y git diff --check correcto. El delta medido del prompt base de chat es de −44 a +27 caracteres y el del fragmento de etapa de audio es de −7 a +10. Queda pendiente comprobar en Telegram la calidad narrativa y la presentación multimedia real. Sin inferencias pagadas, commit, push ni despliegue. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 — Seguimiento local de la validación inmersiva — 16/12/2026
 
 Base local 228fa8d83c78d557ad59e752847fcb7aa89ff9f0 en work/chat-independent-review. La consulta a GitHub por Git y API pública expiró y el conector no respondió. No se pudo verificar qué SHA sirve Telegram ni acceder al payload de la cuenta real. Fase 7 abierta. Fase 8 sin iniciar.

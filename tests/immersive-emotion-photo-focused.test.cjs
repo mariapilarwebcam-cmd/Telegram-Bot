@@ -83,7 +83,7 @@ test("level four route sends Maya identity and current intent with authorized ol
    return Response.json({choices:[{finish_reason:'stop',message:{content:'*Se queda a tu lado.* Quiero seguir contigo.'}}]})
   },
  })
- const message='Quedémonos juntos un rato más.'
+ const message='Ya salimos del hospital. Estamos en el parque. Quedémonos juntos un rato más.'
  const result=await route.post({message})
  assert.equal(result.status,200,JSON.stringify(await result.clone().json()))
  const [system,...history]=payload.messages
@@ -293,4 +293,42 @@ test('voluntary photos use the server funding rules even under commercial rest',
  assert.equal(h.calls.generate,1)
  const page=fs.readFileSync('app/chat/[id]/page.tsx','utf8')
  assert.doesNotMatch(page.slice(page.indexOf('const generateImage ='),page.indexOf('const canUseFantasyPass =')).split('const useFantasyPass')[0],/!isPremium/)
+})
+
+test('all 72 identities keep their voice while shared intimate stages differ in chat, audio and photos',()=>{
+ const {CHARACTER_PERSONALITIES}=load('lib/character-personalities.ts')
+ const {immersiveStage}=load('lib/immersive-progression.ts')
+ const {buildGenderRules}=load('lib/gender.ts')
+ const {audioCharacterPrompt}=load('lib/multimedia-personality.ts')
+ const {resolveVisualPresentation}=load('lib/turbo-visual-context.ts')
+ const {resolveContentPolicy,assertPolicyOutfit}=load('lib/content-policy.ts')
+ assert.equal(Object.keys(CHARACTER_PERSONALITIES).length,72)
+ for(const [key,record] of Object.entries(CHARACTER_PERSONALITIES)){
+  const [gender,...parts]=key.split('_'),archetype=parts.join('_')
+  for(const language of ['es','en'])for(const userGender of ['female','male']){
+   const input={gender,archetype,language,name:'Fixture',userGender}
+   for(let level=1;level<=5;level++){
+    const identity=composeCharacterPersonality({...input,level,channel:'chat'})
+    const rules=buildGenderRules(userGender,gender,language)
+    const stage=immersiveStage(level),audio=audioCharacterPrompt({...input,level,immersiveLevel:level})
+    const policy=resolveContentPolicy(level,{latestText:language==='es'?'Solo amistad':'Just friends'})
+    const prompt=buildSystemPrompt(language,policy.intensity,level,identity+'\n'+rules)
+    assert.ok(prompt.includes(record[language].identity)&&prompt.includes(stage[language])&&prompt.includes(rules))
+    assert.match(prompt,/Mantener SFW|Remain SFW/)
+    assert.ok(audio.includes(stage.audio[language==='es'?0:1])&&audio.includes(rules))
+   }
+  }
+  for(const hint of ['sensual','']){
+   const visual={characterKey:key,photoStyle:'immersive',gender,hint}
+   const four=resolveVisualPresentation({...visual,level:4}).fields
+   const five=resolveVisualPresentation({...visual,level:5}).fields
+   for(const [level,fields] of [[4,four],[5,five]])assert.doesNotThrow(()=>assertPolicyOutfit(level,fields.clothing))
+   if(hint)assert.notEqual(four.clothing,five.clothing)
+   else for(const fields of [four,five])assert.doesNotMatch(fields.clothing,/lingerie|briefs/)
+  }
+ }
+ for(const language of ['es','en']){
+  assert.match(immersiveStage(4)[language],/beso|kiss/)
+  assert.match(immersiveStage(5)[language],/franqueza|candor/)
+ }
 })

@@ -121,8 +121,9 @@ export function resolveVisualPresentation(input:{characterKey:string;photoStyle?
   const sensual=input.level>=4&&!/vulnerable|sad|triste|argument|angry/.test(normal(input.mood??''))&&/sensual|lingerie|lenceria|boudoir|intimate|intimidad|romantic_tender|sensual_slow_burn/.test(normal((input.hint??'')+' '+(turns.at(-1)??'')+' '+(input.mood??'')))
   const male=input.gender==='male'||!input.gender&&input.characterKey.startsWith('male_')
   const conventional=male?['flattering fitted opaque shirt and tailored trousers','fitted opaque polo shirt and denim jeans','fitted opaque sweater and tailored trousers']:['flattering fitted opaque blouse and skirt','fitted opaque casual top and denim jeans','fitted opaque sweater and trousers']
-  const intimate=male?['fitted silk shirt and tailored trousers','fitted opaque briefs and silk robe','fitted opaque lounge shorts']:['fitted evening dress','lace lingerie with opaque intimate panels','fitted lace top with opaque intimate coverage and skirt']
-  fields.clothing=pick('clothing',sensual?intimate:conventional)
+  const stage=immersiveStage(input.level)
+  const wardrobe=sensual&&'intimateWardrobe' in stage?stage.intimateWardrobe[male?'male':'female']:conventional
+  fields.clothing=pick('clothing',wardrobe)
  }
  for(const [k,v] of Object.entries(excluded))if(!explicit.has(k)&&fields[k as keyof VisualFields]?.includes(v))delete fields[k as keyof VisualFields]
  if(noSmile&&!explicit.has('expression'))fields.expression='composed serious expression'

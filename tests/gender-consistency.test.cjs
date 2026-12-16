@@ -408,12 +408,13 @@ test('19. los compositores vigentes de escena y audio no infieren una relación 
   const protocol = require('./helpers/narrative-memory-harness.cjs').loader()('lib/audio-preparation-protocol.ts')
   for (const lang of ['es', 'en']) for (const level of [1, 2, 3, 4, 5]) {
     for (const charGender of ['male', 'female']) for (const userGender of ['male', 'female']) {
-      const characterPrompt = audio.audioCharacterPrompt({gender:charGender,archetype:'actor',level,language:lang,name:'Alex',userGender})
-      const prompt = characterPrompt + protocol.audioPreparationInstruction(lang,level)
+      const characterPrompt = audio.audioCharacterPrompt({gender:charGender,archetype:'actor',level,language:lang,name:'Alex',userGender,immersiveLevel:level})
+      const prompt = characterPrompt + protocol.audioPreparationInstruction(lang,level,level,'immersive')
       const grammar = gender.buildGenderRules(userGender,charGender,lang)
       assert.equal(prompt.split(grammar).length - 1, 1)
-      assert.ok(prompt.includes(`Language=${lang}`))
-      assert.ok(prompt.includes('Complete sentences; natural punctuation'))
+      assert.ok(prompt.includes(`Record a new spoken message in ${lang}.`))
+      assert.ok(prompt.includes('Use natural punctuation'))
+      assert.ok(prompt.includes('direct speech'))
       assert.doesNotMatch(prompt, /recuperándose juntos|para él\/ella|Contexto romántico:|Romantic context:|heterosexual|\bstraight\b/)
       // Las alternativas gramaticales internas (tuyo/tuya) no son texto de escena.
       assert.doesNotMatch(characterPrompt.replace(grammar, ''), GENDER_SLASH)

@@ -271,10 +271,7 @@ export default function SettingsPage() {
 
         <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
           <button
-            onClick={() => {
-              setGender('male')
-              saveField('gender', 'male')
-            }}
+            onClick={() => saveField('gender', 'male')}
             disabled={saving !== null || retrySeconds > 0}
             style={{
               flex: 1,
@@ -306,10 +303,7 @@ export default function SettingsPage() {
           </button>
 
           <button
-            onClick={() => {
-              setGender('female')
-              saveField('gender', 'female')
-            }}
+            onClick={() => saveField('gender', 'female')}
             disabled={saving !== null || retrySeconds > 0}
             style={{
               flex: 1,
@@ -378,10 +372,7 @@ export default function SettingsPage() {
             return (
               <button
                 key={opt.id}
-                onClick={() => {
-                  setInterest(opt.id)
-                  saveField('interest', opt.id)
-                }}
+                onClick={() => saveField('interest', opt.id)}
                 disabled={saving !== null || retrySeconds > 0}
                 style={{
                   flex: 1,
