@@ -54,3 +54,12 @@ test('published notes add one playable message and never trust an external refer
  assert.equal(appendAudioMessage(original,{...pointer,audio_url:'https://invalid.example/voice.wav'}),original)
  assert.equal(original.length,1)
 })
+
+test('a recovered audio note slots between persisted neighbors and before a pending bubble',()=>{
+ const {appendAudioMessage}=load()
+ const messages=[{id:5,role:'user',content:'First'},{id:15,role:'assistant',content:'Later'},{role:'user',content:'Pending'}]
+ const pointer={message_id:11,audio_url:'/api/audio-operations/content?message_id=11'}
+ const restored=appendAudioMessage(messages,pointer)
+ assert.equal(Array.from(restored,x=>x.id).join(','),'5,11,15,')
+ assert.equal(appendAudioMessage(restored,pointer),restored)
+})

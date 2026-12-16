@@ -1,3 +1,13 @@
+## Fase 7 — Seguimiento local de la validación inmersiva — 16/12/2026
+
+Base local 228fa8d83c78d557ad59e752847fcb7aa89ff9f0 en work/chat-independent-review. La consulta a GitHub por Git y API pública expiró y el conector no respondió. No se pudo verificar qué SHA sirve Telegram ni acceder al payload de la cuenta real. Fase 7 abierta. Fase 8 sin iniciar.
+
+- Chat: el presupuesto español podía duplicarse porque el reemplazo no reconocía «Máximo». La preparación inmersiva de audio todavía incluía un ejemplo de etapa antiguo. Se corrigieron ambas diferencias. La progresión bilingüe distingue iniciativa, complicidad y reciprocidad por nivel y subordina el tono al consentimiento y al techo vigente. El historial conserva hechos y las fuentes D/F/V; sus despedidas, escenas de trabajo y cansancio antiguos dejan de ser pautas de tono. Un fixture de Maya a 48 mensajes confirmó que el proveedor simulado recibe nivel 4, identidad, antecedentes autorizados y el mensaje actual. La causa cualitativa en Telegram no se ha confirmado. La fotografía mantiene su selector y techo de presentación existentes.
+- Audio: el único botón inferior solicita una nota o recupera la solicitud pendiente. La reproducción de referencias guardadas vive en el mensaje mediante el reproductor privado. La nota recuperada se inserta por ID y se deduplica. Los audios realmente efímeros sin referencia persistida no se pueden recuperar desde el historial.
+- Cabecera: nombre completo con desplazamiento horizontal para nombres extremos; carriles independientes para relación, VIP y saldos; historial dentro del menú de tres puntos. Falta comprobar el diseño en WebView con saldos elevados y el reproductor con audio real.
+
+Pasaron 28 pruebas focalizadas de progresión, ofertas, reproducción y estructura, más dos pruebas de recuperación del historial y dos de preparación vocal ES/EN. Se capturaron 40 payloads sintéticos en la matriz de cinco niveles. TypeScript y git diff --check correctos. ESLint comparado contra HEAD dio cero diagnósticos nuevos tras normalizar referencias de línea desplazadas. Sin servicios de inferencia, sin commit ni despliegue.
+
 ## Fase 7 - Candidato local de recuperación inmersiva - 15/12/2026
 
 Rama `work/chat-independent-review`, base publicada `ec5b90d7f99a997b6e4f63d948207e0e0f7a1a81`. Fase 7 abierta y Fase 8 sin iniciar.

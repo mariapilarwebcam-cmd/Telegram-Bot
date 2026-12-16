@@ -20,7 +20,7 @@ import { displayDialogue, presentHistoricalBubbles, validatedBubbles } from '@/l
 import {effectiveConversationStyle,isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from '@/lib/conversation-style'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
 import { requestImage, requestAudio, appendUniqueMessage, photoRequestError } from '@/lib/image-request-client'
-import { appendAudioMessage, audioMessageReference, isPrivateAudioReference, loadAuthorizedAudio } from '@/lib/audio-playback'
+import { appendAudioMessage, audioMessageReference, isPrivateAudioReference } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
 import CommercialPreferences from '@/components/CommercialPreferences'
 import PrivateChatPhoto from '@/components/PrivateChatPhoto'
@@ -57,7 +57,10 @@ interface Message {
 
 // Cross-mode media keeps the authorized reference without carrying dialogue into the thread.
 function sharedChatMedia(message:Message):string|undefined {
-  if(message.role!=='assistant'||message.conversation_style)return
+  if(message.role!=='assistant')return
+  const audio=audioMessageReference(message.content)
+  if(audio)return '[[audio:'+audio+']]'
+  if(message.conversation_style)return
   return message.content.match(/!\[[^\]]*\]\(((?:[^()]|\([^()]*\))+)\)|\[\[audio:\/api\/audio-operations\/content\?(?:operation_id|message_id)=[1-9][0-9]*\]\]/g)?.join('\n\n')
 }
 
@@ -297,15 +300,11 @@ export default function ChatPage() {
   const [generatingImage, setGeneratingImage] = useState(false)
   const [generatingAudio, setGeneratingAudio] = useState(false)
   const audioRequestInFlight = useRef(false)
-  const playingAudio = useRef<HTMLAudioElement | null>(null)
-  const playingAudioUrl = useRef<string | null>(null)
-  const [lastAudio, setLastAudio] = useState<any>(null)
   const [activeAudioReference, setActiveAudioReference] = useState<string | null>(null)
   
   const [unlockingPhoto, setUnlockingPhoto] = useState<number | null>(null)
   const [recentlyUnlocked, setRecentlyUnlocked] = useState<string | null>(null)
   const [activeReactionMsg, setActiveReactionMsg] = useState<number | null>(null)
-  const [isPlayingAudio, setIsPlayingAudio] = useState(false)
   const [menuDirection, setMenuDirection] = useState<'top' | 'bottom'>('top')
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -840,14 +839,9 @@ export default function ChatPage() {
     if (!activeChatTool && dialog?.open) dialog.close()
   }, [activeChatTool])
   useEffect(() => {
-    try { setLastAudio(JSON.parse(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:last-audio:'+imageScope)||'null')) }
-    catch { setLastAudio(null) }
     setActiveAudioReference(null)
-    setIsPlayingAudio(false)
+    audioRequestInFlight.current=false
     setGeneratingAudio(false)
-    playingAudio.current?.pause()
-    if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current)
-    playingAudioUrl.current=null
     try {
       if(multimediaPointerStore(localStorage,sessionStorage).getItem('a33:pending-audio:'+imageScope)) {
         const currentView=viewScope.current.capture()
@@ -855,12 +849,10 @@ export default function ChatPage() {
           storage:multimediaPointerStore(localStorage,sessionStorage),reconcileOnly:true}).then(async response=>{
           const data=await response.json()
           if(!currentView()||imageScopeRef.current!==imageScope||!response.ok)return
-          setLastAudio(data)
           setMessages(p=>appendAudioMessage(p,data))
         }).catch(()=>{})
       }
     } catch { /* Pending remains until it can be reconciled. */ }
-    return ()=>{playingAudio.current?.pause();if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current);playingAudioUrl.current=null}
   }, [imageScope])
   const requestPhoto = async (body: Record<string, unknown>, reconcileOnly = false) => {
     const currentView=viewScope.current.capture()
@@ -1100,7 +1092,7 @@ export default function ChatPage() {
     }
   }
 
-  const playAudio = async (newIntent = false, opportunityId?:string) => {
+  const requestVoiceNote = async (opportunityId?:string) => {
     if (!user || audioRequestInFlight.current) return
     const scope=imageScope
     const currentView=viewScope.current.capture()
@@ -1110,10 +1102,9 @@ export default function ChatPage() {
       .replace(/!\[[^\]]*\]\([^)]+\)/g,'').replace(/\[\[audio:[^\]]*\]\]/g,'')
       .replace(/\*+/g,'').replace(/\s+/g,' ').trim()})).filter(m=>m.content)
     audioRequestInFlight.current=true
-    let confirmed=false
     setGeneratingAudio(true)
     try {
-      const res=await requestAudio({scope,storage:multimediaPointerStore(localStorage,sessionStorage),send:tgFetch,newIntent,
+      const res=await requestAudio({scope,storage:multimediaPointerStore(localStorage,sessionStorage),send:tgFetch,newIntent:true,
         body:{character_id:characterId,recent_messages:recentContext,text:lastAssistant?.content||'',...(opportunityId?{commercial_opportunity_id:opportunityId}:{}),
           // Preserve legacy premium/balance access, while allowing a real free token.
           audio_token_only:opportunityId&&commercialOffer?.mode==='audio_promo'?false:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
@@ -1125,40 +1116,16 @@ export default function ChatPage() {
           : (lang==='es'?'No se pudo obtener el audio.':'The audio could not be retrieved.'))
         return
       }
-      confirmed=true
       if(opportunityId){setCommercialOffer(null);setPhotoOfferActive(false)}
-      setLastAudio(data)
-      // A published private reference is playable in the message, including after reconciliation.
-      if(isPrivateAudioReference(data.audio_url)){
-        setMessages(p=>appendAudioMessage(p,data))
-        if(data.remaining_gems!==undefined)setGems(data.remaining_gems)
-        refresh().catch(()=>{})
-        if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost,level:data.level??currentLevel.level,event_id:'audio:'+data.message_id})
-        return
-      }
-      playingAudio.current?.pause()
-      const blob=await loadAuthorizedAudio(data,tgFetch)
-      if(!isCurrent())return
-      if(playingAudioUrl.current)URL.revokeObjectURL(playingAudioUrl.current)
-      const blobUrl=URL.createObjectURL(blob)
-      playingAudioUrl.current=blobUrl
-      const audio=new Audio(blobUrl)
-      playingAudio.current=audio
-      setActiveAudioReference(null)
-      setIsPlayingAudio(true)
-      const audioRef=/operation_id=([1-9][0-9]*)/.exec(data.audio_url??'')?.[1]
-      let observedAudio=Promise.resolve()
-      const observeAudio=(kind:string)=>{if(audioRef&&isCurrent())observedAudio=observedAudio.then(async()=>{await sendMediaObservation(tgFetch,{character_id:characterId,media:'audio',reference:'audio:'+audioRef,kind})})}
-      observeAudio('delivered')
-      audio.onplaying=()=>observeAudio('play_started')
-      audio.onended=()=>{if(isCurrent()){setIsPlayingAudio(false);observeAudio('play_ended')}}
-      audio.onerror=()=>{if(isCurrent())setIsPlayingAudio(false)}
-      audio.play().catch(()=>{if(isCurrent())setIsPlayingAudio(false)})
-      // UI refresh is separate from delivery; failure must not lose a confirmed result.
       if(data.remaining_gems!==undefined)setGems(data.remaining_gems)
       refresh().catch(()=>{})
+      if(!isPrivateAudioReference(data.audio_url)||!Number.isSafeInteger(data.message_id)||data.message_id<=0){
+        alert(lang==='es'?'No se pudo mostrar la nota de voz.':'The voice note could not be displayed.')
+        return
+      }
+      setMessages(p=>appendAudioMessage(p,data))
       if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost,level:data.level??currentLevel.level,event_id:'audio:'+data.message_id})
-    } catch { if(isCurrent())alert(confirmed ? (lang==='es'?'Audio confirmado. Reintenta la reproduccion.':'Audio confirmed. Retry playback.') : (lang==='es'?'Audio pendiente de confirmacion':'Audio awaiting confirmation')) }
+    } catch { if(isCurrent())alert(lang==='es'?'Audio pendiente de confirmación.':'Audio awaiting confirmation.') }
     finally {if(isCurrent()){audioRequestInFlight.current=false;setGeneratingAudio(false)}}
   }
 
@@ -1349,7 +1316,7 @@ export default function ChatPage() {
       const quote=commercialOffer.mode==='audio_promo'?(lang==='es'?'Muestra gratuita; no consume tus recursos.':'Free sample; your resources will not be consumed.'):(lang==='es'?'Se utilizara un token disponible o la cuota VIP; en su defecto, '+(commercialOffer.price??currentAudioCost)+' gemas compradas.':'An available token or VIP allowance will be used; otherwise '+(commercialOffer.price??currentAudioCost)+' purchased gems.')
       if(!window.confirm(quote+(lang==='es'?' Preparar este audio?':' Prepare this audio?')))return
       void sendMediaObservation(tgFetch,{character_id:characterId,media:'audio',reference:commercialOffer.id,kind:'opened'})
-      void playAudio(false,commercialOffer.id)
+      void requestVoiceNote(commercialOffer.id)
     }else if(commercialOffer)void generateImage(false,commercialOffer.id)
   }
 
@@ -1793,11 +1760,11 @@ export default function ChatPage() {
           )}
         </div>
 
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <p style={{ fontWeight: 600, fontSize: 14, margin: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        <div className="chat-header-identity">
+          <p className="chat-header-name" title={displayName} tabIndex={displayName.length>22?0:undefined}>
             {displayName}
           </p>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          <div className="chat-header-badges">
             <span className="level-badge" style={{ color: currentLevel.color, background: `${currentLevel.color}20` }}>
               {t[currentLevel.badgeKey as keyof typeof t]}
             </span>
@@ -1845,39 +1812,6 @@ export default function ChatPage() {
             )}
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 4 }}>
-            {isVip && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <div style={{ flex: 1, height: 3, background: 'rgba(251, 191, 36, 0.15)', borderRadius: 2, overflow: 'hidden', maxWidth: 90 }}>
-                  <div
-                    style={{
-                      height: '100%',
-                      width: `${vipUsagePercent}%`,
-                      background:
-                        vipUsagePercent >= 90
-                          ? 'linear-gradient(90deg, #f59e0b, #dc2626)'
-                          : 'linear-gradient(90deg, #fbbf24, #f59e0b)',
-                      transition: 'width 0.4s ease',
-                    }}
-                  />
-                </div>
-                <span style={{ fontSize: 9, color: '#fbbf24', fontWeight: 700, letterSpacing: '0.02em' }}>
-                  {vipMessagesToday}/{VIP_DAILY_MESSAGE_LIMIT} VIP
-                </span>
-              </div>
-            )}
-
-            {nextLevelAt !== null && totalUserMessages > 0 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <div style={{ flex: 1, height: 3, background: 'rgba(168, 85, 247, 0.15)', borderRadius: 2, overflow: 'hidden', maxWidth: 70 }}>
-                  <div style={{ height: '100%', width: `${levelProgressPercent}%`, background: 'linear-gradient(90deg, #a855f7, #ec4899)', transition: 'width 0.4s ease' }} />
-                </div>
-                <span style={{ fontSize: 9, color: '#8b8b9e', fontWeight: 600, letterSpacing: '0.02em' }}>
-                  {totalUserMessages}/{nextLevelAt} {lang === 'es' ? 'Nivel' : 'Level'}
-                </span>
-              </div>
-            )}
-          </div>
         </div>
 
         <div className="menu-wrap chat-menu-wrap" ref={menuRef}>
@@ -1891,6 +1825,25 @@ export default function ChatPage() {
 
           {menuOpen && (
             <div className="menu-dropdown chat-menu-dropdown">
+              {historyLoaded&&(messages.length>0||archiveOpen)&&(
+                <button type="button" className="menu-item" aria-controls="chat-transcript" aria-expanded={archiveOpen}
+                  onClick={()=>{
+                    setMenuOpen(false)
+                    setArchiveOpen(!archiveOpen)
+                    setActiveReactionMsg(null)
+                    chatMenuTrigger.current?.focus()
+                    if(archiveOpen)archiveRequest.current?.abort()
+                    else{
+                      commercialRoot.current?.scrollTo({top:0})
+                      if(archiveBefore==='latest')void loadArchive(archiveBefore)
+                    }
+                  }}>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M4 6h16v14H4zM3 3h18v3H3zM9 11h6" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+                  </svg>
+                  {archiveOpen?(lang==='es'?'Volver al chat':'Back to chat'):(lang==='es'?'Ver historial':'View history')}
+                </button>
+              )}
               <button
                 className="menu-item"
                 onClick={() => {
@@ -2022,37 +1975,41 @@ export default function ChatPage() {
           )}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'rgba(34, 197, 94, 0.15)', padding: '5px 8px', borderRadius: 20, border: '1px solid rgba(34, 197, 94, 0.4)' }}>
-            <span style={{ fontSize: 10 }}>💌</span>
-            <span style={{ fontSize: 11, fontWeight: 700, color: '#22c55e' }}>
-              <AnimatedNumber value={bonusGems} />
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(255,255,255,0.05)', padding: '5px 10px', borderRadius: 20, border: '1px solid rgba(168,85,247,0.3)' }}>
-            <span style={{ fontSize: 12 }}>💎</span>
-            <span style={{ fontSize: 12, fontWeight: 600 }}>
-              <AnimatedNumber value={gems} />
-            </span>
+        <div className="chat-header-summary">
+          {(nextLevelAt!==null&&totalUserMessages>0||isVip)&&(
+            <div className="chat-header-progress">
+              {nextLevelAt!==null&&totalUserMessages>0&&(
+                <div className="chat-header-meter" aria-label={lang==='es'?'Progreso de relación':'Relationship progress'}>
+                  <span>{lang==='es'?'Nivel':'Level'}</span>
+                  <span>{totalUserMessages}/{nextLevelAt}</span>
+                  <progress className="chat-header-relation-meter" max={100} value={levelProgressPercent} aria-label={lang==='es'?'Relación':'Relationship'} />
+                </div>
+              )}
+              {isVip&&(
+                <div className="chat-header-meter" aria-label={lang==='es'?'Cuota VIP diaria':'Daily VIP allowance'}>
+                  <span>VIP</span>
+                  <span>{vipMessagesToday}/{VIP_DAILY_MESSAGE_LIMIT}</span>
+                  <progress className="chat-header-vip-meter" max={100} value={vipUsagePercent} aria-label={lang==='es'?'Uso VIP':'VIP usage'} />
+                </div>
+              )}
+            </div>
+          )}
+          <div className="chat-header-balances">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, background: 'rgba(34, 197, 94, 0.15)', padding: '5px 8px', borderRadius: 20, border: '1px solid rgba(34, 197, 94, 0.4)' }}>
+              <span style={{ fontSize: 10 }}>💌</span>
+              <span style={{ fontSize: 11, fontWeight: 700, color: '#22c55e' }}>
+                <AnimatedNumber value={bonusGems} />
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'rgba(255,255,255,0.05)', padding: '5px 10px', borderRadius: 20, border: '1px solid rgba(168,85,247,0.3)' }}>
+              <span style={{ fontSize: 12 }}>💎</span>
+              <span style={{ fontSize: 12, fontWeight: 600 }}>
+                <AnimatedNumber value={gems} />
+              </span>
+            </div>
           </div>
         </div>
       </header>
-      {historyLoaded&&(messages.length>0||archiveOpen)&&<div className="flex shrink-0 justify-end px-4 py-2 text-xs">
-        <button type="button"
-          className="rounded-lg border border-purple-700 px-3 py-2 text-purple-200"
-          aria-controls="chat-transcript" aria-expanded={archiveOpen}
-          onClick={()=>{
-            setArchiveOpen(!archiveOpen)
-            setActiveReactionMsg(null)
-            if(archiveOpen){
-              archiveRequest.current?.abort()
-            }else{
-              commercialRoot.current?.scrollTo({top:0})
-              if(archiveBefore==='latest')void loadArchive(archiveBefore)
-            }
-          }}>{archiveOpen?(lang==='es'?'Volver al chat':'Back to chat'):(lang==='es'?'Ver historial':'View history')}</button>
-      </div>}
-
       {historyLoaded && photoPending() && <div role="status">
         {lang === 'es' ? 'Hay una foto pendiente.' : 'A photo is pending.'}
         <button type="button" disabled={generatingImage || usingFantasyPass} onClick={() => void generateImage(true, undefined, 'manual')}>
@@ -2199,7 +2156,7 @@ export default function ChatPage() {
                   <PrivateAudio source={audioReference}
                     scope={imageScope} language={lang} characterId={characterId}
                     active={activeAudioReference===audioReference}
-                    onPlay={()=>{playingAudio.current?.pause();setIsPlayingAudio(false);setActiveAudioReference(audioReference)}} />}
+                    onPlay={()=>setActiveAudioReference(audioReference)} />}
                 {m.reaction && (
                   <button
                     data-reaction-ui
@@ -2395,23 +2352,15 @@ export default function ChatPage() {
         )}
 
         <div className="chat-input-row">
-          <button onClick={()=>{
-            if(!isPrivateAudioReference(lastAudio?.audio_url)){void playAudio();return}
-            if(window.confirm(lang==='es'?'Generar otro audio puede consumir un token, cuota VIP o gemas. Continuar?':'Generate another audio using a token, VIP quota or gems?'))void playAudio(true)
-          }} disabled={generatingAudio||isPlayingAudio} className="chat-icon-btn" title={t.audioTooltip}>
-            {isPlayingAudio ? (
-              <div style={{ display: 'flex', gap: 2, alignItems: 'center', height: 20 }}>
-                <div className="audio-wave-bar" />
-                <div className="audio-wave-bar" />
-                <div className="audio-wave-bar" />
-                <div className="audio-wave-bar" />
-              </div>
-            ) : (
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                <path d="M11 5 6 9H2v6h4l5 4V5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-                <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              </svg>
-            )}
+          <button type="button" onClick={()=>{
+            let pending=false
+            try{pending=!!multimediaPointerStore(localStorage,sessionStorage).getItem('a33:pending-audio:'+imageScope)}catch{/* The request coordinator handles storage errors. */}
+            if(pending||window.confirm(lang==='es'?'Solicitar audio puede consumir un token, cuota VIP o gemas. ¿Continuar?':'Requesting audio may use a token, VIP allowance or gems. Continue?'))void requestVoiceNote()
+          }} disabled={generatingAudio} aria-busy={generatingAudio||undefined} className="chat-icon-btn" title={t.audioTooltip} aria-label={t.audioTooltip}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M11 5 6 9H2v6h4l5 4V5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+              <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
           </button>
 
           <button

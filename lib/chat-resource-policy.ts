@@ -70,7 +70,7 @@ export function completionBudget(profile:EconomicProfile,features:{D:boolean;F:b
 }
 
 export function withResponseBudget(system:string,profile:EconomicProfile,level:number){
- const limit=visibleCharacterBudget(profile,level),pattern=/\b(Maximo |Maximum )\d+( caracteres| characters)/
+ const limit=visibleCharacterBudget(profile,level),pattern=/\b(Máximo |Maximo |Maximum )\d+( caracteres| characters)/
  return pattern.test(system)?system.replace(pattern,(_all,before,after)=>before+limit+after):system+'\nVisible reply: at most '+limit+' characters; complete natural dialogue before optional appendices.'
 }
 

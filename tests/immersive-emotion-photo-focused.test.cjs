@@ -37,6 +37,64 @@ test('immersive stages remain distinct in ES and EN even under the maximum SFW c
  }
 })
 
+test('transport gets the selected stage and one budget for both genders, languages and history cases',async()=>{
+ const stages=load('lib/immersive-progression.ts').immersiveStage
+ const {withResponseBudget}=load('lib/chat-resource-policy.ts')
+ let payload
+ const ai=loader({fetch:async(_url,init)=>{
+  payload=JSON.parse(init.body)
+  return Response.json({choices:[{finish_reason:'stop',message:{content:'Test reply.'}}]})
+ }})('lib/ai.ts')
+ for(const language of ['es','en'])for(const [gender,archetype,name] of [['female','nurse','Maya'],['male','writer','Alex']]){
+  for(const [i,count] of [0,5,15,40,90].entries())for(const existing of [false,true]){
+   const level=i+1
+   const history=existing?[{role:'assistant',content:language==='es'?'Debo volver al hospital.':'I must get back to work.'}]:[]
+   const messages=[...history,{role:'user',content:language==='es'?'Sigamos aquí.':'Let us stay here.'}]
+   const identity=composeCharacterPersonality({gender,archetype,name,language,level,channel:'chat'})
+   const intensity=getIntensity(count)
+   await ai.generateChatResponse(messages,withResponseBudget(buildSystemPrompt(language,intensity,level,identity),'recurring_free',level),intensity)
+   const [system,...turns]=payload.messages
+   assert.equal(system.role,'system')
+   assert.ok(system.content.includes(identity))
+   assert.ok(system.content.includes(stages(level)[language]))
+   assert.ok(system.content.includes(language==='es'?'las respuestas anteriores no fijan tu tono':'previous replies do not set your tone'))
+   assert.equal((system.content.match(/(?:Máximo|Maximum) [0-9]+ (?:caracteres|characters)/g)||[]).length,1)
+   assert.doesNotMatch(system.content,/Visible reply: at most/)
+   assert.deepEqual(turns,messages)
+  }
+ }
+})
+
+test("level four route sends Maya identity and current intent with authorized older work dialogue",async t=>{
+ const h=await setup(t,{launch:true,bonus:10})
+ await h.db.execute("UPDATE user_characters SET archetype='nurse',character_name='Maya' WHERE id=1")
+ await h.db.execute("UPDATE users SET language='es'")
+ await h.db.execute(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<46)
+  INSERT INTO conversation_history(telegram_id,character_id,role,content)
+  SELECT '${OWNER}',1,'user','Un mensaje anterior' FROM n`)
+ const turn=(await h.reserve({message:'¿Ya saliste del hospital?'})).operation
+ await h.chat.beginChatProvider(h.db,turn)
+ await h.chat.storeChatResponse(h.db,turn,'Estoy cansada. Debo irme al hospital.',{})
+ await h.chat.publishChat(h.db,turn,5)
+ let payload
+ const route=h.route({narrativePolicy:{NARRATIVE_MEMORY_ENABLED:false},fContext:{COMMERCIAL_INTELLIGENCE_ENABLED:false},
+  realTransport:async(_url,init)=>{
+   payload=JSON.parse(init.body)
+   return Response.json({choices:[{finish_reason:'stop',message:{content:'*Se queda a tu lado.* Quiero seguir contigo.'}}]})
+  },
+ })
+ const message='Quedémonos juntos un rato más.'
+ const result=await route.post({message})
+ assert.equal(result.status,200,JSON.stringify(await result.clone().json()))
+ const [system,...history]=payload.messages
+ assert.match(system.content,/Maya/)
+ assert.match(system.content,/Íntimos:/)
+ assert.match(system.content,/las respuestas anteriores no fijan tu tono/)
+ assert.ok(history.some(m=>m.role==='assistant'&&m.content.includes('Debo irme al hospital.')))
+ assert.deepEqual(history.at(-1),{role:'user',content:message})
+ assert.equal((await result.json()).level,4)
+})
+
 test('memory failure keeps the immersive level, avoids past turns and maintains the content ceiling',async t=>{
  const h=await setup(t,{launch:true,bonus:10})
  await h.db.execute(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<39)

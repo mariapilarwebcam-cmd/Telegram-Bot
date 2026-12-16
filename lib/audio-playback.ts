@@ -15,7 +15,9 @@ export function appendAudioMessage<T extends {id?:number;role:string;content:str
 ): T[] | (T | {id:number;role:'assistant';content:string})[] {
   const id=result.message_id
   if(typeof id!=='number'||!Number.isSafeInteger(id)||id<=0||!isPrivateAudioReference(result.audio_url)||messages.some(message=>message.id===id))return messages
-  return [...messages,{id,role:'assistant',content:'[[audio:'+result.audio_url+']]'}]
+  const note={id,role:'assistant' as const,content:'[[audio:'+result.audio_url+']]'}
+  const next=messages.findIndex(message=>message.id===undefined||message.id>id)
+  return next<0?[...messages,note]:[...messages.slice(0,next),note,...messages.slice(next)]
 }
 // Never fetch an absolute/public URL, or use audio generation as a playback fallback.
 export async function loadAuthorizedAudio(
