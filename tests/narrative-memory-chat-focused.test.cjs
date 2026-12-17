@@ -32,7 +32,11 @@ test('D off never calls memory readers or extraction',async t=>{
 test('historic reset older than persistent restriction cannot lift its ceiling',async t=>{
  const h=await paidSetup(t),s=state();await h.db.execute("WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<90) INSERT INTO conversation_history(telegram_id,character_id,role,content) SELECT '123456789',1,'user',CASE WHEN x=89 THEN 'volvamos al tono habitual' ELSE 'hola' END FROM n")
  s.memory.pace='sfw';s.memory.pace_source=90
- const r=h.route(options(s));assert.equal((await r.post({request_id:crypto.randomUUID()})).status,200);assert(r.counts.personalityLevels.includes(1));assert(!r.counts.personalityLevels.includes(5))
+ const r=h.route(options(s)),request_id=crypto.randomUUID()
+ const response=await r.post({request_id});assert.equal(response.status,200)
+ const result=await response.json();assert.equal(result.level,5);assert.equal(result.intensity,'NORMAL')
+ const saved=(await h.db.execute('SELECT metadata_json FROM chat_operations WHERE request_id=?',[request_id])).rows[0]
+ assert.equal(JSON.parse(saved.metadata_json).resource_policy.ceiling_source,'saved_preference')
 })
 
 test('legacy POST persists backend admission epoch once and ignores caller marker',async t=>{

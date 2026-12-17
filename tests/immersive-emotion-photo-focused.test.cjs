@@ -74,7 +74,7 @@ test("level four route sends Maya identity and current intent with authorized ol
   SELECT '${OWNER}',1,'user','Un mensaje anterior' FROM n`)
  const turn=(await h.reserve({message:'¿Ya saliste del hospital?'})).operation
  await h.chat.beginChatProvider(h.db,turn)
- await h.chat.storeChatResponse(h.db,turn,'Estoy cansada. Debo irme al hospital.',{})
+ await h.chat.storeChatResponse(h.db,turn,'Me gusta el jazz. Debo irme al hospital.',{})
  await h.chat.publishChat(h.db,turn,5)
  let payload
  const route=h.route({narrativePolicy:{NARRATIVE_MEMORY_ENABLED:false},fContext:{COMMERCIAL_INTELLIGENCE_ENABLED:false},
@@ -90,7 +90,9 @@ test("level four route sends Maya identity and current intent with authorized ol
  assert.match(system.content,/Maya/)
  assert.match(system.content,/Íntimos:/)
  assert.match(system.content,/las respuestas anteriores no fijan tu tono/)
- assert.ok(history.some(m=>m.role==='assistant'&&m.content.includes('Debo irme al hospital.')))
+ assert.ok(history.some(m=>m.role==='assistant'&&m.content.includes('Me gusta el jazz.')))
+ assert.ok(history.every(m=>m.role!=='assistant'||!m.content.includes('Debo irme al hospital.')))
+ assert.match(String((await h.db.execute('SELECT content FROM conversation_history WHERE id=?',[Number((await h.db.execute('SELECT assistant_message_id FROM chat_operations WHERE id=?',[turn.id])).rows[0].assistant_message_id)])).rows[0].content),/Debo irme al hospital/)
  assert.deepEqual(history.at(-1),{role:'user',content:message})
  assert.equal((await result.json()).level,4)
 })
@@ -331,4 +333,84 @@ test('all 72 identities keep their voice while shared intimate stages differ in 
   assert.match(immersiveStage(4)[language],/beso|kiss/)
   assert.match(immersiveStage(5)[language],/franqueza|candor/)
  }
+})
+
+const {projectImmersiveContext}=load('lib/immersive-scene.ts')
+const {originalChatSpan}=load('lib/chat-mode-context.ts')
+const {preference,resolveContentPolicy}=load('lib/content-policy.ts')
+const {validateVisualDelta}=load('lib/visual-context-protocol.ts')
+const {splitChatAuxiliary}=load('lib/chat-auxiliary-protocol.ts')
+const user=content=>({role:'user',content})
+const assistant=content=>({role:'assistant',content})
+
+test('an authorized scene change suppresses stale assistant logistics without removing historical facts or moving evidence',()=>{
+ for(const [before,work,latest,fact,obsolete] of [
+  ['Ya estamos en la oficina.','Estoy en el hospital. Debo volver al hospital. Me gusta el jazz. Ayer estuve en la oficina.','Dejamos el hospital. Estamos en el parque.','Me gusta el jazz.','Debo volver al hospital.'],
+  ['We are at the office.','I am at the office. I have to get back to work. I like jazz. Yesterday I visited the office.','We left the office. We are at the park.','I like jazz.','I have to get back to work.'],
+ ]){
+  const raw=[user(before),assistant(work),user(latest)],result=projectImmersiveContext(raw)
+  assert.equal(result.scene,'green park with trees')
+  assert.equal(result.sceneOrigin,'user_transition')
+  const sent=result.messages[1].content
+  assert.equal(sent.length,work.length)
+  assert.ok(sent.includes(fact))
+  assert.ok(sent.includes(work.slice(work.lastIndexOf(fact)+fact.length).trim()))
+  assert.ok(!sent.includes(obsolete))
+  assert.ok(!sent.includes(work.split('.')[0]))
+  assert.equal(raw[1].content,work)
+  assert.equal(result.messages[2],raw[2])
+  const factAt=work.indexOf(fact),span={turn:1,start:factAt,end:factAt+fact.length}
+  assert.deepEqual(originalChatSpan(span,sent,work),span)
+  assert.equal(originalChatSpan({turn:1,start:0,end:8},sent,work),undefined)
+ }
+})
+
+test('only an accepted character proposal or a user transition establishes the current scene',()=>{
+ for(const [proposal,yes,no] of [
+  ['Debo volver a la oficina. \u00bfY si vamos al jard\u00edn?','S\u00ed, vamos.','No, prefiero otra cosa.'],
+  ['I have to return to the office. Shall we go to the garden?','Yes, let\u2019s go.','No, I would rather not.'],
+ ]){
+  const raw=[assistant(proposal)]
+  assert.equal(projectImmersiveContext([...raw,user(no)]).scene,undefined)
+  const accepted=projectImmersiveContext([...raw,user(yes.replace('\u2019',"'"))])
+  assert.equal(accepted.scene,'garden')
+  assert.equal(accepted.sceneOrigin,'accepted_proposal')
+  assert.doesNotMatch(accepted.messages[0].content,/oficina|office/)
+ }
+ const change=projectImmersiveContext([user('Estamos en el jard\u00edn.'),assistant('Me gusta este sitio.'),user('Salimos del jard\u00edn.')])
+ assert.equal(change.scene,undefined)
+ assert.equal(change.sceneOrigin,'user_transition')
+})
+
+test('V requires supported spans and leaves D/F independently validated',()=>{
+ const turns=[assistant('Un tema anterior.'),user('Estamos en el parque. Env\u00edame una foto.')]
+ const reply='Te escucho.'
+ const choice={slot:'scene',value:{base:'green park with trees'},time:'current',subject:'both',negated:false,source:{turn:1,start:0,end:21}}
+ assert.ok(validateVisualDelta({v:1,ops:[choice]},turns,reply))
+ for(const source of [{turn:1,start:0,end:4},{turn:0,start:0,end:8},{turn:2,start:0,end:reply.length}]){
+  assert.equal(validateVisualDelta({v:1,ops:[{...choice,source}]},turns,reply),undefined)
+ }
+ const left=user('Salimos del parque.')
+ const stale={...choice,source:{turn:0,start:12,end:18}}
+ assert.equal(validateVisualDelta({v:1,ops:[stale]},[left],reply),undefined)
+ const photoAt=turns[1].content.indexOf('Env\u00edame'),end=turns[1].content.length
+ const f={v:1,fit:'yes',scene:null,source:{turn:1,start:photoAt,end}}
+ const invalid={v:1,ops:[{...choice,source:{turn:2,start:0,end:reply.length}}]}
+ const result=splitChatAuxiliary(reply+'<D:d>{"v":2,"seen":[0],"ops":[]}<F:f>'+JSON.stringify(f)+'<V:v>'+JSON.stringify(invalid),turns,'d','f','v')
+ assert.equal(result.reply,reply)
+ assert.ok(result.learning)
+ assert.deepEqual(JSON.parse(JSON.stringify(result.commercial?.source)),f.source)
+ assert.equal(result.visual,undefined)
+})
+
+test('quoted and third-party pacing do not lower the ceiling, while explicit and saved limits do',()=>{
+ for(const text of ['En la pel\u00edcula dijeron "solo amigos".','Ella dice que son solo amigos.','Mi amiga prefiere solo amistad.',"In the movie they say 'slow down'.",'They are just friends.','Me gusta la frase \u00absolo amigos\u00bb.']){
+  assert.equal(preference(text),null,text)
+  assert.equal(resolveContentPolicy(4,{latestText:text}).intensity,'MAXIMUM')
+  assert.equal(resolveContentPolicy(4,{latestText:text,rememberedPreference:'sfw'}).intensity,'NORMAL')
+ }
+ for(const [text,expected] of [['Solo amigos.','sfw'],['Quiero que quedemos solo amigos.','sfw'],['No flirting, please.','sfw'],['Can we slow down?','gentle'],['Prefiero menos intensidad.','gentle'],['Prefiero \u201csolo amistad\u201d.','sfw'],['En la pelicula dijeron \u201csolo amigos\u201d, pero yo prefiero menos intensidad.','gentle']]){
+  assert.equal(preference(text),expected,text)
+ }
+ assert.equal(resolveContentPolicy(4,{maximumLevel:1}).ceilingSource,'safety_fallback')
 })

@@ -7,7 +7,7 @@ import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commerc
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
-import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,readChatMoments} from '@/lib/chat-mode-context'
+import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,projectImmersiveContext,readChatMoments} from '@/lib/chat-mode-context'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
 import {consolidateFeedback} from '@/lib/narrative-feedback'
@@ -346,6 +346,8 @@ async function bl12_POST(request: Request) {
         : `${personality}\nUser name: ${JSON.stringify(user.first_name)}\n\n${genderRules}${photoNudge}${salesPrompt}${photoAcknowledgment}${vipUpsellPrompt}`
 
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
+    let ceilingSource=narrativePolicy.ceilingSource
+    let sceneOrigin:string='unconfirmed'
     let systemPrompt = withResponseBudget(buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt),profile,newLevel.level)
 
 
@@ -399,6 +401,7 @@ async function bl12_POST(request: Request) {
             messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:immersiveTurnText(m)})),{role:'user',content:message})
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
+            ceilingSource=policy.ceilingSource
             const identity=personalityAt(newLevel.level)
             systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)+(memory.enabled?'\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):'')
           }else{
@@ -406,6 +409,7 @@ async function bl12_POST(request: Request) {
             rhythmHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
+            ceilingSource='safety_fallback'
             const identity=personalityAt(newLevel.level)
             systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)
           }
@@ -437,14 +441,25 @@ async function bl12_POST(request: Request) {
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
       if(sensitiveCommercialContext(messages)){fNonce=undefined;commercialBlock='policy';if(fFrame)fFrame={...fFrame,eligible:false}}
       const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
-       const moments=memory?.enabled&&!memory.memory.paused?readChatMoments(rhythmHistory,memory.epoch):undefined
-       const visualContext=visualSnapshot?await modeVisualContext(db,tid,character_id,mode,visualSnapshot):{}
-       const localScene=moments?Object.fromEntries(Object.entries({...visualContext,...moments.scene}).filter(([,value])=>value!==null)):visualContext
-       if(relationship)try{
-         const view=await modeRelationshipContext(db,tid,character_id,mode,relationship,true)
-         const mood=moments?.emotion
-         systemPrompt+=relationshipInstruction(mood&&view?{...mood,familiarity:view.familiarity}:view,!!visualSnapshot)
-       }catch{/* Unverified relationship provenance is omitted. */}
+      const projection=projectImmersiveContext(messages)
+      sceneOrigin=projection.sceneOrigin
+      providerMessages.splice(0,providerMessages.length,...projection.messages)
+      const boundaryId=contextRows[projection.boundary]?.id
+      const changedThisTurn=projection.boundary===messages.length-1
+      const moments=memory?.enabled&&!memory.memory.paused
+        ?readChatMoments(rhythmHistory.filter(row=>!changedThisTurn&&(boundaryId===undefined||row.id>boundaryId)),memory.epoch):undefined
+      const visualContext=visualSnapshot?await modeVisualContext(db,tid,character_id,mode,visualSnapshot):{}
+      const compatible=projection.scene&&visualContext.scene?.base===projection.scene&&!changedThisTurn&&
+        (boundaryId===undefined||(visualSnapshot?.through??0)>boundaryId)
+      const localScene=projection.scene
+        ?{...(compatible?visualContext:{}),scene:{base:projection.scene}}
+        :{}
+      if(relationship)try{
+        const view=await modeRelationshipContext(db,tid,character_id,mode,relationship,true)
+        const mood=moments?.emotion
+        const currentView=view&&changedThisTurn?{...view,emotion:'neutral' as const,intensity:0,confidence:0}:view
+        systemPrompt+=relationshipInstruction(mood&&currentView?{...mood,familiarity:currentView.familiarity}:currentView,!!visualSnapshot)
+      }catch{/* Unverified relationship provenance is omitted. */}
        const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+'\nFor a user photo request, cite the full request in the current user turn, with the photo as its object. For a spontaneous photo, cite the character’s compatible present activity in the fictional scene. Camera talk and ambiguous interest are not photo requests.' : ''
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
         const generated=await generateCommercialChatResponse(messages,systemPrompt+mediaInstruction+(visualSnapshot?visualInstruction(vNonce,localScene):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
@@ -454,6 +469,10 @@ async function bl12_POST(request: Request) {
        const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
        responseText=generated.reply;delta=generated.delta
        }else responseText=await generateChatResponse(messages,systemPrompt,intensity,resources)
+      if(visualDelta){
+        const checked=validateVisualDelta(visualDelta,providerMessages,responseText)
+        visualDelta=checked&&{...checked,ops:checked.ops.filter(change=>change.slot!=='scene'||change.value===null||change.negated||change.value.base===projection.scene)}
+      }
       if(commercialSignal){
         const {turn}=commercialSignal.source
         const original=contextRows[turn]?.content
@@ -501,7 +520,7 @@ async function bl12_POST(request: Request) {
       ...(traceCommercial?{commercial_diagnostic:{code:commercialDiagnostic==='offer_unavailable'&&commercialSignal?'pending':commercialDiagnostic,reason:commercialBlock}}:{}),
       mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
-      learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence},
+      learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence,ceiling_source:ceilingSource,scene_origin:sceneOrigin},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
       next_level_at:getNextLevelThreshold(newLevel.level),photo_offer_available:false,...(NARRATIVE_MEMORY_ENABLED?{narrative_epoch:sourceEpoch}:{})})
     const published=await publishChat(db,operation,HOOK_MODE_MESSAGES)

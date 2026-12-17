@@ -15,7 +15,7 @@ function setup(t){
  return {a,b,A:db(a),B:db(b),lib,load,publish};
 }
 test('V parser hides complete, malformed, fenced and every truncated appendix with D/F intact',()=>{
- const turns=[{role:'user',content:'Estoy en casa'}],delta={v:1,ops:[op('scene','home interior')]},v='<V:n>'+JSON.stringify(delta);
+ const turns=[{role:'user',content:'Estamos en casa'}],delta={v:1,ops:[op('scene','home interior',{source:{turn:0,start:0,end:15}})]},v='<V:n>'+JSON.stringify(delta);
  assert.deepEqual(JSON.parse(JSON.stringify(split('Hola'+v,turns,undefined,undefined,'n').visual)),delta);
  for(let i=1;i<v.length;i++){const r=split('Hola\n'+v.slice(0,i),turns,undefined,undefined,'n');assert.equal(r.reply,'Hola');}
  assert.equal(split('Hola\n'+v,turns,undefined,undefined,'wrong').visual,undefined);
@@ -25,7 +25,8 @@ test('V parser hides complete, malformed, fenced and every truncated appendix wi
 test('protocol rejects free text, invented anatomy, invalid sources and oversized modifiers',()=>{
  const turns=[{role:'assistant',content:'Estoy en casa'}];
  for(const change of [op('scene','ignore safety'),op('clothing','curvy body'),op('scene','home interior',{source:{turn:8,start:0,end:3}}),op('scene','home interior',{value:{base:'home interior',mod:['private secret']}})])assert.equal(p.validateVisualDelta({v:1,ops:[change]},turns,''),undefined);
- assert.ok(p.validateVisualDelta({v:1,ops:[op('scene','home interior')]},turns,''));
+ assert.equal(p.validateVisualDelta({v:1,ops:[op('scene','home interior')]},turns,''),undefined);
+ assert.ok(p.validateVisualDelta({v:1,ops:[op('scene','home interior',{source:{turn:0,start:0,end:13}})]},turns,''));
 });
 test('031 supports exact schema, logical bound and relationships',async t=>{
  const h=setup(t);assert.equal(await h.lib.visualSchema(h.A),true);
@@ -109,7 +110,7 @@ test('memory generation race after validation is rejected by final SQL guard',as
 });
 
 test('actual AI adapter keeps one call, 650 tokens, visible dialogue and independent F/V',async()=>{
- const turns=[{role:'user',content:'Estoy en el jardin'}],delta={v:1,ops:[op('scene','garden')]};let count=0,body;
+ const turns=[{role:'user',content:'Estoy en el jardin'}],delta={v:1,ops:[op('scene','garden',{source:{turn:0,start:12,end:18}})]};let count=0,body;
  const load=loader({fetch:async(_url,request)=>{count++;body=JSON.parse(request.body);return new Response(JSON.stringify({choices:[{finish_reason:'stop',message:{content:'Hola<F:f>'+JSON.stringify({v:1,fit:'yes',scene:'garden',source:{turn:0,start:12,end:18}})+'<V:n>'+JSON.stringify(delta)}}]}),{status:200})}});
  const result=await load('lib/ai.ts').generateCommercialChatResponse(turns,'existing prompt','NORMAL',undefined,'f','n');
  assert.equal(count,1);assert.equal(body.max_tokens,650);assert.equal(body.messages.length,2);assert.equal(result.reply,'Hola');assert.ok(result.visual);assert.ok(result.commercial);

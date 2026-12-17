@@ -1,3 +1,4 @@
+export {projectImmersiveContext} from './immersive-scene'
 import {isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {createHash} from 'node:crypto'
 import {explicitFact,type Memory} from './narrative-memory-policy'
@@ -128,6 +129,8 @@ export function immersiveTurnText(row:Message) {
 export function originalChatSpan<T extends {turn:number;start:number;end:number}>(span:T,projected:string,original:string):T|undefined {
   if(projected===original)return span
   const quote=projected.slice(span.start,span.end)
+  if(!quote.trim())return
+  if(projected.length===original.length&&original.slice(span.start,span.end)===quote)return span
   const offset=original.indexOf(quote)
   if(!quote||offset<0||offset!==original.lastIndexOf(quote))return
   return {...span,start:offset,end:offset+quote.length}

@@ -14,6 +14,6 @@ export function relationshipChange(x:any,turns:readonly {role:string;content:str
 }
 export function relationshipInstruction(state:{emotion:Emotion;intensity:number;familiarity:number;confidence:number}|null,includeEvidence=true){
  const r=state?[EMOTIONS.indexOf(state.emotion),state.intensity,state.confidence,state.familiarity]:[0,0,0,0]
- const context='\nFiction CHARACTER R='+JSON.stringify(r)+' [mood,intensity,confidence,familiarity]. Personality first; vary expression. No real suffering, user diagnosis or purchase/absence pressure.'
+ const context='\nFiction CHARACTER R='+JSON.stringify(r)+' [mood,intensity,confidence,familiarity]. Past mood is a cue; current dialogue and relationship stage guide conduct. No real suffering, user diagnosis or purchase/absence pressure.'
  return context+(includeEvidence?' V3 optional e=[mood,intensity,replyTurn,start,end,confidence?], changed/new evidence only. mood=neutral,joy,curious,excited,surprised,calm,sad,worried,annoyed,affection,shy,playful(0..11);intensity/confidence=0..2. Omit uncertainty; dialogue first.':'')
 }

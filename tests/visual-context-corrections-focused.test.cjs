@@ -1,14 +1,16 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const {loader,dualModeStyle}=require('./helpers/narrative-memory-harness.cjs'),load=loader();
 const proto=load('lib/visual-context-protocol.ts'),split=load('lib/chat-auxiliary-protocol.ts').splitChatAuxiliary,compose=load('lib/runware-turbo-compositor.ts').composeTurboPrompt,profiles=load('lib/character-image-profiles.ts').CHARACTER_IMAGE_PROFILES;
-const turns=[{role:'assistant',content:'I am at the gym now.'}];
-const compact={v:2,o:[[0,2,[],0,0,0,[0,0,19]],[1,2,[0,8],0,0,0,[0,0,19]]]};
+const turns=[{role:'assistant',content:'I am at the gym now. I wear a blue fitted athletic top and leggings.'}];
+const compact={v:2,o:[[0,2,[],0,0,0,[0,0,19]],[1,2,[0,8],0,0,0,[0,20,turns[0].content.length]]]};
 test('compact wire normalizes subject/time/evidence/components and retains legacy contract',()=>{
  const parsed=proto.validateVisualDelta(compact,turns,'');
  assert.ok(parsed);assert.equal(parsed.v,1);assert.equal(parsed.ops[0].value.base,'gym interior');assert.deepEqual(JSON.parse(JSON.stringify(parsed.ops[1].value.mod)),['blue','fitted']);assert.equal(parsed.ops[0].subject,'character');assert.equal(parsed.ops[0].time,'current');
  assert.deepEqual(JSON.parse(JSON.stringify(proto.validateVisualDelta(parsed,turns,''))),JSON.parse(JSON.stringify(parsed)));
  for(const [subject,time] of [[1,1],[2,2],[3,3]]){const a=structuredClone(compact);a.o=[a.o[0]];a.o[0][3]=subject;a.o[0][4]=time;assert.ok(proto.validateVisualDelta(a,turns,''))}
- const cleared={v:2,o:[[0,-1,[],0,0,1,[0,0,19]]]};assert.equal(proto.validateVisualDelta(cleared,turns,'').ops[0].value,null);
+ const cleared={v:2,o:[[0,-1,[],0,0,1,[0,0,15]]]};
+ assert.equal(proto.validateVisualDelta(cleared,[{role:'assistant',content:'I left the gym.'}],'').ops[0].value,null);
+ assert.equal(proto.validateVisualDelta(cleared,turns,''),undefined);
 });
 test('compact wire rejects manipulated indices, free text, duplicate slots and invalid sources',()=>{
  const mutations=[

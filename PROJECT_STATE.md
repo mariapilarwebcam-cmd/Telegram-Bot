@@ -1,3 +1,11 @@
+## Fase 7 — Vigencia de escena y contexto inmersivo — 17/12/2026
+
+Candidato local sobre `01b843be36e4e1d685ea49255f4eb9d995fc0b0d`. La proyección de chat distingue transiciones establecidas por el usuario de propuestas del personaje y consolida una propuesta concreta cuando el siguiente turno la acepta. Ante un cambio de escena, descarta el estado visual incompatible y atenúa obligaciones y despedidas obsoletas del personaje manteniendo turnos, offsets UTF-16, texto del usuario y hechos históricos. El ánimo anterior orienta la continuidad dentro de la etapa. Persona, umbrales y cinco definiciones narrativas conservados. La corrección se aplica a los 72 personajes.
+
+V exige evidencia semántica con fragmentos válidos y vigentes. Una cita insuficiente no contamina un campo válido ni los apéndices D/F. Las restricciones personales y guardadas de intensidad se mantienen. Las alusiones citadas o atribuidas a terceros ya no se tratan automáticamente como una preferencia. El motivo del techo y el origen de la escena se guardan como códigos dentro de los metadatos internos existentes, sin texto privado adicional.
+
+No hay acceso autorizado a las seis operaciones reales de Maya. Nivel 4 a 64/90 se confirmó sobre el código, pero su techo real, perfil y procedencia de escena en Production siguen sin acreditarse. Las pruebas locales usan datos sintéticos y transporte simulado. Falta validar en Telegram tanto la progresión cualitativa como las escenas que se expresen de forma ambigua o fuera del vocabulario reconocido. Sin cambios de esquema, inferencias pagadas, commit, push ni despliegue. Fase 7 abierta. Fase 8 sin iniciar.
+
 ## Fase 7 — Progresión inmersiva global y confirmación de preferencias — 16/12/2026
 
 Candidato local sobre el SHA publicado `2f49bbc3e5f30f06a6783d35db9b8b4059850b03`. La tabla común ES/EN distingue curiosidad, complicidad, iniciativa romántica, sensualidad recíproca y mayor franqueza emocional. El prompt conserva hechos del historial y deja al usuario sus acciones y sentimientos. El turno actual determina qué parte del carácter o del oficio es pertinente. Sin cambios a los 72 perfiles, umbrales, presupuestos, memoria, consentimiento ni techo efectivo.
