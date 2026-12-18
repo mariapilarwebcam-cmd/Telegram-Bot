@@ -4,13 +4,13 @@ import {audioPreparationInstruction,parseAudioPreparation} from './audio-prepara
 import type {ConversationStyle} from './conversation-style'
 import {RESOURCE_LIMITS,CHAT_LEVEL_CHAR_LIMITS,type ChatResourceOptions,type TextUsage} from './chat-resource-policy'
 import {textUsage} from './chat-text-usage'
-import {splitChatAuxiliary} from './chat-auxiliary-protocol'
-import {withoutImmersiveProviderArtifacts} from './dialogue-format'
+import {presentImmersiveAuxiliary,splitChatAuxiliary,type AuxiliaryEvidence} from './chat-auxiliary-protocol'
+import {presentImmersiveReply,withoutImmersiveProviderArtifacts} from './dialogue-format'
 // lib/ai.ts
 
 import { getLevelFromMessages, type Intensity } from './levels'
 import { resolveContentPolicy, levelForIntensity, contentPolicyInstruction } from './content-policy'
-import {immersiveStage} from './immersive-progression'
+import {immersiveDialogueStage,immersiveProgressInstruction} from './immersive-progression'
 
 // ═══════════════════════════════════════════════════════════════
 // ✅ LÍMITE DE CARACTERES POR NIVEL (como Polybuzz)
@@ -24,16 +24,18 @@ function getCharLimit(level: number): number {
 export function getIntensity(messageCount: number, _isHookMode = false, maximumLevel?: number): Intensity {
   return resolveContentPolicy(getLevelFromMessages(messageCount).level, { maximumLevel }).intensity
 }
-export function buildSystemPrompt(language: 'es' | 'en', intensity: Intensity, level: number, characterPrompt: string): string {
-  const policy = resolveContentPolicy(level, { maximumLevel: levelForIntensity(intensity) })
-  const stage = immersiveStage(level)[language]
-  const boundaries = language === 'es'
-    ? 'Respeta consentimiento, negativas y techo vigente; si baja, conserva la confianza. La identidad da voz, la etapa orienta cercanía e iniciativa y el turno actual dirige la escena. Expresa opiniones y deseos propios cuando encajen. Conserva hechos del historial: las respuestas anteriores no fijan tu tono ni reactivan trabajo, cansancio o despedidas. El oficio entra cuando es pertinente. Las acciones y sentimientos del usuario le pertenecen. Sin excusas, horarios inventados ni presión.'
-    : 'Respect consent, refusals and the active ceiling; preserve trust when it is lower. Identity gives you a voice, the stage guides closeness and initiative, and the current turn drives the scene. Express your own opinions and desires when they fit. Keep established facts; previous replies do not set your tone or revive work, fatigue or goodbyes. Work comes up when relevant. Leave the user’s actions and feelings to them. No excuses, invented schedules or pressure.'
-  const shape = language === 'es'
-    ? 'Responde únicamente en español con la voz del personaje. Escribe diálogo natural y usa asteriscos solo para acciones. Enriquece acciones, gestos y sensaciones cuando la escena lo pida; sé conciso si basta. Toma decisiones propias y evita repetir gestos o despedidas. Cambia de tema o termina cuando lo pida el usuario. Máximo ' + getCharLimit(level) + ' caracteres.'
-    : 'Respond only in English in the character’s voice. Write natural dialogue and use asterisks only for actions. Enrich actions, gestures and sensory detail when the scene calls for it; stay concise when enough. Make your own choices and avoid repeated gestures or sign-offs. Change topic or end when the user asks. Maximum ' + getCharLimit(level) + ' characters.'
-  return [shape, stage, boundaries, characterPrompt, contentPolicyInstruction(policy.effectiveLevel, language)].join('\n\n')
+export function buildSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string,messageCount?:number,stableProtocol=''):string{
+  const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
+  const stage=immersiveDialogueStage(level,policy.effectiveLevel,language)
+  const shape=language==='es'
+    ? 'Solo español. Diálogo y acciones entre asteriscos. Varía el detalle según la escena, sin emojis, muletillas ni vocativos repetidos.'
+    : 'English only. Dialogue and actions in asterisks. Vary detail to suit the scene, without emojis, catchphrases or repeated names.'
+  const choices=language==='es'
+    ? 'Sigue el turno y la escena; tu identidad marca voz y decisiones. Usa los hechos comprobados y el ánimo vigente; las respuestas anteriores no fijan tu tono. Oficio e intereses solo si vienen al caso. No inventes recuerdos compartidos, horarios ni despedidas. Respeta negativas y deja al usuario sus acciones y sentimientos.'
+    : 'Follow the turn and scene; your identity shapes voice and choices. Use established facts and the current mood; previous replies do not set your tone. Work and hobbies only when relevant. Do not invent shared memories, schedules or farewells. Respect refusals and leave the user their actions and feelings.'
+  const progress=messageCount===undefined?'':immersiveProgressInstruction(level,messageCount,language)
+  const fallback=language==='es'?'Máximo '+getCharLimit(level)+' caracteres.':'Maximum '+getCharLimit(level)+' characters.'
+  return [shape,choices,characterPrompt,stableProtocol,stage,contentPolicyInstruction(policy.effectiveLevel,language),progress,fallback].filter(Boolean).join('\n\n')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -176,9 +178,7 @@ export async function generateAIResponse(
     const result = await tryGenerateWithModel(model, messages, systemPrompt, temperature)
 
     if (result.ok && result.text) {
-      let text = result.text
-      text = sanitizeAsterisks(text)
-      return text
+      return presentImmersiveReply(result.text).text
     }
 
     errors.push({ model, status: result.status, error: result.error })
@@ -188,31 +188,6 @@ export async function generateAIResponse(
   console.error('[ai]', { code:'all_models_failed', attempts:errors.length })
 
   throw new Error('ai_generation_unavailable')
-}
-
-// ✅ FIX: Lógica de comillas corregida para evitar fallos de formato
-function sanitizeAsterisks(text: string): string {
-  const lines = text.split('\n')
-  const cleaned = lines.map((line) => {
-    const trimmed = line.trim()
-    if (trimmed.startsWith('*') && trimmed.endsWith('*') && trimmed.length > 2) {
-      const inner = trimmed.slice(1, -1)
-      // Si no tiene comillas dobles, simples o angulares dentro, es una acción válida
-      if (!inner.includes('"') && !inner.includes("'") && !inner.includes('«') && !inner.includes('“')) {
-        return line
-      }
-    }
-    return line.replace(
-      /(\s)\*([^*\n]{1,30}?)\*(\s|,|\.|!|\?|$)/g,
-      (_match, before, word, after) => {
-        if (line.includes('"') || line.includes("'") || line.includes('«') || line.includes('“')) {
-          return `${before}${word}${after}`
-        }
-        return _match
-      }
-    )
-  })
-  return cleaned.join('\n')
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -581,25 +556,26 @@ async function generateDurableChat(
   return { text: result.text, finishReason: result.finishReason }
 }
 
+function durableImmersiveReply(result:{text:string;finishReason:string|null|undefined},messages:readonly {role:string;content:string}[],maxVisibleChars?:number,dNonce?:string,fNonce?:string,vNonce?:string,evidence?:AuxiliaryEvidence){
+ const parsed=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages,dNonce,fNonce,vNonce,undefined,false,evidence)
+ const presented=presentImmersiveAuxiliary(parsed,messages,maxVisibleChars,result.finishReason==='length')
+ if(!presented.reply)throw new ChatGenerationError('chat_provider_failed',!!parsed.reply&&(result.finishReason==='stop'||result.finishReason==='length'))
+ return presented
+}
+
 export async function generateChatResponse(
   messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity='NORMAL',options?:ChatResourceOptions
 ):Promise<string>{
   const result=await generateDurableChat(messages,systemPrompt,intensity,options)
-  const {reply}=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages)
-  if(!reply)throw new ChatGenerationError('chat_provider_failed',false)
-  return sanitizeAsterisks(reply)
+  return durableImmersiveReply(result,messages,options?.maxVisibleChars).reply
 }
 
-export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string,options?:ChatResourceOptions){
+export async function generateNarrativeChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,nonce?:string,options?:ChatResourceOptions,evidence?:AuxiliaryEvidence){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
- const parsed=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages,nonce,undefined)
- if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
- throw new ChatGenerationError('chat_provider_failed',false)
+ return durableImmersiveReply(result,messages,options?.maxVisibleChars,nonce,undefined,undefined,evidence)
 }
 
-export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions){
+export async function generateCommercialChatResponse(messages:Array<{role:string;content:string}>,systemPrompt:string,intensity:Intensity,dNonce?:string,fNonce?:string,vNonce?:string,options?:ChatResourceOptions,evidence?:AuxiliaryEvidence){
  const result=await generateDurableChat(messages,systemPrompt,intensity,options)
- const parsed=splitChatAuxiliary(withoutImmersiveProviderArtifacts(result.text),messages,dNonce,fNonce,vNonce)
- if(parsed.reply)return {...parsed,...(result.finishReason==='length'?{delta:undefined,learning:undefined,commercial:undefined,visual:undefined,relationship:undefined}:{}),reply:sanitizeAsterisks(parsed.reply)}
- throw new ChatGenerationError('chat_provider_failed',false)
+ return durableImmersiveReply(result,messages,options?.maxVisibleChars,dNonce,fNonce,vNonce,evidence)
 }

@@ -139,7 +139,7 @@ for(const profile of Object.keys(policy.RESOURCE_PROFILES))test('one mocked prov
  let calls=0,payload,observed;
  const ai=loader({fetch:async(_url,init)=>{calls++;payload=JSON.parse(init.body);return Response.json({model:'deepseek/deepseek-v4-flash-0731',provider:'LocalStub',choices:[{finish_reason:'length',message:{content:'Una respuesta natural.<D:d>{"v":2,"seen":[0],"ops":[]}<F:f>{"v":1,"fit":"no","scene":null,"source":{"turn":0,"start":0,"end":4}}<V:v>{"v":2,"o":['}}],usage:{prompt_tokens:400,completion_tokens:payload.max_tokens}})}})('lib/ai.ts');
  const cap=policy.completionBudget(profile,{D:true,F:true,V:true}),out=await ai.generateCommercialChatResponse([{role:'user',content:'Hola'}],'system','NORMAL','d','f','v',{profile,maxTokens:cap,onUsage:u=>observed=u});
- assert.equal(calls,1);assert.equal(out.reply,'Una respuesta natural.');assert.equal(out.learning,undefined);assert.equal(out.commercial,undefined);assert.equal(out.visual,undefined);assert.equal(payload.max_tokens,cap);assert(cap<=650);assert.equal(observed.profile,profile);
+ assert.equal(calls,1);assert.equal(out.reply,'Una respuesta natural.');assert.ok(out.learning);assert.equal(out.commercial?.fit,'no');assert.equal(out.visual,undefined);assert.equal(payload.max_tokens,cap);assert(cap>policy.completionBudget(profile,{D:false,F:false,V:false}));assert.equal(observed.profile,profile);
 });
 test('033 atomic installation preserves approved tables and exact validators reject altered feedback guards',async t=>{
  const {fixture:full}=require('./helpers/phase2-integrated-fixture.cjs'),h=full(t),before=h.a.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'").all().map(r=>({name:r.name,count:h.a.prepare('SELECT count(*) n FROM "'+r.name+'"').get().n}));
@@ -171,7 +171,7 @@ test('expired feedback is removed locally on the next due consolidation',async t
 
 for(const profile of Object.keys(policy.RESOURCE_PROFILES))test('complete combined D/F/V is parsed in one call at initial budget '+profile,async()=>{
  let calls=0;const text='Me gusta el jazz en la playa.',raw='Una respuesta natural y completa.<D:d>'+JSON.stringify({v:2,seen:[0],ops:[[0,0,text.length,'preference']]})+'<F:f>'+JSON.stringify({v:1,fit:'yes',scene:'sunset_beach',source:{turn:0,start:0,end:text.length}})+'<V:v>'+JSON.stringify({v:2,o:[]});
- assert(policy.estimatedTokens(raw)<policy.policyFor(profile).output);
+ assert(policy.estimatedTokens(raw)<policy.completionBudget(profile,{D:true,F:true,V:true}));
  const ai=loader({fetch:async()=>{calls++;return Response.json({choices:[{finish_reason:'stop',message:{content:raw}}]})}})('lib/ai.ts');
  const out=await ai.generateCommercialChatResponse([{role:'user',content:text}],'system','NORMAL','d','f','v',{profile,maxTokens:policy.completionBudget(profile,{D:true,F:true,V:true})});
  assert.equal(calls,1);assert.equal(out.reply,'Una respuesta natural y completa.');assert(out.learning);assert(out.commercial);assert(out.visual);

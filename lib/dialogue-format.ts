@@ -84,3 +84,63 @@ export function dialogueParts(visible:string,clean=cleanUnnarratedDialogue,strip
     return message===cleaned?cleaned:clean(message)
   }).filter(Boolean)
 }
+
+const emojiSequence=String.raw`(?:\p{RGI_Emoji}|\p{Emoji_Presentation}|[#*0-9]\u20e3)(?:\u200d(?:\p{RGI_Emoji}|\p{Emoji_Presentation}))*`
+// Match empty action wrappers too, without touching balanced prose or dialogue.
+let visibleEmoji:RegExp|undefined
+
+// Keep a complete leading beat when the provider or the visible cap interrupts a reply.
+function completeImmersivePrefix(text:string,maximum:number,interrupted:boolean){
+ let units=0,complete=0
+ let action='',quote=''
+ const closing:Readonly<Record<string,string>>={'"':'"','\u00ab':'\u00bb','\u201c':'\u201d'}
+ for(const match of text.matchAll(/\*+|[\s\S]/gu)){
+  const token=match[0],start=match.index!,end=start+token.length
+  units+=[...token].length
+  if(units>maximum)return text.slice(0,complete).trimEnd()
+  if(action){
+   if(token===action){action='';complete=end}
+   continue
+  }
+  if(quote){
+   if(token===quote){quote='';complete=end}
+   continue
+  }
+  if(token==='*'||token==='**'){action=token;continue}
+  if(closing[token]){quote=closing[token];continue}
+  if(/[.!?\u2026]/u.test(token)&&(!text[end]||/[\s"'\u00bb\u201d*]/u.test(text[end])))complete=end
+  if(token==='\n'&&text[end]==='\n')complete=end
+ }
+ if(interrupted||action||quote)return text.slice(0,complete).trimEnd()
+ return text
+}
+
+export function presentImmersiveReply(original:string,maximum=Infinity,interrupted=false){
+ const edits:{start:number;end:number;replacement:string}[]=[]
+ // Kept lazy because historical presentation also imports this module in older WebViews.
+ visibleEmoji??=new RegExp('(?<!\\*)\\*[ \\t]*(?:'+emojiSequence+'[ \\t]*)+\\*(?!\\*)|'+emojiSequence,'gv')
+ for(const match of original.matchAll(visibleEmoji)){
+  let start=match.index!
+  const end=start+match[0].length
+  const prefix=original.slice(edits.at(-1)?.end??0,start)
+  const following=original.slice(end)
+  const joinsWords=/[\p{L}\p{N}]$/u.test(prefix)&&/^[\p{L}\p{N}]/u.test(following)
+  if(/^(?:[ \t,.;!?]|$)/.test(following))start-=prefix.match(/[ \t]+$/)?.[0].length??0
+  edits.push({start,end,replacement:joinsWords?' ':''})
+ }
+ let content='',cursor=0
+ for(const edit of edits){content+=original.slice(cursor,edit.start)+edit.replacement;cursor=edit.end}
+ content+=original.slice(cursor)
+ const leading=content.length-content.trimStart().length
+ const trimmed=content.trim()
+ const nonEmpty=edits.length&&!/[\p{L}\p{N}\p{S}]/u.test(trimmed.replace(/\*/g,''))?'':trimmed
+ const text=completeImmersivePrefix(nonEmpty,maximum,interrupted)
+ return {text,mapSpan<T extends {start:number;end:number}>(span:T):T|undefined{
+  const {start,end}=span
+  if(start<0||end>original.length||end<=start||edits.some(edit=>start<edit.end&&end>edit.start))return
+  const removedBefore=edits.filter(edit=>edit.end<=start).reduce((sum,edit)=>sum+edit.end-edit.start-edit.replacement.length,0)
+  const first=start-removedBefore-leading,last=first+end-start
+  if(first<0||last>text.length||text.slice(first,last)!==original.slice(start,end))return
+  return {...span,start:first,end:last}
+ }}
+}

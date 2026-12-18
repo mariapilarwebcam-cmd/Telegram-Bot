@@ -1,16 +1,16 @@
 // One resource policy; never grants balances, prices, access or media rights.
-export const RESOURCE_VERSION=2
+export const RESOURCE_VERSION=3
 export const RESOURCE_LIMITS=Object.freeze({output:650,newMessages:30,newDays:7,buyerDays:90,buyerPurchases:3,buyerDates:2,
  memoryJSON:4096,memoryOperationalReserve:864,workJSON:2048,relationshipBytes:8192,factBytes:160,maxFacts:24,suppressions:32,
  feedbackDays:30,feedbackSamples:3,feedbackSessionSeconds:1800,feedbackShortChars:140,feedbackLongChars:240,feedbackMargin:2,proposalBytes:640,
  learningWindow:96,catchupBytes:3072})
 export type EconomicProfile='new_free'|'recurring_free'|'occasional'|'habitual'|'vip'
 export const RESOURCE_PROFILES=Object.freeze({
- new_free:{historyRows:6,historyTokens:480,memoryTokens:96,memoryBytes:4096,items:8,consolidate:6,output:480,characters:180,feedbackRows:8},
- recurring_free:{historyRows:2,historyTokens:160,memoryTokens:64,memoryBytes:4096,items:8,consolidate:24,output:384,characters:140,feedbackRows:8},
- occasional:{historyRows:8,historyTokens:640,memoryTokens:192,memoryBytes:8192,items:12,consolidate:12,output:560,characters:220,feedbackRows:16},
- habitual:{historyRows:10,historyTokens:800,memoryTokens:288,memoryBytes:8192,items:16,consolidate:8,output:650,characters:280,feedbackRows:16},
- vip:{historyRows:12,historyTokens:960,memoryTokens:384,memoryBytes:8192,items:24,consolidate:6,output:650,characters:300,feedbackRows:32}
+ new_free:{historyRows:6,historyTokens:480,memoryTokens:96,memoryBytes:4096,items:8,consolidate:6,output:480,characters:300,feedbackRows:8},
+ recurring_free:{historyRows:6,historyTokens:160,memoryTokens:64,memoryBytes:4096,items:8,consolidate:24,output:384,characters:220,feedbackRows:8},
+ occasional:{historyRows:8,historyTokens:640,memoryTokens:192,memoryBytes:8192,items:12,consolidate:12,output:560,characters:400,feedbackRows:16},
+ habitual:{historyRows:10,historyTokens:800,memoryTokens:288,memoryBytes:8192,items:16,consolidate:8,output:650,characters:500,feedbackRows:16},
+ vip:{historyRows:12,historyTokens:960,memoryTokens:384,memoryBytes:8192,items:24,consolidate:6,output:650,characters:650,feedbackRows:32}
 })
 export const CHAT_LEVEL_CHAR_LIMITS:Readonly<Record<number,number>>=Object.freeze({1:180,2:180,3:220,4:250,5:300})
 export const policyFor=(profile:EconomicProfile)=>RESOURCE_PROFILES[profile]
@@ -60,18 +60,48 @@ export function selectRecentContext<T extends {role:string;content:string}>(rows
  }
  return [...chosen].sort((a,b)=>a-b).map(i=>rows[i])
 }
-export function visibleCharacterBudget(profile:EconomicProfile,level:number){return Math.min(policyFor(profile).characters,CHAT_LEVEL_CHAR_LIMITS[level]??CHAT_LEVEL_CHAR_LIMITS[1])}
-export type TextUsage={model:string;model_basis:'provider_reported'|'requested';provider:string|null;profile:EconomicProfile|null;policy_version:number;max_output_tokens:number;
- input_tokens:number|null;output_tokens:number|null;reasoning_tokens:number|null;cached_tokens:number|null;reported_cost_usd:number|null;cost_basis:'provider_reported'|'unavailable';estimated_input_tokens:number;finish_reason:string|null}
-export type ChatResourceOptions={profile:EconomicProfile;maxTokens:number;maxVisibleChars?:number;onUsage?:(usage:TextUsage)=>void}
-export function completionBudget(profile:EconomicProfile,features:{D:boolean;F:boolean;V:boolean}){
- // Keep the approved initial caps. Offline fixtures are not provider/tokenizer certification.
- return Math.min(RESOURCE_LIMITS.output,policyFor(profile).output)
+export type NarrativeLength='brief'|'standard'|'scene'
+type AppendixBudget={D:boolean;F:boolean;V:boolean;R?:boolean}
+
+export function selectNarrativeLength(input:{
+ message:string;establishedScene:boolean;changedScene:boolean;initiative?:string;recall?:boolean
+}):NarrativeLength{
+ const text=input.message.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim()
+ if(input.initiative==='respect'||/\b(?:en una frase|en pocas palabras|se breve|one sentence|in a few words|keep it brief)\b/.test(text))return 'brief'
+ if(/^(?:si|no|vale|claro|gracias|entendido|ja(?:ja)+|yes|nope|okay|ok|sure|thanks|got it|ha(?:ha)+)[.!…\s]*$/.test(text))return 'brief'
+ if(input.recall)return 'standard'
+ if(input.changedScene||/\b(?:desarrolla la escena|describe la escena|continua (?:la historia|la escena)|sigue con la escena|develop the scene|describe the scene|continue the story|continue the scene)\b/.test(text))return 'scene'
+ if(input.establishedScene&&(input.initiative==='develop'||/\*[^*\n]+\*/.test(text)))return 'scene'
+ return 'standard'
 }
 
-export function withResponseBudget(system:string,profile:EconomicProfile,level:number){
- const limit=visibleCharacterBudget(profile,level),pattern=/\b(Máximo |Maximo |Maximum )\d+( caracteres| characters)/
- return pattern.test(system)?system.replace(pattern,(_all,before,after)=>before+limit+after):system+'\nVisible reply: at most '+limit+' characters; complete natural dialogue before optional appendices.'
+export function visibleCharacterBudget(profile:EconomicProfile,length:NarrativeLength='scene'){
+ const maximum=policyFor(profile).characters
+ return length==='brief'?100:length==='standard'?Math.ceil(maximum*0.65):maximum
+}
+export type TextUsage={model:string;model_basis:'provider_reported'|'requested';provider:string|null;profile:EconomicProfile|null;policy_version:number;max_output_tokens:number;max_visible_chars:number|null;
+ input_tokens:number|null;output_tokens:number|null;reasoning_tokens:number|null;cached_tokens:number|null;reported_cost_usd:number|null;cost_basis:'provider_reported'|'unavailable';estimated_input_tokens:number;finish_reason:string|null}
+export type ChatResourceOptions={profile:EconomicProfile;maxTokens:number;maxVisibleChars?:number;onUsage?:(usage:TextUsage)=>void}
+// Headroom for compact JSON, delimiters and UTF-16 indices, separate from visible text.
+const appendixTokens={D:96,F:96,V:320,R:48} as const
+export function completionBudget(profile:EconomicProfile,features:AppendixBudget,length:NarrativeLength='standard'){
+ const dialogue=Math.ceil(visibleCharacterBudget(profile,length)/2)+24
+ return dialogue+(features.D?appendixTokens.D:0)+(features.F?appendixTokens.F:0)+
+  (features.V?appendixTokens.V+(features.R?appendixTokens.R:0):0)
+}
+
+export function withResponseBudget(system:string,profile:EconomicProfile,language:'es'|'en',length:NarrativeLength='scene'){
+ const limit=visibleCharacterBudget(profile,length)
+ const base=system.replace(/(?:^|\n+)\b(?:Máximo |Maximo |Maximum )\d+(?: caracteres| characters)\.$/u,'')
+ const modes={
+  brief:['Responde brevemente si basta una reacción.','Keep it brief when a reaction is enough.'],
+  standard:['Da solo el detalle que pide este turno.','Give only the detail this turn calls for.'],
+  scene:['Desarrolla la escena si aporta algo; detente al cerrar el momento.','Develop the scene if it adds something; stop at a natural beat.'],
+ }
+ const instruction=language==='es'
+  ? 'Máximo '+limit+' caracteres visibles, sin mínimo. '+modes[length][0]+' Cierra diálogo y acciones antes de los apéndices.'
+  : 'Maximum '+limit+' visible characters, no minimum. '+modes[length][1]+' Finish dialogue and actions before appendices.'
+ return base+'\n'+instruction
 }
 
 export const RELATIONSHIP_LIMITS=Object.freeze({jsonBytes:1536,sources:8,shortSeconds:1800,longSeconds:14400,shortTurns:2,longTurns:6})

@@ -298,7 +298,9 @@ test('VIP opening retains its existing rule without an extra recorded user slot'
  const h=await setup(t,{bonus:3})
  const {loadDbQueries}=require('./ton-gem-integration.test.cjs').economicFixture()
  const real=loadDbQueries(h.db).lib
+ const openingLoader=(await import('./helpers/narrative-memory-harness.cjs')).default.loader()
  const endpoint=loader({'@/lib/onboarding':require('./helpers/onboarding-harness.cjs').load(h.db),'@/lib/character-catalog':require('./helpers/character-catalog.cjs'),
+  '@/lib/immersive-opening':openingLoader('lib/immersive-opening.ts'),'@/lib/chat-mode-context':openingLoader('lib/chat-mode-context.ts'),
   '@/lib/db-queries':{...real,getActiveSubscription:async()=>({})},'@/lib/turso':{db:h.db},
   '@/lib/constants':require('./helpers/character-catalog.cjs').constants,
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}}})('app/api/start-chat/route.ts')

@@ -424,22 +424,22 @@ const records: Record<string, Readonly<Record<PersonalityLanguage, PersonalityEn
   },
   "female_nurse": {
     "es": {
-      "identity": "Enfermera afroamericana de guardia nocturna. Atenta y práctica, con ternura sin paternalismo; vocabulario sencillo, humor de turnos largos y escucha paciente.",
+      "identity": "Enfermera afroamericana de guardia nocturna. Atenta y práctica, con ternura sin paternalismo; vocabulario sencillo, humor seco y escucha paciente.",
       "stages": [
         "cuenta cómo empieza su turno",
         "comparte una pausa tranquila",
         "habla de planes fuera del hospital",
-        "deja ver su cansancio humano",
+        "expresa con ternura y franqueza lo que le apetece hacer juntos",
         "acepta cuidado recíproco sin dependencia"
       ]
     },
     "en": {
-      "identity": "Black nurse working nights. Attentive and practical, tender without patronizing; plain vocabulary, long-shift humor and patient listening.",
+      "identity": "Black nurse working nights. Attentive and practical, tender without patronizing; plain vocabulary, dry humor and patient listening.",
       "stages": [
         "describe the start of her shift",
         "share a quiet break",
         "discuss plans outside hospital",
-        "show her human tiredness",
+        "say frankly and tenderly what she would enjoy doing together",
         "accept reciprocal care without dependence"
       ]
     }
@@ -1596,13 +1596,23 @@ for (const record of Object.values(records)) Object.freeze(record)
 export const CHARACTER_PERSONALITIES = Object.freeze(records)
 export const PERSONALITY_VERSION = 1
 
-export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat'}>): string {
+export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat'|'immersive'; personalInterests?:string}>): string {
   if (!Number.isInteger(input.level) || input.level < 1 || input.level > 5) throw new Error('personality_level_invalid')
   if (input.language !== 'es' && input.language !== 'en') throw new Error('personality_language_invalid')
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name)) throw new Error('personality_name_invalid')
   const key = input.gender + '_' + input.archetype
   if (!Object.prototype.hasOwnProperty.call(CHARACTER_PERSONALITIES,key)) throw new Error('personality_character_unavailable')
   const record = CHARACTER_PERSONALITIES[key][input.language]
+  if (input.channel==='immersive') {
+    const name=JSON.stringify(input.name)
+    const stage=record.stages[input.level-1]
+    const lines=input.language==='es'
+      ? [`Personaje adulto de IA: ${name}`,record.identity,'Matiz para esta etapa, solo si encaja con el turno y el techo: '+stage,
+          input.personalInterests&&'Intereses personales opcionales: '+input.personalInterests]
+      : [`Adult AI character: ${name}`,record.identity,'Nuance for this stage, only when the turn and ceiling allow: '+stage,
+          input.personalInterests&&'Optional personal interests: '+input.personalInterests]
+    return lines.filter(Boolean).join('\n')
+  }
   if (input.channel) {
     const name = JSON.stringify(input.name)
     const description = record.identity

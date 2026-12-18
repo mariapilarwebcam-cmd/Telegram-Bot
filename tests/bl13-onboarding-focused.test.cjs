@@ -59,7 +59,8 @@ test('new selection without valid onboarding preserves the active character and 
 test('already-active owned selection replays without onboarding mutation or another character',async t=>{const h=fixture(t);h.native.exec('UPDATE user_characters SET is_active=1 WHERE id=1');const r=await select(h)(request({gender:'female',archetype:'model'}));assert.equal(r.status,200);assert.equal((await r.json()).character_id,1);assert.equal(user(h).age_verified,0);assert.equal(h.native.prepare("SELECT count(*) n FROM user_characters WHERE telegram_id='u'").get().n,2)})
 
 function opening(h){return base.compile('app/api/start-chat/route.ts',{
- '@/lib/conversation-language':require('./helpers/narrative-memory-harness.cjs').loader()('lib/conversation-language.ts'),
+ '@/lib/conversation-language':styleLoader('lib/conversation-language.ts'),
+ '@/lib/chat-mode-context':styleLoader('lib/chat-mode-context.ts'),'@/lib/immersive-opening':styleLoader('lib/immersive-opening.ts'),
  '@/lib/conversation-style':styleLoader('lib/conversation-style.ts'),'@/lib/chat-history-presentation':styleLoader('lib/chat-history-presentation.ts'),
  '@/lib/onboarding':h,'@/lib/turso':{db:h.db},'@/lib/constants':require('./helpers/character-catalog.cjs').constants,
  '@/lib/db-queries':{getCharacter:async()=>h.native.prepare('SELECT * FROM user_characters WHERE id=1').get(),ensureUser:async()=>user(h),getActiveSubscription:async()=>null,getActivePass:async()=>null},
@@ -70,8 +71,10 @@ test('published opening remains recoverable with an incomplete historical profil
 test('new opening follows conversation language while an existing opening remains frozen',async t=>{
  const h=fixture(t);complete(h);h.native.exec("UPDATE users SET language='es',bonus_gems=2,conversation_style='immersive' WHERE telegram_id='u'")
  const p=require('./helpers/narrative-memory-harness.cjs').loader()('lib/linguistic-preferences.ts'),preferences=await p.saveLinguisticPreferences(h.db,'u',p.defaultLinguisticPreferences('en'))
- const response=await opening(h)(request({character_id:1})),body=await response.json();assert.equal(response.status,200,JSON.stringify(body));const c=h.native.prepare('SELECT * FROM user_characters WHERE id=1').get(),constants=require('./helpers/character-catalog.cjs').constants
- assert.equal(body.response,constants.renderOpeningLine(constants.OPENING_LINES[c.archetype].en,c.character_name,c.gender,'female'))
+ const response=await opening(h)(request({character_id:1})),body=await response.json();assert.equal(response.status,200,JSON.stringify(body));const c=h.native.prepare('SELECT * FROM user_characters WHERE id=1').get()
+ const {immersiveOpening}=styleLoader('lib/immersive-opening.ts'),input={owner:'u',characterId:1,gender:c.gender,archetype:c.archetype,name:c.character_name,userGender:'female'}
+ assert.equal(body.response,immersiveOpening({...input,language:'en'}))
+ assert.notEqual(body.response,immersiveOpening({...input,language:'es'}))
  const before=h.native.prepare('SELECT * FROM conversation_history ORDER BY id').all(),resources=balances(h)
  await p.saveLinguisticPreferences(h.db,'u',{...preferences,language:'es'});const replay=await opening(h)(request({character_id:1}));assert.equal((await replay.json()).already_started,true);assert.deepEqual(h.native.prepare('SELECT * FROM conversation_history ORDER BY id').all(),before);assert.deepEqual(balances(h),resources)
 })

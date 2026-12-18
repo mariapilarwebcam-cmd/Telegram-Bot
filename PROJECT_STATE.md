@@ -1,3 +1,112 @@
+## Fase 7 — Citas verificables para D/F y veto de tarjetas — 18/12/2026
+
+En el candidato local de `work/immersive-phase-a` sobre `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`, los nuevos formatos D/F v3 piden una cita literal y el índice de la fuente. El servidor obtiene sus rangos UTF-16 solo cuando aparece una vez en la fuente autorizada. Rechaza citas inventadas, parciales por debajo de una palabra, repetidas o superpuestas a redacciones. F comprueba además el mismo rango en el turno original autorizado si hubo proyección. La salida se traduce a los contratos de coordenadas existentes antes de validar, usar o persistir la evidencia. Se siguen aceptando los protocolos anteriores. Los recibos de aprendizaje conservan su esquema v2 y no guardan la cita del modelo. Se preservan los vetos, la procedencia, las barreras de memoria, la elegibilidad y la única inferencia por turno.
+
+El control previo a la publicación suprime la tarjeta ante expresiones como «no me gusta improvisar imágenes así», incluidas las solicitudes fotográficas resueltas en servidor. También aplica antes del recorte del diálogo. La salida visible del personaje se conserva y el diagnóstico comercial mantiene el código de política existente.
+
+Validación local con 98 pruebas focalizadas aprobadas y una nueva comprobación de publicación de D por la ruta, incluida en la repetición final de 12 pruebas de F. TypeScript, ESLint frente a la base oficial y git diff --check. El cumplimiento real de los nuevos apéndices no se midió en este ajuste. DeepSeek 0731 y A–F conservados. Sin inferencias pagadas, commit, push ni despliegue. Fase 8 sin iniciar.
+
+## Fase 7 — Ajuste focalizado tras las 32 inferencias de fase G — 18/12/2026
+
+El candidato solicitó ocho D y catorce F sin que el proveedor emitiera ninguno. Los turnos finalizaron con `stop` y margen de salida. En la base, S2 emitió F con JSON mal formado y sin diálogo. S3 emitió JSON válido con una cita de un carácter en un turno anterior que no respaldaba la petición actual. Se distingue la omisión de D de los errores de formato y evidencia, conservando el estado histórico `invalid` y la recuperación de fuentes pendientes. Se explicitan el diálogo primero y la respuesta de protocolo cuando se solicite un apéndice. La consolidación determinista previa de declaraciones permanece vigente.
+
+Una petición de foto inequívoca y compatible con el vocabulario conocido se certifica con el fragmento exacto del turno y el mismo validador. Conserva la admisión comercial, la verificación de disponibilidad, el consentimiento, los vetos, la negativa del personaje y la publicación idempotente. F se mantiene para oportunidades espontáneas, peticiones mixtas y casos que requieren interpretación. La petición de una foto de otra ubicación mantiene la escena vigente. Se reconoce la llegada narrativa de Malik en presente como posible evidencia de F sin confundirla con un traslado propuesto.
+
+La voz de Maya conserva el oficio, con humor seco y franqueza personal en Íntimos en lugar de una instrucción centrada en el cansancio. El avance intranivel orienta conductas concretas en ES/EN dentro del mismo techo. Comprobaciones locales focalizadas con transporte simulado, TypeScript, ESLint frente al SHA oficial y git diff --check. El plan en `FASE-G-COMPARACION-INMERSIVA.md` propone hasta siete llamadas y US$0.006, con 0731 y 1017 en el mismo endpoint de Wafer para los dos casos de protocolo. La mejora de cumplimiento del modelo y el resultado narrativo quedan pendientes de autorización y prueba. Sin inferencias nuevas, commits, push ni despliegues. Fase 8 sin iniciar.
+
+## Fase 7 — Resultado real de la fase G — 18/12/2026
+
+Completadas 32 inferencias reales, 16 por versión, con DeepSeek 0731 y Wafer `wafer/us`, en SQLite sintético aislado. Base oficial `05eb6d0e42d7bb5473b58f79e41903ee2ed91728` y candidato A–F en `work/immersive-phase-a`. Coste total confirmado de US$0.0020662308 frente a US$0.03. Base: 20.220 tokens de entrada, 521 de salida y 1.151 ms medios del proveedor. Candidato: 20.802 de entrada, 593 de salida y 1.166 ms. Cero tokens de razonamiento informados y cero reintentos.
+
+El candidato recordó el acuerdo del mapa y la ubicación de la llave que la base no recuperó. Ambas versiones recordaron la biblioteca y el café tras reabrir. En el candidato persistieron referencias laborales, detalles sin respaldo y un cambio de ubicación al hablar de una foto. El progreso intranivel llegó al prompt, con una diferencia cualitativa insuficiente en la muestra. Ningún brazo publicó ofertas, incluida la oportunidad espontánea K3. La base recibió solo el apéndice F en S2 y dejó la operación en revisión; S3 se ejecutó desde la bifurcación prevista sin repetir S2.
+
+Expediente con las 32 respuestas originales y visibles, tokens, costes y latencias en `.local-test-tmp/phase-g-comparison-20261218/CONVERSACIONES-REALES.md`. Sin cambios funcionales, generación multimedia, commit, push ni despliegue. Fase 7 abierta para evaluación del resultado. Fase 8 sin iniciar.
+
+## Fase 7 — Ensayo de la comparación inmersiva — 18/12/2026
+
+Se ejecutaron ambos brazos con SQLite sintético y transporte simulado, con 16 turnos HTTP 200 por versión. Seraphina obtuvo HTTP 403 sin VIP en el guion inicial y se habilitó solo una suscripción sintética para completar sus turnos. Maya y Seraphina quedaron en VIP y Malik en gratuito recurrente. Se conservó la restricción comercial de la aplicación.
+
+En el candidato, el prompt incluyó la pista de Malik, la biblioteca tras reabrir el chat de Maya, el acuerdo pendiente del viernes y el avance dentro de Íntimos de 0 % a 64 %. En esa muestra la base no incorporó esos elementos de la misma forma. La recuperación reprodujo el mismo mensaje sin repetir la llamada simulada. Las 32 respuestas visibles quedaron sin emojis. El candidato validó las dos solicitudes de Seraphina en el parser F; la llegada de Malik en K3 obtuvo `f_invalid` en ambos brazos. El catálogo y la preparación comercial se simularon. La calidad narrativa real, la transacción comercial pareada y la latencia del proveedor siguen sin acreditarse.
+
+Se consultó el catálogo público de DeepSeek 0731 en OpenRouter. Wafer anuncia dos tarifas, US$0.0458/US$0.27 y US$0.13/US$0.23 por millón de tokens de entrada/salida. Con el reparto ajustado de 22 turnos VIP y 10 gratuitos, el escenario de dimensionamiento estimado equivale a US$0.00970 o US$0.01669 según el endpoint. No se pudo garantizar un máximo facturado de US$0.010 y no se realizaron inferencias reales. El informe y las capturas completas están en `.local-test-tmp/phase-g-comparison-20261218`. Sin cambios funcionales, commits, push ni despliegues. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 — Fase G de comparación inmersiva — 18/12/2026
+
+Preparación local en `work/immersive-phase-a` con A–F y base oficial `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`. E acreditó 115 pruebas en tres tandas. F acreditó 109 en otro conjunto focalizado y reprodujo cinco fallos históricos en la base oficial. Siguen activas las 32 pruebas propias de A–E. Pasaron las 25 de A–D que F no volvió a ejecutar, sin omisiones ni pendientes. Las siete de E ya pasaron dentro de F.
+
+El guion en `FASE-G-COMPARACION-INMERSIVA.md` fija los fixtures, turnos y criterios para Maya, Malik y Seraphina en ES/EN, con VIP y gratuito recurrente. Propone un máximo de 32 inferencias y US$0.010, con coste estimado de US$0.00339 a tarifas históricas. La comprobación offline de los 16 mensajes confirmó escena, recuperación, niveles, perfiles y clasificación comercial. La acotación seguida de una petición indirecta en una sola línea conserva la ambigüedad observada en la base. Quedan pendientes el ensayo completo del guion por la ruta con transporte simulado y la autorización de gasto antes de conectar el proveedor real. Sin cambios funcionales, llamadas pagadas, commit, push ni despliegue. Fase 7 abierta. Fase 8 sin iniciar.
+
+## Fase 7 — Fase F de ofertas fotográficas contextuales — 18/12/2026
+
+Candidato local en `work/immersive-phase-a`, con base oficial `05eb6d0e42d7bb5473b58f79e41903ee2ed91728` y las fases A–E conservadas. El detector ES/EN y F usan la misma clasificación para solicitudes voluntarias. F acepta una cita parcial únicamente si incluye el sustantivo fotográfico completo dentro de una petición comprobada del turno vigente, conservando los desplazamientos UTF-16 del texto original. Las referencias ambiguas y las negativas no habilitan ofertas fotográficas.
+
+Las oportunidades espontáneas necesitan evidencia compatible con la escena vigente. La ruta considera actividades recientes del personaje y llegadas que el usuario establece de forma efectiva. Una propuesta o un traslado aceptado no acredita una llegada. Se descartan escenas anteriores al cambio y se comparte el vocabulario de escenas con la preparación del catálogo. La petición explícita de un audio no habilita la ventana de una foto espontánea.
+
+La invitación se publica después de verificar el catálogo o la disponibilidad del flujo de generación. La frase varía de forma estable por personaje y mensaje, y la tarjeta de foto conserva su acción sin repetir la invitación. La presentación histórica y los costes conservan el flujo existente. Cuando hay un pase de fantasía se preserva su acción dedicada y se evita crear una invitación fotográfica que la interfaz ocultaría. El token fotográfico mantiene su ruta de generación. Los motivos de descarte se conservan en metadatos internos de la operación sin añadir citas, texto privado ni campos para el cliente.
+
+Validación local con proveedores simulados. Pasaron 109 comprobaciones, incluidas las seis nuevas de fase F, la concurrencia de ofertas y la separación de ventanas desde dos conexiones SQLite. TypeScript y `git diff --check` correctos. ESLint sin diagnósticos nuevos en diez archivos. Cinco fallos de la suite comercial histórica se reprodujeron de forma idéntica en la base oficial en una copia aislada. Cuatro fixtures no resuelven `acquired-messages` y uno obtiene `generate` donde espera `pool` para una clave Turbo.
+
+Queda pendiente comprobar en Telegram la naturalidad de las invitaciones y la interpretación del proveedor de peticiones indirectas poco habituales. Sin inferencias pagadas, migraciones, commit, push ni despliegue. Fase 7 abierta. Fase 8 y fase G sin iniciar.
+
+
+## Fase 7 — Fase E de presupuesto narrativo — 18/12/2026
+
+Candidato local en `work/immersive-phase-a`, base oficial `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`, con las fases A–D conservadas. La longitud utiliza intención, escena y director con tres opciones. Reacción breve hasta 100 caracteres, respuesta estándar hasta el 65 % del máximo del perfil redondeado hacia arriba y desarrollo de escena hasta el máximo del perfil. El techo no exige una longitud mínima ni modifica el nivel, el tono autorizado o los permisos. El límite de salida reserva tokens para el diálogo y solo para los apéndices solicitados. R recibe reserva adicional únicamente cuando está presente V.
+
+El recorte conserva un tramo completo, evita publicar acciones o citas abiertas y no altera el historial. Los apéndices completos conservan sus validadores aunque otro apéndice se trunque. V/R pierden la evidencia que queda fuera del texto publicado. Una negativa a las fotos presente antes del recorte conserva su efecto. Si un resultado conocido queda vacío, se usa la restitución idempotente existente. El prompt coloca identidad, instrucciones estables y diccionario V antes del progreso, los datos del turno y los identificadores variables. No se presupone un acierto de caché ni se pide una ruta distinta al proveedor.
+
+Estimación local de A–E frente al SHA oficial con 30 casos, seis por perfil (ES/EN, tres longitudes). Se mantuvo el mismo texto simulado de salida y los mismos apéndices elegibles para ambas versiones. Los perfiles gratuitos se midieron sin D/V/R y los perfiles de pago con memoria y evidencia visual habilitadas en la muestra. F se incluyó en las respuestas estándar y de escena. Se usó el estimador del proyecto de bytes UTF-8 divididos por tres, más la sobrecarga de mensajes de chat. Tarifas históricas de referencia de US$0.0458 de entrada y US$0.27 de salida por millón de tokens, sin descuentos de caché.
+
+| Perfil | Máx. visible | Tope oficial de salida | Tope de escena E sin apéndices / con D/F/V/R | Entrada media oficial → A–E | Salida media simulada | US$ por 1.000 turnos oficial → A–E |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| recurring_free | 220 | 384 | 134 / 694 | 1.415 → 1.450 | 47,3 | 0,07759 → 0,07917 |
+| new_free | 300 | 480 | 174 / 734 | 1.404 → 1.405 | 47,3 | 0,07708 → 0,07711 |
+| occasional | 400 | 560 | 224 / 784 | 2.377 → 2.324 | 88,3 | 0,13270 → 0,13028 |
+| habitual | 500 | 650 | 274 / 834 | 2.399 → 2.346 | 88,8 | 0,13385 → 0,13142 |
+| vip | 650 | 650 | 349 / 909 | 2.424 → 2.371 | 88,8 | 0,13500 → 0,13256 |
+
+Pasaron 115 pruebas focalizadas, incluidas siete nuevas de fase E, las regresiones de A–D, la apertura y la compatibilidad de apéndices. TypeScript y git diff --check correctos. ESLint dio cero diagnósticos nuevos en los archivos comprobados frente a la base oficial.
+
+El tope con cuatro apéndices indica la capacidad técnica y no concede acceso a ellos. No se midió la longitud que elegirá el proveedor real, la latencia, la frecuencia de cortes ni el ahorro por caché. Sin cambios a precios, beneficios, consentimiento, niveles o condiciones de fotografías. Sin nuevas llamadas, migraciones, commit, push ni despliegue. Fase 7 abierta. Fase 8 y fase F sin iniciar.
+
+## Fase 7 — Fase D de dirección narrativa inmersiva — 18/12/2026
+
+Candidato local en `work/immersive-phase-a`, sobre `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`, con las fases A, B y C. El director usa la operación y el historial autorizado para sugerir cómo abrir el siguiente turno. Detecta repeticiones recientes de estructura, gesto y pregunta, y ajusta la iniciativa al personaje, al avance, al ánimo acreditado, a la escena y a la petición actual. Ante límites, despedidas o solicitudes de menor intensidad, orienta a atenderlos sin añadir otra propuesta. Sin rotaciones, cuotas ni inferencias adicionales.
+
+Las aperturas nuevas admiten variantes estables en ES/EN, reutilizan la identidad editorial y los intereses individuales, y preservan la transacción y la apertura publicada. Las acciones intercaladas conservan los asteriscos y se renderizan también en las vistas previas con diálogo primero. La presentación nueva retira emojis Unicode sin modificar el historial. D y F mantienen las citas de los turnos de entrada, y solo se trasladan a la salida los rangos V/R cuyo texto permanece intacto. Una respuesta completa que queda sin texto se restituye por el mecanismo económico existente y el reintento no vuelve a cobrar ni llama al proveedor.
+
+Pasaron 86 pruebas de regresión de las fases A–D, incluidas siete nuevas de fase D, y 11 pruebas focalizadas de apertura. TypeScript y git diff --check correctos. La simulación local de 1.152 contextos en ES/EN estima entre 20 y 67 tokens adicionales de entrada para la indicación del director, con una media de 43. Se mantienen los presupuestos de salida, la economía, los permisos de memoria y el sistema comercial de fotografías. Falta valorar la variedad y naturalidad en Telegram con autorización para usar el proveedor real.
+
+Sin migraciones, inferencias pagadas, commit, push ni despliegue. Fase 7 abierta. Fase 8 y fase E sin iniciar.
+
+## Fase 7 — Fase C de personalidad y progresión inmersiva — 18/12/2026
+
+Candidato local en `work/immersive-phase-a`, base publicada `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`. Se conservan las fases A y B. El chat incorpora la identidad editorial y solo la etapa individual que corresponde al nivel ganado. Los 72 perfiles conservan sus voces y etapas originales. Cada uno añade intereses opcionales propios en ES/EN, subordinados al tema actual y a los hechos establecidos. El oficio aporta carácter cuando es pertinente. Se mantiene el estilo inmersivo sin emojis en las instrucciones, sin filtrar ni reescribir el texto publicado.
+
+La familiaridad se gradúa dentro de los intervalos existentes. En Íntimos, 40/90 indica el inicio y 72/90 representa un avance interno del 64 %. El nivel final permite mayor familiaridad sin crear una meta nueva. El consentimiento y el techo efectivo rigen la conducta aunque la relación tenga más recorrido. Cuando el techo baja, el texto general conserva el nivel y la confianza con una pauta acorde al tono permitido. El turno sigue recibiendo el estado relacional, los recuerdos autorizados y la escena vigente. Conservados los presupuestos de salida, umbrales, economía y preparación multimedia.
+
+Pasaron 79 pruebas focalizadas, incluidas cinco nuevas de fase C y la cobertura estructural de 720 combinaciones de personaje, idioma y nivel. Se actualizó la aserción de techo reducido para exigir el texto de familiaridad en vez de la pauta de intensidad plena. TypeScript y git diff --check correctos. La comparación de los prompts base con el SHA publicado estima entre 102 y 126 tokens de entrada menos por turno con el techo completo, sin incluir historial ni apéndices. La calidad percibida, el cumplimiento sin emojis y los tokens reales siguen pendientes de validación en Telegram con autorización.
+
+Sin migraciones, inferencias pagadas, commit, push ni despliegue. Fase 7 abierta. Fase 8 y fase D sin iniciar.
+
+## Fase 7 — Fase B de continuidad y escena inmersiva — 18/12/2026
+
+Candidato local en `work/immersive-phase-a`, base publicada `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`. La fase A permanece incluida. La continuidad de escena interpreta señales ES/EN respaldadas por el diálogo y las acciones. Distingue la ubicación y actividad vigentes, acciones realizadas, propuestas, acuerdos de traslado y llegadas. Las referencias históricas, hipótesis y citas no cambian el escenario. Un traslado aceptado no prueba que haya ocurrido. Las afirmaciones del personaje no establecen por sí solas una nueva ubicación.
+
+Turso conserva marcas de procedencia en los metadatos de las operaciones. La escena se reconstruye solo con turnos publicados y sus mensajes originales autorizados, sin copiar texto al registro. El orden de admisión impide que una respuesta antigua publicada tarde sustituya una ubicación más reciente. El borrado o la redacción de la transición vigente invalida la ubicación en vez de reactivar otra anterior. Se revalida el ámbito por cuenta, personaje, modo y generación de privacidad. El contexto de escena cabe en 360 caracteres y se aplica al chat inmersivo de todos los perfiles, incluido `recurring_free`, sin habilitar memoria avanzada ni reutilizar la escena como autorización visual.
+
+Pasaron 72 pruebas focalizadas, incluidas siete de fase B. Las dos comprobaciones del fixture histórico de chat casual devuelven el mismo HTTP 503 en el candidato y en el SHA oficial. TypeScript y ESLint contra la base oficial sin diagnósticos nuevos. La reconstrucción anterior al despliegue depende del historial autorizado disponible. Las expresiones ambiguas se dejan sin confirmar. Quedan pendientes la calidad de interpretación en Telegram y la latencia sobre historiales reales extensos.
+
+Sin migraciones, inferencias pagadas, commit, push ni despliegue. Fase 7 abierta. Fase 8 y fase C sin iniciar.
+
+## Fase 7 — Fase A de historial y memoria inmersiva — 18/12/2026
+
+Trabajo local en `work/immersive-phase-a`, basado en el SHA oficial `05eb6d0e42d7bb5473b58f79e41903ee2ed91728`. El perfil `recurring_free` admite hasta seis mensajes históricos con el presupuesto existente de 160 tokens estimados. Se conserva la regla previa de mantener íntegro el último intercambio completo. El incremento de historial queda acotado a cuatro filas y a la parte disponible de ese presupuesto. Con US$0.0458 por millón de tokens de entrada como referencia histórica y cuatro tokens estimados adicionales por fila, el techo conservador es aproximadamente US$0.0081 por mil turnos elegibles. No es una medición de uso real.
+
+La ruta activa de `narrative-learning` guarda las declaraciones explícitas reconocidas al publicar el turno. Conserva la consolidación de D y mantiene sus candidatos inferidos pendientes de confirmación. Nueva recuperación léxica ES/EN por conceptos y preguntas de recuerdo, con preferencia por evidencia concreta, límites explícitos y abstención cuando falten datos. Las propuestas se etiquetan como pendientes. Para presentar una propuesta como acuerdo o un acontecimiento del personaje como compartido se conservan la cita publicada y la aceptación o corroboración explícita del siguiente turno del usuario, con alcance por cuenta, personaje y modo. Los acuerdos no se cierran automáticamente. Sin cambios de esquema, acceso comercial a memoria, límites de salida, economía ni multimedia.
+
+Pasaron 49 pruebas focalizadas, incluidas seis nuevas, con SQLite local y proveedores simulados. Se verificaron el presupuesto de historial, la recuperación concreta ES/EN, las correcciones, los acuerdos, la revocación del consentimiento, la concurrencia y el aislamiento histórico. TypeScript y git diff --check correctos. ESLint en siete archivos dio cero diagnósticos nuevos frente a la base oficial. La calidad de recuperación en una conversación real y el coste efectivo de entrada quedan pendientes de una validación autorizada. Sin inferencias pagadas, cambios remotos, commit, push ni despliegue. Fase 7 abierta. Fase 8 y fase B sin iniciar.
+
 ## Fase 7 — Vigencia de escena y contexto inmersivo — 17/12/2026
 
 Candidato local sobre `01b843be36e4e1d685ea49255f4eb9d995fc0b0d`. La proyección de chat distingue transiciones establecidas por el usuario de propuestas del personaje y consolida una propuesta concreta cuando el siguiente turno la acepta. Ante un cambio de escena, descarta el estado visual incompatible y atenúa obligaciones y despedidas obsoletas del personaje manteniendo turnos, offsets UTF-16, texto del usuario y hechos históricos. El ánimo anterior orienta la continuidad dentro de la etapa. Persona, umbrales y cinco definiciones narrativas conservados. La corrección se aplica a los 72 personajes.

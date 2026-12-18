@@ -1,4 +1,5 @@
 import {visualSceneFromText} from './visual-context-protocol'
+import type {NarrativeScene} from './immersive-scene-state'
 
 type Turn = Readonly<{role:string;content:string}>
 type Scene = NonNullable<ReturnType<typeof visualSceneFromText>>
@@ -36,22 +37,24 @@ function currentScene(content:string,previous?:Turn) {
  return null
 }
 
-export function projectImmersiveContext(turns:readonly Turn[]) {
+export function projectImmersiveContext(turns:readonly Turn[],durable?:Pick<NarrativeScene,'location'|'departed'>) {
  let anchor:{scene:Scene|undefined;work:boolean;accepted:boolean}|null=null, boundary=-1
  for(let i=0;i<turns.length;i++)if(turns[i].role==='user'){
   const cue=currentScene(turns[i].content,turns[i-1])
   if(cue){anchor=cue;boundary=i}
  }
  const current=plain(turns.at(-1)?.content??'')
- const keepLogistics=boundary===turns.length-1?!!anchor?.work:!!anchor?.work||workplace.test(current)&&!pastOrSpeculative.test(current)
+ const durablePlace=durable?.location&&visualSceneFromText(durable.location)
+ const keepLogistics=durable?.location?workplace.test(normalize(durable.location)):
+  durable?.departed?false:boundary===turns.length-1?!!anchor?.work:!!anchor?.work||workplace.test(current)&&!pastOrSpeculative.test(current)
  const messages=turns.map((turn,i)=>{
   if(turn.role!=='assistant')return turn
   const content=turn.content.replace(parts,(span:string)=>{
    const text=normalize(span)
    if(negated.test(text)||pastOrSpeculative.test(text))return span
    const priorScene=visualSceneFromText(text)
-   const stalePlace=i<boundary&&presentLocation.test(text)&&
-     (priorScene?priorScene!==anchor?.scene:workplace.test(text)&&!anchor?.work)
+   const stalePlace=presentLocation.test(text)&&(!!durablePlace&&!!priorScene&&priorScene!==durablePlace||i<boundary&&
+     (priorScene?priorScene!==anchor?.scene:workplace.test(text)&&!anchor?.work))
    const oldWork=workplace.test(text)&&(logistics.test(text)||presentLocation.test(text)||presentWork.test(text))
    if(!stalePlace&&(keepLogistics||!departure.test(text)&&!oldWork))return span
    return ' '.repeat(span.length)

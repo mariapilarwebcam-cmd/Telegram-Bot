@@ -6,18 +6,20 @@ import {recordProactiveActivity} from '@/lib/proactive-activity'
 import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commercial-followups'
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
-import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,completionBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
+import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,selectNarrativeLength,completionBudget,visibleCharacterBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
 import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,projectImmersiveContext,readChatMoments} from '@/lib/chat-mode-context'
+import {advanceNarrativeScene,emptyNarrativeScene,narrativeSceneInstruction,sceneCues} from '@/lib/immersive-scene-state'
+import {makeSceneReceipt,readNarrativeScene,scenePersistenceAllowed} from '@/lib/immersive-scene-storage'
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
 import {consolidateFeedback} from '@/lib/narrative-feedback'
 import {readVisualState,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
-import {visualInstruction,validateVisualDelta,type VisualDelta} from '@/lib/visual-context-protocol'
+import {visualInstruction,validateVisualDelta,visualSceneFromText,visualProtocol,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
-import {declinesPhotoDelivery,sensitiveCommercialContext,fInstruction,immersivePhotoIntent,validateCommercialSignal,type CommercialSignal,type CommercialDiagnostic,type CommercialBlockReason} from '@/lib/commercial-signals'
+import {declinesPhotoDelivery,sensitiveCommercialContext,fInstruction,commercialPhotoScene,explicitPhotoSignal,immersivePhotoIntent,resolveImmersivePhotoScene,validateCommercialSignal,type CommercialSignal,type CommercialDiagnostic,type CommercialBlockReason} from '@/lib/commercial-signals'
 import {NARRATIVE_MEMORY_ENABLED,generationOf,injectMemory,needsModel} from '@/lib/narrative-memory-policy'
-import {readMemory,readMemoryPrivacy,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type State,type Batch} from '@/lib/narrative-memory'
+import {readMemory,readMemoryPrivacy,persistPace,filterRecentMemory,admitMemoryProvider,prepareBatch,applyBatch,afterPublishedMemory,type ScenePrivacy,type State,type Batch} from '@/lib/narrative-memory'
 import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
 import { withPrivateRoute } from '@/lib/private-route'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
@@ -60,7 +62,11 @@ import {
 } from '@/lib/levels'
 import { generateChatResponse, generateCommercialChatResponse, generateNarrativeChatResponse, getIntensity, buildSystemPrompt } from '@/lib/ai'
 import { effectiveConversationStyle } from '@/lib/conversation-style'
-import { composeCharacterPersonality } from '@/lib/character-personalities'
+import {composeCharacterPersonality,CHARACTER_PERSONALITIES} from '@/lib/character-personalities'
+import {immersivePersonalInterests} from '@/lib/immersive-personal-interests'
+import {immersiveDirectionInstruction,planImmersiveDirection} from '@/lib/immersive-director'
+import {immersiveFamiliarity} from '@/lib/immersive-progression'
+import {asksForChatMemory} from '@/lib/narrative-memory-selection'
 import { preference,resolveContentPolicy } from '@/lib/content-policy'
 
 export const maxDuration = 60
@@ -213,7 +219,7 @@ async function bl12_POST(request: Request) {
     let memoryPrivacy:Awaited<ReturnType<typeof readMemoryPrivacy>>=null
     let sourceEpoch:string|null=null
     let batch:Batch|null=null
-    let learningFrame:LearningFrame|null=null,learningDelta:LearningDelta|undefined,usage:TextUsage|undefined
+    let learningFrame:LearningFrame|null=null,learningDelta:LearningDelta|undefined,learningFailure:'missing'|'format'|'evidence'|undefined,usage:TextUsage|undefined
     let delta:Delta|undefined
     let reservation
     try{
@@ -313,11 +319,11 @@ async function bl12_POST(request: Request) {
     messages.push({ role: 'user', content: message })
 
     const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: memory?.enabled?sortedHistory.filter((m:any)=>m.id>memory!.memory.pace_source):sortedHistory, maximumLevel:advancedMemory&&memoryUnavailable?1:undefined, rememberedPreference:memory?.enabled?memory.memory.pace:undefined })
-    const personalityAt = (level: number) => composeCharacterPersonality({
-      gender: character.gender, archetype: character.archetype, name: character.character_name,
-      language: lang, level, channel: 'chat',
+    const personality=composeCharacterPersonality({
+      gender:character.gender,archetype:character.archetype,name:character.character_name,
+      language:lang,level:newLevel.level,channel:'immersive',
+      personalInterests:immersivePersonalInterests(character.gender+'_'+character.archetype,lang),
     })
-    const personality = personalityAt(newLevel.level)
     const genderRules = buildGenderRules(user.gender, character.gender, lang)
 
     const learned = await getLearnedTriggers()
@@ -327,8 +333,8 @@ async function bl12_POST(request: Request) {
       : '\nDo not claim to have, generate or send photos. Do not invent photo offers or reminders: the system publishes them after verifying content and preferences. Respect refusal of photos and continue without pressure.'
     const photoIntent=immersivePhotoIntent(message)
     const photoAcknowledgment=photoIntent!=='positive'?'':lang==='es'
-      ? '\nReconoce la petición de foto en el diálogo. No anuncies una entrega ni inventes una negativa. Mantén cualquier límite justificado.'
-      : '\nAcknowledge the photo request in dialogue. Do not announce delivery or invent a refusal. Keep any justified boundary.'
+      ? '\nReconoce la petición sin prometer entrega. El lugar de la foto es su tema. Continúa en la escena vigente salvo que el usuario establezca un traslado. Mantén cualquier límite justificado.'
+      : '\nAcknowledge the request without promising delivery. The photo location is its subject. Stay in the current scene unless the user establishes a move. Keep any justified boundary.'
 
     let vipUpsellPrompt = ''
     if (shouldUpsellVip) {
@@ -338,45 +344,49 @@ async function bl12_POST(request: Request) {
           : `\n\n⚠️ SYSTEM NOTE: The user has spent ${Math.floor(spend7d)} gems this week. Naturally and suggestively mention that with a VIP subscription they can review whether VIP benefits fit their usage, without promising savings or unlimited photos. (Don't force it, just make it feel like a good deal).`
     }
 
-    const photoNudge = '' // Reminders are now durable, structured and frequency-limited.
-
     const characterPrompt =
       lang === 'es'
-        ? `${personality}\nNombre del usuario: ${JSON.stringify(user.first_name)}\n\n${genderRules}${photoNudge}${salesPrompt}${photoAcknowledgment}${vipUpsellPrompt}`
-        : `${personality}\nUser name: ${JSON.stringify(user.first_name)}\n\n${genderRules}${photoNudge}${salesPrompt}${photoAcknowledgment}${vipUpsellPrompt}`
+        ? `${personality}\nNombre del usuario: ${JSON.stringify(user.first_name)}\n\n${genderRules}${salesPrompt}`
+        : `${personality}\nUser name: ${JSON.stringify(user.first_name)}\n\n${genderRules}${salesPrompt}`
 
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
     let ceilingSource=narrativePolicy.ceilingSource
     let sceneOrigin:string='unconfirmed'
-    let systemPrompt = withResponseBudget(buildSystemPrompt(lang, intensity, newLevel.level, characterPrompt),profile,newLevel.level)
-
-
-    if(memory?.enabled&&sourceEpoch===memory.epoch)systemPrompt+='\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile)
+    let memoryPrompt=memory?.enabled&&sourceEpoch===memory.epoch?await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):''
     let commercialSignal:CommercialSignal|undefined
     const audioExplicit=/\b(?:quiero|want|send|mandame|enviame)\b[^.!?]{0,40}\b(?:audio|voice|voz)\b/i.test(message)
     let commercialDiagnostic:CommercialDiagnostic='preflight_blocked'
     let commercialBlock:CommercialBlockReason|undefined
     let fFrame:Awaited<ReturnType<typeof mediaPreflight>>=null
+    const photoExplicit=photoIntent==='positive'
     try{
-     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,photoIntent==='positive'||audioExplicit)
+     fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,photoExplicit||audioExplicit)
      if(!fFrame?.eligible)commercialBlock=fFrame?.reason??'schema'
     }catch{commercialBlock='schema' /* Optional 035 never prevents ordinary dialogue. */}
-    if(fFrame&&vipUpsellPrompt)systemPrompt=systemPrompt.replace(vipUpsellPrompt,'')
+    const turnCommercialPrompt=photoAcknowledgment+(fFrame?'':vipUpsellPrompt)
     let fHints=''
     let photosReady=false,audioReady=false
+    let photoBlock:CommercialBlockReason|undefined
     if(fFrame?.eligible)try{
-     photosReady=photoIntent!=='negative'&&!fFrame.state.blocked.includes('photo')&&await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
-     audioReady=(photoIntent!=='positive'||audioExplicit)&&!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character,languageContext)
-      const sensitive=sensitiveCommercialContext(messages)
-      if(!photosReady&&!audioReady||sensitive){
-        commercialBlock=sensitive?'policy':photoIntent==='negative'||fFrame.state.blocked.includes('photo')?'preference':'storage'
-        fFrame={...fFrame,eligible:false}
-      }
-     else fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
-
+     photoBlock=photoIntent==='negative'||fFrame.state.blocked.includes('photo')?'preference':
+       !natural&&photoIntent==='ambiguous'?'request_ambiguous':
+       !natural&&audioExplicit&&!photoExplicit&&fFrame.spontaneousEligible!==true?fFrame.spontaneousReason??'cooldown':undefined
+     if(!photoBlock&&!await (await import('@/lib/commercial-events')).commercialPhotoStorageReady())photoBlock='storage'
+     photosReady=!photoBlock
+     audioReady=(!photoExplicit||audioExplicit)&&!fFrame.state.blocked.includes('audio')&&await audioCommercialReady(character,languageContext)
+     const sensitive=sensitiveCommercialContext(messages)
+     if(!photosReady&&!audioReady||sensitive){
+      commercialBlock=sensitive?'policy':photoBlock??'storage'
+      fFrame={...fFrame,eligible:false}
+     }else{
+      if(photoIntent!=='none'&&photoBlock)commercialBlock=photoBlock
+      fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
+     }
      if(nextUserMsgCount%12===0){await matureCommercialExposures(db,tid,character_id);await synchronizeAudioCommerce(db,tid,character_id)}
     }catch{fFrame=null;commercialBlock='schema'}
     let fNonce=COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible?randomUUID():undefined
+    let photoContext:string|undefined
+    let spontaneousScene=false
     let relationship:RelationshipSnapshot|null=null,relationshipDelta:EmotionalChange|undefined
     let visualSnapshot:VisualSnapshot|null=null,visualDelta:VisualDelta|undefined
     const vNonce=randomUUID()
@@ -387,10 +397,18 @@ async function bl12_POST(request: Request) {
     let providerHistory=sortedHistory
     const providerMessages=messages
     let rhythmHistory=authorizedModeHistory
+    let scenePrivacy:ScenePrivacy|null=memory??memoryPrivacy
+    let resumedScene:Awaited<ReturnType<typeof readNarrativeScene>>|undefined
+    const loadScene=async(tx:Parameters<typeof readNarrativeScene>[0],privacy:ScenePrivacy|null)=>{
+      scenePrivacy=privacy
+      if(!natural&&!memoryUnavailable&&rawHistory.length)try{
+        resumedScene=await readNarrativeScene(tx,tid,character_id,privacy)
+      }catch{/* History and the current turn remain available if optional continuity cannot be read. */}
+    }
     try{
 
       if(advancedMemory){
-        const admitted=await admitMemoryProvider(db,memory,async (tx,current)=>{try{relationship=await readRelationship(tx,tid,character_id,currentUserMsgCount,current)}catch{relationship=null}return beginChatProvider(tx,operation!)},{user_id:tid,character_id})
+        const admitted=await admitMemoryProvider(db,memory,async (tx,current)=>{try{relationship=await readRelationship(tx,tid,character_id,currentUserMsgCount,current)}catch{relationship=null}if(current||!memory)await loadScene(tx,current);return beginChatProvider(tx,operation!)},{user_id:tid,character_id})
         started=admitted.started
         if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==memory.revision):!!admitted.current)){
           batch=null;memory=admitted.current
@@ -402,16 +420,14 @@ async function bl12_POST(request: Request) {
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
             ceilingSource=policy.ceilingSource
-            const identity=personalityAt(newLevel.level)
-            systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)+(memory.enabled?'\n'+await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):'')
+            memoryPrompt=memory.enabled?await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):''
           }else{
             sortedHistory=[]
             rhythmHistory=[]
             messages.splice(0,messages.length,{role:'user',content:message})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,1)
             ceilingSource='safety_fallback'
-            const identity=personalityAt(newLevel.level)
-            systemPrompt=withResponseBudget(buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt.replace(personality,()=>identity)),profile,newLevel.level)
+            memoryPrompt=''
           }
         }
       }else if(NARRATIVE_MEMORY_ENABLED&&rawHistory.length){
@@ -419,6 +435,7 @@ async function bl12_POST(request: Request) {
         try{
           const currentPrivacy=await readMemoryPrivacy(tx,tid,character_id)
           if(JSON.stringify(currentPrivacy)!==JSON.stringify(memoryPrivacy))throw Error('memory_privacy_changed')
+          await loadScene(tx,currentPrivacy)
           started=await beginChatProvider(tx,operation)
           await tx.commit()
         }catch(error){await tx.rollback().catch(()=>{});throw error}
@@ -431,47 +448,88 @@ async function bl12_POST(request: Request) {
 
       // Project only after the memory admission check, using the same authorized rows.
       contextRows=providerHistory=sortedHistory
-      if(languageContext.instruction)systemPrompt+='\n'+languageContext.instruction
+      let turnContext=turnCommercialPrompt+(memoryPrompt?'\n'+memoryPrompt:'')+(languageContext.instruction?'\n'+languageContext.instruction:'')
       if(!natural&&/\b(?:regalos?|obsequios?|gifts?|outfits?|atuendos?)\b/i.test(message))try{
         const {confirmedOutfitGiftContext}=await import('@/lib/gift-events')
-        systemPrompt+=await confirmedOutfitGiftContext(db,{userId:tid,characterId:character_id},message,lang)
+        turnContext+=await confirmedOutfitGiftContext(db,{userId:tid,characterId:character_id},message,lang)
       }catch{/* An unavailable gift record never becomes a delivery claim. */}
-       if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);if(learningFrame)systemPrompt+=learningInstruction(learningFrame.nonce,learningFrame.sources)}catch{/* Optional extraction never causes another provider attempt. */}
+       if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);}catch{/* Optional extraction never causes another provider attempt. */}
        if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory)}catch{/* Optional context never prevents ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
       if(sensitiveCommercialContext(messages)){fNonce=undefined;commercialBlock='policy';if(fFrame)fFrame={...fFrame,eligible:false}}
-      const resources:ChatResourceOptions={profile,maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot}),onUsage:value=>{usage=value}}
-      const projection=projectImmersiveContext(messages)
+      const localPhotoSignal=!natural&&!audioExplicit&&COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible&&photosReady
+        ?explicitPhotoSignal(messages):undefined
+      if(localPhotoSignal)fNonce=undefined
+      let previousScene=resumedScene?.scene??emptyNarrativeScene()
+      if(!natural&&!memoryUnavailable&&scenePersistenceAllowed(scenePrivacy)&&!resumedScene?.hasRecords){
+        // Published turns before deployment have no receipt. Reuse only the already authorized history.
+        const original=new Map(rawHistory.map(row=>[row.id,row.content]))
+        for(const row of rhythmHistory)if(row.role==='user'&&row.id>(scenePrivacy?.memory.feedbackFloor??0)&&original.get(row.id)===row.content)
+          previousScene=advanceNarrativeScene(previousScene,sceneCues(row.content,'user')).scene
+      }
+      const liveScene=advanceNarrativeScene(previousScene,sceneCues(message,'user'),resumedScene?.proposal?.text)
+      if(!natural)turnContext+=narrativeSceneInstruction(liveScene.scene)
+      const projection=projectImmersiveContext(messages,natural?undefined:liveScene.scene)
       sceneOrigin=projection.sceneOrigin
       providerMessages.splice(0,providerMessages.length,...projection.messages)
       const boundaryId=contextRows[projection.boundary]?.id
-      const changedThisTurn=projection.boundary===messages.length-1
+      const changedThisTurn=liveScene.boundary||projection.boundary===messages.length-1
+      const photoSetting=liveScene.scene.location?commercialPhotoScene(liveScene.scene.location):
+        liveScene.scene.departed||changedThisTurn||liveScene.scene.route?.agreed?null:undefined
+      spontaneousScene=!natural&&photoIntent==='none'&&!!photoSetting
       const moments=memory?.enabled&&!memory.memory.paused
-        ?readChatMoments(rhythmHistory.filter(row=>!changedThisTurn&&(boundaryId===undefined||row.id>boundaryId)),memory.epoch):undefined
+        ?readChatMoments(rhythmHistory.filter(row=>!changedThisTurn&&(boundaryId===undefined||row.id>boundaryId)&&row.id>(resumedScene?.through??0)),memory.epoch):undefined
       const visualContext=visualSnapshot?await modeVisualContext(db,tid,character_id,mode,visualSnapshot):{}
-      const compatible=projection.scene&&visualContext.scene?.base===projection.scene&&!changedThisTurn&&
-        (boundaryId===undefined||(visualSnapshot?.through??0)>boundaryId)
-      const localScene=projection.scene
-        ?{...(compatible?visualContext:{}),scene:{base:projection.scene}}
+      const visualScene=projection.scene&&projection.sceneOrigin!=='accepted_proposal'&&
+        (!liveScene.scene.route||!!liveScene.scene.location)&&!liveScene.scene.departed&&
+        (!liveScene.scene.location||visualSceneFromText(liveScene.scene.location)===projection.scene)?projection.scene:undefined
+      const compatible=visualScene&&visualContext.scene?.base===visualScene&&!changedThisTurn&&
+        (visualSnapshot?.through??0)>Math.max(boundaryId??0,resumedScene?.through??0)
+      const localScene=visualScene
+        ?{...(compatible?visualContext:{}),scene:{base:visualScene}}
         :{}
+      let directorRelation:{emotion:string;familiarity:number}|null=null
       if(relationship)try{
         const view=await modeRelationshipContext(db,tid,character_id,mode,relationship,true)
         const mood=moments?.emotion
         const currentView=view&&changedThisTurn?{...view,emotion:'neutral' as const,intensity:0,confidence:0}:view
-        systemPrompt+=relationshipInstruction(mood&&currentView?{...mood,familiarity:currentView.familiarity}:currentView,!!visualSnapshot)
+        const directedView=mood&&currentView?{...mood,familiarity:currentView.familiarity}:currentView
+        directorRelation=directedView
+        turnContext+=relationshipInstruction(directedView,!!visualSnapshot)
       }catch{/* Unverified relationship provenance is omitted. */}
-       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+'\nFor a user photo request, cite the full request in the current user turn, with the photo as its object. For a spontaneous photo, cite the character’s compatible present activity in the fictional scene. Camera talk and ambiguous interest are not photo requests.' : ''
+      const directionContext={
+        seed:operation.id,language:lang,message,history:providerMessages.slice(0,-1),
+        personality:CHARACTER_PERSONALITIES[character.gender+'_'+character.archetype][lang].identity,
+        stageProgress:immersiveFamiliarity(newLevel.level,nextUserMsgCount),
+        familiarity:directorRelation?.familiarity??0,mood:directorRelation?.emotion,
+        establishedScene:!!(liveScene.scene.location||liveScene.scene.activity||liveScene.scene.events.length),
+        changedScene:changedThisTurn,recall:asksForChatMemory(message),
+      }
+      const direction=natural?undefined:planImmersiveDirection(directionContext)
+      if(direction)turnContext+=immersiveDirectionInstruction(directionContext,direction)
+      const length=selectNarrativeLength({...directionContext,initiative:direction?.initiative})
+      const resources:ChatResourceOptions={profile,maxVisibleChars:visibleCharacterBudget(profile,length),
+        maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot,R:!!relationship},length),onUsage:value=>{usage=value}}
+      const basePrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt,nextUserMsgCount,visualSnapshot?visualProtocol:'')
+      const systemPrompt=withResponseBudget(basePrompt,profile,lang,length)+turnContext+
+        (learningFrame?learningInstruction(learningFrame.nonce,learningFrame.sources):'')
+       const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+
+         (photosReady&&!natural?'\nPhoto: cite the current request or the character’s recent activity in the current scene'+(photoSetting?' ('+photoSetting+')':'')+', or the user’s actual arrival there. Discussing photos is not a request.':'') : ''
+      const evidence={learningSources:learningFrame?.sources,originalTurns:fNonce?[...contextRows,{role:'user',content:message}]:undefined}
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
-        const generated=await generateCommercialChatResponse(messages,systemPrompt+mediaInstruction+(visualSnapshot?visualInstruction(vNonce,localScene):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources)
+        const generated=await generateCommercialChatResponse(messages,systemPrompt+mediaInstruction+(visualSnapshot?visualInstruction(vNonce,localScene,false):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources,evidence)
        responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;commercialSignal=generated.commercial;visualDelta=generated.visual;relationshipDelta=generated.relationship
+        photoDeclinedByCharacter=!natural&&generated.photoDeclinedInFullReply===true
+        learningFailure=generated.dDiagnostic
         if(fNonce)commercialDiagnostic=generated.fDiagnostic??(commercialSignal?.fit==='yes'?'offer_unavailable':'f_no_fit')
       }else if(advancedMemory){
-       const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources)
-       responseText=generated.reply;delta=generated.delta
+       const generated=await generateNarrativeChatResponse(messages,systemPrompt,intensity,learningFrame?.nonce,resources,evidence)
+       responseText=generated.reply;delta=generated.delta;learningDelta=generated.learning;learningFailure=generated.dDiagnostic
        }else responseText=await generateChatResponse(messages,systemPrompt,intensity,resources)
+      if(localPhotoSignal){commercialSignal=localPhotoSignal;commercialDiagnostic='offer_unavailable'}
       if(visualDelta){
         const checked=validateVisualDelta(visualDelta,providerMessages,responseText)
-        visualDelta=checked&&{...checked,ops:checked.ops.filter(change=>change.slot!=='scene'||change.value===null||change.negated||change.value.base===projection.scene)}
+        visualDelta=checked&&{...checked,ops:checked.ops.filter(change=>change.slot!=='scene'||change.value===null||change.negated||change.value.base===visualScene)}
       }
       if(commercialSignal){
         const {turn}=commercialSignal.source
@@ -484,19 +542,35 @@ async function bl12_POST(request: Request) {
           if(!commercialSignal)commercialDiagnostic='f_invalid'
         }
       }
-      if(!natural&&commercialSignal?.fit==='yes'&&commercialSignal.media!=='audio'&&
-         providerMessages[commercialSignal.source.turn]?.role==='user'&&
-         (commercialSignal.source.turn!==providerMessages.length-1||photoIntent!=='positive')){
+      if(!natural&&commercialSignal?.fit==='yes'&&commercialSignal.media!=='audio'){
+       const {turn}=commercialSignal.source
+       const latest=providerMessages.length-1
+       const userEvidence=providerMessages[turn]?.role==='user'
+       const requested=userEvidence&&photoExplicit
+       const arrival=userEvidence&&!photoExplicit&&commercialSignal.v===2&&photoIntent==='none'
+       if(requested||arrival?turn!==latest:photoExplicit||userEvidence){
         commercialSignal=undefined
         commercialDiagnostic='f_invalid'
-        commercialBlock='policy'
+        commercialBlock='stale_evidence'
+       }else if(photosReady){
+        const resolved=resolveImmersivePhotoScene({signal:commercialSignal,requested,arrival,setting:photoSetting,
+         boundary:liveScene.boundary?latest:projection.boundary??-1,latest})
+        if(!resolved){
+         commercialSignal=undefined
+         commercialDiagnostic='offer_unavailable'
+         commercialBlock='scene'
+        }else{
+         const cited=providerMessages[turn].content.slice(commercialSignal.source.start,commercialSignal.source.end)
+         photoContext=(requested?commercialSignal.scene??commercialPhotoScene(cited):null)??resolved.scene??''
+        }
+       }
       }
       if(commercialSignal?.fit==='yes'&&(commercialSignal.media==='audio'?!audioReady:!photosReady)){
+        commercialBlock=commercialSignal.media==='audio'?'media_unavailable':photoBlock??commercialBlock??'policy'
         commercialSignal=undefined
         commercialDiagnostic='offer_unavailable'
-        commercialBlock=photoIntent==='negative'||fFrame?.state.blocked.includes('photo')?'preference':'storage'
       }
-      photoDeclinedByCharacter=!natural&&declinesPhotoDelivery(responseText)
+      photoDeclinedByCharacter=photoDeclinedByCharacter||!natural&&declinesPhotoDelivery(responseText)
       if(photoDeclinedByCharacter&&commercialSignal?.fit==='yes'&&commercialSignal.media!=='audio'){
         commercialSignal=undefined
         commercialDiagnostic='offer_unavailable'
@@ -515,12 +589,14 @@ async function bl12_POST(request: Request) {
     const modeMoment=memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
     const traceCommercial=natural
       ? !!fNonce||photoIntent!=='none'||commercialBlock!==undefined
-      : !!fNonce||photoIntent!=='none'||audioExplicit||commercialBlock!=='cooldown'&&commercialBlock!==undefined
+      : !!fNonce||photoIntent!=='none'||audioExplicit||spontaneousScene&&commercialBlock!==undefined||commercialBlock!=='cooldown'&&commercialBlock!==undefined
     await storeChatResponse(db,operation,responseText,{
       ...(traceCommercial?{commercial_diagnostic:{code:commercialDiagnostic==='offer_unavailable'&&commercialSignal?'pending':commercialDiagnostic,reason:commercialBlock}}:{}),
-      mode_moment:modeMoment,is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
+      mode_moment:modeMoment,
+      narrative_scene:!natural&&NARRATIVE_MEMORY_ENABLED&&!memoryUnavailable?makeSceneReceipt(message,responseText,scenePrivacy,resumedScene?.proposal):undefined,
+      is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
-      learning:learningReceipt(learningFrame,learningDelta),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence,ceiling_source:ceilingSource,scene_origin:sceneOrigin},
+      learning:learningReceipt(learningFrame,learningDelta,undefined,learningFailure),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence,ceiling_source:ceilingSource,scene_origin:sceneOrigin},
       new_level:levelUp?newLevel.level:null,new_level_badge:levelUp?newLevel.badgeKey:null,
       next_level_at:getNextLevelThreshold(newLevel.level),photo_offer_available:false,...(NARRATIVE_MEMORY_ENABLED?{narrative_epoch:sourceEpoch}:{})})
     const published=await publishChat(db,operation,HOOK_MODE_MESSAGES)
@@ -543,7 +619,7 @@ async function bl12_POST(request: Request) {
     })
     if(relationship)await afterPublishedMemory(()=>applyRelationship(db,relationship!,operation!.id,relationshipDelta,providerMessages,responseText))
     let learnedState:State|undefined
-    if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message);if(r.changed&&'state' in r)learnedState=r.state})
+    if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message,responseText);if(r.changed&&'state' in r)learnedState=r.state})
     if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
     if(memory&&learnedState&&visualSnapshot)await afterPublishedMemory(()=>preserveVisualAfterAdditiveLearning(db,memory!,learnedState!))
     await afterPublishedMemory(async()=>{
@@ -598,8 +674,8 @@ async function bl12_POST(request: Request) {
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
         profile,explicit:commercialSignal?.media==='audio'?(natural?audioExplicit:fFrame?.explicit):
-          photoIntent==='positive'&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.source.turn===providerMessages.length-1),
-        sequence:nextUserMsgCount,text:message,contextText:opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode,
+          photoExplicit&&(!COMMERCIAL_INTELLIGENCE_ENABLED||(commercialSignal?.source.turn===providerMessages.length-1&&providerMessages[commercialSignal.source.turn]?.role==='user')),
+        sequence:nextUserMsgCount,text:message,contextText:photoContext??opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode,
         ...(traceCommercial?{onBlocked:(reason:CommercialBlockReason)=>{commercialBlock=reason}}:{})})
       if(prepared.enabled){
         if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity

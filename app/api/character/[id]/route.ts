@@ -3,7 +3,7 @@ import {readDisplayBubbles} from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle} from '@/lib/conversation-style'
 import {getModeChatHistory,readChatMessageStyles} from '@/lib/chat-mode-context'
 import {resolveConversationLanguage} from '@/lib/conversation-language'
-import {OPENING_LINES,renderOpeningLine} from '@/lib/constants'
+import {immersiveOpening} from '@/lib/immersive-opening'
 // app/api/character/[id]/route.ts
 import { NextResponse } from 'next/server'
 import {
@@ -112,10 +112,11 @@ async function bl12_GET(
 
     const conversationLanguage=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',profile?.language)
       .then(result=>result.language).catch(()=>profile?.language==='en'?'en':'es')
-    const immersiveTemplate=OPENING_LINES[character.archetype]?.[conversationLanguage]
-    const styleIntro=
-      immersiveTemplate?renderOpeningLine(immersiveTemplate,character.character_name,character.gender,profile?.gender):
-      (conversationLanguage==='es'?'Elige cómo comienza la escena.':'Choose how the scene begins.')
+    const storedOpening=messages.find(message=>message.role==='assistant'&&message.chat_opening_style==='immersive')
+    const styleIntro=storedOpening?.content??immersiveOpening({
+      owner:tid,characterId,gender:character.gender,archetype:character.archetype,
+      name:character.character_name,language:conversationLanguage,userGender:profile?.gender,
+    })
 
     // Verificamos si el usuario tiene un Pase de Fantasía
     const fantasyPass = await queryOne<{ item_key: string }>(

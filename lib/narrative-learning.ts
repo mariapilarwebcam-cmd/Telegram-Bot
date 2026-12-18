@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto'
 import {readMemory,saveMemory,redactSource,suppressed,sourceGeneration,type State,type SQL} from './narrative-memory'
-import {explicitFact,importantDeclarations,normalize,bytes,safeSource,type Memory,type Fact} from './narrative-memory-policy'
+import {normalize,bytes,safeSource,type Memory,type Fact} from './narrative-memory-policy'
 import {policyFor,RESOURCE_LIMITS,type EconomicProfile} from './chat-resource-policy'
 import {verifyLearningDelta,parseLearningDelta,type LearningDelta,type LearningSource} from './narrative-learning-protocol'
+import {activeDeclarations,acceptsNarrativeProposal,acknowledgesNarrativeEvent,characterEvent,characterMemory,characterProposal} from './narrative-recall'
 import type {ConversationStyle} from './conversation-style'
 export type LearningFrame={epoch:string;nonce:string;sources:LearningSource[]}
-export type LearningReceipt={v:2;epoch:string;status:'complete'|'invalid'|'excluded'|'paused';map:number[];delta?:LearningDelta}
+export type LearningReceipt={v:2;epoch:string;status:'complete'|'invalid'|'excluded'|'paused';map:number[];delta?:LearningDelta;reason?:'missing'|'format'|'evidence'}
 const one=async(db:SQL,sql:string,args:any[]=[]) => (await db.execute({sql,args})).rows[0] as any
 export async function prepareLearning(db:SQL,state:State|null,message:string,history:readonly any[],count:number,profile:EconomicProfile,style?:ConversationStyle):Promise<LearningFrame|null>{
  if(!state?.enabled||state.memory.paused)return null
@@ -17,31 +18,37 @@ export async function prepareLearning(db:SQL,state:State|null,message:string,his
   WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>? AND (json_extract(COALESCE(o.metadata_json,'{}'),'$.learning.status') IS NULL OR json_extract(o.metadata_json,'$.learning.status')='invalid') ${style?'AND o.conversation_style=?':''} ORDER BY o.assistant_message_id LIMIT 1`,[state.user_id,state.character_id,state.cursor,...(style?[style]:[])])
   if(row&&sourceGeneration(row)===state.epoch){
    const masked=redactSource(state,row.userId,row.text),index=history.findIndex(m=>m.id===row.userId)
-   if(!masked.excluded&&safeSource(masked.text)&&bytes(masked.text)<=RESOURCE_LIMITS.catchupBytes)sources.push({id:Number(row.id),userId:Number(row.userId),text:masked.text,...(index>=0?{contextIndex:index}:{})})
+   if(!masked.excluded&&safeSource(masked.text)&&bytes(masked.text)<=RESOURCE_LIMITS.catchupBytes)sources.push({id:Number(row.id),userId:Number(row.userId),text:masked.text,redacted:masked.redacted,...(index>=0?{contextIndex:index}:{})})
   }
  }
  if(sources.every(s=>s.excluded))return null
  return {epoch:state.epoch,nonce:randomUUID(),sources}
 }
-export function learningReceipt(frame:LearningFrame|null,delta:LearningDelta|undefined,status:'complete'|'invalid'='complete'):LearningReceipt|undefined{
+export function learningReceipt(frame:LearningFrame|null,delta:LearningDelta|undefined,status:'complete'|'invalid'='complete',reason?:LearningReceipt['reason']):LearningReceipt|undefined{
  if(!frame)return
- if(!delta||status==='invalid')return {v:2,epoch:frame.epoch,status:'invalid',map:frame.sources.map(s=>s.id)}
+ if(!delta||status==='invalid')return {v:2,epoch:frame.epoch,status:'invalid',map:frame.sources.map(s=>s.id),...(reason?{reason}:{})}
  try{verifyLearningDelta(delta,frame.sources);return {v:2,epoch:frame.epoch,status:'complete',map:frame.sources.map(s=>s.id),delta}}
- catch{return {v:2,epoch:frame.epoch,status:'invalid',map:frame.sources.map(s=>s.id)}}
+ catch{return {v:2,epoch:frame.epoch,status:'invalid',map:frame.sources.map(s=>s.id),reason:'evidence'}}
 }
-function applyQuote(state:State,m:Memory,text:string,source:number,start:number,end:number,kind:Fact['kind'],profile:EconomicProfile){
+function applyQuote(state:State,m:Memory,text:string,source:number,start:number,end:number,kind:Fact['kind'],profile:EconomicProfile,declared?:ReturnType<typeof activeDeclarations>[number],support?:number[]){
  if(!safeSource(text)||bytes(text)>RESOURCE_LIMITS.factBytes)return false
  m.items=m.items.filter(f=>f.origin!=='feedback'||!f.until||f.until>Math.floor(Date.now()/1000))
- const explicit=explicitFact(text)
+ const explicit=declared
  if(explicit&&explicit.text!==text){const offset=text.indexOf(explicit.text);if(offset>=0){start+=offset;text=explicit.text;end=start+text.length}}
+ if(!explicit&&m.items.some(f=>f.confirmed&&f.source===source&&f.start<=start&&f.end>=end))return true
  const key=explicit?.key??normalize(text),existing=m.items.find(f=>f.key===key)
  if(suppressed(state,text,key,source)&&!(existing&&explicit&&source>(existing.since??existing.source)&&(existing.source>0||existing.since!==undefined||explicit.correction)))return true // Explicit privacy exclusion, never reconstruction.
- if(existing&&(existing.text===text||existing.source>source||existing.since!==undefined&&source<=existing.since||existing.source===0&&existing.since===undefined&&!explicit?.correction))return true
- const item:Fact={id:existing?.id??randomUUID(),kind:explicit?.kind??kind,text,key,source,start,end,confirmed:!!explicit}
- const proposed={...m,items:existing?m.items.map(f=>f===existing?item:f):[...m.items,item]}
+ if(existing&&(!explicit&&existing.confirmed||existing.text===text&&(!support||existing.support?.includes(support[0]))||existing.source>source||existing.since!==undefined&&source<=existing.since||existing.source===0&&existing.since===undefined&&!explicit?.correction))return true
+ const character=characterMemory(key)
+ const item:Fact={id:existing?.id??randomUUID(),kind:explicit?.kind??kind,text,key,source,start,end,confirmed:!!explicit&&(!character||!!support),...(support?{support}:{})}
  const p=policyFor(profile),critical=explicit?.important||item.kind==='limit'
+ const tentative=m.items.filter(f=>!f.confirmed&&characterMemory(f.key)).sort((a,b)=>a.source-b.source)
+ const capacity=critical?RESOURCE_LIMITS.maxFacts:p.items
+ const evict=!existing&&((character&&!item.confirmed&&tentative.length>=2)||m.items.length>=capacity)?tentative[0]:undefined
+ if(evict&&evict.source>=source)return !item.confirmed
+ const proposed={...m,items:existing?m.items.map(f=>f===existing?item:f):[...m.items.filter(f=>f!==evict),item]}
  const byteLimit=critical?RESOURCE_LIMITS.memoryJSON:Math.max(bytes(JSON.stringify(m)),Math.min(RESOURCE_LIMITS.memoryJSON,p.memoryBytes-RESOURCE_LIMITS.memoryOperationalReserve))
- if(!existing&&m.items.length>=(critical?RESOURCE_LIMITS.maxFacts:p.items)||bytes(JSON.stringify(proposed))>byteLimit)return false
+ if(!existing&&proposed.items.length>capacity||bytes(JSON.stringify(proposed))>byteLimit)return character&&!item.confirmed
  m.items=proposed.items;return true
 }
 async function sourceFor(db:SQL,state:State,id:number){
@@ -49,16 +56,41 @@ async function sourceFor(db:SQL,state:State,id:number){
  if(!row||sourceGeneration(row)!==state.epoch)return null
  const masked=redactSource(state,row.userId,row.text);return {...row,text:masked.text,excluded:masked.excluded}
 }
-export async function consolidateLearning(db:SQL,owner:string,character:number,operationId:string,profile:EconomicProfile,count:number,currentText?:string){
- const quick=currentText===undefined?[]:importantDeclarations(currentText)
- if(currentText!==undefined&&!quick.length&&count%policyFor(profile).consolidate!==0)return {changed:false}
- const state=await readMemory(db,owner,character);if(!state?.enabled)return {changed:false}
- const current=await one(db,"SELECT o.*,h.content AS text FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id WHERE o.id=? AND o.user_id=? AND o.character_id=? AND o.status='published'",[operationId,owner,character])
- if(!current||sourceGeneration(current)!==state.epoch)return {changed:false}
- const m=structuredClone(state.memory),before=JSON.stringify(m),direct=importantDeclarations(current.text)
- for(const declaration of direct)if(!applyQuote(state,m,declaration.text,Number(current.user_message_id),declaration.start,declaration.end,declaration.kind??'preference',profile))m.paused=true
+export async function consolidateLearning(db:SQL,owner:string,character:number,operationId:string,profile:EconomicProfile,count:number,currentText?:string,replyHint?:string){
  const due=count%policyFor(profile).consolidate===0
+ if(currentText!==undefined&&!due&&!activeDeclarations(currentText).length&&!acceptsNarrativeProposal(currentText)&&!acknowledgesNarrativeEvent(currentText)&&
+    !characterProposal(replyHint??'')&&!characterEvent(replyHint??''))return {changed:false}
+ const state=await readMemory(db,owner,character);if(!state?.enabled||state.memory.paused)return {changed:false}
+ const current=await one(db,"SELECT o.*,h.content AS text,a.content AS reply FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id AND h.role='user' JOIN conversation_history a ON a.id=o.assistant_message_id AND a.telegram_id=o.user_id AND a.character_id=o.character_id AND a.role='assistant' WHERE o.id=? AND o.user_id=? AND o.character_id=? AND o.status='published'",[operationId,owner,character])
+ if(!current||sourceGeneration(current)!==state.epoch)return {changed:false}
+ const m=structuredClone(state.memory),before=JSON.stringify(m)
+ const userId=Number(current.user_message_id),masked=redactSource(state,userId,current.text)
+ if(!masked.excluded&&safeSource(current.text)){
+  for(const declaration of activeDeclarations(masked.text)){
+   if(masked.redacted.some(([a,b])=>declaration.start<b&&declaration.end>a))continue
+   const saved=applyQuote(state,m,declaration.text,userId,declaration.start,declaration.end,declaration.kind,profile,declaration)
+   if(!saved&&declaration.kind==='limit')m.paused=true
+  }
+ }
+ if(current.conversation_style==='immersive'&&!m.paused){
+  if(!masked.excluded&&!masked.redacted.length&&(acceptsNarrativeProposal(masked.text)||acknowledgesNarrativeEvent(masked.text))){
+   const prior=await one(db,"SELECT o.request_id,o.metadata_json,o.response_text,h.id,h.content FROM conversation_history h JOIN chat_operations o ON o.assistant_message_id=h.id AND o.user_id=h.telegram_id AND o.character_id=h.character_id AND o.status='published' WHERE h.telegram_id=? AND h.character_id=? AND h.role='assistant' AND o.conversation_style='immersive' AND h.id=(SELECT MAX(id) FROM conversation_history WHERE telegram_id=? AND character_id=? AND id<?)",[owner,character,owner,character,userId])
+   if(prior&&sourceGeneration(prior)===state.epoch&&prior.response_text===prior.content){
+    const source=Number(prior.id),quote=redactSource(state,source,prior.content)
+    if(!quote.excluded&&!quote.redacted.length){
+     const accepted=acceptsNarrativeProposal(masked.text)?characterProposal(quote.text):characterEvent(quote.text)
+     if(accepted)applyQuote(state,m,accepted.text,source,accepted.start,accepted.end,accepted.kind,profile,accepted,[userId])
+    }
+   }
+  }
+  const source=Number(current.assistant_message_id),reply=redactSource(state,source,current.reply)
+  if(!masked.excluded&&!masked.redacted.length&&safeSource(current.text)&&current.reply===current.response_text&&!reply.excluded&&!reply.redacted.length){
+   for(const candidate of [characterProposal(reply.text),characterEvent(reply.text)])
+    if(candidate)applyQuote(state,m,candidate.text,source,candidate.start,candidate.end,candidate.kind,profile,candidate)
+  }
+ }
  if(!due){const saved=JSON.stringify(m)!==before?await saveMemory(db,state,m,{work:null}):state;return {changed:JSON.stringify(m)!==before,state:saved}}
+ if(m.paused){const saved=await saveMemory(db,state,m,{work:null});return {changed:true,state:saved}}
  const rows=(await db.execute({sql:"SELECT o.*,h.content AS text FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>? ORDER BY o.assistant_message_id LIMIT ?",args:[owner,character,state.cursor,RESOURCE_LIMITS.learningWindow]})).rows as any[]
  const receipts=new Map<number,{receipt:LearningReceipt;index:number}>()
  for(const row of [...rows,current]){
@@ -72,10 +104,10 @@ export async function consolidateLearning(db:SQL,owner:string,character:number,o
   if(sourceGeneration(row)!==state.epoch){cursor=id;continue}
   const masked=redactSource(state,Number(row.user_message_id),row.text)
   if(masked.excluded||!safeSource(masked.text)){cursor=id;continue}
-  const record=receipts.get(id),local=explicitFact(masked.text)
-  if(!record&&!local){blocked=true;break} // No silent omission of missing/truncated extraction.
+  const record=receipts.get(id),local=activeDeclarations(masked.text).filter(declaration=>!masked.redacted.some(([a,b])=>declaration.start<b&&declaration.end>a))
+  if(!record&&!local.length){blocked=true;break} // No silent omission of missing/truncated extraction.
   let accepted=true
-  if(local)accepted=applyQuote(state,m,local.text,Number(row.user_message_id),masked.text.indexOf(local.text),masked.text.indexOf(local.text)+local.text.length,local.kind??'preference',profile)
+  for(const declaration of local)if(!applyQuote(state,m,declaration.text,Number(row.user_message_id),declaration.start,declaration.end,declaration.kind,profile,declaration)&&declaration.kind==='limit'){accepted=false;break}
   if(record){
    const ops=record.receipt.delta!.ops.filter(o=>o[0]===record.index)
    for(const [,start,end,kind] of ops){

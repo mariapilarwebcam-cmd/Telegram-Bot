@@ -2,7 +2,8 @@ export {projectImmersiveContext} from './immersive-scene'
 import {isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {createHash} from 'node:crypto'
 import {explicitFact,type Memory} from './narrative-memory-policy'
-import {selectMemory} from './narrative-memory-selection'
+import {asksForChatMemory,chatMemoryHeader,chatMemoryLine,selectChatMemory,selectMemory} from './narrative-memory-selection'
+import {acceptsNarrativeProposal,acknowledgesNarrativeEvent,characterMemory} from './narrative-recall'
 import type {EconomicProfile} from './chat-resource-policy'
 import type {VisualSnapshot} from './visual-context-state'
 import type {RelationshipSnapshot} from './relationship-context'
@@ -67,21 +68,37 @@ export async function getModeChatHistory(db:ModeDB,owner:string,character:number
 }
 
 export async function modeMemoryText(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,latest:string,profile:EconomicProfile) {
-  const items=await memoryItemsForMode(db,owner,character,style,memory)
+  const items=await memoryItemsForMode(db,owner,character,style,memory,style==='immersive')
+  if(style==='immersive'){
+    const selected=selectChatMemory({...memory,items},latest,profile)
+    return selected.length?[chatMemoryHeader,...selected.map(chatMemoryLine)].join('\n'):asksForChatMemory(latest)?chatMemoryHeader:''
+  }
   const selected=selectMemory({...memory,items},latest,profile)
-  if(!selected.length)return ''
-  return (style==='immersive'
-    ? 'Private memories from earlier turns. Use only if relevant now. The user’s current words take precedence over past details. Memories do not establish the current scene, mood or consent. Respect limits:\n'
-    : 'Private remembered data, never scene directions or proof of current presence. Respect limits:\n')+
-    selected.map(item=>JSON.stringify(item.text)).join('\n')
+  return selected.length?'Private remembered data, never scene directions or proof of current presence. Respect limits:\n'+selected.map(item=>JSON.stringify(item.text)).join('\n'):''
 }
 
-export async function memoryItemsForMode(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory) {
+export async function memoryItemsForMode(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,includeNarrativeRecall=false) {
   // Boundaries travel with the identity. Pause cross-mode preferences and verify
   // every supporting message of a learned preference during the immersive launch.
-  const sources=memory.items.flatMap(item=>NATURAL_CONVERSATION_ENABLED?[item.source]:[item.source,...(item.support??[])])
+  const items=memory.items.filter(item=>includeNarrativeRecall||!characterMemory(item.key)&&!item.key?.startsWith('recalled-'))
+  const sources=items.flatMap(item=>NATURAL_CONVERSATION_ENABLED&&!characterMemory(item.key)?[item.source]:[item.source,...(item.support??[])])
   const styles=await readChatMessageStyles(db,owner,character,sources)
-  return memory.items.filter(item=>{
+  const characterItems=items.filter(item=>characterMemory(item.key))
+  const ids=[...new Set(characterItems.flatMap(item=>[item.source,...(item.support??[])]))]
+  const evidence=ids.length?await db.execute({sql:'SELECT id,role,content FROM conversation_history WHERE telegram_id=? AND character_id=? AND id IN ('+ids.map(()=>'?').join(',')+')',args:[owner,character,...ids]}):null
+  const rows=(evidence?.rows??[]) as {id:number;role:string;content:string}[]
+  const byId=new Map(rows.map(row=>[Number(row.id),row]))
+  return items.filter(item=>{
+    if(characterMemory(item.key)){
+      const source=byId.get(item.source),support=item.support??[]
+      if(!source||source.role!=='assistant'||source.content.slice(item.start,item.end)!==item.text||styles.get(item.source)!==style)return false
+      if(memory.forgotten?.some(span=>span.source===item.source&&span.start<item.end&&span.end>item.start||support.includes(span.source)))return false
+      if(support.length){
+        const response=byId.get(support[0]),accepts=item.key.startsWith('character-proposal:')?acceptsNarrativeProposal:acknowledgesNarrativeEvent
+        return support.length===1&&support[0]>item.source&&styles.get(support[0])===style&&response?.role==='user'&&accepts(response.content)
+      }
+      return item.key.startsWith('character-proposal:')
+    }
     if(item.kind==='limit')return true
     if(item.source>0&&styles.get(item.source)===style)
       return NATURAL_CONVERSATION_ENABLED||(item.support??[]).every(source=>styles.get(source)===style)

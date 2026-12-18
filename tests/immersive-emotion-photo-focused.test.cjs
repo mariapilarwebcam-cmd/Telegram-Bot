@@ -29,7 +29,7 @@ test('immersive stages remain distinct in ES and EN even under the maximum SFW c
    const prompt=buildSystemPrompt(lang,getIntensity(count,false,1),level,maya)
    assert.ok(prompt.includes(ceiling))
    assert.ok(prompt.includes(maya))
-   prompts.push(prompt.split('\n\n')[1])
+   prompts.push(prompt.split('\n\n')[3])
   }
   assert.equal(new Set(prompts).size,5)
   assert.ok(prompts[3].startsWith(fourth))
@@ -52,13 +52,13 @@ test('transport gets the selected stage and one budget for both genders, languag
    const messages=[...history,{role:'user',content:language==='es'?'Sigamos aquí.':'Let us stay here.'}]
    const identity=composeCharacterPersonality({gender,archetype,name,language,level,channel:'chat'})
    const intensity=getIntensity(count)
-   await ai.generateChatResponse(messages,withResponseBudget(buildSystemPrompt(language,intensity,level,identity),'recurring_free',level),intensity)
+   await ai.generateChatResponse(messages,withResponseBudget(buildSystemPrompt(language,intensity,level,identity),'recurring_free',language),intensity)
    const [system,...turns]=payload.messages
    assert.equal(system.role,'system')
    assert.ok(system.content.includes(identity))
    assert.ok(system.content.includes(stages(level)[language]))
    assert.ok(system.content.includes(language==='es'?'las respuestas anteriores no fijan tu tono':'previous replies do not set your tone'))
-   assert.equal((system.content.match(/(?:Máximo|Maximum) [0-9]+ (?:caracteres|characters)/g)||[]).length,1)
+   assert.equal((system.content.match(/(?:Máximo|Maximum) [0-9]+ (?:caracteres visibles|visible characters)/g)||[]).length,1)
    assert.doesNotMatch(system.content,/Visible reply: at most/)
    assert.deepEqual(turns,messages)
   }
@@ -175,7 +175,8 @@ test('immersive photo evidence distinguishes requests, ambiguity and refusals in
   assert.equal(!!validateCommercialSignal(signal(text),[{role:'user',content:text}]),expected==='positive',text)
  }
  const spanish='¿Me mandas una selfie?'
- assert.equal(validateCommercialSignal({...signal(spanish),source:{turn:0,start:15,end:21}},[{role:'user',content:spanish}]),undefined)
+ assert.equal(validateCommercialSignal({...signal(spanish),source:{turn:0,start:15,end:19}},[{role:'user',content:spanish}]),undefined)
+ assert.deepEqual(JSON.parse(JSON.stringify(validateCommercialSignal({...signal(spanish),source:{turn:0,start:15,end:21}},[{role:'user',content:spanish}]))),signal(spanish))
  const vulnerable='Send me a photo because I feel lonely.'
  assert.equal(validateCommercialSignal(signal(vulnerable),[{role:'user',content:vulnerable}]),undefined)
  const activity='I am at the garden.'
@@ -208,13 +209,14 @@ test('ambiguous immersive conversation cannot clear a stored photo veto',async t
  assert.equal((await send('Quiero volver a recibir fotos')).blocked,0)
 })
 
-test('immersive route publishes eligible offers once and keeps reasons private through replay',async t=>{
+test('immersive route resolves explicit offers without model F, honors refusals and keeps reasons private through replay',async t=>{
  const h=await setup(t,{launch:true,bonus:14})
  const rows=[
   {text:'¿Me mandas una selfie?',f:'valid',reply:'Te escucho.',explicit:true,code:'offer_created'},
   {text:'Can you send me a photo?',f:'valid',reply:"I won't send photos right now.",explicit:true,code:'offer_unavailable',reason:'policy'},
-  {text:'Enséñame cómo tomar una foto',f:'valid',reply:'Podemos hablar de luz.',explicit:false,code:'f_invalid'},
-  {text:'Let us talk about photos',f:'missing',reply:'All right.',explicit:false,code:'f_missing'},
+  {text:'¿Me envías una foto de la cocina?',f:'valid',reply:'No tengo fotos de la cocina preparadas, y no me gusta improvisar imágenes así.',explicit:true,code:'offer_unavailable',reason:'policy'},
+  {text:'Enséñame cómo tomar una foto',f:'disabled',reply:'Podemos hablar de luz.',explicit:false,code:'preflight_blocked',reason:'request_ambiguous'},
+  {text:'Let us talk about photos',f:'disabled',reply:'All right.',explicit:false,code:'preflight_blocked',reason:'request_ambiguous'},
   {text:'No quiero fotos',f:'missing',reply:'Hablemos de otra cosa.',explicit:false,code:'preflight_blocked',reason:'preference'},
   {text:'Send me a photo',f:'none',reply:'Sí, entiendo.',explicit:true,code:'preflight_blocked',reason:'pending'},
  ]
@@ -234,9 +236,8 @@ test('immersive route publishes eligible offers once and keeps reasons private t
   realTransport:async(_url,init)=>{
    calls++
    const {messages}=JSON.parse(init.body),nonce=/<F:([^>]+)>/.exec(messages[0].content)?.[1]
-   assert.equal(!!nonce,current.f!=='none'&&current.text!=='No quiero fotos')
-   const content=current.reply+(nonce&&current.f==='valid'?'<F:'+nonce+'>'+JSON.stringify(signal(current.text,messages.length-2)):'')
-   return Response.json({choices:[{message:{content},finish_reason:'stop'}]})
+   assert.equal(nonce,undefined) // An eligible, unequivocal photo request is certified locally.
+   return Response.json({choices:[{message:{content:current.reply},finish_reason:'stop'}]})
   },
  })
  for(const row of rows){
@@ -299,7 +300,7 @@ test('voluntary photos use the server funding rules even under commercial rest',
 
 test('all 72 identities keep their voice while shared intimate stages differ in chat, audio and photos',()=>{
  const {CHARACTER_PERSONALITIES}=load('lib/character-personalities.ts')
- const {immersiveStage}=load('lib/immersive-progression.ts')
+ const {immersiveStage,immersiveDialogueStage}=load('lib/immersive-progression.ts')
  const {buildGenderRules}=load('lib/gender.ts')
  const {audioCharacterPrompt}=load('lib/multimedia-personality.ts')
  const {resolveVisualPresentation}=load('lib/turbo-visual-context.ts')
@@ -315,7 +316,8 @@ test('all 72 identities keep their voice while shared intimate stages differ in 
     const stage=immersiveStage(level),audio=audioCharacterPrompt({...input,level,immersiveLevel:level})
     const policy=resolveContentPolicy(level,{latestText:language==='es'?'Solo amistad':'Just friends'})
     const prompt=buildSystemPrompt(language,policy.intensity,level,identity+'\n'+rules)
-    assert.ok(prompt.includes(record[language].identity)&&prompt.includes(stage[language])&&prompt.includes(rules))
+    assert.ok(prompt.includes(record[language].identity)&&prompt.includes(immersiveDialogueStage(level,policy.effectiveLevel,language))&&prompt.includes(rules))
+    if(policy.reduced)assert.ok(!prompt.includes(stage[language]),'Unrestricted stage must not override the requested tone')
     assert.match(prompt,/Mantener SFW|Remain SFW/)
     assert.ok(audio.includes(stage.audio[language==='es'?0:1])&&audio.includes(rules))
    }

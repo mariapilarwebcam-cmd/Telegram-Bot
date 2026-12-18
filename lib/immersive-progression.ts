@@ -1,3 +1,5 @@
+import {LEVELS,getNextLevelThreshold} from './levels'
+
 const STAGES = [
   {
     es: 'Primer contacto: muestra curiosidad, humor y opinión propia. Abre un tema o propón un pequeño paso; un guiño ligero cabe si es mutuo.',
@@ -37,4 +39,36 @@ export function immersiveStage(level:number) {
   const stage=STAGES[level-1]
   if(!stage)throw Error('content_level_invalid')
   return stage
+}
+
+const LOWER_CEILING = [
+  {es:'Primer contacto: curiosidad y humor respetuoso.',en:'First contact: curiosity and considerate humor.'},
+  {es:'Amigos: confianza cotidiana y humor compartido.',en:'Friends: everyday ease and shared humor.'},
+  {es:'Cercanos: atención personal y confianza demostrada en la conversación.',en:'Close: personal attention and trust expressed in conversation.'},
+  {es:'Íntimos: conserva la complicidad y la franqueza dentro del tono solicitado.',en:'Intimate: preserve rapport and candor within the requested tone.'},
+  {es:'Vínculo profundo: conserva la confianza y la profundidad emocional dentro del tono solicitado.',en:'Deep bond: preserve trust and emotional depth within the requested tone.'},
+] as const
+
+export function immersiveDialogueStage(level:number,effectiveLevel:number,language:'es'|'en'){
+  return effectiveLevel<level?LOWER_CEILING[level-1][language]:immersiveStage(level)[language]
+}
+
+export function immersiveProgressInstruction(level:number,messageCount:number,language:'es'|'en'){
+  const progress=immersiveFamiliarity(level,messageCount)
+  const phase=progress<33
+    ? {es:'Deja espacio para familiarizarse. Si el momento lo permite, propón un paso pequeño y fácil de rechazar.',en:'Leave room to get familiar. If the moment fits, suggest a small next step that is easy to decline.'}
+    : progress<66
+      ? {es:'Si hay confianza demostrada, retoma una complicidad concreta o toma una iniciativa personal que encaje con la escena.',en:'When trust is established, build on a specific shared moment or take a personal initiative that fits the scene.'}
+      : {es:'Si la cercanía ya es mutua, expresa lo que te importa con más franqueza o continúa una iniciativa compartida.',en:'When closeness is already mutual, say more plainly what matters to you or carry a shared initiative forward.'}
+  const label=language==='es'?'Avance en la etapa: ':'Stage progress: '
+  const limit=language==='es'?' Respeta el techo y las señales del usuario, sin dar por hecha la reciprocidad.':' Respect the ceiling and the user’s cues, without assuming reciprocation.'
+  return label+progress+'%. '+phase[language]+limit
+}
+
+export function immersiveFamiliarity(level:number,messageCount:number){
+  const start=LEVELS[level-1].minMessages,next=getNextLevelThreshold(level)
+  const elapsed=Math.max(0,messageCount-start)
+  // The final stage keeps developing without setting a new target or level.
+  const span=next===null?elapsed+start-LEVELS[level-2].minMessages:next-start
+  return Math.min(99,Math.floor(elapsed/span*100))
 }

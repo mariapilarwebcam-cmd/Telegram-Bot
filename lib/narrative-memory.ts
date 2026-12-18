@@ -7,6 +7,7 @@ export interface SQL {execute(input:any):Promise<any>}
 export type State={user_id:string;character_id:number;epoch:string;revision:number;enabled:number;cursor:number;next_check_count:number;salt:string;memory_json:string;work_json:string|null;memory:Memory}
 const one=async(db:SQL,sql:string,args:any[]=[])=> (await db.execute({sql,args})).rows[0]
 type MemoryPrivacy=Pick<State,'salt'>&{memory:Pick<Memory,'suppressed'|'forgotten'>}
+export type ScenePrivacy=Pick<State,'salt'|'epoch'|'enabled'>&{memory:Pick<Memory,'suppressed'|'forgotten'|'paused'|'feedbackFloor'>}
 export const digest=(s:Pick<State,'salt'>,key:string)=>createHmac('sha256',s.salt).update(normalize(key)).digest('hex')
 export async function readMemory(db:SQL,owner:string,character:number):Promise<State|null>{
  await narrativeSchema(db)
@@ -17,13 +18,13 @@ export async function readMemory(db:SQL,owner:string,character:number):Promise<S
  if(s.work_json){const w=JSON.parse(s.work_json);if(!w||typeof w.nonce!=='string'||!/^[a-f0-9]{32}$/.test(w.nonce)||!Number.isSafeInteger(w.until))throw Error('memory_corrupt')}
  return {...s,memory}
 }
-export async function readMemoryPrivacy(db:SQL,owner:string,character:number):Promise<MemoryPrivacy|null>{
+export async function readMemoryPrivacy(db:SQL,owner:string,character:number):Promise<ScenePrivacy|null>{
  await narrativeSchema(db)
- const s=await one(db,"SELECT n.salt,json_extract(n.memory_json,'$.suppressed') AS suppressed,json_extract(n.memory_json,'$.forgotten') AS forgotten FROM narrative_memories n JOIN user_characters c ON c.id=n.character_id AND c.telegram_id=n.user_id WHERE n.user_id=? AND n.character_id=?",[owner,character])
+ const s=await one(db,"SELECT n.salt,n.epoch,n.enabled,json_extract(n.memory_json,'$.paused') AS paused,json_extract(n.memory_json,'$.feedbackFloor') AS floor,json_extract(n.memory_json,'$.suppressed') AS suppressed,json_extract(n.memory_json,'$.forgotten') AS forgotten FROM narrative_memories n JOIN user_characters c ON c.id=n.character_id AND c.telegram_id=n.user_id WHERE n.user_id=? AND n.character_id=?",[owner,character])
  if(!s)return null
- const memory={...emptyMemory(),suppressed:JSON.parse(s.suppressed),forgotten:JSON.parse(s.forgotten??'[]')}
- if(!validMemory(memory)||!/^[a-f0-9]{64}$/.test(s.salt))throw Error('memory_corrupt')
- return {salt:s.salt,memory:{suppressed:memory.suppressed,forgotten:memory.forgotten}}
+ const memory={...emptyMemory(),suppressed:JSON.parse(s.suppressed),forgotten:JSON.parse(s.forgotten??'[]'),paused:s.paused===1,feedbackFloor:s.floor??0}
+ if(!validMemory(memory)||!/^[a-f0-9]{64}$/.test(s.salt)||!/^[a-f0-9]{32}$/.test(s.epoch)||![0,1].includes(s.enabled)||![0,1].includes(s.paused))throw Error('memory_corrupt')
+ return {salt:s.salt,epoch:s.epoch,enabled:s.enabled,memory:{suppressed:memory.suppressed,forgotten:memory.forgotten,paused:memory.paused,feedbackFloor:memory.feedbackFloor}}
 }
 export async function checkHistory(db:SQL){
  const row=await one(db,"SELECT sql FROM sqlite_schema WHERE type='table' AND name='conversation_history'")

@@ -108,10 +108,11 @@ export async function mediaPreflight(tx:MediaSQL,user:string,character:number,pr
  const pending=await mediaOne(tx,`SELECT id FROM commercial_audio_opportunities WHERE user_id=? AND character_id=? AND (status='started' OR status='ready' AND expires_at>? AND revision=?)
  UNION ALL SELECT id FROM commercial_opportunities WHERE user_id=? AND character_id=? AND (status='started' OR status='ready' AND expires_at>? AND (json_extract(context_json,'$.media_revision') IS NULL OR json_extract(context_json,'$.media_revision')=?)) AND NOT EXISTS(SELECT 1 FROM commercial_events e WHERE e.user_id=? AND e.character_id=? AND e.kind='explicit_rejection' AND e.operation_ref='opportunity:'||commercial_opportunities.id) LIMIT 1`,[user,character,x.now,x.r.revision,user,character,x.now,x.r.revision,user,character])
  const blocked=[...x.r.state.blocked,...x.r.state.preferences.filter(p=>p.choice==='avoid'&&p.tag.startsWith('medium:')).map(p=>p.tag.slice(7) as MediaKind),...(old?.blocked?['photo' as const]:[])]
- const reason:CommercialBlockReason|undefined=!x.r.enabled||new Set(blocked).size>=2?'preference':
-  pending?'pending':((declined&&!explicit&&x.now-Number(declined.created_at)<P.rejectionSeconds)||
-  !commercialWindow(profile,x,explicit))?'cooldown':undefined
- return {eligible:!reason,reason,revision:x.r.revision,state:{...x.r.state,blocked:[...new Set(blocked)]},enabled:x.r.enabled,explicit,profile,sequence,now:x.now,unproductive:x.unproductive}
+ const failure=(requested:boolean):CommercialBlockReason|undefined=>
+  !x.r.enabled||new Set(blocked).size>=2?'preference':pending?'pending':
+  ((declined&&!requested&&x.now-Number(declined.created_at)<P.rejectionSeconds)||!commercialWindow(profile,x,requested))?'cooldown':undefined
+ const reason=failure(explicit),spontaneousReason=explicit?failure(false):reason
+ return {eligible:!reason,reason,spontaneousEligible:!spontaneousReason,spontaneousReason,revision:x.r.revision,state:{...x.r.state,blocked:[...new Set(blocked)]},enabled:x.r.enabled,explicit,profile,sequence,now:x.now,unproductive:x.unproductive}
 }
 export async function recordAction(tx:MediaSQL,user:string,character:number,media:MediaKind,reference:string,message:number,sequence:number,explicit=false){
  if(explicit){await mediaEvent(tx,{user,character,media,reference,kind:'interest',key:'explicit:'+message,source:'server',message,sequence});return}

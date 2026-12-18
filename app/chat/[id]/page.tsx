@@ -1729,7 +1729,7 @@ export default function ChatPage() {
     : 0
 
   const immersiveIntro=conversation.style==='immersive'?
-    /^\*([^*\n]+)\*\n\n([\s\S]+)$/u.exec(conversation.intro):null
+    conversation.intro.split(/(\*[^*\n]+\*)/u):null
 
   return (
     <div className="chat-page">
@@ -2059,7 +2059,8 @@ export default function ChatPage() {
         {!archiveOpen&&historyLoaded&&messages.length>0&&!hasModeDialogue&&conversation.intro&&(
           <div className="character-intro">
             <p className="character-intro-text whitespace-pre-wrap">
-              {immersiveIntro?<><span className="chat-action">{immersiveIntro[1]}</span>{'\n\n'}{immersiveIntro[2]}</>:conversation.intro}
+              {immersiveIntro?.map((part,index)=>index%2===1
+                ?<span className="chat-action" key={index}>{part.slice(1,-1)}</span>:part)??conversation.intro}
             </p>
           </div>
         )}
@@ -2313,7 +2314,8 @@ export default function ChatPage() {
                   textShadow: '0 2px 10px rgba(0,0,0,0.8)',
                   lineHeight: 1.2,
                 }}>
-                  {commercialOffer?.status==='started'?(lang==='es'?'Recuperar resultado':'Recover result'):commercialOffer?.invitation ?? (lang==='es'?'Consultar fotografia':'View photo option')}
+                  {commercialOffer?.status==='started'?(lang==='es'?'Recuperar resultado':'Recover result'):
+                    commercialOffer?.mode.startsWith('audio')?commercialOffer.invitation:(lang==='es'?'Consultar fotografía':'View photo option')}
                 </p>
                 <p style={{
                   fontSize: 13,

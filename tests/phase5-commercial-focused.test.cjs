@@ -30,7 +30,14 @@ test('shared limits are transactionally visible across two independent SQLite co
  const db={execute:async q=>{const rows=second.prepare(q.sql??q).all(...q.args??[]);return {rows}}};
  assert.equal((await h.M.windowState(db,'u',1,110)).globalDaily,1);
  const m2=h.message(),tx2=await h.db.transaction('write');await h.M.recordAction(tx2,'u',1,'audio','two',m2,120);await tx2.commit();
- try{assert.equal((await h.M.mediaPreflight(db,'u',1,'habitual',999)).eligible,false)}finally{second.close()}
+ try{
+  const ordinary=await h.M.mediaPreflight(db,'u',1,'habitual',999)
+  const explicit=await h.M.mediaPreflight(db,'u',1,'habitual',999,true)
+  assert.equal(ordinary.eligible,false)
+  assert.equal(explicit.eligible,true)
+  assert.equal(explicit.spontaneousEligible,false)
+  assert.equal(explicit.spontaneousReason,'cooldown')
+ }finally{second.close()}
 });
 test('commercial preference correction and forgetting preserve other preferences and exclude earlier sources',async t=>{
  const h=fixture(t);let r=await h.M.mutateCommercial(h.db,'u',1,0,{type:'prefer',tag:'medium:audio'});

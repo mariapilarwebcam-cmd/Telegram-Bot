@@ -3,6 +3,7 @@ import {resolveConversationLanguage} from '@/lib/conversation-language'
 import { withPrivateRoute } from '@/lib/private-route'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 import { hasChatOpeningStyle } from '@/lib/chat-mode-context'
+import {immersiveOpening} from '@/lib/immersive-opening'
 // app/api/start-chat/route.ts
 
 import { NextResponse } from 'next/server'
@@ -14,8 +15,6 @@ import {
 } from '@/lib/db-queries'
 import { db } from '@/lib/turso'
 import {
-  OPENING_LINES,
-  renderOpeningLine,
   GEM_COSTS,
   isVipArchetype,
   VIP_DAILY_MESSAGE_LIMIT,
@@ -68,20 +67,10 @@ async function bl12_POST(request: Request) {
     const activePass = await getActivePass(tid)
     const {language:lang}=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',user.language)
 
-    // Construir el mensaje de apertura ANTES de la transacción (es JS puro, no toca BD)
-    const openingTemplate = OPENING_LINES[character.archetype]
-    const fallback =
-      lang === 'es'
-        ? `*{name} te mira al entrar y sonríe con intención*\n\n"Hola... estaba esperándote. ¿Qué te trae por aquí?"`
-        : `*{name} looks at you as you enter and smiles with intent*\n\n"Hey... I was waiting for you. What brings you here?"`
-    const template = openingTemplate ? openingTemplate[lang] : fallback
-    // Concordancia doble: el personaje consigo mismo y el mensaje hacia el usuario.
-    const openingMessage = renderOpeningLine(
-      template,
-      character.character_name,
-      character.gender,
-      user.gender
-    )
+    const openingMessage=immersiveOpening({
+      owner:tid,characterId:character_id,gender:character.gender,archetype:character.archetype,
+      name:character.character_name,language:lang,userGender:user.gender,
+    })
 
     // ✅ Transacción atómica para evitar doble cobro y garantizar consistencia.
     const tx = await db.transaction('write')
