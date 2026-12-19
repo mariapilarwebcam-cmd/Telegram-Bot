@@ -4,21 +4,77 @@ import {normalize,bytes,safeSource,preferenceScope,type Memory,type Fact} from '
 import {policyFor,RESOURCE_LIMITS,type EconomicProfile} from './chat-resource-policy'
 import {verifyLearningDelta,parseLearningDelta,type LearningDelta,type LearningSource} from './narrative-learning-protocol'
 import {activeDeclarations,acceptsNarrativeProposal,acknowledgesNarrativeEvent,characterEvent,characterMemory,characterProposal} from './narrative-recall'
+import {semanticSpans} from './conversation-semantic-spans'
 import type {ConversationStyle} from './conversation-style'
 export type LearningFrame={epoch:string;nonce:string;sources:LearningSource[]}
 export type LearningReceipt={v:2;epoch:string;status:'complete'|'invalid'|'excluded'|'paused';map:number[];delta?:LearningDelta;reason?:'missing'|'format'|'evidence'}
 const one=async(db:SQL,sql:string,args:any[]=[]) => (await db.execute({sql,args})).rows[0] as any
-export async function prepareLearning(db:SQL,state:State|null,message:string,history:readonly any[],count:number,profile:EconomicProfile,style?:ConversationStyle):Promise<LearningFrame|null>{
+type ReceiptSource={assistant_message_id:number;user_message_id:number;text:string;request_id:string;metadata_json:string|null}
+const publishedUser=`FROM chat_operations o JOIN conversation_history h
+ ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id AND h.role='user' AND h.content=o.message
+ WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>?`
+const appliedAdmission="EXISTS(SELECT 1 FROM conversation_projection_admissions p WHERE p.operation_id=o.id AND p.disposition='applied')"
+
+function learningIndex(rows:readonly ReceiptSource[],epoch:string){
+ const records=new Map<number,{receipt:LearningReceipt;index:number}>()
+ for(const row of rows){
+  if(sourceGeneration(row)!==epoch)continue
+  let receipt:LearningReceipt|undefined
+  try{receipt=JSON.parse(row.metadata_json??'{}').learning}catch{continue}
+  if(receipt?.v!==2||receipt.epoch!==epoch||receipt.status!=='complete'||!parseLearningDelta(receipt.delta)||
+     !Array.isArray(receipt.map)||receipt.map.length>2||!receipt.map.every(id=>Number.isSafeInteger(id)&&id>=0))continue
+  for(const index of receipt.delta!.seen){
+   const source=receipt.map[index]
+   if(source===undefined)continue
+   const id=source===0?Number(row.assistant_message_id):source
+   if(id>Number(row.assistant_message_id)||source!==0&&records.has(id))continue
+   records.set(id,{receipt,index})
+  }
+ }
+ return records
+}
+
+async function recoveriesFor(db:SQL,state:State,ids:readonly number[],projected:boolean){
+ if(ids.length===0)return []
+ const {rows}=await db.execute({sql:`SELECT o.assistant_message_id,o.request_id,o.metadata_json FROM chat_operations o
+  WHERE o.user_id=? AND o.character_id=? AND o.status='published'
+   AND o.assistant_message_id>? AND json_extract(o.metadata_json,'$.learning.epoch')=?
+   AND json_extract(o.metadata_json,'$.learning.status')='complete'
+   AND EXISTS(SELECT 1 FROM json_each(o.metadata_json,'$.learning.map') ref
+     JOIN json_each(o.metadata_json,'$.learning.delta.seen') seen ON seen.value=ref.key
+     WHERE ref.value IN (${ids.map(()=>'?').join(',')}))
+   ${projected?'AND '+appliedAdmission:''} ORDER BY o.assistant_message_id`,
+  args:[state.user_id,state.character_id,Math.min(...ids),state.epoch,...ids]})
+ return rows as ReceiptSource[]
+}
+
+function declarationsAt(masked:{text:string;redacted:readonly [number,number][]},corroboratedOnly=false){
+ return activeDeclarations(masked.text).filter(declaration=>
+  (!corroboratedOnly||!declaration.key.startsWith('recalled-event:'))&&
+  !masked.redacted.some(([start,end])=>declaration.start<end&&declaration.end>start))
+}
+
+export async function prepareLearning(db:SQL,state:State|null,message:string,history:readonly any[],count:number,profile:EconomicProfile,style?:ConversationStyle,projected=false):Promise<LearningFrame|null>{
  if(!state?.enabled||state.memory.paused)return null
  const current={id:0,userId:0,text:message,excluded:!safeSource(message),contextIndex:history.length}
  const sources:LearningSource[]=[current]
- // Bounded legacy/malformed catch-up only on the existing consolidation cadence.
  if(count>0&&count%policyFor(profile).consolidate===0){
-  const row=await one(db,`SELECT o.assistant_message_id AS id,o.user_message_id AS userId,h.content AS text,o.request_id,o.metadata_json FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id
-  WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>? AND (json_extract(COALESCE(o.metadata_json,'{}'),'$.learning.status') IS NULL OR json_extract(o.metadata_json,'$.learning.status')='invalid') ${style?'AND o.conversation_style=?':''} ORDER BY o.assistant_message_id LIMIT 1`,[state.user_id,state.character_id,state.cursor,...(style?[style]:[])])
-  if(row&&sourceGeneration(row)===state.epoch){
-   const masked=redactSource(state,row.userId,row.text),index=history.findIndex(m=>m.id===row.userId)
-   if(!masked.excluded&&safeSource(masked.text)&&bytes(masked.text)<=RESOURCE_LIMITS.catchupBytes)sources.push({id:Number(row.id),userId:Number(row.userId),text:masked.text,redacted:masked.redacted,...(index>=0?{contextIndex:index}:{})})
+  const {rows}=await db.execute({sql:`SELECT o.assistant_message_id,o.user_message_id,h.content AS text,o.request_id,o.metadata_json
+   ${publishedUser} ${style?'AND o.conversation_style=?':''} ${projected?'AND '+appliedAdmission:''}
+   ORDER BY o.assistant_message_id LIMIT ?`,args:[state.user_id,state.character_id,state.cursor,...(style?[style]:[]),RESOURCE_LIMITS.learningWindow]})
+  const pending=(rows as ReceiptSource[]).flatMap(row=>{
+   if(sourceGeneration(row)!==state.epoch||!safeSource(row.text))return []
+   const userId=Number(row.user_message_id),masked=redactSource(state,userId,row.text)
+   if(masked.excluded||!safeSource(masked.text)||bytes(masked.text)>RESOURCE_LIMITS.catchupBytes)return []
+   return [{id:Number(row.assistant_message_id),userId,text:masked.text,redacted:masked.redacted}]
+  })
+  const local=learningIndex(rows,state.epoch)
+  const unresolved=pending.filter(source=>!local.has(source.id)&&!declarationsAt(source,projected).length)
+  const recovered=learningIndex(await recoveriesFor(db,state,unresolved.map(source=>source.id),projected),state.epoch)
+  const candidate=unresolved.find(source=>!recovered.has(source.id))
+  if(candidate){
+   const contextIndex=history.findIndex(turn=>turn.id===candidate.userId)
+   sources.push({...candidate,...(contextIndex>=0?{contextIndex}:{})})
   }
  }
  if(sources.every(s=>s.excluded))return null
@@ -41,7 +97,12 @@ function applyQuote(state:State,m:Memory,text:string,source:number,start:number,
  const key=scope(rawKey),same=m.items.filter(f=>scope(f.key)===key)
  const existing=same.reduce<Fact|undefined>((latest,f)=>!latest||(f.since??f.source)>(latest.since??latest.source)?f:latest,undefined)
  if(suppressed(state,text,key,source)&&!(existing&&explicit&&source>(existing.since??existing.source)&&(existing.source>0||existing.since!==undefined||explicit.correction)))return true // Explicit privacy exclusion, never reconstruction.
-  if(existing&&(!explicit&&existing.confirmed||existing.text===text&&(!support||existing.support?.includes(support[0]))||existing.source>source||existing.source===source&&existing.start>start||existing.since!==undefined&&source<=existing.since||existing.source===0&&existing.since===undefined&&!explicit?.correction))return true
+ if(existing){
+  const older=existing.source>source||existing.source===source&&existing.start>start||existing.since!==undefined&&source<=existing.since
+  const sameOccurrence=existing.source===source&&existing.start===start&&existing.end===end&&existing.text===text&&
+   (!support||existing.support?.includes(support[0]))
+  if(older||sameOccurrence||!explicit&&existing.confirmed||existing.source===0&&existing.since===undefined&&!explicit?.correction)return true
+ }
  const character=characterMemory(key)
  const item:Fact={id:existing?.id??randomUUID(),kind:explicit?.kind??kind,text,key,source,start,end,confirmed:!!explicit&&(!character||!!support),...(support?{support}:{})}
  const p=policyFor(profile),critical=explicit?.important||item.kind==='limit'
@@ -66,11 +127,7 @@ export async function applySemanticLearning(db:SQL,state:State,source:number,pro
  return promoted
 }
 
-async function sourceFor(db:SQL,state:State,id:number){
- const row=await one(db,`SELECT o.assistant_message_id AS id,o.user_message_id AS userId,h.content AS text,o.request_id,o.metadata_json FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id WHERE o.assistant_message_id=? AND o.user_id=? AND o.character_id=? AND o.status='published'`,[id,state.user_id,state.character_id])
- if(!row||sourceGeneration(row)!==state.epoch)return null
- const masked=redactSource(state,row.userId,row.text);return {...row,text:masked.text,excluded:masked.excluded}
-}
+
 export async function consolidateLearning(db:SQL,owner:string,character:number,operationId:string,profile:EconomicProfile,count:number,currentText?:string,replyHint?:string,options:{deterministicOnly?:boolean;scopedPreferences?:boolean;corroboratedOnly?:boolean}={}){
  const due=!options.deterministicOnly&&count%policyFor(profile).consolidate===0
  if(currentText!==undefined&&!due&&!activeDeclarations(currentText).length&&!acceptsNarrativeProposal(currentText)&&!acknowledgesNarrativeEvent(currentText)&&
@@ -107,42 +164,52 @@ export async function consolidateLearning(db:SQL,owner:string,character:number,o
  }
  if(!due){const saved=JSON.stringify(m)!==before?await saveMemory(db,state,m,{work:null}):state;return {changed:JSON.stringify(m)!==before,state:saved}}
  if(m.paused){const saved=await saveMemory(db,state,m,{work:null});return {changed:true,state:saved}}
- const rows=(await db.execute({sql:"SELECT o.*,h.content AS text FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id WHERE o.user_id=? AND o.character_id=? AND o.status='published' AND o.assistant_message_id>?"+
-  (options.scopedPreferences?" AND (?=o.id OR EXISTS(SELECT 1 FROM conversation_projection_admissions p WHERE p.operation_id=o.id AND p.disposition='applied'))":"")+
-  " ORDER BY o.assistant_message_id LIMIT ?",args:[owner,character,state.cursor,...(options.scopedPreferences?[operationId]:[]),RESOURCE_LIMITS.learningWindow]})).rows as any[]
- const receipts=new Map<number,{receipt:LearningReceipt;index:number}>()
- for(const row of [...rows,current]){
-  let r:LearningReceipt;try{r=JSON.parse(row.metadata_json??'{}').learning}catch{continue}
-  if(r?.v!==2||r.epoch!==state.epoch||r.status!=='complete'||!r.delta||!parseLearningDelta(r.delta)||!Array.isArray(r.map)||r.map.length>2||!r.map.every(id=>Number.isSafeInteger(id)&&id>=0))continue
-  for(const index of r.delta.seen)if(Number.isInteger(index)&&index>=0&&index<r.map.length){const id=r.map[index]===0?Number(row.assistant_message_id):r.map[index];receipts.set(id,{receipt:r,index})}
- }
+ const projected=options.scopedPreferences===true
+ const scope=publishedUser+(projected?' AND (o.id=? OR '+appliedAdmission+')':'')
+ const args=[owner,character,state.cursor,...(projected?[operationId]:[]),RESOURCE_LIMITS.learningWindow]
+ const scansql="SELECT o.*,h.content AS text "+scope
+ const older=(await db.execute({sql:scansql+" ORDER BY o.assistant_message_id LIMIT ?",args})).rows as ReceiptSource[]
+ // Keep the oldest recovery boundary and also consolidate fresh turns when a
+ // pending hole pins a full window. Only the contiguous oldest scan moves it.
+ const full=older.length===RESOURCE_LIMITS.learningWindow
+ const recent=full?(await db.execute({sql:scansql+" ORDER BY o.assistant_message_id DESC LIMIT ?",args})).rows as ReceiptSource[]:[]
+ const head=new Set(older.map(row=>Number(row.assistant_message_id)))
+ const rows=[...older,...recent.reverse().filter(row=>!head.has(Number(row.assistant_message_id)))]
+ const index=learningIndex([...rows,current],state.epoch)
+ const holes=rows.filter(row=>sourceGeneration(row)===state.epoch&&!index.has(Number(row.assistant_message_id))).map(row=>Number(row.assistant_message_id))
+ const recovered=learningIndex(await recoveriesFor(db,state,holes,projected),state.epoch)
  let cursor=state.cursor,blocked=false
  const pending:number[]=[]
  for(const row of rows){
   const id=Number(row.assistant_message_id)
-  if(sourceGeneration(row)!==state.epoch){cursor=id;continue}
+  if(sourceGeneration(row)!==state.epoch||!safeSource(row.text)){
+   if(!pending.length&&head.has(id))cursor=id
+   continue
+  }
   const masked=redactSource(state,Number(row.user_message_id),row.text)
-  if(masked.excluded||!safeSource(masked.text)){cursor=id;continue}
-  const record=receipts.get(id),local=activeDeclarations(masked.text).filter(declaration=>
-   (!options.corroboratedOnly||!declaration.key.startsWith('recalled-event:'))&&!masked.redacted.some(([a,b])=>declaration.start<b&&declaration.end>a))
+  if(masked.excluded||!safeSource(masked.text)){
+   if(!pending.length&&head.has(id))cursor=id
+   continue
+  }
+  const record=index.get(id)??recovered.get(id)
+  const local=declarationsAt(masked,options.corroboratedOnly)
   if(!record&&!local.length){
-   // Keep the durable cursor before this row so prepareLearning can offer it as a
-   // catch-up source on the next cadence, but do not let one absent receipt hide
-   // later valid evidence. The immutable operation metadata remains the trace.
    blocked=true;pending.push(id);continue
   }
   let accepted=true
-  for(const declaration of local)if(!applyQuote(state,m,declaration.text,Number(row.user_message_id),declaration.start,declaration.end,declaration.kind,profile,declaration,undefined,options.scopedPreferences)&&declaration.kind==='limit'){accepted=false;break}
-  if(record){
+  for(const declaration of local)if(!applyQuote(state,m,declaration.text,Number(row.user_message_id),declaration.start,declaration.end,declaration.kind,profile,declaration,undefined,projected)&&declaration.kind==='limit'){accepted=false;break}
+  if(record&&accepted){
    const ops=record.receipt.delta!.ops.filter(o=>o[0]===record.index)
+   const semantic=projected&&ops.length?semanticSpans(masked.text):[]
    for(const [,start,end,kind] of ops){
     if(start<0||end>masked.text.length||masked.redacted.some(([a,b])=>start<b&&end>a))continue
-    const quote=masked.text.slice(start,end)
-    if(!accepted||!applyQuote(state,m,quote,Number(row.user_message_id),start,end,kind,profile)){accepted=false;break}
+    if(local.some(declaration=>declaration.start<=start&&declaration.end>=end))continue
+    const declared=semantic.find(fact=>fact.start===start&&fact.end===end&&fact.kind===kind)
+    if(!applyQuote(state,m,masked.text.slice(start,end),Number(row.user_message_id),start,end,kind,profile,declared,undefined,projected)){accepted=false;break}
    }
   }
   if(!accepted){m.paused=true;blocked=true;break}
-  if(!pending.length)cursor=id
+  if(!pending.length&&head.has(id))cursor=id
  }
  const changed=JSON.stringify(m)!==before||cursor!==state.cursor
  const saved=changed?await saveMemory(db,state,m,{cursor,work:null,next:count+policyFor(profile).consolidate}):state

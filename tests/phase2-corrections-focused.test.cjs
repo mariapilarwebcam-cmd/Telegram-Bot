@@ -147,14 +147,18 @@ test('legacy visual and relationship state is imported once, validated against c
   s = await h.memory.mutateMemory(h.db, s, { type: 'enabled', value: true })
   const first = await h.post('Nuestro picnic juntos.', 'Qué buen recuerdo.', { vip: true })
   const second = await h.post('Nuestro paseo juntos.', 'Me alegra recordarlo.', { vip: true })
+  const mismatched = await h.post('Una historia ajena.', 'Cuéntame más.', { vip: true })
+  const tampered='Nuestro vuelo juntos.'
+  await h.db.execute({sql:'DELETE FROM chat_turn_presentations WHERE operation_id=?',args:[mismatched.operation_id]})
+  await h.db.execute({sql:'UPDATE conversation_history SET content=? WHERE id=?',args:[tampered,mismatched.user_message_id]})
   s = await h.state()
   const text = 'Nuestro picnic juntos.'
   const text2 = 'Nuestro paseo juntos.'
   const item = { id: 'legacy-event', kind: 'event', text, key: 'legacy-event:1', source: first.user_message_id, start: 0, end: text.length, confirmed: true }
   const item2 = { id: 'legacy-event-2', kind: 'event', text: text2, key: 'legacy-event:2', source: second.user_message_id, start: 0, end: text2.length, confirmed: true }
-  s = await h.memory.saveMemory(h.db, s, { ...s.memory, items: [...s.memory.items, item, item2] }, { work: null })
+  s = await h.memory.saveMemory(h.db, s, { ...s.memory, items: [...s.memory.items, item, item2, {...item,id:'legacy-mismatch',key:'legacy-event:3',text:tampered,end:tampered.length,source:mismatched.user_message_id}] }, { work: null })
   const oldRelationship = h.load('lib/relationship-context.ts')
-  assert.equal((await oldRelationship.readRelationship(h.db, OWNER, 1, -1, s)).view.familiarity, 2)
+  assert.equal((await oldRelationship.readRelationship(h.db, OWNER, 1, -1, s)).view.familiarity, 3)
   const digest = value => crypto.createHash('sha256').update(value).digest('hex')
   const stamp = digest(s.epoch + '|' + s.revision + '|' + s.enabled + '|' + s.memory.paused)
   const visualSource = second.assistant_message_id
@@ -183,6 +187,7 @@ test('legacy visual and relationship state is imported once, validated against c
   assert.deepEqual(Array.from(converted.memory.items.find(value => value.id === item.id).support), [first.user_message_id])
   assert.deepEqual(Array.from(converted.memory.items.find(value => value.id === item2.id).support), [second.user_message_id])
   assert.equal((await h.projection.readProjectedRelationship(h.db, converted)).view.familiarity, 2)
+  assert.equal(converted.memory.items.find(value=>value.id==='legacy-mismatch').support,undefined)
   // Revocation hides the relationship; re-consenting keeps only retained memory.
   const revoked = await h.change('enabled', { value: false })
   assert.equal(await h.projection.readProjectedRelationship(h.db, revoked), null)

@@ -7,7 +7,9 @@ const {loader}=require('./helpers/narrative-memory-harness.cjs')
 
 test('a later preference and its correction fence an older job under competing workers',async t=>{
  const h=await setup(t,'active')
+ await h.post('Ahora prefiero café sin leche.')
  await h.post('Siempre pido café con leche.')
+ let latest
  let release
  const gate=new Promise(resolve=>{release=resolve})
  let claimed
@@ -19,13 +21,14 @@ test('a later preference and its correction fence an older job under competing w
  })
  await started
  try{
-  await h.post('Ahora prefiero café sin leche.')
+  latest=await h.post('Ahora prefiero café sin leche.')
   assert.equal((await h.run(async()=>{throw Error('duplicate claim')})).processed,0)
  }finally{release()}
  await old
  const items=(await h.state()).memory.items.filter(item=>item.key==='likes:coffee:milk')
  assert.equal(items.length,1)
  assert.equal(items[0].text,'Ahora prefiero café sin leche.')
+ assert.equal(items[0].source,latest.user_message_id)
  assert.equal(Number((await h.jobs())[0].promoted),0)
 })
 
@@ -69,6 +72,21 @@ test('exhausted semantic candidates are reported and can be safely requeued thro
  assert.equal(applied.processed,1)
  assert.equal((await h.jobs())[0].status,'applied')
  assert.equal((await h.state()).memory.items.some(item=>item.text==='Siempre pido café con leche.'),true)
+ await h.post('Siempre pido té.')
+ for(let attempt=0;attempt<4;attempt++){
+  await h.db.execute("UPDATE conversation_learning_jobs SET next_at=0 WHERE status='pending'")
+  await h.run(async()=>{throw Error('synthetic auxiliary outage')})
+ }
+ const stale=(await h.db.execute("SELECT operation_id FROM conversation_learning_jobs WHERE status='exhausted'")).rows[0]
+ await h.change('enabled',{value:false})
+ await h.change('enabled',{value:true})
+ assert.deepEqual(await Promise.all([h.worker.requeueExhaustedConversationLearning(h.db,stale.operation_id),
+  h.worker.requeueExhaustedConversationLearning(h.db,stale.operation_id)]),[true,false])
+ let transmissions=0
+ await h.run(async()=>{transmissions++;return [0]})
+ assert.equal(transmissions,0)
+ assert.equal((await h.jobs()).at(-1).status,'stale')
+ assert.equal((await h.state()).memory.items.some(item=>item.text==='Siempre pido té.'),false)
 })
 
 
@@ -159,21 +177,32 @@ test('R0-04: an absent D receipt does not block later valid evidence in off, com
   await t.test(mode,async t=>{
    const h=await setup(t,mode)
    const start=(await h.state()).cursor
-   for(let n=0;n<6;n++){
-    const message=n===5?evidence:`Neutral synthetic message ${n+1}.`
+   const oldEvidence='The telescope case came from a market.'
+   let first
+   for(let n=0;n<12;n++){
+    const message=n===0?oldEvidence:n===5?evidence:`Neutral synthetic message ${n+1}.`
     const endpoint=h.routeFor({vip:true,realTransport:async(_url,init)=>{
      const payload=JSON.parse(init.body)
      const nonce=/<D:([^>]+)>/.exec(payload.messages[0].content)?.[1]
-     if(n===5)assert.ok(nonce)
-     const appendix=n===5&&nonce?'<D:'+nonce+'>'+JSON.stringify({v:3,seen:[0],ops:[[0,evidence,'fact']]}):''
+     if(n===5||n===6)assert.ok(nonce)
+     const ops=n===5?[[0,evidence,'fact']]:n===6?[[1,oldEvidence,'fact']]:[]
+     const appendix=n>=5&&nonce?'<D:'+nonce+'>'+JSON.stringify({v:3,seen:n===6?[0,1]:[0],ops}):''
      return Response.json({choices:[{message:{content:'Neutral synthetic reply.'+appendix},finish_reason:'stop'}]})
     }})
     const response=await endpoint.post({message})
-    assert.equal(response.status,200,await response.text())
+    const body=await response.json()
+    assert.equal(response.status,200,JSON.stringify(body))
+    if(n===0)first=body
+    if(n===5){
+     const saved=await h.state()
+     assert.equal(saved.memory.items.some(item=>item.text===evidence),true)
+     assert.equal(saved.cursor,start,'the first pending receipt remains the durable recovery boundary')
+    }
    }
    const saved=await h.state()
-   assert.equal(saved.memory.items.some(item=>item.text===evidence),true)
-   assert.equal(saved.cursor,start,'the first pending receipt remains the durable recovery boundary')
+   assert.equal(saved.cursor,first.assistant_message_id)
+   assert.deepEqual(Array.from(saved.memory.items.filter(item=>item.text===oldEvidence),item=>item.source),[first.user_message_id])
+   assert.equal(saved.memory.items.filter(item=>item.text===evidence).length,1)
    const invalid=(await h.db.execute("SELECT COUNT(*) AS n FROM chat_operations WHERE json_extract(metadata_json,'$.learning.status')='invalid'")).rows[0].n
    assert.ok(Number(invalid)>=5)
   })

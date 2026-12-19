@@ -65,6 +65,26 @@ test('phase 0 regression and acceptance matrix covers every required scenario', 
 })
 
 test('phase 0 docs and baseline artifact exist with their required sections', () => {
+  const reportBase = path.join(root, 'tests/fixtures/redesign-phase-0')
+  const manifest = JSON.parse(fs.readFileSync(path.join(reportBase,'final-validation-manifest-v1.json'),'utf8'))
+  const report = JSON.parse(fs.readFileSync(path.join(reportBase,'final-validation-report-v1.json'),'utf8'))
+  assert.equal(report.base_sha,manifest.base_sha)
+  let total=0
+  for(const category of ['integrated','economic']){
+    const suites=report.suites.filter(suite=>suite.category===category)
+    assert.deepEqual(suites.map(suite=>suite.file),manifest[category])
+    assert.equal(new Set(manifest[category]).size,manifest[category].length)
+    assert.ok(suites.every(suite=>suite.exit_code===0&&suite.tests===suite.passed&&suite.failed===0&&suite.todo===0))
+    const passed=suites.reduce((sum,suite)=>sum+suite.passed,0)
+    assert.equal(report.totals[category+'_suites'],suites.length)
+    assert.equal(report.totals[category+'_tests'],passed)
+    assert.equal(report.totals[category+'_passed'],passed)
+    total+=passed
+  }
+  assert.equal(report.totals.integrated_passed,77)
+  assert.equal(report.totals.economic_passed,70)
+  assert.equal(total,147)
+
   for (const file of [
     'docs/redesign/PHASE0_CONTRACTS.md',
     'docs/redesign/PHASE0_BASELINE.md',

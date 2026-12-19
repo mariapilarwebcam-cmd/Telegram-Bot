@@ -14,6 +14,7 @@ $oldTmp = $env:TMP
 $env:TEMP = $temp
 $env:TMP = $temp
 $rows = @()
+Push-Location -LiteralPath $root
 try {
   foreach ($category in @('integrated', 'economic')) {
     foreach ($relative in $manifest.$category) {
@@ -47,6 +48,7 @@ try {
     }
   }
 } finally {
+  Pop-Location
   $env:TEMP = $oldTemp
   $env:TMP = $oldTmp
 }

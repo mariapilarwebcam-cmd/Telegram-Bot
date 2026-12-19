@@ -121,6 +121,29 @@ test('R0-04 legacy: absent D evidence remains pending without blocking later val
   const afterRecovery = await h.memory.readMemory(h.A, 'u', 1)
   assert.equal(afterRecovery.memory.items.some((item) => item.text === oldText), true)
   assert.equal(afterRecovery.memory.items.some((item) => item.text.includes('telescope')), true)
+
+  // One old hole must survive a later excluded source and a full scan window.
+  const long = fixture(t)
+  const fresh = await long.activate()
+  const legacy = 'My first telescope was blue.'
+  const gap = long.publish(fresh, legacy)
+  long.publish(fresh, 'An old generation.', undefined, 'Reply.', {narrative_epoch:'f'.repeat(32)})
+  for(let index=0;index<100;index++)long.publish(fresh,'No new memory.',{v:2,seen:[0],ops:[]})
+  const newest = long.publish(fresh,evidence,delta)
+  const awaiting=await long.learning.consolidateLearning(long.A,'u',1,newest.id,'vip',102,evidence)
+  assert.equal(awaiting.cursor,fresh.cursor)
+  assert.deepEqual(Array.from(awaiting.pending),[gap.assistant])
+  assert.ok(awaiting.state.memory.items.some(item=>item.text===evidence))
+  const frame=await long.learning.prepareLearning(long.A,awaiting.state,'A replay carrier.',[],108,'vip')
+  assert.equal(frame.sources[1].id,gap.assistant)
+  const carrier=long.publish(fresh,'A replay carrier.',undefined,'Reply.',{learning:{
+    v:2,epoch:fresh.epoch,status:'complete',map:[0,gap.assistant],delta:{v:2,seen:[0,1],ops:[[1,0,legacy.length,'fact']]},
+  }})
+  const resolved=await long.learning.consolidateLearning(long.A,'u',1,carrier.id,'vip',108)
+  assert.ok(resolved.cursor>gap.assistant)
+  assert.equal(resolved.state.memory.items.filter(item=>item.text===legacy).length,1)
+  const replayed=await long.learning.consolidateLearning(long.A,'u',1,carrier.id,'vip',114)
+  assert.equal(replayed.state.memory.items.filter(item=>item.text===legacy).length,1)
 })
 
 test('known regression R0-06: feedback-floor eviction hides a previously recovered location', async (t) => {

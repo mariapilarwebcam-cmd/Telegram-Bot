@@ -227,21 +227,28 @@ test('R0-11 acceptance after publication serializes concurrency, expiry, revocat
  }
  await t.test('two concurrent acceptances publish once and one debit',async t=>{
   const h=await visible(t)
-  const before={debits:Number(h.count('gem_transactions')),grants:Number(h.count('photo_access_grants'))}
-  const remote=acceptWorker(h,h.offer,getImageCost(1),1)
-  const [a,b]=await Promise.all([h.accept(),remote])
+  // The prior image makes this a paid unlock at the existing product price.
+  h.native.exec("INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES('u',1,'prior','synthetic',1)")
+  const balance=()=>Number(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems)
+  const before={balance:balance(),debits:h.count('gem_transactions'),grants:h.count('photo_access_grants'),images:h.count('image_generations')}
+  const price=getImageCost(1)
+  const [a,b]=await Promise.all([h.accept(),acceptWorker(h,h.offer,price,1)])
   assert.equal(a.message_id,b.message_id)
+  assert.equal(a.offer_id,b.offer_id)
+  assert.equal(a.is_locked,true)
+  assert.equal(a.offer_price_gems,price)
   assert.equal(h.native.prepare('SELECT status FROM commercial_opportunities WHERE id=?').get(h.offer.id).status,'published')
-  assert.equal(h.count('image_generations'),1)
-  // The first reuse is free in this fixture; the single consumption is the
-  // access grant and the single image generation, not an invented debit.
+  assert.equal(h.count('image_generations'),before.images+1)
   assert.equal(h.count('gem_transactions'),before.debits)
-  assert.equal(h.count('photo_access_grants'),before.grants+1)
+  assert.equal(h.count('photo_access_grants'),before.grants)
+  await h.engine.unlockOffer(user,a.offer_id)
+  await h.engine.unlockOffer(user,a.offer_id)
   const repeated=await h.accept()
   assert.equal(repeated.message_id,a.message_id)
-  assert.equal(h.count('gem_transactions'),before.debits)
+  assert.equal(balance(),before.balance-price)
+  assert.equal(h.count('gem_transactions'),before.debits+1)
   assert.equal(h.count('photo_access_grants'),before.grants+1)
-  assert.equal(h.count('image_generations'),1)
+  assert.equal(h.count('image_generations'),before.images+1)
  })
  await t.test('expiry after publication blocks acceptance without debit or delivery',async t=>{
   const h=await visible(t)
