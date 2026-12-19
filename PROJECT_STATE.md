@@ -1,3 +1,9 @@
+## Fase 3B — voz y aperturas
+
+Se reemplazó la selección de aperturas que atribuían acciones, presencia, horarios o cercanía al usuario por dos opciones de apertura por identidad e idioma, con saludo por arquetipo e intereses existentes por personaje. Las 72 identidades y sus cinco niveles conservan los perfiles originales. Los saludos publicados se recuperan del historial. El director respeta solicitudes de cambiar de tema y expresiones de incomodidad incluso si hay vínculo corroborado. El diálogo posterior sigue siendo generado por el modelo.
+
+Pasaron 780 de 781 pruebas, entre ellas variantes ES/EN en las 72 identidades, 720 combinaciones de perfil y nivel, persistencia de aperturas, dirección, consumo único y emojis. El único fallo, la huella antigua de `lib/chat-operations.ts` en la suite de personalidades, se reprodujo en `7f7e7f1`. TypeScript correcto. Se preservaron las personalidades al no existir una evaluación real autorizada que justifique editar una voz específica. Siguiente bloque, oferta espontánea 4A con composición provisional.
+
 ## Fase 3A — extractor selectivo y prompt
 
 Implementación local validada. 044 registra el estado de cada fuente candidata, sin conservar citas ni respuestas del extractor. Compare mantiene el legado y mide superposición sin escrituras. Active sustituye D, mantiene una inferencia síncrona por turno y aplica los resultados autorizados desde la tarea aislada del ejecutor de recuperación. Las declaraciones deterministas siguen el camino de la fase 2. Se verificó R0-04, recuperación contextual en memoria básica después de VIP, corrección concurrente, revocación, esquema exacto y recaptura de fase 2 con 3A apagada. Pasaron 12 comprobaciones de cierre, con dos aceptaciones de matriz que aún figuraban pendientes en esa tanda. La suite operativa pasó 26/27. El fallo de transacción 032 (`integer overflow`) se reprodujo en `85deac9`; las 8 pruebas de proyección pasaron. TypeScript correcto.

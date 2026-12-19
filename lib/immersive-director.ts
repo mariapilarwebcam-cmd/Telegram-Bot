@@ -31,6 +31,7 @@ const gestures=[
 const genericQuestion=/(?:\by tu|\band you|\bwhat about you|\bque opinas|\bwhat do you think|\bhow about you|\bque te parece)\s*\?[\s"»”]*$/
 const attributed=/\b(?:dijo|dijeron|segun|en la pelicula|in the movie|said|according to)\b/
 const limits=/^(?:por favor\s*,?\s*|please\s*,?\s*)?(?:no(?:[.!?,]|$)|basta\b|para(?:$| (?:ya|por favor)\b)|quiero (?:parar|terminar)\b|no sigas\b|no quiero\b|no me\b|no cambies\b|no hagas\b|no narres\b|dejemoslo\b|solo amistad\b|hasta (?:luego|manana)\b|me despido\b|stop\b|i want to (?:stop|end)\b|enough\b|don.t\b|do not\b|i don.t want\b|not now\b|let.s stop\b|just friends\b|goodbye\b|good night\b)/
+const withdrawOrChange=/\b(?:cambiemos de tema|hablemos de otra cosa|mejor otro tema|no me siento comod[oa]|i(?: am|'m) not comfortable|let.s change (?:the )?subject|can we talk about something else|drop (?:it|the subject))\b/
 const directRequest=/^(?:por favor|please|dime|explica|describe|cuentame|quiero|puedes|podrias|tell me|explain|describe|i want|can you|could you|show me)\b/
 const initiativeInvitation=/\b(?:sorprendeme|elige tu|tu decides|que propones|toma la iniciativa|surprise me|your call|you choose|what do you suggest|take the lead)\b/
 const receptive=/^(?:si|claro|adelante|me gusta|de acuerdo|genial|yes|sure|go ahead|i like|sounds good|deal)\b/
@@ -63,7 +64,7 @@ export function planImmersiveDirection(input:Context){
  }).join('; ')
  const dialogue=normalize(spoken).replace(/^[¿¡]\s*/,'')
  const clauses=dialogue.split(/[;\n.!?]+/).map(clause=>clause.trim()).filter(Boolean)
- const cautious=clauses.some(clause=>!attributed.test(clause)&&(limits.test(clause)||preference(clause)==='sfw'||preference(clause)==='gentle'))
+ const cautious=clauses.some(clause=>!attributed.test(clause)&&(limits.test(clause)||withdrawOrChange.test(clause)||preference(clause)==='sfw'||preference(clause)==='gentle'))
  const invited=initiativeInvitation.test(dialogue)&&!attributed.test(dialogue)
  const personal=normalize(input.personality)
  const subdued=privateOrSubdued.test(personal)||/^(?:sadness|concern|annoyance|embarrassment)$/.test(input.mood??'')

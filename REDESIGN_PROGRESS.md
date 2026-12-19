@@ -1,3 +1,7 @@
+## Fase 3B — aperturas e iniciativa
+
+En ES/EN las aperturas proponen un inicio sin atribuir acciones ni cercanía al usuario. La identidad, los intereses y los niveles se conservan. El director respeta peticiones de cambiar de tema y expresiones de incomodidad aunque haya vínculo alto. Pasaron 780/781 pruebas, incluyendo variantes de las 72 identidades, inicio e historial y los cinco niveles. La huella antigua de operaciones de chat ya falla en `7f7e7f1`. TypeScript correcto. La evaluación ciega de respuestas reales sigue pendiente. Siguiente bloque, 4A.
+
 ## Fase 3A — aprendizaje semántico selectivo
 
 Implementación validada con 044, cola por fuente canónica y tarea auxiliar posterior a la recuperación económica. En modo de comparación se registran resultados sin incorporar recuerdos. En modo activo se retira D. R0-04 procesa evidencia posterior sin perder el primer trabajo y la memoria básica recupera una preferencia aprendida en un turno VIP. Pasaron 12 pruebas de cierre más las 8 de proyección; TypeScript correcto. La suite operativa dio 26/27. El fallo de 032 se reprodujo en `85deac9`. La activación queda deshabilitada hasta evaluar calidad y rendimiento reales. Siguiente bloque, voz y aperturas de fase 3B.

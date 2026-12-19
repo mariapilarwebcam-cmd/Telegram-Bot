@@ -43,6 +43,8 @@ test('context, character and earned familiarity shape initiative without overrid
  assert.equal(initiative({message:'Hasta mañana.'}),'respect');
  assert.equal(initiative({message:'*Se queda quieto.* «No, para.»'}),'respect');
  assert.equal(initiative({message:'“I want to stop.”',language:'en'}),'respect');
+ assert.equal(initiative({message:'Mejor hablemos de otra cosa. Sorpréndeme.',familiarity:3}),'respect');
+ assert.equal(initiative({message:"I'm not comfortable with this. What do you suggest?",language:'en',familiarity:3}),'respect');
  assert.notEqual(initiative({message:'En la película dijo «No, para». ¿Qué opinas?'}),'respect');
  assert.equal(initiative({message:'¿De qué color era el libro?',recall:true}),'answer');
  assert.equal(initiative({message:'Sorpréndeme.',changedScene:true}),'follow');
@@ -107,7 +109,8 @@ test('all characters have deterministic variation in ES/EN with no new opening e
   assert.equal(immersiveOpening(settings),immersiveOpening(settings));
   const alternatives=new Set(Array.from({length:16},(_,i)=>immersiveOpening({...settings,owner:'u-'+i})));
   assert.ok(alternatives.size>=2,key+' '+language);
-  assert.ok([...alternatives].every(line=>!emoji.test(line)&&line.trim().length>0),key);
+  const imposed=/\b(?:llegaste|te vi entrar|al verte entrar|te estuve esperando|tarde otra vez|a solas|levantaste|you arrived|you came|you're early|you're late|when you enter|we're alone|waiting for you|close the door|you walk in)\b/i;
+  assert.ok([...alternatives].every(line=>!emoji.test(line)&&line.trim().length>0&&!imposed.test(line)),key);
  }
 });
 
