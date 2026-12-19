@@ -1,4 +1,5 @@
 import type {ChatSQL} from './chat-operations'
+import {createHash} from 'node:crypto'
 
 type Offer = {
   id: string
@@ -14,11 +15,32 @@ type CommercialPresentation =
   | {kind: 'reminder'; reminder: Reminder}
   | {kind: 'followup'; text: string}
 
+export type ScopedOffer = {owner: string; character: number; offer: Offer}
+export type CommercialOfferAvailability = (
+  input: ScopedOffer & {audio: boolean},
+) => Promise<boolean>
+
+const TABLE_SHA256='a096652c492ba32f11f93be128acd39320794a8c23ecfce4696b5ec34a495d48'
+const TRIGGER_SHA256='bb4207f2d33e51f6aef36ddd1a87dd3007ec471789eb3ce27af3c5c63717b737'
+const normalizeSql=(value:unknown)=>String(value??'').replace(/\s+/g,' ').trim().replace(/;$/,'').toLowerCase()
+const sqlDigest=(value:unknown)=>createHash('sha256').update(normalizeSql(value)).digest('hex')
+
 export async function chatTurnPresentationInstalled(db: ChatSQL) {
   const {rows} = await db.execute({
-    sql: "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='chat_turn_presentations'", args: [],
+    sql: "SELECT type,name,sql FROM sqlite_schema WHERE name IN('chat_turn_presentations','chat_canonical_dialogue_immutable')", args: [],
   })
-  return rows.length === 1
+  if (!rows.length) return false
+  const table = rows.find((row:any)=>row.type==='table'&&row.name==='chat_turn_presentations')
+  const trigger = rows.find((row:any)=>row.type==='trigger'&&row.name==='chat_canonical_dialogue_immutable')
+  if (rows.length!==2||!table||!trigger||sqlDigest(table.sql)!==TABLE_SHA256||sqlDigest(trigger.sql)!==TRIGGER_SHA256) {
+    throw Error('chat_turn_presentation_schema_invalid')
+  }
+  const info = await db.execute({sql:'PRAGMA table_info(chat_turn_presentations)', args: []})
+  const columns = ['operation_id','user_message_id','assistant_message_id','commercial_json']
+  if (info.rows.length!==columns.length||!columns.every(column=>info.rows.some((row:any)=>row.name===column))) {
+    throw Error('chat_turn_presentation_schema_invalid')
+  }
+  return true
 }
 
 function presentationText(presentation: CommercialPresentation) {
@@ -97,9 +119,8 @@ export async function readCommercialPresentationText(
 }
 
 type OfferState = 'shown' | 'rejected' | 'accepted' | 'expired' | 'revoked'
-type ScopedOffer = {owner: string; character: number; offer: Offer}
 
-async function currentOfferState(db: ChatSQL, {owner,character,offer}: ScopedOffer): Promise<OfferState> {
+async function currentOfferState(db: ChatSQL, {owner,character,offer}: ScopedOffer, availability?: CommercialOfferAvailability): Promise<OfferState> {
   const audio = offer.mode === 'audio' || offer.mode === 'audio_promo'
   const commonArgs = [offer.id, owner, character, offer.message_id]
   const {rows} = await db.execute({
@@ -131,30 +152,40 @@ async function currentOfferState(db: ChatSQL, {owner,character,offer}: ScopedOff
       return 'revoked'
     }
   }
+  if (availability && !(await availability({owner,character,offer,audio}))) return 'revoked'
   return 'shown'
 }
 
-export async function actionableCommercialOffer(db: ChatSQL, scoped: ScopedOffer) {
-  try { return await currentOfferState(db, scoped) === 'shown' }
+export async function actionableCommercialOffer(db: ChatSQL, scoped: ScopedOffer, availability?: CommercialOfferAvailability) {
+  try { return await currentOfferState(db, scoped, availability) === 'shown' }
   catch { return false }
 }
 
 /** A typed historical fact scoped to the current reference, with no commercial copy. */
 export async function commercialTurnContext(db: ChatSQL, owner: string, character: number, message: string) {
-  const audio = /\b(?:audios?|voz|voice)\b/i.test(message)
-  const photo = /\b(?:fotos?|fotograf[ií]as?|photos?|pictures?)\b/i.test(message)
-  if (!audio && !photo || !await chatTurnPresentationInstalled(db)) return ''
-  const modes = [...(audio ? ['audio', 'audio_promo'] : []), ...(photo ? ['generate', 'pool'] : [])]
+  const normalized=message.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
+  const audio = /\b(?:audios?|voz|voices?)\b/.test(normalized)
+  const photo = /\b(?:fotos?|fotografias?|photos?|pictures?|imagenes?|images?)\b/.test(normalized)
+  const offerReference = /\b(?:oferta|ofrec(?:er|iste|io|ida|ido|es|en)?|propuesta|propus(?:iste|o)|proposal|offer(?:ed|s|ing)?|todavia|sigue|siguen|vigente|disponible|available|still|acept(?:o|ar|e|as|aste)|rechaz(?:o|ar|e|as|aste)|declin(?:o|ar|e|as|aste)|caduc(?:o|ar|e|as|aste)|venc(?:io|er|e|io)|expir(?:o|e|ado|ada)|pendiente|pending)\b/.test(normalized)
+  const affirmative = /^(?:si|yes|claro|ok|okay|vale|de acuerdo|sounds good|deal)\b/.test(normalized.trim())
+  if (!(audio||photo||offerReference||affirmative) || !await chatTurnPresentationInstalled(db)) return ''
+  const modes = audio||photo ? [...(audio ? ['audio', 'audio_promo'] : []), ...(photo ? ['generate', 'pool'] : [])]
+    : ['audio','audio_promo','generate','pool']
   const {rows} = await db.execute({
-    sql: `SELECT p.commercial_json FROM chat_turn_presentations p JOIN chat_operations o ON o.id=p.operation_id
+    sql: `SELECT p.commercial_json,p.assistant_message_id FROM chat_turn_presentations p JOIN chat_operations o ON o.id=p.operation_id
       WHERE o.user_id=? AND o.character_id=? AND o.status='published'
         AND json_extract(p.commercial_json,'$.offer.mode') IN (${modes.map(() => '?').join(',')})
-      ORDER BY p.assistant_message_id DESC LIMIT 1`,
+      ORDER BY p.assistant_message_id DESC LIMIT 3`,
     args: [owner,character,...modes],
   })
   if (!rows.length) return ''
-  const {offer} = JSON.parse(String(rows[0].commercial_json)) as {offer: Offer}
-  const state = await currentOfferState(db, {owner,character,offer})
-  return '\nPrior server offer the user refers to: '+(offer.mode.startsWith('audio') ? 'audio' : 'photo')+', '+state
-    +'. Treat this as past commercial state. Do not make an offer or promise delivery.'
+  const lines:string[]=[]
+  for (const [index,row] of rows.entries()) {
+    const {offer} = JSON.parse(String(row.commercial_json)) as {offer: Offer}
+    const state = await currentOfferState(db, {owner,character,offer})
+    const label=index===0?'Most recent prior server offer':index===1?'Previous prior server offer':'Earlier prior server offer'
+    lines.push(label+': '+(offer.mode.startsWith('audio') ? 'audio' : 'photo')+', '+state+'.')
+  }
+  return '\nPrior server commercial state the user may refer to (most recent first): '+lines.join(' ')
+    +' Treat this as past commercial state. Do not make an offer or promise delivery.'
 }

@@ -23,7 +23,21 @@ async function bl12_POST(request:Request){
   }
   if(op.status==='published')await recoverReferralBenefits(db,auth.telegramId)
   op=await recoverChatPresentation(db,op)
-  return NextResponse.json(await chatOperationResponse(db,op),{status:chatOperationStatus(op)})
+  const offerAvailability=async({owner,character,offer,audio}:{owner:string;character:number;offer:{id:string};audio:boolean})=>{
+   try{
+    if(audio){
+     const audioModule=await import('@/lib/commercial-audio') as any
+     if(typeof audioModule.activeCommercialAudio!=='function')return true
+     const active=await audioModule.activeCommercialAudio(db,owner,character)
+     return String(active?.id??'')===String(offer.id)
+    }
+    const opportunityModule=await import('@/lib/commercial-opportunities') as any
+    if(typeof opportunityModule.activeCommercialState!=='function')return true
+    const active=await opportunityModule.activeCommercialState(db,owner,character)
+    return String(active?.commercial_offer?.id??'')===String(offer.id)
+   }catch{return false}
+  }
+  return NextResponse.json(await chatOperationResponse(db,op,offerAvailability),{status:chatOperationStatus(op)})
  }catch{return NextResponse.json({error:'chat_reconciliation_unavailable'},{status:503})}
 }
 

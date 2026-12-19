@@ -4,7 +4,7 @@ import {onboardingState} from './onboarding-state'
 import {effectiveConversationStyle,type ConversationStyle} from './conversation-style'
 import {applyConversationPublication} from './conversation-projection'
 import {validatedBubbles} from './chat-history-presentation'
-import {actionableCommercialOffer,chatTurnPresentationInstalled,commercialTurnFields,readChatTurnPresentation} from './chat-turn-presentation'
+import {actionableCommercialOffer,chatTurnPresentationInstalled,commercialTurnFields,readChatTurnPresentation,type CommercialOfferAvailability} from './chat-turn-presentation'
 import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
 type Row=Record<string,any>
@@ -264,10 +264,10 @@ export function chatOperationBody(op:ChatOperation){
  return {status:op.status==='refunded'?'refunded':'pending',request_id:op.request_id,operation_id:op.id,
   review_required:op.status==='review',reason:op.reason}
 }
-export async function chatOperationResponse(db:ChatSQL,op:ChatOperation){
+export async function chatOperationResponse(db:ChatSQL,op:ChatOperation,availability?:CommercialOfferAvailability){
  const body=chatOperationBody(op)
  if(!body.commercial_presentation_text||!body.commercial_offer)return body
- if(await actionableCommercialOffer(db,{owner:op.user_id,character:op.character_id,offer:body.commercial_offer}))return body
+ if(await actionableCommercialOffer(db,{owner:op.user_id,character:op.character_id,offer:body.commercial_offer},availability))return body
  const {commercial_offer:_offer,commercial_opportunity_message_id:_message,...rest}=body
  return {...rest,photo_offer_available:false}
 }

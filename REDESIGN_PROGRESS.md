@@ -1,5 +1,16 @@
 # REDESIGN_PROGRESS — Rediseño del núcleo conversacional
 
+## Correcciones de fase 1 — Bloque A — 19/12/2026
+
+Implementadas sobre `a3fb872901815280813b43b671a16b9a8b588448` dentro de la rama actual. Ver `docs/redesign/PHASE1_CORRECTIONS.md`.
+
+- **F-06 (042):** la migración tiene comprobación previa, verificación final y archivos `.preflight.sql`/`.verify.sql`; `chatTurnPresentationInstalled` verifica por hash la tabla y el trigger de inmutabilidad y exige las cuatro columnas. Una tabla parcial falla cerrada.
+- **F-07:** el replay revalida la disponibilidad final mediante `activeCommercialState` para foto y `activeCommercialAudio` para audio; si la oferta ya no está disponible se retira la tarjeta pero se conservan diálogo y texto de presentación.
+- **F-08:** las referencias anafóricas ES/EN recuperan hasta las tres ofertas recientes con estado tipado, sin inyectar la invitación literal; un mensaje no relacionado no recibe contexto comercial.
+- **F-10:** nueva cobertura de esquema 042, disponibilidad, referencias contextuales y persistencia/recuperación de oferta de audio, recordatorio y seguimiento en presentación canónica separada.
+
+Validación del bloque: `tests/chat-turn-presentation-corrective-focused.test.cjs` 5/5; `chat-turn-presentation-focused` 2/2; `conversation-projection-focused` 8/8; TypeScript sin errores. No se modifica la línea base histórica de fase 0.
+
 ## Fase 2 — Memoria básica y proyección única
 
 Implementación local completada y verificada. La migración aditiva 043 registra el orden de admisión, la generación y la proyección por conversación. La escritura determinista se integra con la publicación canónica. El control existente permite activar, pausar, corregir y borrar memoria básica. La capa de financiación avanzada conserva las comprobaciones anteriores. La vista visual utiliza el mismo lugar confirmado que la escena y la dirección distingue ánimo, experiencias corroboradas y acuerdos del nivel de producto.

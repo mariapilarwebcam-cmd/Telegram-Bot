@@ -114,6 +114,23 @@ async function getLearnedTriggers(): Promise<{ heat: string[], purchase: string[
 }
 
 async function bl12_POST(request: Request) {
+  // Presentation replay must apply the same availability checks as the opening
+  // state. Test doubles without these optional readers keep the structural
+  // checks; production modules always expose them.
+  const offerAvailability=async({owner,character:offerCharacter,offer,audio}:{owner:string;character:number;offer:{id:string};audio:boolean})=>{
+    try{
+      if(audio){
+        const audioModule=await import('@/lib/commercial-audio') as any
+        if(typeof audioModule.activeCommercialAudio!=='function')return true
+        const active=await audioModule.activeCommercialAudio(db,owner,offerCharacter)
+        return String(active?.id??'')===String(offer.id)
+      }
+      const opportunityModule=await import('@/lib/commercial-opportunities') as any
+      if(typeof opportunityModule.activeCommercialState!=='function')return true
+      const active=await opportunityModule.activeCommercialState(db,owner,offerCharacter)
+      return String(active?.commercial_offer?.id??'')===String(offer.id)
+    }catch{return false}
+  }
   let operation:ChatOperation|undefined
   let ownerForRecovery='',requestForRecovery=''
   try {
@@ -176,7 +193,7 @@ async function bl12_POST(request: Request) {
         if(prior.status==='response_ready')prior=await publishChat(db,prior,HOOK_MODE_MESSAGES)
         if(prior.status==='published')await recoverReferralBenefits(db,tid)
         prior=await recoverChatPresentation(db,prior)
-        return NextResponse.json(await chatOperationResponse(db,prior),{status:chatOperationStatus(prior)})
+        return NextResponse.json(await chatOperationResponse(db,prior,offerAvailability),{status:chatOperationStatus(prior)})
       }
     }
     if (!isOfficialCharacter(character.gender, character.archetype)) return NextResponse.json({error:'character_archived'},{status:410})
@@ -259,7 +276,7 @@ async function bl12_POST(request: Request) {
       if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
       if(saved.status==='published')await recoverReferralBenefits(db,tid)
       saved=await recoverChatPresentation(db,saved)
-      return NextResponse.json(await chatOperationResponse(db,saved),{status:chatOperationStatus(saved)})
+      return NextResponse.json(await chatOperationResponse(db,saved,offerAvailability),{status:chatOperationStatus(saved)})
     }
     const natural=operation.conversation_style==='natural'
     const advancedMemory=NARRATIVE_MEMORY_ENABLED&&reservation.advancedMemory===true
@@ -750,7 +767,7 @@ async function bl12_POST(request: Request) {
       photo_offer_available:shouldShowPhotoBanner,commercial_opportunity_message_id:commercialOpportunityMessageId,
       commercial_offer:commercialOffer,commercial_reminder:commercialReminder,
       low_gems_warning:isLowGemsWarning,low_gems_count:isLowGemsWarning?newBonusGems:0})
-    return NextResponse.json(await chatOperationResponse(db,presented))
+    return NextResponse.json(await chatOperationResponse(db,presented,offerAvailability))
   } catch (error:any) {
     if(ownerForRecovery&&requestForRecovery){
       try{
@@ -760,7 +777,7 @@ async function bl12_POST(request: Request) {
           if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
           if(saved.status==='published')await recoverReferralBenefits(db,saved.user_id)
           if(saved.status==='published'&&!saved.presentation_json)saved=await recoverChatPresentation(db,saved,true)
-          return NextResponse.json(await chatOperationResponse(db,saved),{status:chatOperationStatus(saved,500)})
+          return NextResponse.json(await chatOperationResponse(db,saved,offerAvailability),{status:chatOperationStatus(saved,500)})
         }
       }catch{/* Preserve persisted state; never guess whether commit/provider happened. */}
     }
