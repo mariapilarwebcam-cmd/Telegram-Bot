@@ -1,10 +1,11 @@
 import {RESOURCE_LIMITS} from './chat-resource-policy'
 import {narrativeSchema} from './narrative-memory-schema'
+import {conversationProjectionInstalled} from './conversation-projection-schema'
 import {randomBytes,randomUUID,createHmac} from 'node:crypto'
 import {emptyMemory,validMemory,explicitFact,normalize,preferenceScope,bytes,sensitive,safeSource,admissibleMemoryText,conceptKeys,conceptSpans,type Memory,type Fact,generationOf} from './narrative-memory-policy'
 import {verifyDelta,type Source,type Delta} from './narrative-memory-protocol'
 export interface SQL {execute(input:any):Promise<any>}
-export type State={user_id:string;character_id:number;epoch:string;revision:number;enabled:number;cursor:number;next_check_count:number;salt:string;memory_json:string;work_json:string|null;memory:Memory}
+export type State={user_id:string;character_id:number;epoch:string;revision:number;enabled:number;cursor:number;next_check_count:number;salt:string;memory_json:string;work_json:string|null;conversation_json?:string|null;memory:Memory}
 const one=async(db:SQL,sql:string,args:any[]=[])=> (await db.execute({sql,args})).rows[0]
 type MemoryPrivacy=Pick<State,'salt'>&{memory:Pick<Memory,'suppressed'|'forgotten'>}
 export type ScenePrivacy=Pick<State,'salt'|'epoch'|'enabled'>&{memory:Pick<Memory,'suppressed'|'forgotten'|'paused'|'feedbackFloor'>}
@@ -38,31 +39,49 @@ export async function createMemory(db:SQL,owner:string,character:number){
  await db.execute({sql:'INSERT INTO narrative_memories(user_id,character_id,epoch,salt,cursor,memory_json) VALUES(?,?,?,?,?,?)',args:[owner,character,randomBytes(16).toString('hex'),randomBytes(32).toString('hex'),cursor,JSON.stringify({...emptyMemory(),feedbackFloor:0})]})
  return (await readMemory(db,owner,character))!
 }
-export async function saveMemory(db:SQL,s:State,memory:Memory,options:{cursor?:number;next?:number;work?:unknown;epoch?:string;enabled?:number}={}){
+export async function saveMemory(db:SQL,s:State,memory:Memory,options:{cursor?:number;next?:number;work?:unknown;epoch?:string;enabled?:number;conversationJson?:string|null}={}){
  if(!validMemory(memory))throw Error('memory_invalid')
  // Existing items may be retained/forgotten; new or modified facts must pass current admission.
  if(memory.items.some(item=>!s.memory.items.some(old=>JSON.stringify(old)===JSON.stringify(item))&&!admissibleMemoryText(item.text)))throw Error('memory_invalid')
  const work=options.work===undefined?s.work_json:options.work===null?null:JSON.stringify(options.work)
  const text=JSON.stringify(memory)
  if(bytes(text)>RESOURCE_LIMITS.memoryJSON||(work&&bytes(work)>RESOURCE_LIMITS.workJSON)||bytes(text)+bytes(work??'')+bytes(s.user_id)+608>RESOURCE_LIMITS.relationshipBytes)throw Error('memory_capacity')
- const r=await db.execute({sql:'UPDATE narrative_memories SET memory_json=?,work_json=?,cursor=?,next_check_count=?,epoch=?,enabled=?,revision=revision+1,updated_at=unixepoch() WHERE user_id=? AND character_id=? AND epoch=? AND revision=? RETURNING revision',
- args:[text,work,options.cursor??s.cursor,options.next??s.next_check_count,options.epoch??s.epoch,options.enabled??s.enabled,s.user_id,s.character_id,s.epoch,s.revision]})
+ const unified=await conversationProjectionInstalled(db)
+ const {conversationJson,...rest}=options
+ const conversation=unified?(conversationJson!==undefined?conversationJson:(s.conversation_json??null)):null
+ const r=unified
+  ? await db.execute({sql:'UPDATE narrative_memories SET memory_json=?,work_json=?,cursor=?,next_check_count=?,epoch=?,enabled=?,conversation_json=?,revision=revision+1,updated_at=unixepoch() WHERE user_id=? AND character_id=? AND epoch=? AND revision=? RETURNING revision',
+    args:[text,work,options.cursor??s.cursor,options.next??s.next_check_count,options.epoch??s.epoch,options.enabled??s.enabled,conversation,s.user_id,s.character_id,s.epoch,s.revision]})
+  : await db.execute({sql:'UPDATE narrative_memories SET memory_json=?,work_json=?,cursor=?,next_check_count=?,epoch=?,enabled=?,revision=revision+1,updated_at=unixepoch() WHERE user_id=? AND character_id=? AND epoch=? AND revision=? RETURNING revision',
+    args:[text,work,options.cursor??s.cursor,options.next??s.next_check_count,options.epoch??s.epoch,options.enabled??s.enabled,s.user_id,s.character_id,s.epoch,s.revision]})
  if(r.rows.length!==1)throw Error('memory_conflict')
- return {...s,...options,memory,memory_json:text,work_json:work,revision:s.revision+1,next_check_count:options.next??s.next_check_count,epoch:options.epoch??s.epoch,enabled:options.enabled??s.enabled}
+ return {...s,...rest,memory,memory_json:text,work_json:work,conversation_json:unified?conversation:s.conversation_json,revision:s.revision+1,next_check_count:options.next??s.next_check_count,epoch:options.epoch??s.epoch,enabled:options.enabled??s.enabled}
+}
+async function importedConversation(db:SQL,s:State):Promise<string|undefined>{
+ if(s.conversation_json)return s.conversation_json
+ try{
+  const {readConversationProjection}=await import('./conversation-projection')
+  const maybe=await readConversationProjection(db,s) as any
+  const {revision:_revision,sourceId:_sourceId,mood,...document}=maybe
+  delete document.legacyFamiliarity
+  if(maybe.legacyFamiliarity)document.legacyFamiliarity=maybe.legacyFamiliarity
+  if(mood)document.mood=mood
+  return JSON.stringify({...document,version:1,sourceId:maybe.sourceId??0})
+ }catch{return undefined}
 }
 export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:number;jsonBytes:number},unified=false){
  const m=structuredClone(s.memory)
  if(action.type==='pause'&&unified){
   if(typeof action.value!=='boolean'||!s.enabled)throw Error('memory_invalid')
   m.paused=action.value
-  return saveMemory(db,s,m,{work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))})
+  return saveMemory(db,s,m,{work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db)),conversationJson:null})
  }
- if(action.type==='clear'){await (await import('./relationship-context')).forgetRelationship(db,s);const floor=await checkHistory(db);await (await import('./narrative-feedback')).clearIndividualLearning(db,s);return saveMemory(db,s,{...emptyMemory(),feedbackFloor:floor},{cursor:Math.max(s.cursor,floor),work:null,epoch:randomBytes(16).toString('hex')})}
+ if(action.type==='clear'){if(!unified)await (await import('./relationship-context')).forgetRelationship(db,s);const floor=await checkHistory(db);await (await import('./narrative-feedback')).clearIndividualLearning(db,s);return saveMemory(db,s,{...emptyMemory(),feedbackFloor:floor},{cursor:Math.max(s.cursor,floor),work:null,epoch:randomBytes(16).toString('hex'),conversationJson:null})}
  if(action.type==='enabled'){
-  await (await import('./relationship-context')).forgetRelationship(db,s)
+  if(!unified)await (await import('./relationship-context')).forgetRelationship(db,s)
   if(typeof action.value!=='boolean')throw Error('memory_invalid')
   const floor=await checkHistory(db);m.feedbackFloor=Math.max(m.feedbackFloor??0,floor);await (await import('./narrative-feedback')).clearIndividualLearning(db,s)
-  return saveMemory(db,s,m,{enabled:action.value?1:0,work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,floor)})
+  return saveMemory(db,s,m,{enabled:action.value?1:0,work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,floor),conversationJson:null})
  }
 
  if(action.type==='add'){
@@ -75,12 +94,13 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   m.suppressed=m.suppressed.filter(h=>!conceptDigests(s,action.text,key).includes(h))
   m.items.push({id:randomUUID(),kind:explicit?.kind??'fact',text:action.text,key,source:0,start:0,end:action.text.length,confirmed:true,since:await checkHistory(db)})
   if(!explicit?.important&&budget&&bytes(JSON.stringify(m))>Math.max(budget.jsonBytes,bytes(s.memory_json)))throw Error('memory_capacity')
-  return saveMemory(db,s,m,{work:null})
+  const inherited=unified&&!s.conversation_json?await importedConversation(db,s):undefined
+  return saveMemory(db,s,m,{work:null,...(unified?{epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))}:{}),...(inherited?{conversationJson:inherited}:{})})
  }
  const item=m.items.find(f=>f.id===action.id)
  if(!item)throw Error('memory_item_missing')
  if(action.type==='forget'||action.type==='correct'){
-  await (await import('./relationship-context')).forgetRelationship(db,s,item.id)
+  if(!unified)await (await import('./relationship-context')).forgetRelationship(db,s,item.id)
   m.paused=false
   await (await import('./narrative-feedback')).clearIndividualLearning(db,s,item.key)
   const keys=conceptDigests(s,item.text,item.key)
@@ -107,8 +127,10 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   if(suppressed(s,item.text,item.key,item.source))throw Error('memory_suppressed')
   item.confirmed=true
  }else throw Error('memory_action_invalid')
- const privacyChange=unified&&(action.type==='correct'||action.type==='forget')
- return saveMemory(db,s,m,{work:null,...(privacyChange?{epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))}:{})})
+ const unifiedEdit=unified&&(action.type==='add'||action.type==='confirm'||action.type==='correct'||action.type==='forget')
+ const clearConversation=unified&&(action.type==='correct'||action.type==='forget')
+ const inherited=unified&&!clearConversation&&!s.conversation_json?await importedConversation(db,s):undefined
+ return saveMemory(db,s,m,{work:null,...(unifiedEdit?{epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))}:{}),...(clearConversation?{conversationJson:null}:inherited?{conversationJson:inherited}:{})})
 }
 export type Batch={state:State;sources:Source[];nonce:string;count:number}
 export async function prepareBatch(db:SQL,s:State,count:number):Promise<Batch|null>{

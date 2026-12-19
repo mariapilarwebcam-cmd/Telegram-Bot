@@ -14,9 +14,16 @@ process.env.TMP=process.env.TEMP
 async function fixture(t){
   const h=await setup(t,{bonus:40,launch:true})
   for(const suffix of ['001_vip_payment_records','009_stars_payment_inbox','010_stars_invoice_snapshots',
-    '017_crypto_invoice_snapshots','029_narrative_memory','042_chat_turn_presentation','043_conversation_projection']){
+    '017_crypto_invoice_snapshots','029_narrative_memory','042_chat_turn_presentation']){
     await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations',suffix+'.sql'),'utf8'))
   }
+  await h.db.executeMultiple(`CREATE TABLE IF NOT EXISTS recovery_jobs(
+    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) BETWEEN 1 AND 40),cursor TEXT NOT NULL DEFAULT '',
+    next_at INTEGER NOT NULL DEFAULT 0 CHECK(next_at>=0),lease_token TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
+    fence INTEGER NOT NULL DEFAULT 0 CHECK(fence>=0),failures INTEGER NOT NULL DEFAULT 0 CHECK(failures>=0),
+    last_started INTEGER,last_finished INTEGER,last_code TEXT,
+    metrics_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metrics_json)));`)
+  await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/043_conversation_projection.sql'),'utf8'))
   await h.db.execute('ALTER TABLE users ADD COLUMN created_at TEXT')
   await h.db.execute("UPDATE users SET created_at=datetime('now','-30 days'),language='es'")
   const load=loader({
@@ -95,7 +102,7 @@ test('scene survives reopen and feedback eviction, pairs with visual state, and 
  assert.equal(photo.semanticFields.scene,fields.scene)
  assert.deepEqual(Object.keys(photo.semanticFields),['scene'])
  // Match the existing disposable 033 fixture prerequisite without starting recovery jobs.
- await h.db.execute('CREATE TABLE recovery_jobs(name TEXT PRIMARY KEY)')
+ await h.db.execute('CREATE TABLE IF NOT EXISTS recovery_jobs(name TEXT PRIMARY KEY)')
  await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/033_individual_learning.sql'),'utf8'))
  const feedback=loader()('lib/narrative-feedback.ts')
  await feedback.recordIndividualFeedback(h.db,OWNER,first.assistant_message_id,1,0,'recurring_free')
@@ -159,7 +166,7 @@ test('publication order and consent generation fence delayed and duplicated writ
  assert.equal((await h.view()).scene.location,undefined)
 })
 
-test('a projection write failure leaves the canonical response ready for retry with the original debit',async t=>{
+test('a projection write failure never blocks canonical publication and the durable job retries with the original debit',async t=>{
  const h=await fixture(t)
  const {epoch}=await h.change('enabled',{value:true})
  const reserved=await h.reserve({message:'Ahora estamos en la biblioteca.',validateNew:async()=>({projectionEpoch:epoch})})
@@ -167,14 +174,17 @@ test('a projection write failure leaves the canonical response ready for retry w
  await h.chat.storeChatResponse(h.db,reserved.operation,'Te escucho.',{
   narrative_epoch:epoch,conversation_projection:{advanced:false},resource_policy:{profile:'recurring_free'},
  })
- await h.db.executeMultiple("CREATE TRIGGER synthetic_projection_failure BEFORE INSERT ON conversation_projections BEGIN SELECT RAISE(ABORT,'synthetic_projection_failure'); END;")
- await assert.rejects(h.chat.publishChat(h.db,reserved.operation,5),/synthetic_projection_failure/)
- assert.equal((await h.chat.getChatOperation(h.db,OWNER,reserved.operation.request_id)).status,'response_ready')
- assert.equal((await h.db.execute('SELECT COUNT(*) AS count FROM conversation_history')).rows[0].count,0)
- await h.db.execute('DROP TRIGGER synthetic_projection_failure')
+ await h.db.executeMultiple("CREATE TRIGGER synthetic_projection_failure BEFORE UPDATE OF conversation_json ON narrative_memories WHEN NEW.conversation_json IS NOT NULL BEGIN SELECT RAISE(ABORT,'synthetic_projection_failure'); END;")
  const published=await h.chat.publishChat(h.db,reserved.operation,5)
  assert.equal(published.status,'published')
+ assert.equal((await h.db.execute('SELECT COUNT(*) AS count FROM conversation_history')).rows[0].count,2)
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS count FROM gem_transactions WHERE transaction_type='message'")).rows[0].count,1)
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS count FROM recovery_jobs WHERE name LIKE 'cu_%' AND failures>=1")).rows[0].count,1)
+ assert.equal((await h.view()).scene.location,undefined)
+ await h.db.execute('DROP TRIGGER synthetic_projection_failure')
+ assert.equal(await h.chat.processPendingConversationUpdate(h.db,published.id,true),'applied')
  assert.equal((await h.view()).scene.location,'la biblioteca')
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS count FROM recovery_jobs WHERE name LIKE 'cu_%'")).rows[0].count,0)
  assert.equal((await h.db.execute("SELECT COUNT(*) AS count FROM gem_transactions WHERE transaction_type='message'")).rows[0].count,1)
 })
 

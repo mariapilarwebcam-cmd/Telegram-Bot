@@ -13,7 +13,16 @@ async function read(request:Request){
  const eligible=await advancedMemoryAllowed(db,owner)
  const generationOnly=new URL(request.url).searchParams.get('generation_only')==='1'
  const s=basic||eligible||!generationOnly?await readMemory(db,owner,character):null
- return Response.json({available:true,basic,eligible,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items:s.memory.items,paused:s.memory.paused}:null,generation:(basic||eligible)&&s?.enabled&&!s.memory.paused?s.epoch:null})
+ let items=s?.memory.items??[]
+ const ids=[...new Set(items.map(item=>Number(item.source)).filter(id=>Number.isSafeInteger(id)&&id>0))]
+ if(s&&ids.length){
+  try{
+   const rows=(await db.execute({sql:`SELECT id,content FROM conversation_history WHERE telegram_id=? AND character_id=? AND id IN (${ids.map(()=>'?').join(',')})`,args:[owner,character,...ids]})).rows
+   const excerpts=new Map(rows.map((row:any)=>[Number(row.id),String(row.content??'').replace(/\s+/g,' ').trim().slice(0,180)]))
+   items=items.map(item=>({...item,...(excerpts.get(Number(item.source))?{source_excerpt:excerpts.get(Number(item.source))}:{})}))
+  }catch{/* Source excerpts are optional presentation; reads never depend on legacy history availability. */}
+ }
+ return Response.json({available:true,basic,eligible,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items,paused:s.memory.paused}:null,generation:(basic||eligible)&&s?.enabled&&!s.memory.paused?s.epoch:null})
 }
 async function write(request:Request){
  if(!NARRATIVE_MEMORY_ENABLED)return Response.json({error:'memory_disabled'}, {status:409})

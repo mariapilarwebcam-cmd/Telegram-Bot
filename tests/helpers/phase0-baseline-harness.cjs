@@ -174,9 +174,17 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
     fs.readFileSync(path.join(root, 'migrations/042_chat_turn_presentation.sql'), 'utf8'),
   )
 
-  if (unified) await h.db.executeMultiple(
-    fs.readFileSync(path.join(root, 'migrations/043_conversation_projection.sql'), 'utf8'),
-  )
+  if (unified) {
+    await h.db.executeMultiple(`CREATE TABLE IF NOT EXISTS recovery_jobs(
+      name TEXT PRIMARY KEY NOT NULL CHECK(length(name) BETWEEN 1 AND 40),cursor TEXT NOT NULL DEFAULT '',
+      next_at INTEGER NOT NULL DEFAULT 0 CHECK(next_at>=0),lease_token TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
+      fence INTEGER NOT NULL DEFAULT 0 CHECK(fence>=0),failures INTEGER NOT NULL DEFAULT 0 CHECK(failures>=0),
+      last_started INTEGER,last_finished INTEGER,last_code TEXT,
+      metrics_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metrics_json)));`)
+    await h.db.executeMultiple(
+      fs.readFileSync(path.join(root, 'migrations/043_conversation_projection.sql'), 'utf8'),
+    )
+  }
 
   // The baseline schema uses the real users.language column. The economic
   // fixture predates users.created_at, which economicProfile reads for age.
@@ -369,7 +377,8 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
       funding: scenario.funding,
       expected_profile: scenario.funding === 'vip' ? 'vip' : 'recurring_free',
       profile_evidence: turns[0].resource_policy.evidence,
-      advanced_memory: memoryEnabled,
+      memory_enabled: memoryEnabled,
+      advanced_memory: acquired || isVip,
       response_style: turns[0].result.conversation_style,
       totals: {
         turns: turns.length,

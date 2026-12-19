@@ -24,8 +24,11 @@ const TABLE_SHA256='a096652c492ba32f11f93be128acd39320794a8c23ecfce4696b5ec34a49
 const TRIGGER_SHA256='bb4207f2d33e51f6aef36ddd1a87dd3007ec471789eb3ce27af3c5c63717b737'
 const normalizeSql=(value:unknown)=>String(value??'').replace(/\s+/g,' ').trim().replace(/;$/,'').toLowerCase()
 const sqlDigest=(value:unknown)=>createHash('sha256').update(normalizeSql(value)).digest('hex')
+const installedCache=new WeakMap<object, boolean>()
 
 export async function chatTurnPresentationInstalled(db: ChatSQL) {
+  const key=db as unknown as object
+  if(installedCache.get(key)===true)return true
   const {rows} = await db.execute({
     sql: "SELECT type,name,sql FROM sqlite_schema WHERE name IN('chat_turn_presentations','chat_canonical_dialogue_immutable')", args: [],
   })
@@ -35,11 +38,7 @@ export async function chatTurnPresentationInstalled(db: ChatSQL) {
   if (rows.length!==2||!table||!trigger||sqlDigest(table.sql)!==TABLE_SHA256||sqlDigest(trigger.sql)!==TRIGGER_SHA256) {
     throw Error('chat_turn_presentation_schema_invalid')
   }
-  const info = await db.execute({sql:'PRAGMA table_info(chat_turn_presentations)', args: []})
-  const columns = ['operation_id','user_message_id','assistant_message_id','commercial_json']
-  if (info.rows.length!==columns.length||!columns.every(column=>info.rows.some((row:any)=>row.name===column))) {
-    throw Error('chat_turn_presentation_schema_invalid')
-  }
+  installedCache.set(key,true)
   return true
 }
 

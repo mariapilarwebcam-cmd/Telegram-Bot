@@ -67,8 +67,9 @@ export async function getModeChatHistory(db:ModeDB,owner:string,character:number
   return rows as Message[]
 }
 
-export async function modeMemoryText(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,latest:string,profile:EconomicProfile,projection?:{advanced:boolean;settledPlanSource?:number}) {
-  const active=projection?.settledPlanSource?memory.items.filter(item=>item.source!==projection.settledPlanSource||!item.key.startsWith('character-proposal:')):memory.items
+export async function modeMemoryText(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,latest:string,profile:EconomicProfile,projection?:{advanced:boolean;settledPlanSources?:number[]}) {
+ const settled=projection?.settledPlanSources??[]
+ const active=settled.length?memory.items.filter(item=>!settled.includes(item.source)||!item.key.startsWith('character-proposal:')):memory.items
   const available=projection&&!projection.advanced?active.filter(item=>item.kind==='limit'||item.confirmed&&!item.origin&&
     (item.source===0||characterMemory(item.key)||activeDeclarations(item.text).length>0)):active
   if(projection&&!projection.advanced)profile='recurring_free'

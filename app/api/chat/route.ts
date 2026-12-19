@@ -16,7 +16,7 @@ import {makeSceneReceipt,readNarrativeScene,scenePersistenceAllowed} from '@/lib
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
 import {consolidateFeedback} from '@/lib/narrative-feedback'
-import {readVisualState,visualSchema,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
+import {readVisualState,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
 import {visualInstruction,validateVisualDelta,visualSceneFromText,visualProtocol,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
@@ -483,9 +483,9 @@ async function bl12_POST(request: Request) {
       // Project only after the memory admission check, using the same authorized rows.
       contextRows=providerHistory=sortedHistory
       if(unifiedProjection&&memory?.enabled&&!memory.memory.paused&&memory.epoch===sourceEpoch){
-        const plan=priorProjection?.plan
+        const settled=priorProjection?.settledPlanSources??(priorProjection?.plan&&(priorProjection.plan.status==='fulfilled'||priorProjection.plan.status==='cancelled')?[priorProjection.plan.source]:[])
         memoryPrompt=await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile,{
-          advanced:advancedMemory,settledPlanSource:plan?.status==='fulfilled'||plan?.status==='cancelled'?plan.source:undefined,
+          advanced:advancedMemory,settledPlanSources:settled,
         })
       }
       let turnContext=turnCommercialPrompt+(memoryPrompt?'\n'+memoryPrompt:'')+(languageContext.instruction?'\n'+languageContext.instruction:'')
@@ -495,7 +495,7 @@ async function bl12_POST(request: Request) {
       }catch{/* An unavailable gift record never becomes a delivery claim. */}
        if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);}catch{/* Optional extraction never causes another provider attempt. */}
        if(advancedMemory)try{
-        if(!unifiedProjection||await visualSchema(db))visualSnapshot=await readVisualState(db,tid,character_id,memory)
+        visualSnapshot=await readVisualState(db,tid,character_id,memory)
        }catch{/* Optional context never prevents ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
       if(sensitiveCommercialContext(messages)){fNonce=undefined;commercialBlock='policy';if(fFrame)fFrame={...fFrame,eligible:false}}
@@ -532,9 +532,9 @@ async function bl12_POST(request: Request) {
         :{}
       let directorRelation:{emotion:string;familiarity:number}|null=null
       if(unifiedProjection&&memory?.enabled&&memory.epoch===sourceEpoch&&!memory.memory.paused){
-        const bond=await corroboratedFamiliarity(db,memory).catch(()=>({familiarity:0,shared:0,agreements:0}))
-        const mood=changedThisTurn?undefined:priorProjection?.mood
-        const view=projectedRelationshipView(mood,bond.familiarity)
+       const bond=await corroboratedFamiliarity(db,memory).catch(()=>({familiarity:0,shared:0,agreements:0}))
+       const mood=changedThisTurn?undefined:priorProjection?.mood
+       const view=projectedRelationshipView(mood,Math.max(bond.familiarity,priorProjection?.legacyFamiliarity??0))
         directorRelation=view
         turnContext+=relationshipInstruction(view,!!visualSnapshot)
         if(bond.shared||bond.agreements)turnContext+='\nCorroborated shared experiences: '+bond.shared+'. Reciprocated agreements: '+bond.agreements+'. Use these as conversation history. A refusal or limit always governs this turn.'

@@ -9,14 +9,11 @@ const root = path.resolve(__dirname, '../..')
 const matrix = JSON.parse(
   fs.readFileSync(path.join(root, 'tests/fixtures/redesign-phase-0/regression-matrix-v1.json'), 'utf8'),
 )
-const knownSource = fs.readFileSync(path.join(root, 'tests/redesign-phase-0/known-regressions.test.cjs'), 'utf8')
-const baselineSource = fs.readFileSync(path.join(root, 'tests/redesign-phase-0/baseline.test.cjs'), 'utf8')
-
 const required = [
   'R0-01', 'R0-02', 'R0-03', 'R0-04', 'R0-05', 'R0-06',
-  'R0-07', 'R0-08', 'R0-09', 'R0-10', 'R0-11', 'G0-01',
+  'R0-07', 'R0-08', 'R0-09', 'R0-10', 'R0-11', 'G0-01', 'G0-02',
 ]
-const allowed = new Set(['baseline_guard', 'known_regression', 'pending_acceptance'])
+const allowed = new Set(['accepted', 'baseline_guard', 'known_regression', 'pending_acceptance'])
 
 test('phase 0 regression and acceptance matrix covers every required scenario', () => {
   assert.equal(matrix.contract, 'phase0-regression-matrix-v1')
@@ -34,10 +31,10 @@ test('phase 0 regression and acceptance matrix covers every required scenario', 
     assert.ok(row.requirement.length > 20 && row.current_evidence.length > 20 && row.acceptance.length > 20)
     assert.ok(row.phase)
 
-    if (row.status === 'known_regression' || row.status === 'baseline_guard') {
+    if (row.status === 'known_regression' || row.status === 'baseline_guard' || row.status === 'accepted') {
       assert.ok(row.fixture && row.test_name, `${row.id} fixture`)
       assert.ok(fs.existsSync(path.join(root, row.fixture)), `${row.id} fixture exists`)
-      const source = row.fixture.endsWith('known-regressions.test.cjs') ? knownSource : baselineSource
+      const source = fs.readFileSync(path.join(root, row.fixture), 'utf8')
       assert.ok(source.includes(`test('${row.test_name}'`), `${row.id} exact executable test`)
     } else {
       assert.equal(row.status, 'pending_acceptance')
@@ -67,6 +64,7 @@ test('phase 0 docs and baseline artifact exist with their required sections', ()
     'docs/redesign/PHASE0_FIXTURES.md',
     'REDESIGN_PROGRESS.md',
     'tests/fixtures/redesign-phase-0/baseline-v1.json',
+    'tests/fixtures/redesign-phase-0/baseline-phase2-candidate-v1.json',
   ]) {
     assert.ok(fs.existsSync(path.join(root, file)), `${file} missing`)
   }

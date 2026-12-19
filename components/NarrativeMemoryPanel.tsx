@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { tgFetch } from '@/lib/telegram-fetch'
@@ -103,7 +103,8 @@ export default function NarrativeMemoryPanel({ characterId, language, open, onGe
           {(state?.items ?? []).map((fact: any) => (
             <div key={fact.id} className="chat-media-group">
               <p>{fact.text} {!fact.confirmed && (es ? '(pendiente)' : '(pending)')}</p>
-              {basic && <p className="modal-desc">{fact.source > 0 ? (es ? 'Mensaje ' : 'Message ') + fact.source : (es ? 'Alta manual' : 'Added manually')}</p>}
+              {basic && <p className="modal-desc">{fact.source > 0 ? (es ? 'Fuente: mensaje ' : 'Source: message ') + fact.source : (es ? 'Alta manual' : 'Added manually')}
+                {fact.source_excerpt ? ' — «' + fact.source_excerpt + '»' : ''}</p>}
               <div className="chat-media-actions">
                 {!fact.confirmed && <button className="modal-btn secondary" type="button" disabled={busy || !basic && !eligible} onClick={() => void act('confirm', { id: fact.id })}>{es ? 'Confirmar' : 'Confirm'}</button>}
                 <button className="modal-btn secondary" type="button" disabled={busy || !basic && !eligible} onClick={() => {

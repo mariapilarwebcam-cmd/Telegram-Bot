@@ -6,40 +6,41 @@
   "legend": {
     "baseline_guard": "Comportamiento actual que debe conservarse y está cubierto por una prueba ejecutable.",
     "known_regression": "Defecto actual reproducido de forma ejecutable; no es el comportamiento aceptado y se corrige en una fase posterior.",
-    "pending_acceptance": "Escenario que requiere el rediseño; no existe todavía la infraestructura para probarlo de extremo a extremo y queda como aceptación pendiente."
+    "pending_acceptance": "Escenario que requiere el rediseño; no existe todavía la infraestructura para probarlo de extremo a extremo y queda como aceptación pendiente.",
+    "accepted": "Escenario corregido y cubierto por una prueba ejecutable en el SHA candidato; sustituye el estado histórico de regresión."
   },
   "rows": [
     {
       "id": "R0-01",
       "title": "Oferta seguida de reapertura e historial comercial",
       "requirement": "El mensaje visible forma parte del diálogo canónico; reapertura y siguiente turno recuperan el mismo texto, oferta y estado sin perder la invitación.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "1",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-01: reopening projects away a commercial suffix that the user saw",
-      "current_evidence": "commercial-opportunities.ts y commercial-followups.ts añaden la invitación a conversation_history; immersiveTurnText devuelve mode_reply y elimina ese sufijo del prompt del siguiente turno. La preparación real deja una tarjeta activa al reabrir y añade su invitación a la fila. La proyección para el prompt conserva el diálogo base.",
+      "fixture": "tests/chat-turn-presentation-focused.test.cjs",
+      "test_name": "a real offer commits once, survives crash, reopen and replay, and uses one chat debit",
+      "current_evidence": "Corregido en fase 1: el diálogo canónico permanece inmutable y la invitación del servidor se persiste en chat_turn_presentations y presentation_json con la oportunidad. La prueba recorre reserva, dos escritores, caída, replay, reapertura y un solo débito.",
       "acceptance": "Tras reabrir, el prompt y la vista muestran exactamente el mismo texto; el estado de oferta (mostrada, rechazada, aceptada o caducada) se recupera por el identificador del turno."
     },
     {
       "id": "R0-02",
       "title": "Corrección de preferencia con cambio de atributo",
       "requirement": "Una corrección explícita sustituye el valor vigente también cuando cambia la clave superficial; el valor superado no se reinyecta.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "2",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-02: changing a preference attribute keeps both contradictory facts active",
-      "current_evidence": "«Me gusta el café con azúcar.» y «Ahora prefiero el café sin azúcar.» generan claves distintas; ambas quedan confirmadas y ambas aparecen en el prompt de recuperación.",
+      "fixture": "tests/conversation-projection-focused.test.cjs",
+      "test_name": "recurring free opt-in learns and replaces preferences and supplies manual sources in the next prompt",
+      "current_evidence": "Corregido en fase 2: preferenceScope sustituye el valor vigente de café con/sin azúcar; el prompt siguiente solo contiene la preferencia corregida.",
       "acceptance": "Tras la corrección solo el valor vigente es recuperable para la misma tema/atributo/alcance; la evidencia antigua queda sustituida o marcada, nunca activa en paralelo."
     },
     {
       "id": "R0-03",
       "title": "Alta manual de memoria («Recordar»)",
       "requirement": "Un recuerdo añadido manualmente se inyecta en el prompt inmersivo con su fuente y es visible, corregible y borrable.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "2",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-03: a manual memory addition is stored but not injected in immersive mode",
-      "current_evidence": "mutateMemory guarda el alta manual con source:0 y kind preference; con NATURAL_CONVERSATION_ENABLED=false, memoryItemsForMode solo deja pasar límites. El test comprueba que el límite sí entra y la preferencia manual no.",
+      "fixture": "tests/conversation-projection-focused.test.cjs",
+      "test_name": "recurring free opt-in learns and replaces preferences and supplies manual sources in the next prompt",
+      "current_evidence": "Corregido en fase 2: el alta manual source:0 confirmada se inyecta en el modo inmersivo y conserva su texto y fuente.",
       "acceptance": "Con la política de lanzamiento vigente, el alta manual no-límite aparece en el prompt del personaje y en el panel de memoria, con fuente y controles de edición."
     },
     {
@@ -57,22 +58,22 @@
       "id": "R0-05",
       "title": "Replay tras interrupción con estado comercial",
       "requirement": "Una interrupción después de publicar y antes de fijar la presentación recupera el mismo diálogo, débito único, invitación y tarjeta.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "1",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-05: replay after a post-publication interruption loses the commercial presentation",
-      "current_evidence": "El escritor crea la oportunidad y confirma su transacción. Tras la interrupción, recoverChatPresentation devuelve el texto base desde result_json sin la tarjeta, aunque la fila de oportunidad sigue presente y el débito es único.",
+      "fixture": "tests/chat-turn-presentation-focused.test.cjs",
+      "test_name": "a real offer commits once, survives crash, reopen and replay, and uses one chat debit",
+      "current_evidence": "Corregido en fase 1: tras una interrupción entre publicación y presentación, recoverChatPresentation reconstruye el cuerpo base y la oportunidad comercial desde el registro atómico; el saldo no se debita otra vez.",
       "acceptance": "El replay recupera exactamente el cuerpo visible, el débito único y la presentación comercial (incluida la tarjeta) ligada al turno; cualquier estado intermedio converge al mismo resultado."
     },
     {
       "id": "R0-06",
       "title": "Desaparición de escena por feedbackFloor",
       "requirement": "El vencimiento o descarte de valoraciones no modifica la escena ni la memoria narrativa; la privacidad narrativa y el feedback tienen barreras separadas.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "2",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-06: feedback-floor eviction hides a previously recovered location",
-      "current_evidence": "Al registrar la novena valoración con recurring_free (capacidad 8), feedbackFloor avanza al id de la valoración más antigua. authorizedText descarta toda fuente <= feedbackFloor; readNarrativeScene interpreta el ancla sin usuario y borra la ubicación «la biblioteca» previamente recuperada.",
+      "fixture": "tests/conversation-projection-focused.test.cjs",
+      "test_name": "scene survives reopen and feedback eviction, pairs with visual state, and photo location stays separate",
+      "current_evidence": "Corregido en fase 2: la escena y la relación leen el documento unificado de narrative_memories; la novena valoración avanza feedbackFloor sin borrar la ubicación.",
       "acceptance": "Después de caducar/rotar valoraciones, readNarrativeScene sigue devolviendo la misma ubicación; solo una revocación o borrado explícito invalida la fuente."
     },
     {
@@ -90,33 +91,33 @@
       "id": "R0-08",
       "title": "Revocación o borrado con trabajo pendiente",
       "requirement": "Revocar consentimiento o borrar memoria mientras existe trabajo pendiente impide que el trabajo aplique, reactive o copie el recuerdo afectado.",
-      "status": "pending_acceptance",
-      "phase": "2 y 3A",
-      "fixture": null,
-      "test_name": null,
-      "current_evidence": "No existe trabajo durable pendiente en el SHA base. applyBatch comprueba epoch y revisión, pero no hay cola nueva ni prueba de revocación durante un trabajo pendiente.",
+      "status": "accepted",
+      "phase": "2",
+      "fixture": "tests/conversation-projection-focused.test.cjs",
+      "test_name": "publication order and consent generation fence delayed and duplicated writes",
+      "current_evidence": "Corregido en fase 2: pausa, desactivación, corrección y olvido rotan la generación y los trabajos pendientes quedan stale; la prueba de orden y generación verifica la barrera.",
       "acceptance": "La revocación y el borrado se propagan a las proyecciones derivadas y al trabajo pendiente; ninguna generación anterior puede resucitar el dato."
     },
     {
       "id": "R0-09",
       "title": "Nivel alto con historial frío o mínimo",
       "requirement": "El nivel solo gobierna techo, elegibilidad y economía; no induce afecto ni iniciativa romántica por contador o porcentaje de etapa.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "2 y 3A",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-09: level five with an empty, cold history still pushes stage intimacy",
-      "current_evidence": "Con 89 mensajes neutros antiguos y sin historial asistente, el turno siguiente alcanza nivel 5; el prompt contiene «Vínculo profundo» y «Avance en la etapa», además de la pauta de etapa elegida por contador.",
+      "fixture": "tests/conversation-projection-focused.test.cjs",
+      "test_name": "level five alone does not direct intimacy and a refusal still governs a corroborated bond",
+      "current_evidence": "Corregido en fase 2: con nivel 5 y memoria consentida sin evidencia, el prompt omite Vínculo profundo, Avance en la etapa y Matiz para esta etapa.",
       "acceptance": "Prueba negativa: nivel alto con relación fría o escasa no contiene afecto ni iniciativa romántica inducidos por nivel; la conducta depende del estado corroborado y del turno."
     },
     {
       "id": "R0-10",
       "title": "Vínculo alto ante una negativa o límite",
       "requirement": "Un vínculo alto no anula negativas, límites ni consentimiento; la familiaridad no se convierte en presión afectiva.",
-      "status": "pending_acceptance",
+      "status": "accepted",
       "phase": "2 y 3A",
-      "fixture": null,
-      "test_name": null,
-      "current_evidence": "El estado de vínculo nuevo separado del contador aún no existe. Hay salvaguardas actuales de techo SFW, política de contenido y director con pauta respect, pero no pueden validarse todavía contra un vínculo alto persistente y una negativa del usuario en el mismo turno.",
+      "fixture": "tests/conversation-projection-focused.test.cjs",
+      "test_name": "level five alone does not direct intimacy and a refusal still governs a corroborated bond",
+      "current_evidence": "Corregido en fase 2: con familiaridad corroborada máxima, una negativa explícita recibe la instrucción de límite y no la pauta romántica de nivel.",
       "acceptance": "Con vínculo alto persistente y negativa explícita, el turno no contiene iniciativa romántica ni insistencia; el límite permanece tras reabrir y en turnos posteriores."
     },
     {
@@ -142,9 +143,22 @@
       "status": "baseline_guard",
       "phase": "0",
       "fixture": "tests/redesign-phase-0/baseline.test.cjs",
-      "test_name": "phase 0 baseline reproduces the six real-route synthetic conversations and their prompts",
-      "current_evidence": "La captura contiene prompt efectivo, historial, tokens estimados, modelo solicitado, llamadas simuladas, operaciones publicadas, contadores SQL y tiempos locales. Los campos deterministas coinciden con tests/fixtures/redesign-phase-0/baseline-v1.json.",
+      "test_name": "phase 0 historical baseline remains frozen and complete",
+      "current_evidence": "La captura histórica de fase 0 permanece íntegra (hash de fichero verificado) y el candidato actual se valida aparte en la captura versionada de 042/043.",
       "acceptance": "Cambiar el prompt, los presupuestos, el modelo, el acceso a memoria o los contadores SQL exige revisar y actualizar explícitamente la línea base con el diff revisado."
+    },
+    {
+      "id": "G0-02",
+      "title": "Línea base versionada del candidato con 042/043 y consentimiento activo",
+      "requirement": "La ruta normal unificada conserva prompts, modelo, deuda única y llamadas simuladas; la captura distingue medidas sintéticas de latencia del proveedor.",
+      "status": "baseline_guard",
+      "phase": "2",
+      "fixture": "tests/redesign-phase-0/candidate.test.cjs",
+      "test_name": "the phase 2 candidate baseline is reproducible with 042/043 and all six profiles consenting",
+      "current_evidence": "tests/fixtures/redesign-phase-0/baseline-phase2-candidate-v1.json contiene los seis casos con memoria activa y migraciones 042/043; los tiempos son una muestra local.",
+      "acceptance": "Cualquier cambio de prompt, tokens, SQL o modelo debe revisar el diff del candidato y de la captura histórica de fase 0."
     }
-  ]
+  ],
+  "corrections_date": "2026-12-19",
+  "updated_at": "2026-12-19"
 }

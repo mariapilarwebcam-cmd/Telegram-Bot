@@ -168,7 +168,9 @@ export async function refundChatInTx(tx:ChatSQL,op:ChatOperation,reason:string,d
   return (await getChatOperation(tx,saved.user_id,saved.request_id))!
 }
 export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
- return write(db,async tx=>{
+ let projectionCount:number|undefined
+ let queuedProjection=false
+ const published=await write(db,async tx=>{
   const saved=await getChatOperation(tx,op.user_id,op.request_id)
   if(!saved)throw Error('chat_operation_missing')
   if(saved.status==='published')return saved
@@ -215,15 +217,65 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
    total_user_messages:Number(count.n),operation_id:saved.id,request_id:saved.request_id}
   await tx.execute({sql:'UPDATE chat_operations SET result_json=? WHERE id=?',args:[JSON.stringify(body),saved.id]})
   if(metadata.conversation_projection&&metadata.narrative_epoch&&saved.conversation_style==='immersive'){
-   // A failed projection write leaves the saved response ready for idempotent publication recovery.
-   const applied=await applyConversationPublication(tx,{operation:saved.id,owner:saved.user_id,character:saved.character_id,
-    epoch:metadata.narrative_epoch,userId:ids[0],assistantId:ids[1],user:saved.message,assistant:responseText!,
-    profile:metadata.resource_policy.profile,count:Number(count.n),advanced:metadata.conversation_projection.advanced===true,
-    visual:metadata.conversation_projection.visual,mood:metadata.conversation_projection.mood})
-   await tx.execute({sql:"UPDATE conversation_projection_admissions SET disposition=? WHERE operation_id=? AND disposition='pending'",args:[applied?'applied':'stale',saved.id]})
+   projectionCount=Number(count.n)
+   const job=conversationUpdateJobName(saved.id)
+   await tx.execute({sql:`INSERT INTO recovery_jobs(name,cursor,next_at,failures,last_finished,last_code,metrics_json)
+    VALUES(?,?,0,0,NULL,NULL,?) ON CONFLICT(name) DO UPDATE SET cursor=excluded.cursor,next_at=0,failures=0,last_code=NULL,metrics_json=excluded.metrics_json`,
+    args:[job,saved.id,JSON.stringify({operation_id:saved.id,count:Number(count.n)})]})
+   queuedProjection=true
   }
   return (await getChatOperation(tx,saved.user_id,saved.request_id))!
  })
+ if(published.status==='published'&&queuedProjection)try{await processPendingConversationUpdate(db,published.id,false,true,published,projectionCount)}catch{/* Canonical publication and single debit stay committed; recovery retries the durable job. */}
+ return published
+}
+const conversationUpdateJobName=(id:string)=>'cu_'+createHash('sha256').update(id).digest('hex').slice(0,24)
+type ConversationUpdateResult='applied'|'stale'|'absent'|'deferred'|'pending'|'dropped'
+/** Processes one durable projection update. The canonical turn and its debit are already committed. */
+export async function processPendingConversationUpdate(db:ChatSQL,operationId:string,force=false,knownJob=false,knownOperation?:ChatOperation,knownCount?:number):Promise<ConversationUpdateResult>{
+ const jobName=conversationUpdateJobName(operationId)
+ try{
+  if(!knownJob){
+   const peek=(await db.execute({sql:'SELECT next_at FROM recovery_jobs WHERE name=? AND cursor=?',args:[jobName,operationId]})).rows[0]
+   if(!peek)return 'absent'
+   if(!force&&Number(peek.next_at)>Math.floor(Date.now()/1000))return 'deferred'
+  }
+  const outcome=await write(db,async tx=>{
+   const job=knownOperation?{metrics_json:JSON.stringify({count:knownCount})}:(await tx.execute({sql:'SELECT * FROM recovery_jobs WHERE name=? AND cursor=?',args:[jobName,operationId]})).rows[0]
+   if(!job)return 'absent' as const
+   if(!knownOperation&&!force&&Number(job.next_at)>Math.floor(Date.now()/1000))return 'deferred' as const
+   const saved=knownOperation??(await tx.execute({sql:'SELECT * FROM chat_operations WHERE id=?',args:[operationId]})).rows[0]
+   if(!saved||saved.status!=='published'){
+    await tx.execute({sql:'DELETE FROM recovery_jobs WHERE name=? AND cursor=?',args:[jobName,operationId]})
+    return 'dropped' as const
+   }
+   const metadata=JSON.parse(saved.metadata_json||'{}')
+   if(!metadata.conversation_projection||!metadata.narrative_epoch||saved.conversation_style!=='immersive'){
+    await tx.execute({sql:"UPDATE conversation_projection_admissions SET disposition='stale' WHERE operation_id=? AND disposition='pending'",args:[operationId]})
+    await tx.execute({sql:'DELETE FROM recovery_jobs WHERE name=? AND cursor=?',args:[jobName,operationId]})
+    return 'stale' as const
+   }
+   const counter=JSON.parse(job.metrics_json||'{}')
+   const applied=await applyConversationPublication(tx,{operation:saved.id,owner:saved.user_id,character:saved.character_id,
+    epoch:metadata.narrative_epoch,userId:Number(saved.user_message_id),assistantId:Number(saved.assistant_message_id),user:saved.message,
+    assistant:saved.response_text,profile:metadata.resource_policy?.profile??'recurring_free',
+    count:Number.isSafeInteger(Number(counter.count))?Number(counter.count):Number((await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])).n),
+    advanced:metadata.conversation_projection.advanced===true,visual:metadata.conversation_projection.visual,mood:metadata.conversation_projection.mood})
+   await tx.execute({sql:"UPDATE conversation_projection_admissions SET disposition=? WHERE operation_id=? AND disposition='pending'",args:[applied==='applied'?'applied':'stale',operationId]})
+   await tx.execute({sql:'DELETE FROM recovery_jobs WHERE name=? AND cursor=?',args:[jobName,operationId]})
+   return applied
+  })
+  return outcome
+ }catch{
+  try{await write(db,async tx=>{
+   const job=(await tx.execute({sql:'SELECT failures FROM recovery_jobs WHERE name=? AND cursor=?',args:[jobName,operationId]})).rows[0]
+   if(!job)return
+   const failures=Math.min(16,Number(job.failures||0)+1)
+   const delay=Math.min(3600,60*(2**Math.min(failures-1,6)))
+   await tx.execute({sql:"UPDATE recovery_jobs SET failures=?,next_at=unixepoch()+?,last_finished=unixepoch(),last_code='conversation_update_failed' WHERE name=? AND cursor=?",args:[failures,delay,jobName,operationId]})
+  })}catch{/* The job remains durable with its previous backoff if even this update is unavailable. */}
+  return 'pending'
+ }
 }
 function storeChatPresentation(tx:ChatSQL,op:ChatOperation,body:Row){
  return tx.execute({sql:"UPDATE chat_operations SET presentation_json=? WHERE id=? AND user_id=? AND status='published' AND presentation_json IS NULL",args:[JSON.stringify(body),op.id,op.user_id]})
@@ -246,6 +298,7 @@ export async function chatPresentation(db:ChatSQL,op:ChatOperation,body:Row){
  })
 }
 export async function recoverChatPresentation(db:ChatSQL,op:ChatOperation,immediate=false){
+ await processPendingConversationUpdate(db,op.id).catch(()=>{})
  const age=Date.now()-Date.parse(op.updated_at.replace(' ','T')+'Z')
  if(op.status==='published'&&!op.presentation_json&&(immediate||Number.isFinite(age)&&age>=120000)){
   const body=JSON.parse(op.result_json||'{}')

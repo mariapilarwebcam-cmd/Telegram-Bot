@@ -25,12 +25,16 @@ export async function visualSchema(db:SQL){
 }
 export async function readVisualState(db:SQL,owner:string,character:number,m?:State|null):Promise<VisualSnapshot|null>{
  const unified=await conversationProjectionInstalled(db)
- if(!unified&&!await visualSchema(db))return null
- const current=m===undefined?(NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,character):null):m
  if(unified){
+  const current=m===undefined?(NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,character):null):m
   const view=await readConversationProjection(db,current)
   return {unified:true,revision:view.revision,through:view.sourceId,stamp:stamp(current),document:{v:1,fields:view.visual??{}}}
  }
+ return readLegacyVisualState(db,owner,character,m)
+}
+export async function readLegacyVisualState(db:SQL,owner:string,character:number,m?:State|null):Promise<VisualSnapshot|null>{
+ if(!await visualSchema(db))return null
+ const current=m===undefined?(NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,character):null):m
  const row=(await db.execute({sql:'SELECT v.* FROM visual_context_states v JOIN user_characters c ON c.id=v.character_id AND c.telegram_id=v.user_id WHERE v.user_id=? AND v.character_id=?',args:[owner,character]})).rows[0]
  if(!row)return {revision:-1,through:0,stamp:stamp(current),document:{v:1,fields:{}},guard:current?{epoch:current.epoch,revision:current.revision,enabled:current.enabled}:undefined}
  if(!Number.isSafeInteger(row.revision)||!Number.isSafeInteger(row.through_id))throw Error('visual_state_invalid')

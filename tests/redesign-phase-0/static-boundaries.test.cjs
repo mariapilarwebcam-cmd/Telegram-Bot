@@ -1,8 +1,8 @@
 'use strict'
 
-// Phase 0 must not alter production behavior. This test compares the current
-// bytes of every tracked non-test/non-doc file at the base SHA with the
-// reviewed manifest generated from 53a5899b1cbc38992aeb14778bd4e873208038d2.
+// Candidate boundary after the authorized phase 1/2 corrections. It protects
+// every production/config/migration file from unreviewed edits relative to
+// the corrected candidate (based on a3fb872901815280813b43b671a16b9a8b588448).
 
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
@@ -12,14 +12,14 @@ const { test } = require('node:test')
 
 const root = path.resolve(__dirname, '../..')
 const manifest = JSON.parse(
-  fs.readFileSync(path.join(root, 'tests/fixtures/redesign-phase-0/protected-files-v1.json'), 'utf8'),
+  fs.readFileSync(path.join(root, 'tests/fixtures/redesign-phase-0/protected-files-phase2-candidate-v1.json'), 'utf8'),
 )
 
 const sha256 = (file) => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 
-test('phase 0 keeps every protected production, config and migration file byte-identical to the base SHA', () => {
-  assert.equal(manifest.contract, 'phase0-protected-files-v1')
-  assert.equal(manifest.base_sha, '53a5899b1cbc38992aeb14778bd4e873208038d2')
+test('the corrected candidate keeps every reviewed production, config and migration file byte-identical', () => {
+  assert.equal(manifest.contract, 'phase2-candidate-protected-files-v1')
+  assert.equal(manifest.base_sha, 'a3fb872901815280813b43b671a16b9a8b588448')
   assert.ok(Object.keys(manifest.files).length > 500)
   for (const [file, expected] of Object.entries(manifest.files)) {
     const absolute = path.join(root, file)
@@ -28,7 +28,7 @@ test('phase 0 keeps every protected production, config and migration file byte-i
   }
 })
 
-test('phase 0 adds no files in the protected production trees', () => {
+test('the corrected candidate adds no unreviewed files in the protected production trees', () => {
   const roots = ['app', 'api', 'components', 'CONFIG', 'lib', 'migrations', 'public', 'scripts', 'workers']
   const actual = []
   const walk = (relative) => {
@@ -44,7 +44,7 @@ test('phase 0 adds no files in the protected production trees', () => {
   assert.deepEqual(actual.sort(), expected.sort())
 })
 
-test('phase 0 does not add dependencies or change the model configuration', () => {
+test('the corrected candidate does not add dependencies or change the model configuration', () => {
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
   const tooling = JSON.parse(fs.readFileSync(path.join(root, 'tests/tooling/package.json'), 'utf8'))
   assert.equal(pkg.engines.node, '22.x')

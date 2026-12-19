@@ -1,5 +1,22 @@
 # REDESIGN_PROGRESS — Rediseño del núcleo conversacional
 
+## Correcciones de fases 1 y 2 — Bloques B/C — 19/12/2026
+
+Implementadas sobre `a3fb872901815280813b43b671a16b9a8b588448`. Detalle F-01 a F-12 en `docs/redesign/PHASE2_CORRECTIONS.md`; fase 1 corregida en `docs/redesign/PHASE1_CORRECTIONS.md`.
+
+- **F-01/F-09:** `narrative_memories` es la única autoridad (`memory_json` + `conversation_json`, una revisión). 043 ya no crea `conversation_projections`; se eliminó su lectura, se cachearon verificaciones de esquema/memoria y se reutiliza la operación publicada al procesar el trabajo.
+- **F-02:** todas las ediciones manuales rotan generación; `add`/`confirm` materializan y conservan el documento, corrección/olvido/pausa/desactivación lo limpian. Un turno antiguo en vuelo queda `stale` y no pisa la edición.
+- **F-03:** importación única de escena, visual y familiaridad relacional legados si generación y memoria lo autorizan; la primera escritura unificada materializa `conversation_json` y las tablas legadas dejan de leerse.
+- **F-04:** publicación canónica + débito + fila `cu_*` en `recovery_jobs` en la transacción de publicación; la proyección se aplica en otra transacción. Un fallo deja el turno publicado, el débito único y el trabajo con backoff; la lane de recuperación existente lo reintenta.
+- **F-05:** planes múltiples simultáneos; cumplir/cancelar el anterior no descarta la propuesta nueva del mismo turno y la aceptación posterior se registra.
+- **F-06:** 042 y 043 tienen preflight/verify y verificación runtime completa por hash; 043 exige 042 y `recovery_jobs` y rechaza tablas/triggers parciales.
+- **F-10:** matriz actualizada a `accepted`/`baseline_guard`; pruebas de aceptación en `tests/phase2-corrections-focused.test.cjs`, `tests/chat-turn-presentation-corrective-focused.test.cjs`, captura candidata y línea base histórica congelada por SHA-256.
+- **F-11/F-12:** la ruta unificada no depende de `visualSchema` legado; la API añade `source_excerpt` y el panel muestra fuente y extracto.
+
+Validación local con Node 22: `phase2-corrections-focused` 8/8; `conversation-projection-focused` 8/8; `chat-turn-presentation-corrective-focused` 5/5; `chat-turn-presentation-focused` 2/2; `baseline.test.cjs` 1/1 (hash histórico); `candidate.test.cjs` 2/2; `matrix.test.cjs` 2/2 y 2 `todo`; `static-boundaries.test.cjs` 3/3; `known-regressions.test.cjs` 7/7; `narrative-memory-chat-focused` 12/12. TypeScript sin errores. La suite visual preexistente conserva sus cinco fallos históricos ya documentados en la fase 2 y no forma parte de este alcance.
+
+Captura candidata versionada: `tests/fixtures/redesign-phase-0/baseline-phase2-candidate-v1.json` (042/043, consentimiento activo en los seis casos, sin resta artificial de contadores; tiempos locales sintéticos). La captura histórica `baseline-v1.json` no se modificó. El detalle de tokens/SQL y sus diferencias está en `docs/redesign/PHASE2_PROJECTION.md`; R0-04 permanece como regresión conocida de 3A y no se inició 3A.
+
 ## Correcciones de fase 1 — Bloque A — 19/12/2026
 
 Implementadas sobre `a3fb872901815280813b43b671a16b9a8b588448` dentro de la rama actual. Ver `docs/redesign/PHASE1_CORRECTIONS.md`.

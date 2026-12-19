@@ -22,12 +22,14 @@ No se modificó ninguno de esos archivos existentes.
 |---|---|
 | `tests/helpers/phase0-baseline-harness.cjs` | Ejecuta la ruta real `POST /api/chat` con los seis casos y el stub de transporte; instala migraciones locales de prueba, instrumenta SQL y tiempos por turno. No contiene lógica productiva. |
 | `tests/redesign-phase-0/capture-baseline.cjs` | Comprueba o regenera la captura versionada. |
-| `tests/fixtures/redesign-phase-0/baseline-v1.json` | Línea base completa: prompts, historial, tokens estimados, modelo/modo, operaciones publicadas, contadores SQL y tiempos locales por turno. |
+| `tests/fixtures/redesign-phase-0/baseline-v1.json` | Línea base histórica congelada de fase 0: prompts, historial, tokens estimados, modelo/modo, operaciones publicadas, contadores SQL y tiempos locales por turno. |
+| `tests/fixtures/redesign-phase-0/baseline-phase2-candidate-v1.json` | Captura candidata con 042/043 y consentimiento activo en los seis casos; no sustituye ni altera la captura histórica. |
+| `tests/helpers/phase2-unified-fixture.cjs` | Fixture de aceptación con autoridad unificada, migraciones 042/043, recuperación y opción de tablas legadas para importación. |
 | `tests/redesign-phase-0/baseline.test.cjs` | Prueba ejecutable de reproducibilidad e invariantes de los seis casos. |
 | `tests/redesign-phase-0/known-regressions.test.cjs` | Siete pruebas ejecutables que reproducen los defectos actuales R0-01, R0-02, R0-03, R0-04, R0-05, R0-06 y R0-09. |
 | `tests/fixtures/redesign-phase-0/regression-matrix-v1.json` | Matriz estructurada de regresión y aceptación con estado, fase, fixture y criterio. |
 | `tests/redesign-phase-0/matrix.test.cjs` | Valida el contrato de la matriz, la cobertura mínima y marca las aceptaciones pendientes como `todo`. |
-| `tests/redesign-phase-0/static-boundaries.test.cjs` | Comprueba los contratos documentados y que la fase 0 no haya modificado archivos productivos respecto de la base. |
+| `tests/redesign-phase-0/static-boundaries.test.cjs` | Comprueba que el candidato corregido conserva por hash todos los archivos productivos, de configuración y migraciones revisados. |
 | `docs/redesign/PHASE0_CONTRACTS.md` | Contratos definitivos: canon, propiedad, orden, oferta y memoria/relación. |
 | `docs/redesign/PHASE0_BASELINE.md` | Informe reproducible de la línea base. |
 | `docs/redesign/PHASE0_MATRIX.md` | Lectura de la matriz. |

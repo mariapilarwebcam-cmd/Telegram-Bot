@@ -7,7 +7,9 @@ const unseen=(kind:string,reference:string,revision='0')=>`NOT EXISTS(SELECT 1 F
 const due=(key:string)=>`NOT EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.name=${key} AND j.next_at>unixepoch())`
 const revision='COALESCE(d.fence,0)'
 const CHAT=`SELECT c.* FROM chat_operations c WHERE c.updated_at<=datetime('now','-120 seconds') AND
- (c.status IN('reserved','provider_started','response_ready') OR(c.status='published' AND c.presentation_json IS NULL) OR(c.status='review' AND ${unseen('chat','c.id')}))`
+ (c.status IN('reserved','provider_started','response_ready') OR(c.status='published' AND c.presentation_json IS NULL)
+  OR(c.status='published' AND EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.cursor=c.id AND j.name LIKE 'cu_%' AND j.next_at<=unixepoch() AND j.lease_until<=unixepoch()))
+  OR(c.status='review' AND ${unseen('chat','c.id')}))`
 const audioBeforeTTS="o.operation_kind='audio' AND o.operation_source='client' AND o.provider_started_at IS NOT NULL AND o.provider_finished_at IS NULL AND o.generated_at IS NULL AND o.stored_at IS NULL AND o.published_at IS NULL AND o.refunded=0 AND d.operation_id IS NOT NULL AND d.artifact_manifest_json IS NULL AND d.result_json IS NULL AND d.compensated_at IS NULL AND (d.funding_kind<>'vip_audio' OR EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=o.user_id AND u.audio_last_refill_at=d.vip_cycle_marker AND typeof(u.audio_tokens)='integer' AND u.audio_tokens BETWEEN 0 AND 4)) AND EXISTS(SELECT 1 FROM inventory_audio_details a WHERE a.operation_id=o.id AND a.phrase_state='started' AND a.tts_state='queued')"
 const MEDIA=`SELECT o.*,(${audioBeforeTTS}) AS audio_before_tts,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
  WHERE o.status IN('pending','review') AND o.created_at<=datetime('now','-300 seconds') AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()
