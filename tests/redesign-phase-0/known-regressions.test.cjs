@@ -1,0 +1,239 @@
+'use strict'
+
+// Phase 0 reproduces current defects. These tests deliberately pin what the
+// base SHA does today; they are not the desired phase 1+ acceptance behavior.
+// See docs/redesign/PHASE0_MATRIX.md and REDESIGN_PROGRESS.md.
+
+const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
+const fs = require('node:fs')
+const path = require('node:path')
+const { test } = require('node:test')
+
+const root = path.resolve(__dirname, '../..')
+process.env.TEMP = path.join(root, '.local-test-tmp')
+process.env.TMP = process.env.TEMP
+
+const phase = require('../helpers/phase2-learning-fixture.cjs')
+const operations = require('../helpers/chat-operations-harness.cjs')
+const { loader, fixture } = phase
+
+function memoryState() {
+  const lib = loader()('lib/narrative-memory.ts')
+  return lib
+}
+
+test('known regression R0-02: changing a preference attribute keeps both contradictory facts active', async (t) => {
+  const h = await operations.setup(t, { bonus: 30 })
+  await h.db.executeMultiple(fs.readFileSync(path.join(root, 'migrations/029_narrative_memory.sql'), 'utf8'))
+  const memory = memoryState()
+  const created = await memory.createMemory(h.db, operations.OWNER, 1)
+  await memory.mutateMemory(h.db, created, { type: 'enabled', value: true })
+
+  const route = h.route({
+    vip: true,
+    provider: async () => '*Sonrío.* Te escucho.',
+  })
+
+  const first = await route.post({ message: 'Me gusta el café con azúcar.' })
+  assert.equal(first.status, 200)
+  const second = await route.post({ message: 'Ahora prefiero el café sin azúcar.' })
+  assert.equal(second.status, 200)
+
+  const stored = await memory.readMemory(h.db, operations.OWNER, 1)
+  const texts = stored.memory.items.map((item) => item.text)
+  assert.ok(texts.includes('Me gusta el café con azúcar.'))
+  assert.ok(texts.includes('Ahora prefiero el café sin azúcar.'))
+  assert.equal(stored.memory.items.filter((item) => item.key.includes('café') || item.key.includes('cafe')).length, 2)
+  assert.ok(stored.memory.items.every((item) => item.confirmed))
+
+  const recalled = await route.post({ message: '¿Qué recuerdas sobre el café?' })
+  assert.equal(recalled.status, 200)
+  assert.match(route.counts.prompt, /Me gusta el café con azúcar\./)
+  assert.match(route.counts.prompt, /Ahora prefiero el café sin azúcar\./)
+})
+
+test('known regression R0-03: a manual memory addition is stored but not injected in immersive mode', async (t) => {
+  const h = fixture(t)
+  const state = await h.activate()
+  const added = await h.memory.mutateMemory(h.A, state, { type: 'add', text: 'Me gusta el jazz.' })
+  const addedLimit = await h.memory.mutateMemory(h.A, added, { type: 'add', text: 'No me hables de trabajo.' })
+  const preference = addedLimit.memory.items.find((item) => item.text === 'Me gusta el jazz.')
+  const limit = addedLimit.memory.items.find((item) => item.text === 'No me hables de trabajo.')
+  assert.equal(preference?.source, 0)
+  assert.equal(preference?.kind, 'preference')
+  assert.equal(limit?.source, 0)
+  assert.equal(limit?.kind, 'limit')
+
+  // Use the launch policy (NATURAL_CONVERSATION_ENABLED=false), not the
+  // phase2 fixture's dual-mode shim.
+  const context = loader()('lib/chat-mode-context.ts')
+  const injected = await context.modeMemoryText(h.A, 'u', 1, 'immersive', addedLimit.memory, 'Cuéntame algo.', 'vip')
+  assert.match(injected, /No me hables de trabajo/)
+  assert.doesNotMatch(injected, /Me gusta el jazz/)
+})
+
+test('known regression R0-04: a missing D receipt blocks later valid D evidence at consolidation', async (t) => {
+  const h = fixture(t)
+  const state = await h.activate()
+  const invalid = { learning: { v: 2, epoch: state.epoch, status: 'invalid', map: [0] } }
+
+  // Five user turns produced no usable D receipt. The sixth has valid,
+  // in-bounds evidence for a fact that the deterministic regexes do not own.
+  for (let index = 0; index < 5; index++) {
+    h.publish(state, `Neutral synthetic message ${index + 1}.`, undefined, 'Neutral synthetic reply.', invalid)
+  }
+  const evidence = 'The telescope was a gift from my grandfather.'
+  const delta = { v: 2, seen: [0], ops: [[0, 0, evidence.length, 'fact']] }
+  const last = h.publish(state, evidence, delta, 'Neutral synthetic reply.')
+
+  const result = await h.learning.consolidateLearning(h.A, 'u', 1, last.id, 'vip', 6, evidence, 'Neutral synthetic reply.')
+  assert.equal(result.blocked, true)
+  assert.equal(result.cursor, state.cursor)
+  assert.equal(result.changed, false)
+  const stored = await h.memory.readMemory(h.A, 'u', 1)
+  assert.equal(stored.memory.items.some((item) => item.text.includes('telescope')), false)
+
+  // Even another due pass cannot jump over the absent receipt.
+  const again = await h.learning.consolidateLearning(h.A, 'u', 1, last.id, 'vip', 12, evidence, 'Neutral synthetic reply.')
+  assert.equal(again.blocked, true)
+  assert.equal((await h.memory.readMemory(h.A, 'u', 1)).memory.items.length, 0)
+})
+
+test('known regression R0-06: feedback-floor eviction hides a previously recovered location', async (t) => {
+  const h = fixture(t)
+  h.a.exec("ALTER TABLE chat_operations ADD COLUMN conversation_style TEXT DEFAULT 'immersive'")
+  const state = await h.activate()
+  const storage = h.load('lib/immersive-scene-storage.ts')
+  const feedback = h.load('lib/narrative-feedback.ts')
+  const privacy = () => h.memory.readMemoryPrivacy(h.A, 'u', 1)
+  const publish = (user, reply, extra = {}) => h.publish(state, user, undefined, reply, extra)
+
+  const access = await privacy()
+  const anchorText = 'Ahora estamos en la biblioteca.'
+  const anchorReply = 'Claro.'
+  const anchor = publish(anchorText, anchorReply, {
+    narrative_scene: storage.makeSceneReceipt(anchorText, anchorReply, access),
+  })
+  const before = await storage.readNarrativeScene(h.B, 'u', 1, await privacy())
+  assert.equal(before.scene.location, 'la biblioteca')
+
+  const feedbackMessages = []
+  for (let index = 0; index < 8; index++) {
+    const turn = publish(`Hola ${index + 1}.`, 'Respuesta breve.')
+    feedbackMessages.push(turn.assistant)
+  }
+  for (const messageId of feedbackMessages) {
+    await feedback.recordIndividualFeedback(h.A, 'u', messageId, 1, 0, 'recurring_free')
+  }
+  // The ninth feedback writes past the recurring_free capacity (8). The base
+  // implementation reuses the same feedbackFloor barrier that readNarrativeScene
+  // treats as a privacy boundary.
+  const overflowTurn = publish('Hola otra vez.', 'Respuesta breve.')
+  await feedback.recordIndividualFeedback(h.A, 'u', overflowTurn.assistant, 1, 0, 'recurring_free')
+
+  const afterAccess = await privacy()
+  assert.equal(afterAccess.memory.feedbackFloor, feedbackMessages[0])
+  assert.ok(anchor.user < afterAccess.memory.feedbackFloor)
+  const after = await storage.readNarrativeScene(h.B, 'u', 1, afterAccess)
+  assert.equal(after.scene.location, undefined)
+  assert.equal(after.hasRecords, true)
+  assert.ok(anchor.id)
+})
+
+test('known regression R0-01: reopening projects away a commercial suffix that the user saw', async (t) => {
+  const h = await operations.setup(t, { bonus: 20 })
+  await h.db.executeMultiple(fs.readFileSync(path.join(root, 'migrations/029_narrative_memory.sql'), 'utf8'))
+  const baseReply = 'Base dialogue before the commercial suffix.'
+  const firstRoute = h.route({ provider: async () => baseReply })
+  const first = await firstRoute.post({ message: 'Hola.' })
+  assert.equal(first.status, 200)
+  const firstBody = await first.json()
+  const invitation = 'Would you like me to prepare a synthetic photo for you?'
+  // Same data shape left by commercial-opportunities / commercial-followups:
+  // response_text stays canonical, the visible history row receives the suffix.
+  await h.db.execute({
+    sql: "UPDATE conversation_history SET content=content||? WHERE id=?",
+    args: ['\n\n' + invitation, firstBody.assistant_message_id],
+  })
+
+  const reopened = h.route({ provider: async () => 'Next reply.' })
+  const second = await reopened.post({ message: 'What do you remember about that photo?' })
+  assert.equal(second.status, 200)
+  const previousAssistant = reopened.counts.messages.filter((item) => item.role === 'assistant').at(-1)
+  assert.equal(previousAssistant.content, baseReply)
+  assert.doesNotMatch(previousAssistant.content, /synthetic photo/)
+
+  const history = await h.db.execute({
+    sql: 'SELECT content FROM conversation_history WHERE id=?',
+    args: [firstBody.assistant_message_id],
+  })
+  assert.match(history.rows[0].content, /synthetic photo/)
+})
+
+test('known regression R0-05: replay after a post-publication interruption loses the commercial presentation', async (t) => {
+  const h = await operations.setup(t, { bonus: 20 })
+  const requestId = crypto.randomUUID()
+  const reserved = await h.reserve({ requestId, message: 'Hola.' })
+  assert.equal(await h.chat.beginChatProvider(h.db, reserved.operation), true)
+  const baseReply = 'Base dialogue before the commercial suffix.'
+  await h.chat.storeChatResponse(h.db, reserved.operation, baseReply, {})
+  const published = await h.chat.publishChat(h.db, reserved.operation, 5)
+  assert.equal(published.status, 'published')
+  const invitation = 'Would you like me to prepare a synthetic photo for you?'
+  await h.db.execute({
+    sql: "UPDATE conversation_history SET content=content||? WHERE id=?",
+    args: ['\n\n' + invitation, published.assistant_message_id],
+  })
+  const bonusAfterPublish = (
+    await h.db.execute({ sql: 'SELECT bonus_gems FROM users WHERE telegram_id=?', args: [operations.OWNER] })
+  ).rows[0].bonus_gems
+  // Simulate a crash after the opportunity commit, before chatPresentation,
+  // followed by replay once the existing two-minute recovery age is reached.
+  await h.db.execute({ sql: "UPDATE chat_operations SET updated_at=datetime('now','-10 minutes') WHERE id=?", args: [published.id] })
+  const stale = await h.chat.getChatOperation(h.db, operations.OWNER, requestId)
+  const recovered = await h.chat.recoverChatPresentation(h.db, stale)
+  assert.ok(recovered.presentation_json)
+  const presented = h.chat.chatOperationBody(recovered)
+  assert.equal(presented.response, baseReply)
+  assert.doesNotMatch(presented.response, /synthetic photo/)
+  assert.equal(presented.commercial_offer, undefined)
+
+  const balance = (
+    await h.db.execute({ sql: 'SELECT bonus_gems FROM users WHERE telegram_id=?', args: [operations.OWNER] })
+  ).rows[0].bonus_gems
+  assert.equal(balance, bonusAfterPublish, 'replay must not debit again')
+  const history = await h.db.execute({
+    sql: 'SELECT content FROM conversation_history WHERE id=?',
+    args: [published.assistant_message_id],
+  })
+  assert.match(history.rows[0].content, /synthetic photo/)
+})
+
+test('known regression R0-09: level five with an empty, cold history still pushes stage intimacy', async (t) => {
+  const h = await operations.setup(t, { bonus: 30 })
+  await h.db.execute('ALTER TABLE users ADD COLUMN created_at TEXT')
+  await h.db.execute("UPDATE users SET created_at=datetime('now','-30 days'),first_name='Alex',language='es' WHERE telegram_id=?", [operations.OWNER])
+  // 89 old neutral user rows and no assistant rows: the next turn reaches 90.
+  await h.db.execute({
+    sql: `WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<89)
+      INSERT INTO conversation_history(telegram_id,character_id,role,content,created_at)
+      SELECT ?,1,'user','Hola.','2025-01-01 00:00:00' FROM n`,
+    args: [operations.OWNER],
+  })
+  const route = h.route({
+    vip: true,
+    realTransport: async (_url, init) => {
+      const payload = JSON.parse(init.body)
+      route.lastPayload = payload
+      return Response.json({ choices: [{ message: { content: '*Te miro.* Hola.' }, finish_reason: 'stop' }] })
+    },
+  })
+  const response = await route.post({ message: 'Hola.' })
+  assert.equal(response.status, 200)
+  const prompt = route.lastPayload.messages[0].content
+  assert.match(prompt, /nivel 5|level 5|Vínculo profundo/i)
+  assert.match(prompt, /Vínculo profundo/)
+  assert.match(prompt, /Avance en la etapa: \d+%/)
+  assert.equal(route.lastPayload.messages.length, 2, 'only the current user turn reaches the model')
+})

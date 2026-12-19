@@ -1,0 +1,103 @@
+# REDESIGN_PROGRESS — Rediseño del núcleo conversacional
+
+## Fase 0 — Entorno y línea base
+
+**Estado:** Fase 0 implementada y verificada localmente; **pendiente de revisión independiente**. Fase 1 **no iniciada**.
+**Fecha:** 2026-12-19
+**Worktree:** `C:\Users\user\TabooRealm-Conversational-Redesign`
+**Rama:** `work/conversational-core-redesign`
+**SHA base:** `53a5899b1cbc38992aeb14778bd4e873208038d2`
+**Commit de fase 0:** el commit local que contiene este archivo; era el único commit de fase 0 al cerrar.
+
+### 1. Entorno verificado
+
+- El worktree existe en la ruta autorizada, está en la rama correcta y HEAD coincidía con el SHA oficial antes de empezar. El árbol versionado estaba limpio y no había commit de fase 0.
+- Node local verificado: `v22.24.0` en `.local-test-tmp/node22/extracted/node-v22.24.0-win-x64/node.exe`.
+- Dependencias raíz del lockfile y `jsdom` 26.1.0 de `tests/tooling` ya estaban instalados. **No se repitieron instalaciones ni auditorías.**
+- Se reutilizaron los helpers y fixtures existentes de `tests/helpers` (SQLite libSQL local, transporte simulado, loader TypeScript, fixture de aprendizaje, esquema económico). El detalle está en `docs/redesign/PHASE0_FIXTURES.md`.
+- No se usaron credenciales, bases remotas, proveedores reales, generación multimedia, migraciones remotas, push ni despliegue.
+
+### 2. Artefactos de la fase 0
+
+- `docs/redesign/PHASE0_CONTRACTS.md`: contratos de turno canónico, presentación, propiedad única durante la transición, orden/fencing, ciclo de vida de oferta y memoria/relación/consentimiento.
+- `docs/redesign/PHASE0_BASELINE.md`: metodología, resultados y límites de los seis recorridos.
+- `docs/redesign/PHASE0_MATRIX.md`: lectura de la matriz de regresión y aceptación.
+- `docs/redesign/PHASE0_FIXTURES.md`: inventario de fixtures existentes reutilizados y nuevos.
+- `tests/helpers/phase0-baseline-harness.cjs`: captura por la **ruta real `POST /api/chat`** con transporte simulado, SQLite sintético, instrumentación SQL y tiempos por turno.
+- `tests/redesign-phase-0/capture-baseline.cjs`: script de comprobación/regeneración.
+- `tests/fixtures/redesign-phase-0/baseline-v1.json`: captura completa de los seis casos (prompts, historial, tokens estimados, llamadas, operaciones, SQL, tiempos).
+- `tests/redesign-phase-0/baseline.test.cjs`: reproducibilidad de la línea base.
+- `tests/redesign-phase-0/known-regressions.test.cjs`: siete defectos actuales reproducidos.
+- `tests/fixtures/redesign-phase-0/regression-matrix-v1.json`: matriz estructurada de regresión y aceptación.
+- `tests/redesign-phase-0/matrix.test.cjs`: contrato de cobertura de la matriz; las aceptaciones pendientes se reportan como `todo`.
+- `tests/redesign-phase-0/static-boundaries.test.cjs` y `tests/fixtures/redesign-phase-0/protected-files-v1.json`: prueba de que ningún archivo productivo/configuración/migración cambió respecto del SHA base.
+- `PROJECT_STATE.md`: actualizado al finalizar el bloque.
+
+### 3. Línea base capturada
+
+Se ejecutaron **6 conversaciones sintéticas × 3 turnos** por la ruta normal de chat: ES/EN × gratuito recurrente / turno con unidades adquiridas / VIP. Resultado completo y reproducibilidad en `docs/redesign/PHASE0_BASELINE.md` y `tests/fixtures/redesign-phase-0/baseline-v1.json`.
+
+- Llamadas simuladas: 3 por conversación, 18 en total; una por turno; ninguna llamada real.
+- Modelo solicitado en los 18 turnos: `deepseek/deepseek-v4-flash-0731`, `reasoning.enabled=false`, `provider.sort=price`, `allow_fallbacks=false`, `temperature=0.85`.
+- Estilo: `immersive` en todos los turnos. Perfil/evidencia: `recurring_free/no_purchase_history` en gratuito y adquirido; `vip/existing_active_subscription` en VIP.
+- Tokens de entrada estimados (T1/T2/T3): 1275/1312/1347 (ES gratuito), 1148/1183/1218 (EN gratuito), 1414/1495/1529 (ES adquirido), 1287/1364/1399 (EN adquirido), 1414/1495/1529 (ES VIP), 1287/1364/1399 (EN VIP). Son estimaciones por bytes UTF-8 / 3, no facturación.
+- SQL por caso (lecturas/escrituras/transacciones): gratuito 128/33/14; adquirido 148/37/15; VIP 148/31/15 en ambos idiomas.
+- Memoria avanzada: solo adquirido y VIP; ambos guardan `Me gusta el jazz.`/`I like jazz.` confirmado y lo recuperan en el turno 3. Gratuito recurrente no la lee ni la escribe.
+- Los tiempos locales están en el JSON como muestra informativa; el retardo del proveedor simulado es 15 ms por llamada y no representa al proveedor real.
+
+### 4. Regresiones conocidas reproducidas
+
+Las siete pruebas de `tests/redesign-phase-0/known-regressions.test.cjs` **pasan porque reproducen el defecto actual**; no son aceptación del producto:
+
+| ID | Defecto actual reproducido | Fase prevista |
+|---|---|---|
+| R0-01 | La oferta añade sufijo a `conversation_history`, pero la reapertura lo quita del prompt siguiente | 1 |
+| R0-02 | «Café con azúcar» y «café sin azúcar» quedan como dos preferencias confirmadas y ambas se inyectan | 2 |
+| R0-03 | El alta manual «Recordar» se guarda pero el selector inmersivo solo admite el límite | 2 |
+| R0-04 | Un recibo D ausente bloquea el cursor y no se aplica un D válido posterior | 3A |
+| R0-05 | El replay conserva diálogo y débito único, pero pierde invitación/tarjeta comercial | 1 |
+| R0-06 | La novena valoración avanza `feedbackFloor` y hace desaparecer la ubicación «la biblioteca» | 2 |
+| R0-09 | Nivel 5 con historial frío y mínimo añade «Vínculo profundo» y pauta de etapa | 2/3A |
+
+Aceptaciones pendientes, con criterio escrito en el JSON de la matriz y `todo` en el runner: R0-07 (trabajo fuera de orden), R0-08 (revocación pendiente), R0-10 (vínculo alto ante negativa) y R0-11 (caducidad/revocación/concurrencia de oferta entre autorización y publicación). No se declaran aprobadas en fase 0.
+
+### 5. Pruebas y comprobaciones ejecutadas
+
+Comandos con Node 22 local:
+
+```text
+node tests/redesign-phase-0/known-regressions.test.cjs      -> 7 pass, 0 fail
+node tests/redesign-phase-0/baseline.test.cjs               -> 1 pass, 0 fail
+node tests/redesign-phase-0/matrix.test.cjs                 -> 2 pass, 0 fail, 4 todo
+node tests/redesign-phase-0/static-boundaries.test.cjs      -> 3 pass, 0 fail
+node tests/redesign-phase-0/capture-baseline.cjs            -> deterministic fields match
+```
+
+Comprobaciones adicionales:
+
+```text
+node node_modules/typescript/bin/tsc --noEmit --incremental false   -> exit 0, sin errores
+suite existente narrative-memory-chat-focused.test.cjs             -> 12 pass, 0 fail (con TEMP aislado)
+suite existente immersive-phase-b-focused.test.mjs                 -> 7 pass, 0 fail (con TEMP aislado)
+suite existente chat-operations-focused.test.cjs                   -> 34 pass, 2 fail preexistentes/ambientales
+git diff --check                                                    -> sin errores
+```
+
+Los dos fallos de `chat-operations-focused` ocurren en archivos productivos que el manifiesto de protección demuestra idénticos a la base: uno por `spawnSync git` bloqueado con EPERM en este sandbox y otro por una expectativa de la propia prueba (500 frente a 200). No se modificaron ni se ocultaron. ESLint sobre los `.cjs` nuevos reporta las mismas reglas de `require()` y `@typescript-eslint/no-require-imports` que afectan a los tests CommonJS existentes; no se cambió la configuración de lint ni se declara lint limpio. TypeScript sí pasó sin errores.
+
+### 6. Restricciones y bloqueos
+
+- **Bloqueos reales:** ninguno para cerrar la fase 0.
+- Sin cambios en `app`, `api`, `components`, `lib`, `migrations`, `workers`, `public`, `scripts`, `CONFIG`, dependencias ni configuración del modelo; el manifiesto de 549 archivos protegidos se comprueba por hash.
+- Sin inferencias pagadas, generación multimedia, llamadas externas, migraciones remotas, push ni despliegues.
+- Limitaciones asumidas: la línea base es una muestra determinista con proveedor simulado; no acredita calidad narrativa, cumplimiento real de apéndices, latencia ni coste del proveedor. Los tiempos excluidos de la comparación son solo informativos.
+- Las cuatro aceptaciones pendientes y las siete regresiones conocidas son deuda planificada de fases posteriores, no bloqueos de la fase 0.
+
+### 7. Siguiente acción exacta para Codex
+
+1. Revisar de forma independiente el diff completo del único commit de fase 0 respecto de `53a5899b1cbc38992aeb14778bd4e873208038d2` (sin modificar archivos durante la revisión).
+2. Ejecutar con Node 22 los cinco comandos de la sección 5 y comprobar que `protected-files-v1.json` sigue coincidiendo.
+3. Verificar que los contratos, la matriz y la línea base son coherentes con el plan definitivo y que no hay cambios productivos.
+4. Si la revisión es conforme, autorizar e iniciar la **Fase 1: canon, presentación y recuperación** usando `PHASE0_CONTRACTS.md` y las filas R0-01/R0-05/R0-11 como entrada. No iniciar fases posteriores sin autorización.
+
+**Tiempo empleado en esta continuación:** aproximadamente 30 minutos de reloj local (19/12/2026, 09:50–10:20 -04:00), incluyendo verificación, implementación, pruebas y revisión del diff. No incluye la interrupción previa por el workspace ni la preparación de entorno ya realizada.
