@@ -1,3 +1,4 @@
+import {conversationLearningMode,enqueueConversationLearning} from './conversation-learning-jobs'
 import {advanceNarrativeScene,assistantSceneProposal,emptyNarrativeScene,sceneCues,type NarrativeScene} from './immersive-scene-state'
 import {acceptsNarrativeProposal,acknowledgesNarrativeEvent,characterProposal} from './narrative-recall'
 import {preference} from './content-policy'
@@ -255,8 +256,9 @@ export async function applyConversationPublication(tx: SQL, input: Publication):
  const declared=statement&&declaredMoods[statement[1]]
  if(mood)document.mood={emotion:mood.emotion,intensity:mood.intensity,confidence:mood.confidence??1,at:Date.now()}
  else if(declared)document.mood={emotion:declared,intensity:1,confidence:1,at:Date.now()}
+ const semanticMode=await conversationLearningMode(tx)
  const learning=await consolidateLearning(tx,owner,character,operation,advanced?profile:'recurring_free',count,user,input.assistant,{
-  deterministicOnly:!advanced,scopedPreferences:true,corroboratedOnly:true,
+  deterministicOnly:!advanced||semanticMode==='active',scopedPreferences:true,corroboratedOnly:true,
  })
  if (learning.state?.memory.paused) {
   await saveMemory(tx,learning.state,learning.state.memory,{work:null,conversationJson:null})
@@ -269,5 +271,6 @@ export async function applyConversationPublication(tx: SQL, input: Publication):
   recent=await saveMemory(tx,recent,{...recent.memory,pace:pace==='reset'?'usual':pace,pace_source:userId},{work:null})
  }
  await saveMemory(tx,recent,recent.memory,{work:null,conversationJson:JSON.stringify(document)})
+ if(semanticMode&&user)await enqueueConversationLearning(tx,recent,{operation,source:userId,order,text:user,profile:advanced?profile:'recurring_free',mode:semanticMode})
  return 'applied'
 }

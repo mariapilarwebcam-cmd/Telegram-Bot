@@ -47,11 +47,11 @@
       "id": "R0-04",
       "title": "D ausente seguido de evidencia válida",
       "requirement": "La ausencia o invalidez de un recibo D queda trazada y no bloquea la evidencia válida de fuentes posteriores; el trabajo durable puede reintentar sin saltar ni omitir.",
-      "status": "known_regression",
+      "status": "accepted",
       "phase": "3A",
-      "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
-      "test_name": "known regression R0-04: a missing D receipt blocks later valid D evidence at consolidation",
-      "current_evidence": "consolidateLearning encuentra la primera fila sin recibo completo ni declaración determinista, marca blocked, deja el cursor intacto y nunca alcanza el delta válido de la sexta fuente. Otra pasada vuelve a bloquearse en la misma fila.",
+      "fixture": "tests/conversation-learning-focused.test.cjs",
+      "test_name": "R0-04: failed auxiliary evidence does not block later valid canonical evidence or repeat the chat inference",
+      "current_evidence": "La tarea real de extracción auxiliar procesa una fuente canónica posterior mientras la primera está diferida. La primera conserva su identificador y vuelve a procesarse al vencer el retraso. El camino legado mantiene su reproducción histórica.",
       "acceptance": "Un recibo omitido/inválido tiene un estado durable reintentable y no impide aplicar evidencia válida posterior; cobertura, antigüedad y agotados quedan medidos."
     },
     {
@@ -80,11 +80,11 @@
       "id": "R0-07",
       "title": "Trabajo diferido fuera de orden",
       "requirement": "Un trabajo de una fuente antigua ejecutado tarde, o reintentado, no pisa un estado más reciente; orden canónico por fuente, generación de consentimiento y revisión.",
-      "status": "pending_acceptance",
+      "status": "accepted",
       "phase": "2 y 3A",
-      "fixture": null,
-      "test_name": null,
-      "current_evidence": "El SHA base no tiene una cola durable de trabajos diferidos: la consolidación ocurre después de publicar dentro de la misma petición. No existen todavía los estados de trabajo ni el fencing durable que exige el contrato.",
+      "fixture": "tests/conversation-learning-focused.test.cjs",
+      "test_name": "a later preference and its correction fence an older job under competing workers",
+      "current_evidence": "Dos trabajadores compiten por la fuente antigua mientras se publica una corrección. Se conserva una sola preferencia con el valor reciente, sin segunda inferencia auxiliar ni promoción del valor anterior.",
       "acceptance": "Ejecución fuera de orden, reintento tardío y duplicado dejan el estado de la fuente más reciente; una corrección posterior no puede ser reactivada ni sobrescrita."
     },
     {

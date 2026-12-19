@@ -4,6 +4,7 @@ import {runRecovery,inventoryActivation} from '@/lib/operational-recovery-runner
 import {defaultRecoveryLanes} from '@/lib/operational-recovery-services'
 import {measureRecovery} from '@/lib/recovery-db-metrics'
 import {db} from '@/lib/turso'
+import {conversationLearningHealth} from '@/lib/conversation-learning-jobs'
 import {recoveryWorkLanes} from '@/lib/operational-recovery-lanes'
 export const dynamic='force-dynamic'
 export const maxDuration=60
@@ -16,8 +17,10 @@ export const GET=withCronMonitoring('payment-reconciliation',async(request,repor
    if(!('busy' in result))await inventoryActivation(db)
    return result
   })
-  console.info('[operational-recovery]',{...metrics,...value})
+  const learning=await conversationLearningHealth(db).catch(()=>undefined)
+  if(learning?.age_alert)console.warn('[conversation-learning]',{code:'candidate_age_exceeded',oldest_seconds:learning.oldest_seconds,pending:learning.pending,exhausted:learning.exhausted})
+  console.info('[operational-recovery]',{...metrics,...value,...(learning?{learning}:{})})
   report(!('busy' in value)&&'errors' in value&&value.errors===0)
-  return Response.json({...value,database:metrics},{status:'errors' in value&&value.errors?503:200})
+  return Response.json({...value,database:metrics,...(learning?{learning}:{})},{status:'errors' in value&&value.errors?503:200})
  }catch{return Response.json({error:'recovery_unavailable'},{status:503})}
 })

@@ -8,7 +8,7 @@ type Declaration={text:string;key:string;kind:'fact'|'preference'|'event'|'limit
 type Span={text:string;start:number;end:number}
 
 const mask=(span:string)=>' '.repeat(span.length)
-function sentences(text:string,visible=text):Span[]{
+export function safeNarrativeSpans(text:string,visible=text):Span[]{
  const unquoted=visible.replace(quotation,quote=>'\uE000'.repeat(quote.length))
  return [...unquoted.matchAll(/[^.!?\n]+[.!?]?/g)].flatMap(match=>{
   const start=match.index!+match[0].length-match[0].trimStart().length
@@ -30,7 +30,7 @@ const acceptance=/^[\u00a1\u00bf]?\s*(?:si[, ]+)?(?:de acuerdo|hagamoslo|acepto 
 
 export function activeDeclarations(text:string):Declaration[]{
  if(!safeSource(text))return []
- return sentences(text).flatMap(span=>{
+ return safeNarrativeSpans(text).flatMap(span=>{
   const parsed=explicitFact(span.text)
   if(parsed&&parsed.text===span.text)return [{...span,...parsed,kind:parsed.kind??'fact'}]
   const plain=normalize(span.text),fav=favorite.exec(plain)
@@ -54,7 +54,7 @@ export function characterProposal(text:string):Declaration|undefined{
  // Questions are allowed for proposals only; the extracted span still matches the original.
  const dialogue=characterDialogue(text).trimEnd()
  const withoutQuestion=dialogue.endsWith('?')?dialogue.slice(0,-1).trimEnd():dialogue
- const choices=sentences(text,withoutQuestion).filter(s=>proposal.test(normalize(s.text)))
+ const choices=safeNarrativeSpans(text,withoutQuestion).filter(s=>proposal.test(normalize(s.text)))
  if(choices.length!==1||choices[0].end!==withoutQuestion.length)return
  const span={...choices[0],end:dialogue.length,text:text.slice(choices[0].start,dialogue.length)}
  if(!admissibleMemoryText(span.text)||/\b(?:not|never|no|nunca|no longer|or|o)\b/.test(normalize(span.text)))return
@@ -63,7 +63,7 @@ export function characterProposal(text:string):Declaration|undefined{
 export function characterEvent(text:string):Declaration|undefined{
  if(!safeSource(text))return
  const dialogue=characterDialogue(text).trimEnd()
- const matches=sentences(text,dialogue).filter(span=>observed.test(normalize(span.text)))
+ const matches=safeNarrativeSpans(text,dialogue).filter(span=>observed.test(normalize(span.text)))
  if(matches.length!==1||matches[0].end!==dialogue.length)return
  const span=matches[0]
  return {...span,key:keyFor('character-event:',span.text),kind:'fact'}

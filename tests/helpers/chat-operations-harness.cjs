@@ -6,12 +6,12 @@ const root=path.resolve(__dirname,'../..')
 const catalog=require('./character-catalog.cjs')
 const launchStyle=require('./narrative-memory-harness.cjs').loader()('lib/conversation-style.ts')
 const bothStyles={...launchStyle,NATURAL_CONVERSATION_ENABLED:true,effectiveConversationStyle:value=>value==='immersive'?'immersive':'natural'}
-function core(launch=false){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants,'./conversation-style':launch?launchStyle:bothStyles})('lib/chat-operations.ts')}
+function core(launch=false,env={}){return loader({'node:crypto':require('node:crypto'),'./constants':catalog.constants,'./conversation-style':launch?launchStyle:bothStyles},env)('lib/chat-operations.ts')}
 function route(db,options={}){
  const real=economicFixture().loadDbQueries(db).lib,counts={provider:0,personalityLevels:[]}
  const presentation=options.realPrompts?require('./content-policy.cjs').loadPresentationModule('lib/ai.ts'):null
  const sql=async(text,args=[])=>db.execute({sql:text,args})
- const chat=core(options.launch)
+ const chat=core(options.launch,options.env)
  const providerLoader=require('./narrative-memory-harness.cjs')
  const realProvider=providerLoader.loader({fetch:options.realTransport??(async(_url,init)=>{
   const payload=JSON.parse(init.body)
@@ -56,7 +56,7 @@ function route(db,options={}){
   '@/lib/commercial-events':{commercialEpoch:async()=>null,commercialVipRecommendationSpend:async()=>0,commercialPhotoStorageReady:async()=>false,...options.commercialEvents},
   '@/lib/commercial-opportunities':options.opportunities??{prepareCommercialOpportunity:async()=>({enabled:false})},
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
- }).call(null,'app/api/chat/route.ts').POST
+ },options.env).call(null,'app/api/chat/route.ts').POST
  return {chat,counts,queries,post:async body=>{if(options.vip)await db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')");return post(new Request('https://local.invalid/api/chat',{method:'POST',
   headers:{'x-telegram-id-validated':options.owner??OWNER},body:JSON.stringify({character_id:1,message:'hola',request_id:require('crypto').randomUUID(),...body})}))}}
 }
@@ -77,8 +77,8 @@ async function setup(t,options={}){
  }
  await h.db.execute({sql:'UPDATE users SET bonus_gems=?,hook_messages_remaining=?,hook_used=? WHERE telegram_id=?',
   args:[options.bonus??10,options.hook??0,options.hookUsed===false?0:1,OWNER]})
- const chat=core(options.launch)
- return {...h,chat,route:opts=>route(h.db,{launch:options.launch,...opts}),reserve:input=>chat.reserveChat(h.db,{
+ const chat=core(options.launch,options.env)
+ return {...h,chat,route:opts=>route(h.db,{launch:options.launch,env:options.env,...opts}),reserve:input=>chat.reserveChat(h.db,{
   owner:OWNER,requestId:require('crypto').randomUUID(),characterId:1,message:'hola',penalty:0,isVip:false,vipLimit:200,hookGrant:5,...input
  })}
 }

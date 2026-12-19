@@ -1,6 +1,7 @@
 // Recovery-only. Never admits an inference or a new economic intention.
 import {query,one,type DB} from './operational-recovery-schema'
 import {incident} from './operational-recovery'
+import {conversationLearningDue} from './conversation-learning-jobs'
 import type {Lane} from './operational-recovery-runner'
 const cursorId=(value:string)=>/^[0-9]+$/.test(value)?Number(value):0
 const unseen=(kind:string,reference:string,revision='0')=>`NOT EXISTS(SELECT 1 FROM recovery_incidents z WHERE z.kind='${kind}' AND z.reference=CAST(${reference} AS TEXT) AND z.evidence_version>=${revision})`
@@ -67,6 +68,7 @@ async function discoveryAttempt(db:DB,kind:string,row:any,work:()=>Promise<any>)
  return result
 }
 export function recoveryLanes(services:{
+ learning?:(db:DB,deadline:number)=>Promise<{processed:number}>;
  chat:(db:DB,row:any)=>Promise<void>;image:(row:any,deadline:number)=>Promise<void>;audio:(row:any,deadline:number)=>Promise<void>;gift:(row:any,deadline:number)=>Promise<void>;
  vip:(row:any,cursor:unknown,deadline:number)=>Promise<any>;stars:(db:DB,deadline:number)=>Promise<any>;ton:(deadline:number)=>Promise<any>;discovery:(db:DB,row:any,deadline:number)=>Promise<any>;alerts:(db:DB,deadline:number)=>Promise<any>
 }):Lane[]{
@@ -124,7 +126,8 @@ export function recoveryLanes(services:{
  {name:'crypto_watch',run:async(db,cursor,deadline)=>{await close(db,CLOSE_CRYPTO);return scan('crypto_watch',CRYPTO_WATCH,'i.reference',false,async(sql,r)=>{await incident(sql,'payment',String(r.reference),'payment_pending')}).run(db,cursor,deadline)}},
  scan('inventory_watch',INVENTORY,'r.id',true,async(db,row)=>{await incident(db,'inventory',String(row.id),'reservation_evidence_incomplete')}),
  scan('delivery_watch',DELIVERY,'d.id',false,async(db,row)=>{await incident(db,'delivery',String(row.id),'delivery_uncertain',Number(row.evidence_version))}),
- {name:'alerts',run:async(db,cursor,deadline)=>{const r=await services.alerts(db,deadline);return {cursor,processed:r.processed??0,errors:r.errors??0}}}
+ {name:'alerts',run:async(db,cursor,deadline)=>{const r=await services.alerts(db,deadline);return {cursor,processed:r.processed??0,errors:r.errors??0}}},
+ ...(services.learning?[{name:'conversation_learning',afterCore:true,run:async(db:DB,cursor:string,deadline:number)=>({cursor,...await services.learning!(db,Math.min(deadline,Date.now()+8000))})}]:[])
  ]
 }
 type Payments={stars:boolean;ton:boolean;bot?:string}
@@ -132,6 +135,8 @@ export async function recoveryWorkLanes(db:DB,payments:Payments){
  const sets:Record<string,string>={chat:await chatRecoverySql(db),multimedia:MEDIA,gifts:GIFTS,stars_watch:STARS_WATCH+' UNION ALL SELECT 0,0,0 WHERE EXISTS('+CLOSE_STARS+')',crypto_watch:CRYPTO_WATCH+' UNION ALL SELECT 0 WHERE EXISTS('+CLOSE_CRYPTO+')',inventory_watch:INVENTORY,delivery_watch:DELIVERY,alerts:ALERTS}
  if(payments.stars&&payments.bot&&/^[1-9][0-9]{0,19}$/.test(payments.bot))sets.stars=STARS_DUE+" AND bot_id='"+payments.bot+"'"
  if(payments.ton){sets.ton=TON_DUE;sets.discovery=CRYPTO;sets.vip_ton=VIP}
+ const learning=await conversationLearningDue(db)
+ if(learning)sets.conversation_learning=learning
  const names=Object.keys(sets)
  const row=await one(db,'SELECT '+names.map(name=>`CASE WHEN ${due("'"+name+"'")} AND NOT EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.name='${name}' AND j.lease_until>unixepoch()) THEN EXISTS(${sets[name]}) ELSE 0 END AS ${name}`).join(','))
  return names.filter(name=>Number(row[name])===1)

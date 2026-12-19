@@ -2,7 +2,7 @@ import {withinRecoveryScope,assertRecoveryOwnership} from './recovery-execution-
 import {observeRecoveryDB} from './recovery-db-metrics'
 import {one,query,recoverySchema,type DB,type SQL} from './operational-recovery-schema'
 import {claimJob,finishJob,incident} from './operational-recovery'
-export type Lane={name:string;run:(db:DB,cursor:string,deadline:number)=>Promise<{cursor:string;processed:number;errors?:number}>}
+export type Lane={name:string;afterCore?:boolean;run:(db:DB,cursor:string,deadline:number)=>Promise<{cursor:string;processed:number;errors?:number}>}
 export function metered(db:DB){
  const metrics={queries:0,writes:0,transactions:0}
  const wrap=(target:any):any=>({execute:async(q:any)=>{metrics.queries++;const sql=typeof q==='string'?q:q.sql;if(!/^\s*(SELECT|PRAGMA|WITH)\b/i.test(sql))metrics.writes++;return target.execute(q)},commit:()=>target.commit(),rollback:()=>target.rollback(),close:()=>target.close?.()})
@@ -27,14 +27,16 @@ async function runClaimedRecovery(db:DB,lanes:Lane[],start:number,deadline:numbe
    if(Date.now()>=deadline)throw Error('recovery_deadline_exceeded')
    return {...m.metrics,idle:true,processed:0,errors:0,duration_ms:Date.now()-start}
   }
-  const offset=Number(overall.cursor)||0
-  for(let n=0;n<lanes.length&&Date.now()+1000<deadline;n++){
+  const core=lanes.filter(lane=>!lane.afterCore)
+  const offset=(Number(overall.cursor)||0)%Math.max(1,core.length)
+  const order=[...core.slice(offset),...core.slice(0,offset),...lanes.filter(lane=>lane.afterCore)]
+  for(let n=0;n<order.length&&Date.now()+1000<deadline;n++){
    await check()
-   const lane=lanes[(offset+n)%lanes.length]
+   const lane=order[n]
    if(runnable&&!runnable.includes(lane.name))continue
    const job=await claimJob(m.db,lane.name,60)
    if(!job)continue
-   const laneDeadline=Math.min(deadline,Date.now()+Math.max(1000,Math.floor((deadline-Date.now())/(lanes.length-n))))
+   const laneDeadline=Math.min(deadline,Date.now()+Math.max(1000,Math.floor((deadline-Date.now())/Math.max(1,(lane.afterCore?order.length:core.length)-n))))
    let r:{cursor:string;processed:number;errors?:number}
    try{r=await withinRecoveryScope([overall,job],laneDeadline,()=>lane.run(observeRecoveryDB(m.db),job.cursor,laneDeadline))}
    catch{
@@ -49,7 +51,7 @@ async function runClaimedRecovery(db:DB,lanes:Lane[],start:number,deadline:numbe
    await check();processed+=r.processed;errors+=r.errors??0
   }
   await check()
-  await finishJob(m.db,overall,String((offset+1)%Math.max(1,lanes.length)),errors===0,{...m.metrics,processed,errors,duration_ms:Date.now()-start},errors?'queues_deferred':'ok')
+  await finishJob(m.db,overall,String((offset+1)%Math.max(1,core.length)),errors===0,{...m.metrics,processed,errors,duration_ms:Date.now()-start},errors?'queues_deferred':'ok')
   if(Date.now()>=deadline)throw Error('recovery_deadline_exceeded')
   return {...m.metrics,processed,errors,duration_ms:Date.now()-start}
  }catch(error){await finishJob(m.db,overall,overall.cursor,false,{errors:1},'coordinator_unavailable').catch(()=>{});throw error}

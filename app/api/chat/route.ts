@@ -1,3 +1,4 @@
+import {conversationLearningMode} from '@/lib/conversation-learning-jobs'
 import {applyMediaDeclaration} from '@/lib/commercial-media-learning'
 import {mediaPreflight} from '@/lib/commercial-media'
 import {audioCommercialReady,synchronizeAudioCommerce} from '@/lib/commercial-audio'
@@ -235,6 +236,7 @@ async function bl12_POST(request: Request) {
 
 
     const unifiedProjection=NARRATIVE_MEMORY_ENABLED&&await conversationProjectionInstalled(db)
+    const semanticMode=unifiedProjection?await conversationLearningMode(db):undefined
     let memoryUnavailable=false
     let memory:State|null=null
     let memoryPrivacy:Awaited<ReturnType<typeof readMemoryPrivacy>>=null
@@ -493,7 +495,7 @@ async function bl12_POST(request: Request) {
         const {confirmedOutfitGiftContext}=await import('@/lib/gift-events')
         turnContext+=await confirmedOutfitGiftContext(db,{userId:tid,characterId:character_id},message,lang)
       }catch{/* An unavailable gift record never becomes a delivery claim. */}
-       if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);}catch{/* Optional extraction never causes another provider attempt. */}
+       if(advancedMemory&&semanticMode!=='active')try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);}catch{/* Optional extraction never causes another provider attempt. */}
        if(advancedMemory)try{
         visualSnapshot=await readVisualState(db,tid,character_id,memory)
        }catch{/* Optional context never prevents ordinary chat. */}

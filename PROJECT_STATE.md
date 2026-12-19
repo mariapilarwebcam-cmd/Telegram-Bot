@@ -1,3 +1,9 @@
+## Fase 3A — extractor selectivo y prompt
+
+Implementación local validada. 044 registra el estado de cada fuente candidata, sin conservar citas ni respuestas del extractor. Compare mantiene el legado y mide superposición sin escrituras. Active sustituye D, mantiene una inferencia síncrona por turno y aplica los resultados autorizados desde la tarea aislada del ejecutor de recuperación. Las declaraciones deterministas siguen el camino de la fase 2. Se verificó R0-04, recuperación contextual en memoria básica después de VIP, corrección concurrente, revocación, esquema exacto y recaptura de fase 2 con 3A apagada. Pasaron 12 comprobaciones de cierre, con dos aceptaciones de matriz que aún figuraban pendientes en esa tanda. La suite operativa pasó 26/27. El fallo de transacción 032 (`integer overflow`) se reprodujo en `85deac9`; las 8 pruebas de proyección pasaron. TypeScript correcto.
+
+La extracción queda desactivada por defecto. La decisión de activar escrituras exige las métricas y la evaluación autorizada descritas en `docs/redesign/PHASE3A_LEARNING.md`. Siguiente bloque: aperturas y voz de los 72 personajes.
+
 ## Cierre técnico de las fases 1 y 2 — 19/12/2026
 
 El bloque corrige los hallazgos F-01 a F-12 de la revisión de `ac409b534909b5c333995a9c560fe8c68166b751`. La recuperación lee admisiones canónicas pendientes y aplica en orden aun sin registro auxiliar de reintento. La edición conserva preferencias independientes y las fuentes se limitan al tramo autorizable. La importación requiere evidencia real, los acuerdos simultáneos se acotan, y 042/043 y la disponibilidad de tarjetas se comprueban al usar. No cambiaron el modelo, los derechos económicos ni la línea base histórica.

@@ -6,6 +6,11 @@ import {recoveryLanes} from './operational-recovery-lanes'
 import {sendRecoveryAlerts} from './operational-recovery-alerts'
 export function defaultRecoveryLanes(){
  return recoveryLanes({
+ learning:async(sql,deadline)=>{
+  const {runConversationLearning}=await import('./conversation-learning-jobs')
+  const {extractConversationCandidates}=await import('./ai')
+  return runConversationLearning(sql,extractConversationCandidates,deadline)
+ },
  vip:async(row,cursor,deadline)=>{
   if(process.env.PAYMENT_RECONCILIATION_ENABLED!=='true'||process.env.TON_VERIFIED_RECOVERY_ENABLED!=='true')return {status:'disabled'}
   const key='vipd_'+createHash('sha256').update(String(row.reference)).digest('hex').slice(0,32)

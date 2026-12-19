@@ -1,3 +1,4 @@
+import {semanticSpans} from './conversation-semantic-spans'
 export {projectImmersiveContext} from './immersive-scene'
 import {isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {createHash} from 'node:crypto'
@@ -71,7 +72,7 @@ export async function modeMemoryText(db:ModeDB,owner:string,character:number,sty
  const settled=projection?.settledPlanSources??[]
  const active=settled.length?memory.items.filter(item=>!settled.includes(item.source)||!item.key.startsWith('character-proposal:')):memory.items
   const available=projection&&!projection.advanced?active.filter(item=>item.kind==='limit'||item.confirmed&&!item.origin&&
-    (item.source===0||characterMemory(item.key)||activeDeclarations(item.text).length>0)):active
+    (item.source===0||characterMemory(item.key)||activeDeclarations(item.text).length>0||semanticSpans(item.text).some(span=>span.key===item.key&&span.kind===item.kind))):active
   if(projection&&!projection.advanced)profile='recurring_free'
   const items=await memoryItemsForMode(db,owner,character,style,{...memory,items:available},style==='immersive',!!projection)
   if(style==='immersive'){

@@ -12,8 +12,8 @@ function migration(name) {
   return fs.readFileSync(path.join(root, 'migrations', name), 'utf8')
 }
 
-async function unifiedFixture(t, { legacy = false, withProjection = true } = {}) {
-  const h = await setup(t, { bonus: 40, launch: true })
+async function unifiedFixture(t, { legacy = false, withProjection = true, env } = {}) {
+  const h = await setup(t, { bonus: 40, launch: true, env })
   for (const name of ['001_vip_payment_records', '009_stars_payment_inbox', '010_stars_invoice_snapshots',
     '017_crypto_invoice_snapshots', '029_narrative_memory', '042_chat_turn_presentation']) {
     await h.db.executeMultiple(migration(name + '.sql'))

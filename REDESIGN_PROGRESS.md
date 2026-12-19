@@ -1,3 +1,7 @@
+## Fase 3A — aprendizaje semántico selectivo
+
+Implementación validada con 044, cola por fuente canónica y tarea auxiliar posterior a la recuperación económica. En modo de comparación se registran resultados sin incorporar recuerdos. En modo activo se retira D. R0-04 procesa evidencia posterior sin perder el primer trabajo y la memoria básica recupera una preferencia aprendida en un turno VIP. Pasaron 12 pruebas de cierre más las 8 de proyección; TypeScript correcto. La suite operativa dio 26/27. El fallo de 032 se reprodujo en `85deac9`. La activación queda deshabilitada hasta evaluar calidad y rendimiento reales. Siguiente bloque, voz y aperturas de fase 3B.
+
 ## Bloque 1 — cierre técnico de las fases 1 y 2
 
 Base de trabajo `ac409b534909b5c333995a9c560fe8c68166b751`. Se completaron las correcciones de recuperación ordenada, autoridad y escritura únicas, privacidad de fuentes, importación verificable, acuerdos simultáneos, validez comercial y esquemas 042/043. La admisión publicada es el registro durable del trabajo pendiente y el ejecutor puede recuperarla incluso si falla el registro del backoff. La captura de fase 0 conserva su hash. Las seis filas con tokens, SQL y tiempos están en `docs/redesign/PHASE2_PROJECTION.md`.

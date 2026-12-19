@@ -54,6 +54,18 @@ function applyQuote(state:State,m:Memory,text:string,source:number,start:number,
  if(!existing&&proposed.items.length>capacity||bytes(JSON.stringify(proposed))>byteLimit)return character&&!item.confirmed
  m.items=proposed.items;return true
 }
+export async function applySemanticLearning(db:SQL,state:State,source:number,profile:EconomicProfile,declarations:ReturnType<typeof activeDeclarations>){
+ const memory=structuredClone(state.memory)
+ let promoted=0
+ for(const fact of declarations){
+  const before=JSON.stringify(memory.items)
+  applyQuote(state,memory,fact.text,source,fact.start,fact.end,fact.kind,profile,fact,undefined,true)
+  if(JSON.stringify(memory.items)!==before)promoted++
+ }
+ if(promoted)await saveMemory(db,state,memory,{work:null})
+ return promoted
+}
+
 async function sourceFor(db:SQL,state:State,id:number){
  const row=await one(db,`SELECT o.assistant_message_id AS id,o.user_message_id AS userId,h.content AS text,o.request_id,o.metadata_json FROM chat_operations o JOIN conversation_history h ON h.id=o.user_message_id AND h.telegram_id=o.user_id AND h.character_id=o.character_id WHERE o.assistant_message_id=? AND o.user_id=? AND o.character_id=? AND o.status='published'`,[id,state.user_id,state.character_id])
  if(!row||sourceGeneration(row)!==state.epoch)return null
