@@ -1,8 +1,16 @@
 # REDESIGN_PROGRESS — Rediseño del núcleo conversacional
 
+## Correcciones de la fase 0
+
+La revisión independiente aprobó la fase 0 con correcciones. Se precisaron el alcance de los contadores SQL, los dobles del arnés y la diferencia entre el retardo configurado y los tiempos locales. Se retiró la segunda copia del cuerpo enviado al proveedor. El contrato separa las invitaciones de presentación del diálogo publicado y sitúa la aceptación después de publicar.
+
+R0-01 y R0-05 usan la reserva, la publicación y el escritor de oportunidades reales en SQLite. La reapertura conserva una oferta activa mientras el prompt omite el sufijo histórico. La recuperación omite la tarjeta persistida y conserva un solo débito. Pasaron 2/2 reproducciones focalizadas con Node 22 y 2/2 comprobaciones de matriz con cuatro pendientes. Se reutilizó la captura de la fase 0. Los fallos históricos de `chat-operations-focused` conservan la clasificación de la revisión.
+
+Siguiente bloque autorizado. Implementar en fase 1 la separación de la presentación, la recuperación y la compatibilidad histórica, usando este mismo fixture para los criterios de aceptación.
+
 ## Fase 0 — Entorno y línea base
 
-**Estado:** Fase 0 implementada y verificada localmente; **pendiente de revisión independiente**. Fase 1 **no iniciada**.
+**Estado:** Fase 0 implementada, revisada y corregida. Fase 1 pendiente al cerrar las correcciones.
 **Fecha:** 2026-12-19
 **Worktree:** `C:\Users\user\TabooRealm-Conversational-Redesign`
 **Rama:** `work/conversational-core-redesign`

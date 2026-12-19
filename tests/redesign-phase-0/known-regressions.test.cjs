@@ -17,6 +17,7 @@ process.env.TMP = process.env.TEMP
 const phase = require('../helpers/phase2-learning-fixture.cjs')
 const operations = require('../helpers/chat-operations-harness.cjs')
 const { loader, fixture } = phase
+const { commercialTurnFixture, owner, characterId, reply } = require('../helpers/chat-commercial-turn-fixture.cjs')
 
 function memoryState() {
   const lib = loader()('lib/narrative-memory.ts')
@@ -142,72 +143,47 @@ test('known regression R0-06: feedback-floor eviction hides a previously recover
 })
 
 test('known regression R0-01: reopening projects away a commercial suffix that the user saw', async (t) => {
-  const h = await operations.setup(t, { bonus: 20 })
-  await h.db.executeMultiple(fs.readFileSync(path.join(root, 'migrations/029_narrative_memory.sql'), 'utf8'))
-  const baseReply = 'Base dialogue before the commercial suffix.'
-  const firstRoute = h.route({ provider: async () => baseReply })
-  const first = await firstRoute.post({ message: 'Hola.' })
-  assert.equal(first.status, 200)
-  const firstBody = await first.json()
-  const invitation = 'Would you like me to prepare a synthetic photo for you?'
-  // Same data shape left by commercial-opportunities / commercial-followups:
-  // response_text stays canonical, the visible history row receives the suffix.
-  await h.db.execute({
-    sql: "UPDATE conversation_history SET content=content||? WHERE id=?",
-    args: ['\n\n' + invitation, firstBody.assistant_message_id],
-  })
+  const h = commercialTurnFixture(t)
+  const turn = await h.publish(crypto.randomUUID())
+  const prepared = await h.prepare(turn)
+  assert.ok(prepared.opportunity, 'commercial writer must commit an offer')
 
-  const reopened = h.route({ provider: async () => 'Next reply.' })
-  const second = await reopened.post({ message: 'What do you remember about that photo?' })
-  assert.equal(second.status, 200)
-  const previousAssistant = reopened.counts.messages.filter((item) => item.role === 'assistant').at(-1)
-  assert.equal(previousAssistant.content, baseReply)
-  assert.doesNotMatch(previousAssistant.content, /synthetic photo/)
+  const active = await h.opportunities.activeCommercialState(h.db, owner, characterId, h.character)
+  assert.equal(active.commercial_offer.id, prepared.opportunity.id)
+  assert.equal(active.commercial_offer.message_id, turn.assistant_message_id)
 
-  const history = await h.db.execute({
-    sql: 'SELECT content FROM conversation_history WHERE id=?',
-    args: [firstBody.assistant_message_id],
-  })
-  assert.match(history.rows[0].content, /synthetic photo/)
+  const context = loader()('lib/chat-mode-context.ts')
+  const rows = await context.getModeChatHistory(h.db, owner, characterId, 'immersive', 8, true)
+  const assistant = rows.find((row) => row.id === turn.assistant_message_id)
+  assert.equal(assistant.content, reply + '\n\n' + prepared.opportunity.invitation)
+  assert.equal(context.immersiveTurnText(assistant), reply)
 })
 
 test('known regression R0-05: replay after a post-publication interruption loses the commercial presentation', async (t) => {
-  const h = await operations.setup(t, { bonus: 20 })
+  const h = commercialTurnFixture(t)
   const requestId = crypto.randomUUID()
-  const reserved = await h.reserve({ requestId, message: 'Hola.' })
-  assert.equal(await h.chat.beginChatProvider(h.db, reserved.operation), true)
-  const baseReply = 'Base dialogue before the commercial suffix.'
-  await h.chat.storeChatResponse(h.db, reserved.operation, baseReply, {})
-  const published = await h.chat.publishChat(h.db, reserved.operation, 5)
-  assert.equal(published.status, 'published')
-  const invitation = 'Would you like me to prepare a synthetic photo for you?'
+  const turn = await h.publish(requestId)
+  const prepared = await h.prepare(turn)
+  assert.ok(prepared.opportunity, 'commercial writer must commit an offer before the interruption')
+
+  const persisted = h.native.prepare('SELECT id,message_id FROM commercial_opportunities').get()
+  assert.equal(persisted.id, prepared.opportunity.id)
+  assert.equal(persisted.message_id, turn.assistant_message_id)
+  assert.equal(turn.presentation_json, null)
   await h.db.execute({
-    sql: "UPDATE conversation_history SET content=content||? WHERE id=?",
-    args: ['\n\n' + invitation, published.assistant_message_id],
+    sql: "UPDATE chat_operations SET updated_at=datetime('now','-10 minutes') WHERE id=?",
+    args: [turn.id],
   })
-  const bonusAfterPublish = (
-    await h.db.execute({ sql: 'SELECT bonus_gems FROM users WHERE telegram_id=?', args: [operations.OWNER] })
-  ).rows[0].bonus_gems
-  // Simulate a crash after the opportunity commit, before chatPresentation,
-  // followed by replay once the existing two-minute recovery age is reached.
-  await h.db.execute({ sql: "UPDATE chat_operations SET updated_at=datetime('now','-10 minutes') WHERE id=?", args: [published.id] })
-  const stale = await h.chat.getChatOperation(h.db, operations.OWNER, requestId)
+
+  const stale = await h.chat.getChatOperation(h.db, owner, requestId)
   const recovered = await h.chat.recoverChatPresentation(h.db, stale)
   assert.ok(recovered.presentation_json)
   const presented = h.chat.chatOperationBody(recovered)
-  assert.equal(presented.response, baseReply)
-  assert.doesNotMatch(presented.response, /synthetic photo/)
+  assert.equal(presented.response, reply)
   assert.equal(presented.commercial_offer, undefined)
-
-  const balance = (
-    await h.db.execute({ sql: 'SELECT bonus_gems FROM users WHERE telegram_id=?', args: [operations.OWNER] })
-  ).rows[0].bonus_gems
-  assert.equal(balance, bonusAfterPublish, 'replay must not debit again')
-  const history = await h.db.execute({
-    sql: 'SELECT content FROM conversation_history WHERE id=?',
-    args: [published.assistant_message_id],
-  })
-  assert.match(history.rows[0].content, /synthetic photo/)
+  assert.equal(h.native.prepare('SELECT COUNT(*) AS count FROM commercial_opportunities').get().count, 1)
+  assert.equal(h.native.prepare("SELECT COUNT(*) AS count FROM gem_transactions WHERE transaction_type='message'").get().count, 1)
+  assert.equal(h.native.prepare('SELECT bonus_gems FROM users WHERE telegram_id=?').get(owner).bonus_gems, 19)
 })
 
 test('known regression R0-09: level five with an empty, cold history still pushes stage intimacy', async (t) => {

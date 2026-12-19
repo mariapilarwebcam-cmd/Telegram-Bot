@@ -1,3 +1,7 @@
+## Correcciones de la fase 0 del rediseño conversacional
+
+La revisión independiente aprobó con correcciones. Se precisaron los contratos comerciales, el alcance de los contadores y los límites temporales del arnés. R0-01 y R0-05 verifican ahora una oferta realmente persistida y un solo débito. Pruebas focalizadas con Node 22, 2/2. Matriz, 2/2 más cuatro pendientes. El bloque solo cambia documentación y pruebas. Siguiente paso autorizado, fase 1 de canon, presentación y recuperación. El riesgo abierto es la pérdida de presentación tras una interrupción posterior a la escritura de la oferta.
+
 ## Fase 0 del rediseño conversacional — Entorno, contratos y línea base — 19/12/2026
 
 Trabajo local en el worktree `C:\Users\user\TabooRealm-Conversational-Redesign`, rama `work/conversational-core-redesign`, base y HEAD de partida `53a5899b1cbc38992aeb14778bd4e873208038d2`. Node local `v22.24.0`; dependencias raíz y `tests/tooling` ya instaladas, sin reinstalar. Fase 0 implementada y pendiente de revisión independiente; Fase 1 no iniciada.

@@ -195,7 +195,6 @@ async function captureScenario(t, scenario, { providerDelayMs = 15 } = {}) {
   const questions = SCRIPTS[scenario.language]
   const reply = REPLIES[scenario.language]
   const instrumented = instrument(h.db)
-  const transportBodies = []
   const providerCalls = []
 
   // Deterministic operation ids make the director's stable tie-break and the
@@ -208,7 +207,6 @@ async function captureScenario(t, scenario, { providerDelayMs = 15 } = {}) {
       realTransport: async (url, init) => {
         const payload = JSON.parse(init.body)
         providerCalls.push(payload)
-        transportBodies.push(init.body)
         await new Promise((resolve) => setTimeout(resolve, providerDelayMs))
         return Response.json({
           choices: [{ message: { content: reply }, finish_reason: 'stop' }],

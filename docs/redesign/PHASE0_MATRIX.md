@@ -14,11 +14,11 @@
 
 | ID | Escenario | Estado en el SHA base | Fase que lo cierra | Evidencia ejecutable |
 |---|---|---|---|---|
-| R0-01 | Oferta seguida de reapertura / historial comercial | `known_regression`: la invitación queda en `conversation_history`, pero `immersiveTurnText` la quita del prompt del turno siguiente | 1 | `known regression R0-01…` |
+| R0-01 | Oferta seguida de reapertura / historial comercial | `known_regression`: la preparación persiste una oferta activa y deja un sufijo en el historial que `immersiveTurnText` excluye al reabrir | 1 | `known regression R0-01…` |
 | R0-02 | Corrección de preferencia con cambio de atributo | `known_regression`: «café con azúcar» y «café sin azúcar» quedan ambos confirmados y en el prompt | 2 | `known regression R0-02…` |
 | R0-03 | Alta manual de memoria («Recordar») | `known_regression`: el alta manual con `source:0` se guarda pero el selector inmersivo solo admite el límite | 2 | `known regression R0-03…` |
 | R0-04 | D ausente seguido de evidencia válida | `known_regression`: la primera fuente sin recibo completo bloquea el cursor y la evidencia válida posterior no se aplica | 3A | `known regression R0-04…` |
-| R0-05 | Replay tras interrupción con estado comercial | `known_regression`: conserva diálogo y débito único, pero la presentación recuperada pierde invitación y tarjeta | 1 | `known regression R0-05…` |
+| R0-05 | Replay tras interrupción con estado comercial | `known_regression`: conserva diálogo y débito único mientras la recuperación omite la invitación y tarjeta de la oferta persistida | 1 | `known regression R0-05…` |
 | R0-06 | Desaparición de escena por `feedbackFloor` | `known_regression`: la novena valoración con capacidad recurrente 8 avanza el piso y borra la ubicación recuperada | 2 | `known regression R0-06…` |
 | R0-07 | Trabajo diferido fuera de orden | `pending_acceptance`: no existe todavía cola durable ni fencing de trabajos | 2 y 3A | criterio en el JSON |
 | R0-08 | Revocación o borrado con trabajo pendiente | `pending_acceptance`: no existe cola durable; `applyBatch` cubre solo su compatibilidad antigua | 2 y 3A | criterio en el JSON |

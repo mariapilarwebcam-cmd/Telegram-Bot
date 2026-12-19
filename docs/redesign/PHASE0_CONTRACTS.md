@@ -9,8 +9,8 @@ Este documento fija el vocabulario y las invariantes comprobables del plan defin
 ## 1. Turno canónico, presentación y efectos
 
 1. **Diálogo canónico inmutable.** Un turno publicado son las filas de `conversation_history` enlazadas por `chat_operations.user_message_id` y `chat_operations.assistant_message_id`. Una vez publicadas, su texto y sus identificadores no se modifican. Un reintento con el mismo `request_id` devuelve la misma operación, el mismo diálogo y el mismo consumo.
-2. **La presentación vive aparte del diálogo.** Tarjeta, acción, invitación visible, recordatorio y diagnóstico pertenecen a la presentación del turno y se enlazan por el identificador de operación y de mensaje. La presentación no se convierte en evidencia narrativa ni en texto oculto del prompt.
-3. **Lo visible es canónico.** Si una invitación escrita por el personaje se muestra como parte de su mensaje, forma parte del diálogo canónico publicado y el siguiente turno la ve exactamente. Si solo se muestra una tarjeta, el servidor registra el hecho tipado de que la oferta se mostró, rechazó, aceptó o caducó y lo entrega como contexto cuando sea relevante. No se añaden sufijos comerciales a `conversation_history` fuera de la publicación atómica.
+2. **La presentación vive aparte del diálogo.** Tarjetas, acciones, invitaciones y recordatorios generados por el servidor se vinculan a la operación y al mensaje. Se publican como elementos separados y quedan fuera de la evidencia narrativa. El diagnóstico es interno.
+3. **El mensaje publicado fija lo dicho por el personaje.** El texto que forma parte de su mensaje permanece idéntico en la reapertura y en el historial cuando se recupera ese turno. Una invitación escrita por el personaje que compromete una oferta exige su publicación atómica con la tarjeta. La invitación generada por el servidor se conserva en la presentación. El modelo recibe el estado comercial tipado cuando sea relevante.
 4. **Lectura sin mutación.** Las proyecciones de historial (selección, formato inmersivo, escena, recuperación) son funciones de lectura. Pueden normalizar la representación, pero no pueden eliminar un hecho visible del turno ni convertir una invitación visible en ausencia de evidencia.
 5. **Un solo consumo.** La reserva, el débito y la publicación siguen siendo idempotentes por `request_id` y por la transacción de `chat_operations`. Una interrupción en cualquier punto converge al mismo diálogo, saldo, operación y presentación; nunca a un doble débito ni a una segunda respuesta.
 
@@ -90,7 +90,7 @@ La oferta puede originarse en una petición explícita (vía P0, determinista) o
 
 ### Casos que fijan este contrato
 
-- `R0-11`: caducidad, revocación/negativa o aceptación concurrente entre preautorización y publicación; aceptación pendiente de las fases 1/4A.
+- `R0-11`: caducidad, revocación/negativa o publicación concurrente durante la preautorización. La aceptación solo es válida tras la publicación y compite entonces con la revocación o la caducidad; aceptación pendiente de las fases 1/4A.
 - `R0-01` y `R0-05`: textos visibles, tarjeta y estado deben sobrevivir a reapertura y replay.
 
 ## 5. Memoria básica, relación y consentimiento

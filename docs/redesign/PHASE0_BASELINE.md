@@ -8,7 +8,7 @@
 
 ## Qué se ejecutó
 
-Cada caso parte de una base SQLite sintética nueva, con las migraciones locales ya existentes (`001`, `009`, `010`, `017`, `029`; `038` en el turno adquirido), y llama a `POST /api/chat` con el handler real y los módulos reales de prompt, política de recursos, memoria narrativa, escena y parseo auxiliar. El único doble es el transporte al proveedor: se sustituye `fetch` por un stub que recibe el cuerpo real de la petición y devuelve una respuesta sintética fija. `fetch` lanza si se intenta cualquier otra red; no se usó ningún proveedor real.
+Cada caso parte de una base SQLite sintética nueva, con las migraciones locales ya existentes (`001`, `009`, `010`, `017`, `029`; `038` en el turno adquirido), y llama a `POST /api/chat` con el handler real y los módulos reales de prompt, política de recursos, memoria narrativa, escena y parseo auxiliar. El `fetch` simulado recibe el cuerpo de la petición y devuelve una respuesta fija. El arnés compartido también sustituye la consulta inicial de suscripción, varias lecturas auxiliares y las dependencias comerciales. La reserva vuelve a comprobar la suscripción en SQLite. El cargador bloquea el acceso externo.
 
 Las seis combinaciones son `ES/EN × {gratuito recurrente, turno con unidades adquiridas, VIP}`. Se llama al perfil `recurring_free` según la clasificación real de `economicProfile` (cuenta de 30 días, sin compras), al turno adquirido como el mismo perfil económico con un débito de `acquired_message_balance` que activa memoria avanzada y a VIP con una suscripción activa sintética. Cada conversación tiene tres turnos:
 
@@ -20,7 +20,7 @@ La respuesta sintética es `*Sonrío despacio.* Claro, Alex. Te escucho con calm
 
 ## Resultados por perfil
 
-Valores de la captura versionada. `prompt` es el system prompt efectivo; `hist.` son filas de historial enviadas además del mensaje actual; los tokens son la estimación del proyecto `ceil(bytes UTF-8 / 3)` con la sobrecarga de mensajes, no tokens facturados. `SQL` cuenta sentencias `SELECT`/lecturas y `INSERT/UPDATE/...`/escrituras ejecutadas por la ruta, incluidas las de transacciones internas. Los milisegundos son una muestra local de reloj de pared y **no** se comparan en la prueba de reproducibilidad.
+Valores de la captura versionada. `prompt` es el system prompt efectivo; `hist.` son filas de historial enviadas además del mensaje actual; los tokens son la estimación del proyecto `ceil(bytes UTF-8 / 3)` con la sobrecarga de mensajes, no tokens facturados. `SQL` cuenta llamadas a `execute` sobre el cliente instrumentado y sus transacciones. Incluye un `INSERT OR IGNORE` del arnés por turno VIP y excluye las consultas reemplazadas por los dobles, las consultas de inspección posteriores y las sentencias internas de SQLite. Los contadores describen este recorrido sintético. `request_to_response` mide hasta que el handler devuelve la respuesta, `response_to_json` mide su lectura y `sql_ms` acumula el tiempo de las llamadas SQL instrumentadas. Los 15 ms del proveedor son un retardo configurado. La duración hasta la respuesta ya incluye esa espera y no se suma de nuevo. Los tiempos locales son informativos y quedan fuera de la comparación de reproducibilidad.
 
 | Caso | Perfil / evidencia | Memoria avanzada | Prompt T1/T2/T3 (chars) | Hist. T1/T2/T3 (filas) | Tokens est. T1/T2/T3 | Máx. visible T1/T2/T3 | Llamadas | SQL lect./escrit./tx | ms totales |
 |---|---|---:|---|---|---|---:|---:|---|---:|

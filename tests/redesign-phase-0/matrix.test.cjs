@@ -55,7 +55,7 @@ test('phase 0 regression and acceptance matrix covers every required scenario', 
   assert.deepEqual(matrix.rows.find((row) => row.id === 'R0-11').subcases, [
     'caducidad entre autorización y publicación',
     'revocación o negativa entre autorización y publicación',
-    'aceptación o consumo concurrente entre autorización y publicación',
+    'publicación concurrente y aceptación solo después de publicar',
   ])
 })
 
