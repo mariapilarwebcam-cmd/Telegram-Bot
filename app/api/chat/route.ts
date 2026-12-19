@@ -121,13 +121,13 @@ async function bl12_POST(request: Request) {
     try{
       if(audio){
         const audioModule=await import('@/lib/commercial-audio') as any
-        if(typeof audioModule.activeCommercialAudio!=='function')return true
-        const active=await audioModule.activeCommercialAudio(db,owner,offerCharacter)
+        if(typeof audioModule.activeCommercialAudio!=='function')return false
+        const active=await audioModule.activeCommercialAudio(db,owner,offerCharacter,offer.id)
         return String(active?.id??'')===String(offer.id)
       }
       const opportunityModule=await import('@/lib/commercial-opportunities') as any
-      if(typeof opportunityModule.activeCommercialState!=='function')return true
-      const active=await opportunityModule.activeCommercialState(db,owner,offerCharacter)
+      if(typeof opportunityModule.activeCommercialState!=='function')return false
+      const active=await opportunityModule.activeCommercialState(db,owner,offerCharacter,undefined,offer.id)
       return String(active?.commercial_offer?.id??'')===String(offer.id)
     }catch{return false}
   }
@@ -385,7 +385,7 @@ async function bl12_POST(request: Request) {
      fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,photoExplicit||audioExplicit)
      if(!fFrame?.eligible)commercialBlock=fFrame?.reason??'schema'
     }catch{commercialBlock='schema' /* Optional 035 never prevents ordinary dialogue. */}
-    const priorCommercial=await commercialTurnContext(db,tid,character_id,message).catch(()=> '')
+    const priorCommercial=await commercialTurnContext(db,tid,character_id,message,offerAvailability).catch(()=> '')
     const turnCommercialPrompt=photoAcknowledgment+(fFrame?'':vipUpsellPrompt)+priorCommercial
     let fHints=''
     let photosReady=false,audioReady=false
@@ -534,7 +534,7 @@ async function bl12_POST(request: Request) {
       if(unifiedProjection&&memory?.enabled&&memory.epoch===sourceEpoch&&!memory.memory.paused){
        const bond=await corroboratedFamiliarity(db,memory).catch(()=>({familiarity:0,shared:0,agreements:0}))
        const mood=changedThisTurn?undefined:priorProjection?.mood
-       const view=projectedRelationshipView(mood,Math.max(bond.familiarity,priorProjection?.legacyFamiliarity??0))
+       const view=projectedRelationshipView(mood,bond.familiarity)
         directorRelation=view
         turnContext+=relationshipInstruction(view,!!visualSnapshot)
         if(bond.shared||bond.agreements)turnContext+='\nCorroborated shared experiences: '+bond.shared+'. Reciprocated agreements: '+bond.agreements+'. Use these as conversation history. A refusal or limit always governs this turn.'

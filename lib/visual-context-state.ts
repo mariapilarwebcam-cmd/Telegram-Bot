@@ -32,7 +32,7 @@ export async function readVisualState(db:SQL,owner:string,character:number,m?:St
  }
  return readLegacyVisualState(db,owner,character,m)
 }
-export async function readLegacyVisualState(db:SQL,owner:string,character:number,m?:State|null):Promise<VisualSnapshot|null>{
+export async function readLegacyVisualState(db:SQL,owner:string,character:number,m?:State|null,repair=true):Promise<VisualSnapshot|null>{
  if(!await visualSchema(db))return null
  const current=m===undefined?(NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,character):null):m
  const row=(await db.execute({sql:'SELECT v.* FROM visual_context_states v JOIN user_characters c ON c.id=v.character_id AND c.telegram_id=v.user_id WHERE v.user_id=? AND v.character_id=?',args:[owner,character]})).rows[0]
@@ -61,7 +61,7 @@ export async function readLegacyVisualState(db:SQL,owner:string,character:number
    if(valid){document.fields[slot]=field;document.evidence??={};for(const id of field.sources)document.evidence[id]=parsed.evidence[id]}
   }
  }
- if(JSON.stringify(document)!==String(row.state_json)||row.memory_stamp!==stamp(current)){
+ if(repair&&(JSON.stringify(document)!==String(row.state_json)||row.memory_stamp!==stamp(current))){
   const purged=await db.execute({sql:'UPDATE visual_context_states SET state_json=?,memory_stamp=?,revision=revision+1 WHERE user_id=? AND character_id=? AND revision=?',args:[JSON.stringify(document),stamp(current),owner,character,row.revision]})
   if(purged.rowsAffected!==1)throw Error('visual_state_conflict')
   row.revision=Number(row.revision)+1
@@ -74,7 +74,7 @@ export async function applyVisualDelta(db:SQL,owner:string,character:number,oper
  if(!op)return false
  const through=Number(op.assistant_message_id)
  const current=await readVisualState(db,owner,character)
- if(!current||current.revision!==before.revision||current.stamp!==before.stamp||through<=current.through)return false
+ if(!current||current.unified||current.revision!==before.revision||current.stamp!==before.stamp||through<=current.through)return false
  const latest=(await db.execute({sql:'SELECT MAX(id) n FROM conversation_history WHERE telegram_id=? AND character_id=?',args:[owner,character]})).rows[0]
  if(Number(latest?.n)!==through)return false
  const document:Document=structuredClone(current.document)

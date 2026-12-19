@@ -61,4 +61,18 @@ function commercialTurnFixture(t, {canonical = false} = {}) {
   return { ...fixture, chat, opportunities, character, publish, prepare }
 }
 
-module.exports = { commercialTurnFixture, owner, characterId, message, reply }
+function seedCanonicalTurn(native) {
+  const requestId=require('node:crypto').randomUUID()
+  const add=native.prepare("INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES('u',1,?,?)")
+  const userId=Number(add.run('user','Hola.').lastInsertRowid)
+  const assistantId=Number(add.run('assistant',reply).lastInsertRowid)
+  native.prepare(`INSERT INTO chat_operations(id,user_id,request_id,character_id,intent_hash,message,
+    penalty,history_slots,mode,units,status,response_text,user_message_id,assistant_message_id,result_json)
+    VALUES(?,'u',?,1,'synthetic','Hola.',0,1,'bonus',1,'published',?,?,?,?)`)
+    .run(requestId,requestId,reply,userId,assistantId,JSON.stringify({response:reply}))
+  native.prepare('INSERT INTO chat_turn_presentations(operation_id,user_message_id,assistant_message_id) VALUES(?,?,?)')
+    .run(requestId,userId,assistantId)
+  return assistantId
+}
+
+module.exports = { commercialTurnFixture, seedCanonicalTurn, owner, characterId, message, reply }

@@ -24,11 +24,8 @@ const TABLE_SHA256='a096652c492ba32f11f93be128acd39320794a8c23ecfce4696b5ec34a49
 const TRIGGER_SHA256='bb4207f2d33e51f6aef36ddd1a87dd3007ec471789eb3ce27af3c5c63717b737'
 const normalizeSql=(value:unknown)=>String(value??'').replace(/\s+/g,' ').trim().replace(/;$/,'').toLowerCase()
 const sqlDigest=(value:unknown)=>createHash('sha256').update(normalizeSql(value)).digest('hex')
-const installedCache=new WeakMap<object, boolean>()
 
 export async function chatTurnPresentationInstalled(db: ChatSQL) {
-  const key=db as unknown as object
-  if(installedCache.get(key)===true)return true
   const {rows} = await db.execute({
     sql: "SELECT type,name,sql FROM sqlite_schema WHERE name IN('chat_turn_presentations','chat_canonical_dialogue_immutable')", args: [],
   })
@@ -38,7 +35,6 @@ export async function chatTurnPresentationInstalled(db: ChatSQL) {
   if (rows.length!==2||!table||!trigger||sqlDigest(table.sql)!==TABLE_SHA256||sqlDigest(trigger.sql)!==TRIGGER_SHA256) {
     throw Error('chat_turn_presentation_schema_invalid')
   }
-  installedCache.set(key,true)
   return true
 }
 
@@ -161,12 +157,12 @@ export async function actionableCommercialOffer(db: ChatSQL, scoped: ScopedOffer
 }
 
 /** A typed historical fact scoped to the current reference, with no commercial copy. */
-export async function commercialTurnContext(db: ChatSQL, owner: string, character: number, message: string) {
+export async function commercialTurnContext(db: ChatSQL, owner: string, character: number, message: string, availability?:CommercialOfferAvailability) {
   const normalized=message.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase()
   const audio = /\b(?:audios?|voz|voices?)\b/.test(normalized)
   const photo = /\b(?:fotos?|fotografias?|photos?|pictures?|imagenes?|images?)\b/.test(normalized)
-  const offerReference = /\b(?:oferta|ofrec(?:er|iste|io|ida|ido|es|en)?|propuesta|propus(?:iste|o)|proposal|offer(?:ed|s|ing)?|todavia|sigue|siguen|vigente|disponible|available|still|acept(?:o|ar|e|as|aste)|rechaz(?:o|ar|e|as|aste)|declin(?:o|ar|e|as|aste)|caduc(?:o|ar|e|as|aste)|venc(?:io|er|e|io)|expir(?:o|e|ado|ada)|pendiente|pending)\b/.test(normalized)
-  const affirmative = /^(?:si|yes|claro|ok|okay|vale|de acuerdo|sounds good|deal)\b/.test(normalized.trim())
+  const offerReference = /\b(?:oferta|ofrec(?:er|iste|io|ida|ido|es|en)?|offer(?:ed|s|ing)?|caduc(?:o|ar|e|as|aste)|expir(?:o|e|ado|ada))\b/.test(normalized)
+  const affirmative = /^(?:si|yes|claro|ok|okay|vale|de acuerdo|sounds good|deal)[.!\s]*$/.test(normalized.trim())
   if (!(audio||photo||offerReference||affirmative) || !await chatTurnPresentationInstalled(db)) return ''
   const modes = audio||photo ? [...(audio ? ['audio', 'audio_promo'] : []), ...(photo ? ['generate', 'pool'] : [])]
     : ['audio','audio_promo','generate','pool']
@@ -174,14 +170,16 @@ export async function commercialTurnContext(db: ChatSQL, owner: string, characte
     sql: `SELECT p.commercial_json,p.assistant_message_id FROM chat_turn_presentations p JOIN chat_operations o ON o.id=p.operation_id
       WHERE o.user_id=? AND o.character_id=? AND o.status='published'
         AND json_extract(p.commercial_json,'$.offer.mode') IN (${modes.map(() => '?').join(',')})
+      AND (?=0 OR p.assistant_message_id=(SELECT max(assistant_message_id) FROM chat_operations
+        WHERE user_id=o.user_id AND character_id=o.character_id AND status='published'))
       ORDER BY p.assistant_message_id DESC LIMIT 3`,
-    args: [owner,character,...modes],
+    args: [owner,character,...modes,Number(affirmative&&!audio&&!photo&&!offerReference)],
   })
   if (!rows.length) return ''
   const lines:string[]=[]
   for (const [index,row] of rows.entries()) {
     const {offer} = JSON.parse(String(row.commercial_json)) as {offer: Offer}
-    const state = await currentOfferState(db, {owner,character,offer})
+    const state = await currentOfferState(db, {owner,character,offer},availability)
     const label=index===0?'Most recent prior server offer':index===1?'Previous prior server offer':'Earlier prior server offer'
     lines.push(label+': '+(offer.mode.startsWith('audio') ? 'audio' : 'photo')+', '+state+'.')
   }

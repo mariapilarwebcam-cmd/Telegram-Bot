@@ -29,13 +29,16 @@ test('phase 2 has one authority: memory, scene and revision live in the same nar
 test('migration 043 refuses installation without 042 and rejects a partial trigger schema', async (t) => {
   const raw = await setup(t, { bonus: 40, launch: true })
   await raw.db.executeMultiple(migration('029_narrative_memory.sql'))
-  await raw.db.executeMultiple(require('./helpers/phase2-unified-fixture.cjs').recoveryJobsSql)
-  await assert.rejects(raw.db.executeMultiple(migration('043_conversation_projection.sql')))
+  await raw.db.execute('CREATE TABLE recovery_jobs(name TEXT PRIMARY KEY)')
   await raw.db.executeMultiple(migration('042_chat_turn_presentation.sql'))
+  await assert.rejects(raw.db.executeMultiple(migration('043_conversation_projection.sql')))
+  await raw.db.execute('DROP TABLE recovery_jobs')
+  await raw.db.executeMultiple(require('./helpers/phase2-unified-fixture.cjs').recoveryJobsSql)
   await raw.db.executeMultiple(migration('043_conversation_projection.sql'))
   assert.equal((await raw.db.execute(migration('043_conversation_projection.verify.sql'))).rows[0].verified_043, 1)
-  await raw.db.execute('DROP TRIGGER conversation_projection_refund')
   const schema = loader()('lib/conversation-projection-schema.ts')
+  assert.equal(await schema.conversationProjectionInstalled(raw.db),true)
+  await raw.db.execute('DROP TRIGGER conversation_projection_refund')
   await assert.rejects(schema.conversationProjectionInstalled(raw.db), /conversation_projection_schema_invalid/)
 })
 
@@ -72,6 +75,50 @@ test('a memory projection failure does not block the canonical route response an
   assert.equal((await h.db.execute("SELECT COUNT(*) n FROM gem_transactions WHERE transaction_type='message'")).rows[0].n, 1)
   assert.equal((await h.db.execute('SELECT COUNT(*) n FROM chat_operations WHERE request_id=?', [posted.request_id])).rows[0].n, 1)
   assert.equal(h.payloads.length, 1)
+})
+
+test('the recovery lane preserves older learning and canonical publication survives retry bookkeeping failure', async t=>{
+ const h=await unifiedFixture(t)
+ await h.change('enabled',{value:true})
+ const incidents=migration('032_operational_recovery.sql').match(/CREATE TABLE recovery_incidents \([\s\S]*?\r?\n\);/)[0]
+ await h.db.executeMultiple(incidents)
+ await h.db.executeMultiple(`CREATE TRIGGER synthetic_conversation_failure BEFORE UPDATE OF conversation_json ON narrative_memories
+   BEGIN SELECT RAISE(ABORT,'synthetic_conversation_failure'); END;
+   CREATE TRIGGER synthetic_retry_failure BEFORE INSERT ON recovery_jobs WHEN NEW.name GLOB 'cu_*'
+   BEGIN SELECT RAISE(ABORT,'synthetic_retry_failure'); END;`)
+ const first=await h.post('Me gusta el jazz.')
+ await h.db.execute('DROP TRIGGER synthetic_conversation_failure')
+ const second=await h.post('Hola.')
+ assert.equal((await h.state()).memory.items.length,0)
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS n FROM chat_operations WHERE status='published'")).rows[0].n,2)
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS n FROM recovery_jobs WHERE name GLOB 'cu_*'")).rows[0].n,0)
+ await h.db.execute("UPDATE chat_operations SET updated_at=datetime('now','-10 minutes')")
+ const {recoveryLanes}=h.load('lib/operational-recovery-lanes.ts')
+ const lane=recoveryLanes({chat:(db,row)=>h.chat.recoverChatPresentation(db,row)}).find(value=>value.name==='chat')
+ for(let i=0;i<2;i++)await lane.run(h.db,'',Date.now()+10000)
+ assert.equal((await h.state()).memory.items[0].text,'Me gusta el jazz.')
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS n FROM conversation_projection_admissions WHERE disposition='applied'")).rows[0].n,2)
+ assert.equal((await h.db.execute("SELECT COUNT(*) AS n FROM gem_transactions WHERE transaction_type='message'")).rows[0].n,2)
+ assert.equal(await h.chat.processPendingConversationUpdate(h.db,first.operation_id,true),'absent')
+ assert.equal(await h.chat.processPendingConversationUpdate(h.db,second.operation_id,true),'absent')
+ assert.equal(h.payloads.length,2)
+})
+
+test('manual correction preserves separate attributes and a source excerpt never exposes a forgotten sibling',async t=>{
+ const h=await unifiedFixture(t)
+ await h.change('enabled',{value:true})
+ await h.post('Me gusta el café con leche. Me gusta el café con azúcar.')
+ let live=await h.state()
+ await h.change('correct',{id:live.memory.items.find(item=>item.key.endsWith(':sugar')).id,text:'Prefiero el café sin azúcar.'})
+ live=await h.state()
+ assert.ok(live.memory.items.some(item=>item.key.endsWith(':milk')))
+ await h.post('Me gusta el jazz. Me gusta la lluvia.')
+ live=await h.state()
+ await h.change('forget',{id:live.memory.items.find(item=>item.text.includes('jazz')).id})
+ const snapshot=await h.read()
+ const rain=snapshot.state.items.find(item=>item.text.includes('lluvia'))
+ assert.equal(rain.source_excerpt,'Me gusta la lluvia.')
+ assert.doesNotMatch(JSON.stringify(snapshot),/jazz/)
 })
 
 test('fulfilling an old agreement does not discard a new proposal from the same reply; later acceptance tracks it', async (t) => {
@@ -116,14 +163,14 @@ test('legacy visual and relationship state is imported once, validated against c
   assert.equal(importedVisual.unified, true)
   assert.equal(importedVisual.document.fields.clothing?.value.base, 'evening dress')
   const importedRelationship = await h.projection.readProjectedRelationship(h.db, await h.state())
-  assert.equal(importedRelationship.view.familiarity, 1)
+  assert.equal(importedRelationship.view.familiarity, 0, 'an unbound legacy event cannot establish a corroborated relationship')
 
   // A newer manual edition preserves and materializes the imported state; from
   // then on the unified row is authoritative and the legacy table is ignored.
   const saved = await h.change('add', { text: 'Me gusta el jazz.' })
   assert.ok(saved.conversation_json)
   assert.equal((await h.visual.readVisualState(h.db, OWNER, 1, saved)).document.fields.clothing?.value.base, 'evening dress')
-  assert.equal((await h.projection.readProjectedRelationship(h.db, saved)).view.familiarity, 1)
+  assert.equal((await h.projection.readProjectedRelationship(h.db, saved)).view.familiarity, 0)
   await h.db.execute("UPDATE visual_context_states SET state_json='{\"v\":1,\"fields\":{}}'")
   assert.equal((await h.visual.readVisualState(h.db, OWNER, 1, saved)).document.fields.clothing?.value.base, 'evening dress')
 })

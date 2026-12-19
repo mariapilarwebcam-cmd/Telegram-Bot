@@ -27,13 +27,13 @@ async function bl12_POST(request:Request){
    try{
     if(audio){
      const audioModule=await import('@/lib/commercial-audio') as any
-     if(typeof audioModule.activeCommercialAudio!=='function')return true
-     const active=await audioModule.activeCommercialAudio(db,owner,character)
+     if(typeof audioModule.activeCommercialAudio!=='function')return false
+     const active=await audioModule.activeCommercialAudio(db,owner,character,offer.id)
      return String(active?.id??'')===String(offer.id)
     }
     const opportunityModule=await import('@/lib/commercial-opportunities') as any
-    if(typeof opportunityModule.activeCommercialState!=='function')return true
-    const active=await opportunityModule.activeCommercialState(db,owner,character)
+    if(typeof opportunityModule.activeCommercialState!=='function')return false
+    const active=await opportunityModule.activeCommercialState(db,owner,character,undefined,offer.id)
     return String(active?.commercial_offer?.id??'')===String(offer.id)
    }catch{return false}
   }

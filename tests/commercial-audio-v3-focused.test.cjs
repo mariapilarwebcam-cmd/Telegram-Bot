@@ -2,6 +2,7 @@
 // Only provider HTTP/auth/R2 IO use the existing synthetic adapter fixture. No network.
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto')
+const {seedCanonicalTurn,reply}=require('./helpers/chat-commercial-turn-fixture.cjs')
 const {fixture:audioFixture}=require('./helpers/audio-operation-adapter-fixture.cjs')
 const {loader,root}=require('./helpers/narrative-memory-harness.cjs'),pure=loader()
 const voices=pure('lib/audio-launch-catalog.ts').AUDIO_LAUNCH_CATALOG
@@ -25,12 +26,42 @@ function fixture(t,{voice,launch=true,bindings=false}={}){
  }
  function persisted(id){const row=n.prepare('SELECT * FROM commercial_audio_opportunities WHERE id=?').get(id);return {...row,terms:JSON.parse(row.context_json)}}
  async function offer(extra={}){
-  const message=Number(n.prepare("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('u',1,'assistant','Synthetic invitation source')").run().lastInsertRowid)
+  const message=extra.messageId??Number(n.prepare("INSERT INTO conversation_history(telegram_id,character_id,role,content)VALUES('u',1,'assistant','Synthetic invitation source')").run().lastInsertRowid)
   const character=n.prepare('SELECT * FROM user_characters WHERE id=1').get()
   return A.prepareCommercialAudio(h.db,{userId:'u',character,sequence:100,messageId:message,profile:'new_free',level:1,presentationLevel:1,lang:voice?.language??'es',signal:{scene:null},...extra})
  }
  return {...h,n,A,M,preferences,select,offer,persisted}
 }
+test('the actual audio and follow-up writers attach presentation to immutable canonical turns',async t=>{
+ const migration=fs.readFileSync(path.join(root,'migrations/042_chat_turn_presentation.sql'),'utf8')
+ const audio=fixture(t)
+ audio.n.exec(migration)
+ const first=seedCanonicalTurn(audio.n)
+ const offer=(await audio.offer({messageId:first})).opportunity
+ assert.equal(audio.one('SELECT content FROM conversation_history WHERE id=?',[first]).content,reply)
+ assert.equal(JSON.parse(audio.one('SELECT commercial_json FROM chat_turn_presentations WHERE assistant_message_id=?',[first]).commercial_json).offer.id,offer.id)
+ assert.equal((await audio.A.activeCommercialAudio(audio.db,'u',1,offer.id)).id,offer.id)
+ await audio.select(voices.find(v=>v.id==='es_es_female'))
+ assert.equal(await audio.A.activeCommercialAudio(audio.db,'u',1,offer.id),null)
+ noProviders(audio)
+
+ const h=fixture(t)
+ h.n.exec(migration)
+ const acquired=seedCanonicalTurn(h.n)
+ await h.M.mediaEvent(h.db,{user:'u',character:1,media:'audio',reference:'synthetic-acquisition',kind:'acquired',
+   key:'synthetic-acquisition',source:'server',message:acquired,sequence:1,now:Math.floor(Date.now()/1000)-3*86400})
+ seedCanonicalTurn(h.n)
+ const next=seedCanonicalTurn(h.n)
+ const followups=h.load('lib/commercial-followups.ts')
+ const text=await followups.prepareCommercialFollowup(h.db,{user:'u',character:1,message:next,sequence:100,
+   profile:'new_free',latest:'Sobre el audio',language:'es',name:'Synthetic'})
+ assert.ok(text)
+ assert.equal(h.one('SELECT content FROM conversation_history WHERE id=?',[next]).content,reply)
+ const second=h.one('SELECT commercial_json FROM chat_turn_presentations WHERE assistant_message_id=?',[next])
+ assert.equal(JSON.parse(second.commercial_json).kind,'followup')
+ noProviders(h)
+})
+
 function economic(h){return {
  user:copy(h.one("SELECT gems,purchased_gems,audio_tokens,audio_last_refill_at FROM users WHERE telegram_id='u'")),
  stock:copy(h.n.prepare("SELECT id,item_type,item_key FROM user_inventory WHERE user_id='u' ORDER BY id").all()),

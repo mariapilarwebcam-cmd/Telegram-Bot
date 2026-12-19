@@ -4,7 +4,7 @@ import {withPrivateRoute} from '@/lib/private-route'
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
 import {db} from '@/lib/turso'
 import {conversationProjectionInstalled} from '@/lib/conversation-projection-schema'
-import {readMemory,createMemory,mutateMemory} from '@/lib/narrative-memory'
+import {readMemory,createMemory,mutateMemory,redactSource} from '@/lib/narrative-memory'
 async function read(request:Request){
  if(!NARRATIVE_MEMORY_ENABLED)return Response.json({available:false,generation:null})
  const character=Number(new URL(request.url).searchParams.get('character_id')),owner=request.headers.get('x-telegram-id-validated')!
@@ -15,11 +15,17 @@ async function read(request:Request){
  const s=basic||eligible||!generationOnly?await readMemory(db,owner,character):null
  let items=s?.memory.items??[]
  const ids=[...new Set(items.map(item=>Number(item.source)).filter(id=>Number.isSafeInteger(id)&&id>0))]
- if(s&&ids.length){
+ if(s?.enabled&&!s.memory.paused&&!generationOnly&&ids.length){
   try{
    const rows=(await db.execute({sql:`SELECT id,content FROM conversation_history WHERE telegram_id=? AND character_id=? AND id IN (${ids.map(()=>'?').join(',')})`,args:[owner,character,...ids]})).rows
-   const excerpts=new Map(rows.map((row:any)=>[Number(row.id),String(row.content??'').replace(/\s+/g,' ').trim().slice(0,180)]))
-   items=items.map(item=>({...item,...(excerpts.get(Number(item.source))?{source_excerpt:excerpts.get(Number(item.source))}:{})}))
+   const sources=new Map<number,string>(rows.map((row:any)=>[Number(row.id),String(row.content??'')]))
+   items=items.map(item=>{
+    const source=sources.get(item.source)
+    if(!source||source.slice(item.start,item.end)!==item.text)return item
+    const masked=redactSource(s,item.source,source)
+    if(masked.excluded||masked.redacted.some(([start,end])=>start<item.end&&end>item.start))return item
+    return {...item,source_excerpt:masked.text.slice(item.start,item.end)}
+   })
   }catch{/* Source excerpts are optional presentation; reads never depend on legacy history availability. */}
  }
  return Response.json({available:true,basic,eligible,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items,paused:s.memory.paused}:null,generation:(basic||eligible)&&s?.enabled&&!s.memory.paused?s.epoch:null})

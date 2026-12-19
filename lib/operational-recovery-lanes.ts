@@ -6,10 +6,16 @@ const cursorId=(value:string)=>/^[0-9]+$/.test(value)?Number(value):0
 const unseen=(kind:string,reference:string,revision='0')=>`NOT EXISTS(SELECT 1 FROM recovery_incidents z WHERE z.kind='${kind}' AND z.reference=CAST(${reference} AS TEXT) AND z.evidence_version>=${revision})`
 const due=(key:string)=>`NOT EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.name=${key} AND j.next_at>unixepoch())`
 const revision='COALESCE(d.fence,0)'
-const CHAT=`SELECT c.* FROM chat_operations c WHERE c.updated_at<=datetime('now','-120 seconds') AND
- (c.status IN('reserved','provider_started','response_ready') OR(c.status='published' AND c.presentation_json IS NULL)
-  OR(c.status='published' AND EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.cursor=c.id AND j.name LIKE 'cu_%' AND j.next_at<=unixepoch() AND j.lease_until<=unixepoch()))
-  OR(c.status='review' AND ${unseen('chat','c.id')}))`
+async function chatRecoverySql(db:DB){
+ const installed=await one(db,"SELECT 1 AS present FROM sqlite_schema WHERE type='table' AND name='conversation_projection_admissions'")
+ const pending=installed?`OR(c.status='published'
+  AND EXISTS(SELECT 1 FROM conversation_projection_admissions a WHERE a.operation_id=c.id AND a.disposition='pending')
+  AND NOT EXISTS(SELECT 1 FROM recovery_jobs j WHERE j.cursor=c.id AND j.name GLOB 'cu_*'
+    AND (j.next_at>unixepoch() OR j.lease_until>unixepoch())))`:''
+ return `SELECT c.* FROM chat_operations c WHERE c.updated_at<=datetime('now','-120 seconds') AND
+  (c.status IN('reserved','provider_started','response_ready') OR(c.status='published' AND c.presentation_json IS NULL)
+   ${pending} OR(c.status='review' AND ${unseen('chat','c.id')}))`
+}
 const audioBeforeTTS="o.operation_kind='audio' AND o.operation_source='client' AND o.provider_started_at IS NOT NULL AND o.provider_finished_at IS NULL AND o.generated_at IS NULL AND o.stored_at IS NULL AND o.published_at IS NULL AND o.refunded=0 AND d.operation_id IS NOT NULL AND d.artifact_manifest_json IS NULL AND d.result_json IS NULL AND d.compensated_at IS NULL AND (d.funding_kind<>'vip_audio' OR EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=o.user_id AND u.audio_last_refill_at=d.vip_cycle_marker AND typeof(u.audio_tokens)='integer' AND u.audio_tokens BETWEEN 0 AND 4)) AND EXISTS(SELECT 1 FROM inventory_audio_details a WHERE a.operation_id=o.id AND a.phrase_state='started' AND a.tts_state='queued')"
 const MEDIA=`SELECT o.*,(${audioBeforeTTS}) AS audio_before_tts,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
  WHERE o.status IN('pending','review') AND o.created_at<=datetime('now','-300 seconds') AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()
@@ -75,7 +81,10 @@ export function recoveryLanes(services:{
  }})
  const close=async(db:DB,sql:string)=>query(db,'UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE incident_key IN('+sql+' LIMIT 5)')
  return [
- scan('chat',CHAT,'c.id',false,async(db,row)=>{await services.chat(db,row);if(row.status==='review')await incident(db,'chat',String(row.id),'outcome_uncertain')}),
+ {name:'chat',run:async(db,cursor,deadline)=>scan('chat',await chatRecoverySql(db),'c.id',false,async(sql,row)=>{
+  await services.chat(sql,row)
+  if(row.status==='review')await incident(sql,'chat',String(row.id),'outcome_uncertain')
+ }).run(db,cursor,deadline)},
  scan('multimedia',MEDIA,'o.id',true,async(db,row,deadline)=>{
   if(!row.audio_before_tts&&!row.artifact_manifest_json&&(row.provider_started_at!==null||row.status==='review')){
    await incident(db,'multimedia',String(row.id),'outcome_uncertain',Number(row.evidence_version));return
@@ -120,7 +129,7 @@ export function recoveryLanes(services:{
 }
 type Payments={stars:boolean;ton:boolean;bot?:string}
 export async function recoveryWorkLanes(db:DB,payments:Payments){
- const sets:Record<string,string>={chat:CHAT,multimedia:MEDIA,gifts:GIFTS,stars_watch:STARS_WATCH+' UNION ALL SELECT 0,0,0 WHERE EXISTS('+CLOSE_STARS+')',crypto_watch:CRYPTO_WATCH+' UNION ALL SELECT 0 WHERE EXISTS('+CLOSE_CRYPTO+')',inventory_watch:INVENTORY,delivery_watch:DELIVERY,alerts:ALERTS}
+ const sets:Record<string,string>={chat:await chatRecoverySql(db),multimedia:MEDIA,gifts:GIFTS,stars_watch:STARS_WATCH+' UNION ALL SELECT 0,0,0 WHERE EXISTS('+CLOSE_STARS+')',crypto_watch:CRYPTO_WATCH+' UNION ALL SELECT 0 WHERE EXISTS('+CLOSE_CRYPTO+')',inventory_watch:INVENTORY,delivery_watch:DELIVERY,alerts:ALERTS}
  if(payments.stars&&payments.bot&&/^[1-9][0-9]{0,19}$/.test(payments.bot))sets.stars=STARS_DUE+" AND bot_id='"+payments.bot+"'"
  if(payments.ton){sets.ton=TON_DUE;sets.discovery=CRYPTO;sets.vip_ton=VIP}
  const names=Object.keys(sets)

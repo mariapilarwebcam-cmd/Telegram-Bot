@@ -1,6 +1,6 @@
 # Fase 2 — Memoria consentida y proyección conversacional
 
-Estado: bloque B corregido sobre `a3fb872901815280813b43b671a16b9a8b588448`, pendiente de revisión independiente.
+Estado: cierre técnico tras la revisión de `ac409b534909b5c333995a9c560fe8c68166b751`.
 
 ## Una sola autoridad
 
@@ -12,17 +12,13 @@ Hay un único escritor, `saveMemory` en `lib/narrative-memory.ts`; la aplicació
 
 ## Publicación independiente y trabajos durables
 
-`publishChat` publica el turno, el débito único y su `result_json` en su transacción canónica. Antes de confirmar, deja una fila `cu_<hash>` en `recovery_jobs` con `cursor=operation_id` y el conteo de usuario del turno. Después intenta el procesamiento en otra transacción:
-
-- si la proyección se aplica, actualiza la admisión a `applied` y borra el trabajo en la misma transacción;
-- si el estado, la generación o el orden ya no son vigentes, la admisión queda `stale`, el trabajo se borra y el diálogo publicado se conserva;
-- si la escritura de memoria o proyección falla, el turno y el débito quedan confirmados y el trabajo permanece con `failures`, `next_at` y backoff. El replay, la reconciliación y el ejecutor operativo existente lo reintentan; la lane de chat existente incluye trabajos `cu_*` vencidos.
+`publishChat` confirma diálogo y débito único en la transacción canónica. La admisión ya persistida queda pendiente y, junto con la publicación, constituye el registro durable. El trabajo se aplica en otra transacción. Las fuentes de usuario y asistente se verifican y se procesa primero la admisión anterior ya publicada de la misma generación. Las admisiones aplicadas u obsoletas se cierran de manera transaccional. Si falla la proyección, el ejecutor reintenta desde las admisiones publicadas pendientes, incluso si falló el registro auxiliar de backoff `cu_*`.
 
 `processPendingConversationUpdate` es idempotente: cada trabajo se aplica una sola vez dentro de una transacción con comparación de revisión. Una corrección, olvido, pausa o desactivación rota la generación; un trabajo anterior no puede aplicar ni resucitar el dato. Además, toda edición manual (`add`, `confirm`, `correct`, `forget`, `pause`, `enabled`, `clear`) avanza la generación para expulsar turnos antiguos en vuelo; `add` y `confirm` materializan/preservan el documento derivado, mientras corrección/olvido/pausa/desactivación lo limpian.
 
 ## Relación, acuerdos y visual
 
-- La familiaridad combina evidencia corroborada de fuentes publicadas con la familiaridad histórica importada cuando su generación coincide. Una revocación o un olvido efectivo retiran la evidencia; el vínculo no procede del contador de nivel.
+- La familiaridad se construye con experiencias respaldadas por fuentes publicadas y corroboración del usuario. El valor escalar legado carece de autoridad. Una revocación o un olvido efectivo retiran la evidencia; el vínculo no procede del contador de nivel.
 - `conversation_json.plans` conserva propuestas y acuerdos simultáneos. Cerrar un acuerdo cumple el plan anterior sin descartar una propuesta nueva del mismo turno; una aceptación posterior actualiza el plan nuevo. `settledPlanSources` permite excluir de la recuperación los acuerdos ya cumplidos o cancelados.
 - La proyección visual avanzada ya no depende de `visual_context_states`: la ruta lee el documento unificado sin invocar `visualSchema`. El estado visual y el relacional legados se importan una sola vez si el consentimiento y la memoria vigente los autorizan.
 - La API de memoria añade `source_excerpt` a los elementos con `source>0` para que el panel muestre un extracto verificable; las altas manuales (`source=0`) no lo tienen.
@@ -31,14 +27,16 @@ Hay un único escritor, `saveMemory` en `lib/narrative-memory.ts`; la aplicació
 
 `tests/fixtures/redesign-phase-0/baseline-phase2-candidate-v1.json` se obtiene con la ruta real, SQLite sintético, transporte simulado, migraciones 042/043 y consentimiento activo en los seis casos. La captura histórica `baseline-v1.json` no se modifica ni se ajusta: su hash se comprueba en `tests/redesign-phase-0/baseline.test.cjs`.
 
-| Caso | Tokens estimados T1/T2/T3 | SQL lecturas/escrituras/transacciones | Diferencia frente a fase 0 |
+| Caso | Fase 0 (tokens · SQL · ms) | Correcciones DeepSeek `ac409b5` | Candidato de cierre |
 | --- | --- | --- | --- |
-| ES gratuito recurrente | 1195/1272/1306 | 165/52/21 | +37/+19/+7 |
-| EN gratuito recurrente | 1074/1146/1181 | 165/52/21 | +37/+19/+7 |
-| ES adquirido y ES VIP | 1976/2053/2088 | 177/55/21 (adquirido), 177/49/21 (VIP) | +29/+18/+6 |
-| EN adquirido y EN VIP | 1855/1928/1963 | 177/55/21 (adquirido), 177/49/21 (VIP) | +29/+18/+6 |
+| ES gratuito recurrente | 1275/1312/1347 · 128/33/14 · 937.728 | 1195/1272/1306 · 165/52/21 · 559.474 | 1195/1272/1306 · 174/49/21 · 741.798 |
+| EN gratuito recurrente | 1148/1183/1218 · 128/33/14 · 687.579 | 1074/1146/1181 · 165/52/21 · 387.317 | 1074/1146/1181 · 174/49/21 · 725.830 |
+| ES adquirido | 1414/1495/1529 · 148/37/15 · 561.207 | 1976/2053/2088 · 177/55/21 · 463.998 | 1976/2053/2088 · 189/52/21 · 984.007 |
+| EN adquirido | 1287/1364/1399 · 148/37/15 · 645.188 | 1855/1928/1963 · 177/55/21 · 367.772 | 1855/1928/1963 · 189/52/21 · 742.037 |
+| ES VIP | 1414/1495/1529 · 148/31/15 · 507.663 | 1976/2053/2088 · 177/49/21 · 394.081 | 1976/2053/2088 · 189/46/21 · 653.576 |
+| EN VIP | 1287/1364/1399 · 148/31/15 · 579.606 | 1855/1928/1963 · 177/49/21 · 381.979 | 1855/1928/1963 · 189/46/21 · 629.965 |
 
-Los perfiles avanzados incluyen ahora el protocolo visual y su contexto sin requerir la tabla legada 031; eso explica el aumento de tokens respecto de la captura histórica que omitía esa ruta. Las cifras SQL frente a la primera versión corregida de fase 2 eliminaron consultas redundantes: se dejó de leer `conversation_projections`, se cachearon las verificaciones de esquema por conexión/transacción y se reutiliza la operación publicada al procesar el trabajo. El trabajo durable añade sus propias escrituras y transacción; el detalle queda en la captura y no se ajusta artificialmente. No se midió latencia real del proveedor, calidad ni coste real.
+Cada celda muestra los tokens estimados por turno, lecturas/escrituras/transacciones SQL acumuladas y tiempo local total. Frente a `ac409b5` se conservan tokens y transacciones; hay tres escrituras menos por caso y 9 o 12 lecturas más al comprobar el esquema en vivo y las fuentes canónicas. Con respecto a fase 0, el contexto visual explica el aumento de tokens en perfiles avanzados. Los tiempos son muestras locales no comparables como medición de rendimiento. Cada captura usa 18 respuestas simuladas; la calidad, la latencia y el coste del proveedor requieren validación real.
 
 ## Entrada para la fase 3A
 

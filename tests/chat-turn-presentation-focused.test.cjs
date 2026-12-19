@@ -64,7 +64,7 @@ if (!isMainThread) {
       /chat_canonical_dialogue_immutable/)
 
     await h.db.execute({sql: "UPDATE chat_operations SET updated_at=datetime('now','-10 minutes') WHERE id=?",args:[turn.id]})
-    const post = route(h.db, {launch: true, owner})
+    const post = route(h.db, {launch: true, owner, opportunities:h.opportunities})
     const replay = await post.post({request_id: requestId, message})
     const body = await replay.json()
     assert.equal(replay.status, 200, JSON.stringify(body))

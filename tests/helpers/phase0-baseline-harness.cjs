@@ -175,12 +175,7 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
   )
 
   if (unified) {
-    await h.db.executeMultiple(`CREATE TABLE IF NOT EXISTS recovery_jobs(
-      name TEXT PRIMARY KEY NOT NULL CHECK(length(name) BETWEEN 1 AND 40),cursor TEXT NOT NULL DEFAULT '',
-      next_at INTEGER NOT NULL DEFAULT 0 CHECK(next_at>=0),lease_token TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
-      fence INTEGER NOT NULL DEFAULT 0 CHECK(fence>=0),failures INTEGER NOT NULL DEFAULT 0 CHECK(failures>=0),
-      last_started INTEGER,last_finished INTEGER,last_code TEXT,
-      metrics_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metrics_json)));`)
+    await h.db.executeMultiple(fs.readFileSync(path.join(root, 'migrations/032_operational_recovery.sql'), 'utf8').match(/CREATE TABLE recovery_jobs \([\s\S]*?\r?\n\);/)[0])
     await h.db.executeMultiple(
       fs.readFileSync(path.join(root, 'migrations/043_conversation_projection.sql'), 'utf8'),
     )

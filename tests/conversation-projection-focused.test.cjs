@@ -17,12 +17,7 @@ async function fixture(t){
     '017_crypto_invoice_snapshots','029_narrative_memory','042_chat_turn_presentation']){
     await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations',suffix+'.sql'),'utf8'))
   }
-  await h.db.executeMultiple(`CREATE TABLE IF NOT EXISTS recovery_jobs(
-    name TEXT PRIMARY KEY NOT NULL CHECK(length(name) BETWEEN 1 AND 40),cursor TEXT NOT NULL DEFAULT '',
-    next_at INTEGER NOT NULL DEFAULT 0 CHECK(next_at>=0),lease_token TEXT,lease_until INTEGER NOT NULL DEFAULT 0,
-    fence INTEGER NOT NULL DEFAULT 0 CHECK(fence>=0),failures INTEGER NOT NULL DEFAULT 0 CHECK(failures>=0),
-    last_started INTEGER,last_finished INTEGER,last_code TEXT,
-    metrics_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metrics_json)));`)
+  await h.db.executeMultiple(fs.readFileSync(path.join(root, 'migrations/032_operational_recovery.sql'), 'utf8').match(/CREATE TABLE recovery_jobs \([\s\S]*?\r?\n\);/)[0])
   await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/043_conversation_projection.sql'),'utf8'))
   await h.db.execute('ALTER TABLE users ADD COLUMN created_at TEXT')
   await h.db.execute("UPDATE users SET created_at=datetime('now','-30 days'),language='es'")
@@ -102,7 +97,6 @@ test('scene survives reopen and feedback eviction, pairs with visual state, and 
  assert.equal(photo.semanticFields.scene,fields.scene)
  assert.deepEqual(Object.keys(photo.semanticFields),['scene'])
  // Match the existing disposable 033 fixture prerequisite without starting recovery jobs.
- await h.db.execute('CREATE TABLE IF NOT EXISTS recovery_jobs(name TEXT PRIMARY KEY)')
  await h.db.executeMultiple(fs.readFileSync(path.join(root,'migrations/033_individual_learning.sql'),'utf8'))
  const feedback=loader()('lib/narrative-feedback.ts')
  await feedback.recordIndividualFeedback(h.db,OWNER,first.assistant_message_id,1,0,'recurring_free')

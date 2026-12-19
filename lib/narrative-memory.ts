@@ -61,12 +61,8 @@ async function importedConversation(db:SQL,s:State):Promise<string|undefined>{
  if(s.conversation_json)return s.conversation_json
  try{
   const {readConversationProjection}=await import('./conversation-projection')
-  const maybe=await readConversationProjection(db,s) as any
-  const {revision:_revision,sourceId:_sourceId,mood,...document}=maybe
-  delete document.legacyFamiliarity
-  if(maybe.legacyFamiliarity)document.legacyFamiliarity=maybe.legacyFamiliarity
-  if(mood)document.mood=mood
-  return JSON.stringify({...document,version:1,sourceId:maybe.sourceId??0})
+  const {revision:_revision,...document}=await readConversationProjection(db,s)
+  return JSON.stringify(document)
  }catch{return undefined}
 }
 export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:number;jsonBytes:number},unified=false){
@@ -103,7 +99,8 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   if(!unified)await (await import('./relationship-context')).forgetRelationship(db,s,item.id)
   m.paused=false
   await (await import('./narrative-feedback')).clearIndividualLearning(db,s,item.key)
-  const keys=conceptDigests(s,item.text,item.key)
+  const scope=unified&&item.kind==='preference'?preferenceScope(item.key):undefined
+  const keys=scope?[digest(s,scope),digest(s,'text:'+normalize(item.text))]:conceptDigests(s,item.text,item.key)
   if((unified||!conceptKeys(item.text).length)&&item.source>0&&item.origin!=='feedback'){
    m.forgotten??=[]
    if(m.forgotten.length<32)m.forgotten.push({source:item.source,start:item.start,end:item.end})
@@ -111,7 +108,8 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   }
   if(m.suppressed.length+keys.filter(key=>!m.suppressed.includes(key)).length>32){m.paused=true;await saveMemory(db,s,m,{work:null});throw Error('memory_privacy_capacity')}
   for(const key of keys)if(!m.suppressed.includes(key))m.suppressed.push(key)
-  m.items=m.items.filter(f=>f.id!==item.id&&!conceptDigests(s,f.text,f.key).some(key=>keys.includes(key)))
+  m.items=m.items.filter(f=>f.id!==item.id&&(scope?f.kind!=='preference'||preferenceScope(f.key)!==scope:
+   !conceptDigests(s,f.text,f.key).some(key=>keys.includes(key))))
   if(action.type==='correct'){
    if(!admissibleMemoryText(action.text))throw Error('memory_invalid')
    const declared=explicitFact(action.text)

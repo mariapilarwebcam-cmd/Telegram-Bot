@@ -2,6 +2,7 @@
 const {room,compile,env,route:baseRoute}=require('./helpers/photo-rights-harness.cjs')
 const route=(h,options={})=>baseRoute(h,{userMessageCount:0,...options})
 const migrate=(h,f)=>h.native.exec(fs.readFileSync('migrations/'+f,'utf8'))
+const {seedCanonicalTurn,reply}=require('./helpers/chat-commercial-turn-fixture.cjs')
 const {moduleFor}=require('./helpers/commercial-opportunities-harness.cjs')
 function live(t){const h=room(t);migrate(h,'014_commercial_events_preferences.sql');migrate(h,'015_commercial_opportunities.sql');h.op=moduleFor(h);return h}
 const character=h=>({...h.native.prepare('SELECT * FROM user_characters WHERE id=1').get()})
@@ -22,6 +23,18 @@ test('outfit or status change causes controlled failure without replacement or d
 test('generation claim is durable, binds a request and will never retry an uncertain provider automatically',async t=>{const h=live(t);const o=(await prepare(h)).opportunity;await h.op.claimGenerationOpportunity(h.db,'u',character(h),1,o.id,'request-one');await assert.rejects(h.op.claimGenerationOpportunity(h.db,'u',character(h),1,o.id,'request-two'),/pending/);assert.equal(h.native.prepare('SELECT request_id FROM commercial_opportunities').get().request_id,'request-one')})
 async function pending(h){const p=await stock(h);h.offer(1,1);h.native.exec("UPDATE photo_offers SET created_at=unixepoch()-46800");const id=message(h),tx=await h.db.transaction('write');try{await h.commerce.commercialPublication(tx,{userId:'u',characterId:1,photoId:p.id,imageId:1,offerId:1,messageId:id,mode:'none',unlocked:false,source:'pool',offerCreated:true});await h.commerce.appendCommercialEvent(tx,{key:'shown',userId:'u',characterId:1,photoId:p.id,imageId:1,offerId:1,messageId:id,kind:'offer_shown'});await tx.commit();return p}catch(e){await tx.rollback();throw e}}
 test('one durable reminder per offer, recovery and display deduplication, expiry blocks new ACK',async t=>{const h=live(t);await pending(h);const r=await prepare(h,{text:'hola',eligible:false});assert(r.reminder);const state=await h.op.activeCommercialState(h.db,'u',1);assert.equal(state.commercial_reminders.length,1);const obs=compile('lib/commercial-observations.ts',{'@/lib/commercial-events':h.commerce});for(let i=0;i<2;i++)await obs.observeCommercialEvent(h.db,'u',{kind:'reminder_shown',offerId:1,messageId:r.reminder.message_id});assert.equal(h.native.prepare("SELECT COUNT(*) n FROM commercial_events WHERE kind='reminder_shown'").get().n,1);assert(!(await prepare(h,{text:'hola',eligible:false,sequence:40,now:Math.floor(Date.now()/1000)+90000})).reminder);h.native.exec('UPDATE commercial_reminders SET expires_at=0');await assert.rejects(obs.observeCommercialEvent(h.db,'u',{kind:'reminder_shown',offerId:1,messageId:r.reminder.message_id}),/context_not_found/)})
+test('the production reminder writer attaches its result to the canonical turn',async t=>{
+ const h=live(t)
+ migrate(h,'018_chat_operations.sql')
+ migrate(h,'042_chat_turn_presentation.sql')
+ await pending(h)
+ const assistant=seedCanonicalTurn(h.native)
+ const result=await prepare(h,{messageId:assistant,text:'hola',eligible:false})
+ assert.ok(result.reminder)
+ const row=h.native.prepare('SELECT commercial_json FROM chat_turn_presentations WHERE assistant_message_id=?').get(assistant)
+ assert.deepEqual(JSON.parse(row.commercial_json),{kind:'reminder',reminder:JSON.parse(JSON.stringify(result.reminder))})
+ assert.equal(h.native.prepare('SELECT content FROM conversation_history WHERE id=?').get(assistant).content,reply)
+})
 for(const reason of ['negative','rejection','acquired','expired'])test('reminder suppressed for '+reason,async t=>{const h=live(t);await pending(h);if(reason==='rejection')await compile('lib/commercial-observations.ts',{'@/lib/commercial-events':h.commerce}).observeCommercialEvent(h.db,'u',{kind:'explicit_rejection',offerId:1});if(reason==='acquired')await h.engine.unlockOffer('u',1);if(reason==='expired')h.native.exec('UPDATE photo_offers SET created_at=0');const r=await prepare(h,{text:reason==='negative'?'no quiero fotos':'hola',eligible:false});assert(!r.reminder)})
 test('015 is repeatable, absent/partial fails safely and does not change gift schema',async t=>{const h=room(t);const op=moduleFor(h);assert.equal(await op.opportunitySchema(h.db),false);migrate(h,'014_commercial_events_preferences.sql');migrate(h,'015_commercial_opportunities.sql');migrate(h,'015_commercial_opportunities.sql');assert.equal(await op.opportunitySchema(h.db),true);const gifts=compile('lib/gift-events.ts',{'node:crypto':require('node:crypto'),'./outfits':{}});assert.equal((await gifts.checkGiftSchema(h.db)).compatible,true);h.native.exec('DROP TABLE commercial_reminders');await assert.rejects(op.opportunitySchema(h.db),/unavailable/)})
 

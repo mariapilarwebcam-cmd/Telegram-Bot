@@ -1,3 +1,9 @@
+## Bloque 1 — cierre técnico de las fases 1 y 2
+
+Base de trabajo `ac409b534909b5c333995a9c560fe8c68166b751`. Se completaron las correcciones de recuperación ordenada, autoridad y escritura únicas, privacidad de fuentes, importación verificable, acuerdos simultáneos, validez comercial y esquemas 042/043. La admisión publicada es el registro durable del trabajo pendiente y el ejecutor puede recuperarla incluso si falla el registro del backoff. La captura de fase 0 conserva su hash. Las seis filas con tokens, SQL y tiempos están en `docs/redesign/PHASE2_PROJECTION.md`.
+
+Validación final con Node 22: 31/31, incluida la recaptura de los seis casos y las huellas de integridad. TypeScript y `git diff --check` correctos. Pasaron 3/3 pruebas dirigidas de audio y 64/69 en la tanda amplia, incluido el escritor productivo de recordatorios. Los cinco fallos se reprodujeron con las fuentes exactas de `ac409b5` y SQLite sintético: Turbo (`generate` frente a `pool`) y cuatro casos cuyo cargador no resuelve `./acquired-messages`. Siguiente bloque: 3A, cola de candidatos canónicos en modo de comparación y prueba de aceptación de R0-04.
+
 # REDESIGN_PROGRESS — Rediseño del núcleo conversacional
 
 ## Correcciones de fases 1 y 2 — Bloques B/C — 19/12/2026

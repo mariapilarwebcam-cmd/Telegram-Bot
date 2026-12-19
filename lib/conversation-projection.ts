@@ -22,7 +22,6 @@ type ProjectionDocument = {
   locationSource: number
   sourceId?: number
   admittedOrder?: number
-  legacyFamiliarity?: number
   visual?: Partial<Record<Slot,VisualField>>
   mood?: Mood
   plan?: Plan
@@ -65,8 +64,7 @@ export async function readConversationProjection(db: SQL, state: State | null) {
 
 async function readDocument(db:SQL,state:State,before?:number):Promise<ProjectionDocument>{
  if(state.conversation_json){
-  const stored=storedDocument(state.conversation_json)
-  return before===undefined?stored:{...stored,boundary:stored.boundary}
+  return storedDocument(state.conversation_json)
  }
  let document=empty()
  const legacy=await readNarrativeScene(db,state.user_id,state.character_id,state,true,before).catch(()=>null)
@@ -79,20 +77,20 @@ async function readDocument(db:SQL,state:State,before?:number):Promise<Projectio
  // authoritative and legacy tables are no longer consulted by the active path.
  try{
   const visualModule=await import('./visual-context-state')
-  const legacyVisual=await visualModule.readLegacyVisualState(db,state.user_id,state.character_id,state)
+  const legacyVisual=await visualModule.readLegacyVisualState(db,state.user_id,state.character_id,state,false)
   if(legacyVisual&&Object.keys(legacyVisual.document.fields).length){
-   document.visual={...(document.visual??{}),...legacyVisual.document.fields}
+   const fields=Object.fromEntries(Object.entries(legacyVisual.document.fields).filter(([slot,field])=>
+    slot!=='scene'&&field&&field.sources.every(source=>before===undefined||source<before)))
+   document.visual={...fields,...document.visual}
   }
  }catch{/* Legacy schema absent or incompatible: it is never a dependency of the unified path. */}
  try{
   const legacyRelationship=await readRelationship(db,state.user_id,state.character_id,-1,state)
   if(legacyRelationship?.epoch===state.epoch){
-   if(Number.isSafeInteger(legacyRelationship.view.familiarity)&&legacyRelationship.view.familiarity>0){
-    document.legacyFamiliarity=Math.min(3,legacyRelationship.view.familiarity)
-   }
-   if(!legacyRelationship.expired&&legacyRelationship.view.emotion!=='neutral'&&legacyRelationship.document.feeling){
+   if(!legacyRelationship.expired&&legacyRelationship.view.emotion!=='neutral'&&legacyRelationship.document.feeling&&
+      (before===undefined||legacyRelationship.document.feeling.source<before)){
     document.mood={emotion:legacyRelationship.view.emotion,intensity:legacyRelationship.view.intensity,
-      confidence:legacyRelationship.view.confidence,at:legacyRelationship.document.feeling.at}
+      confidence:legacyRelationship.view.confidence,at:legacyRelationship.document.feeling.at*1000}
    }
   }
  }catch{/* A revocated, expired or incompatible legacy relationship is not imported. */}
@@ -101,7 +99,7 @@ async function readDocument(db:SQL,state:State,before?:number):Promise<Projectio
 
 export async function corroboratedFamiliarity(db:SQL,state:State){
  const experiences=state.memory.items.filter(item=>item.confirmed&&item.source>0&&
-   /^(?:character-event:|character-proposal:)/.test(item.key)&&item.support?.length===1)
+   (item.kind==='event'||/^(?:character-event:|character-proposal:)/.test(item.key))&&item.support?.length===1)
  if(!experiences.length)return {familiarity:0,shared:0,agreements:0}
  const ids=[...new Set(experiences.flatMap(item=>[item.source,...item.support!]))]
  const {rows}=await db.execute({
@@ -120,7 +118,7 @@ export async function corroboratedFamiliarity(db:SQL,state:State){
    authorized(state,item.source,event.content).slice(item.start,item.end)===item.text&&
    (item.key.startsWith('character-proposal:')?acceptsNarrativeProposal:acknowledgesNarrativeEvent)(authorized(state,item.support![0],ack.content))
  })
- const shared=new Set(verified.filter(item=>item.key.startsWith('character-event:')).map(item=>item.source)).size
+ const shared=new Set(verified.filter(item=>!item.key.startsWith('character-proposal:')).map(item=>item.source)).size
  const agreements=new Set(verified.filter(item=>item.key.startsWith('character-proposal:')).map(item=>item.source)).size
  return {familiarity:Math.min(3,shared+agreements),shared,agreements}
 }
@@ -132,8 +130,7 @@ export function projectedRelationshipView(mood:Mood|undefined,familiarity:number
 export async function readProjectedRelationship(db:SQL,state:State|null){
  if(!state?.enabled||state.memory.paused)return null
  const [projection,bond]=await Promise.all([readConversationProjection(db,state),corroboratedFamiliarity(db,state)])
- const familiarity=Math.max(bond.familiarity,projection.legacyFamiliarity??0)
- return {view:projectedRelationshipView(projection.mood,familiarity),epoch:state.epoch,
+ return {view:projectedRelationshipView(projection.mood,bond.familiarity),epoch:state.epoch,
    revision:projection.revision,through:projection.sourceId}
 }
 
@@ -150,32 +147,44 @@ export function planInstruction(plan:Plan|undefined){
 const cancelPlan=/^(?:cancela(?:mos)? (?:ese |el )?(?:plan|acuerdo)|no vayamos|mejor nos quedamos|cancel (?:that |the )?(?:plan|agreement)|let.s stay here)\b/
 const fulfilledPlan=/^(?:ya cumplimos (?:el|ese) acuerdo|we (?:already )?did what we agreed)\b/
 
-function advancePlans(previous:ProjectionDocument,user:string,assistant:string,userId:number,assistantId:number,arrived:boolean){
- const seeded=previous.plans??(previous.plan?[previous.plan]:[])
- const flat=seeded.map(item=>({...item}))
- const settled=new Set<number>(previous.settledPlanSources??[])
- const open=()=>flat.map((plan,index)=>({plan,index})).filter(({plan})=>plan.status==='proposed'||plan.status==='agreed')
- const latest=(statuses:Plan['status'][])=>open().filter(({plan})=>statuses.includes(plan.status))
-   .sort((a,b)=>(b.plan.updated-a.plan.updated)||(b.index-a.index))[0]
+function advancePlans(previous:ProjectionDocument,user:string,assistant:string,userId:number,assistantId:number){
+ const plans=(previous.plans??(previous.plan?[previous.plan]:[])).map(plan=>({...plan}))
+ const settled=new Set(previous.settledPlanSources??[])
+ const arrival=sceneCues(user,'user').filter(cue=>cue.kind==='place').at(-1)?.text
+ const destination=(plan:Plan)=>sceneCues(plan.text,'assistant').find(cue=>cue.kind==='proposal')?.text
  const normalized=normalize(user)
- if(cancelPlan.test(normalized)){
-  const target=latest(['proposed','agreed'])
-  if(target){flat[target.index]={...target.plan,updated:userId,status:'cancelled'};settled.add(target.plan.source)}
- }else if(arrived||fulfilledPlan.test(normalized)){
-  const target=latest(['agreed'])
-  if(target){flat[target.index]={...target.plan,updated:userId,status:'fulfilled'};settled.add(target.plan.source)}
- }else if(acceptsNarrativeProposal(user)){
-  const target=latest(['proposed'])
-  if(target)flat[target.index]={...target.plan,updated:userId,status:'agreed'}
+ const locate=(plan:Plan)=>{
+  const place=destination(plan)
+  return !!place&&normalized.includes(normalize(place))
+ }
+ const open=plans.filter(plan=>plan.status==='proposed'||plan.status==='agreed')
+ const select=(candidates:Plan[])=>{
+  const mentioned=candidates.filter(locate)
+  return mentioned.length===1?mentioned[0]:mentioned.length===0&&candidates.length===1?candidates[0]:undefined
+ }
+ const close=(plan:Plan|undefined,status:'fulfilled'|'cancelled')=>{
+  if(!plan)return
+  plan.status=status
+  plan.updated=userId
+  settled.add(plan.source)
+ }
+ if(cancelPlan.test(normalized))close(select(open),'cancelled')
+ else if(arrival){
+  const agreed=open.filter(plan=>plan.status==='agreed'&&normalize(destination(plan)??'')===normalize(arrival))
+  if(agreed.length===1)close(agreed[0],'fulfilled')
+ }else if(fulfilledPlan.test(normalized))close(select(open.filter(plan=>plan.status==='agreed')),'fulfilled')
+ else if(acceptsNarrativeProposal(user)){
+  const latest=open.find(plan=>plan.status==='proposed'&&plan.source===previous.plan?.source)
+  if(latest){latest.status='agreed';latest.updated=userId}
  }
  const proposal=characterProposal(assistant)
- if(proposal)flat.push({text:proposal.text,source:assistantId,updated:assistantId,status:'proposed'})
- const ordered=flat.map((plan,index)=>({plan,index})).sort((a,b)=>(a.plan.source-b.plan.source)||(a.index-b.index)).map(item=>item.plan)
- const openPlans=ordered.filter(plan=>plan.status==='proposed'||plan.status==='agreed')
- const settledPlans=ordered.filter(plan=>plan.status==='fulfilled'||plan.status==='cancelled').slice(-8)
- const kept=[...openPlans,...settledPlans].sort((a,b)=>a.source-b.source||a.updated-b.updated)
- const primary=[...ordered].sort((a,b)=>(b.updated-a.updated)||(b.source-a.source))[0]
- return {plans:kept,plan:primary,settledPlanSources:[...settled].slice(-24)}
+ if(proposal)plans.push({text:proposal.text,source:assistantId,updated:assistantId,status:'proposed'})
+ const recent=(a:Plan,b:Plan)=>b.updated-a.updated||b.source-a.source
+ const agreed=plans.filter(plan=>plan.status==='agreed').sort(recent).slice(0,12)
+ const proposed=plans.filter(plan=>plan.status==='proposed').sort(recent).slice(0,12-agreed.length)
+ const closed=plans.filter(plan=>plan.status==='fulfilled'||plan.status==='cancelled').sort(recent).slice(0,8)
+ const kept=[...agreed,...proposed,...closed].sort(recent)
+ return {plans:kept,plan:kept[0],settledPlanSources:[...settled].slice(-24)}
 }
 
 function authorized(state: State,id: number,text: string) {
@@ -185,18 +194,27 @@ function authorized(state: State,id: number,text: string) {
 }
 
 /** Applies one admitted update to the single narrative authority inside its caller's transaction. */
-export async function applyConversationPublication(tx: SQL, input: Publication):Promise<'applied'|'stale'> {
+export async function applyConversationPublication(tx: SQL, input: Publication):Promise<'applied'|'stale'|'deferred'> {
  const {operation,owner,character,epoch,userId,assistantId,profile,count,advanced}=input
  const state=await readMemory(tx,owner,character)
  if (!state?.enabled || state.memory.paused || state.epoch!==epoch) return 'stale'
  const {rows} = await tx.execute({
-  sql: `SELECT a.admitted_order FROM conversation_projection_admissions a JOIN chat_operations o ON o.id=a.operation_id
+  sql: `SELECT a.admitted_order, EXISTS(
+      SELECT 1 FROM chat_operations older JOIN conversation_projection_admissions task ON task.operation_id=older.id
+      WHERE older.user_id=o.user_id AND older.character_id=o.character_id AND older.status='published'
+        AND older.assistant_message_id<o.assistant_message_id AND task.admitted_order<a.admitted_order
+        AND task.epoch=a.epoch AND task.disposition='pending'
+    ) AS waiting
+    FROM conversation_projection_admissions a JOIN chat_operations o ON o.id=a.operation_id
+    JOIN conversation_history u ON u.id=o.user_message_id AND u.telegram_id=o.user_id AND u.character_id=o.character_id AND u.role='user' AND u.content=o.message
+    JOIN conversation_history r ON r.id=o.assistant_message_id AND r.telegram_id=o.user_id AND r.character_id=o.character_id AND r.role='assistant' AND r.content=o.response_text
     WHERE o.id=? AND o.user_id=? AND o.character_id=? AND o.status='published' AND o.user_message_id=?
       AND o.assistant_message_id=? AND a.epoch=? AND a.disposition='pending'`,
   args:[operation,owner,character,userId,assistantId,epoch],
  })
  const order=Number(rows[0]?.admitted_order)
  if (!Number.isSafeInteger(order) || order<=0) return 'stale'
+ if(rows[0].waiting)return 'deferred'
  const previous=await readDocument(tx,state,userId)
  if (state.conversation_json && ((previous.sourceId??0)>=assistantId || (previous.admittedOrder??0)>=order)) return 'stale'
 
@@ -205,14 +223,11 @@ export async function applyConversationPublication(tx: SQL, input: Publication):
  const assistantCues=sceneCues(assistant,'assistant')
  const projected=advanceNarrativeScene(previous.scene,[...sceneCues(user,'user'),...assistantCues],previous.proposal?.text)
  const proposal=assistantSceneProposal(assistantCues)
- const planState=advancePlans(previous,user,assistant,userId,assistantId,
-  !!previous.scene.route?.agreed&&!projected.scene.route&&!!projected.scene.location&&
-    normalize(projected.scene.location)===normalize(previous.scene.route.text))
+ const planState=advancePlans(previous,user,assistant,userId,assistantId)
  const document:ProjectionDocument={
   version:1,
   sourceId:assistantId,
   admittedOrder:order,
-  legacyFamiliarity:previous.legacyFamiliarity,
   scene:projected.scene,
   boundary:projected.boundary ? userId : previous.boundary,
   locationSource:projected.boundary ? (projected.scene.location ? userId : 0) : previous.locationSource,
