@@ -30,7 +30,11 @@ async function messagePresentation(messages:readonly HistoryMessage[],owner:stri
   const ids=messages.map(message=>Number(message.id))
   const [styles,commercialText]=await Promise.all([
     readChatMessageStyles(db,owner,characterId,ids,finalBubbleIds),
-    readCommercialPresentationText(db,owner,characterId,ids).catch(()=>new Map<number,string>()),
+    readCommercialPresentationText(db,owner,characterId,ids,async({offer})=>{
+      const {activeCommercialState}=await import('@/lib/commercial-opportunities')
+      const active=await activeCommercialState(db,owner,characterId,undefined,offer.id)
+      return active.commercial_offer?.id===offer.id
+    }).catch(()=>new Map<number,string>()),
   ])
   return messages.map(({display_bubbles_json,...message})=>{
     const display_bubbles=message.role==='assistant'?readDisplayBubbles(display_bubbles_json,message.content):undefined

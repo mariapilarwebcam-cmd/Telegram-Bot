@@ -38,13 +38,13 @@ function commercialTurnFixture(t, {canonical = false} = {}) {
   const chat = core(true)
   const opportunities = moduleFor(fixture)
 
-  async function publish(requestId) {
+  async function publish(requestId, text=message, response=reply) {
     const reserved = await chat.reserveChat(db, {
-      owner, requestId, characterId, message, penalty: 0, isVip: false, vipLimit: 200, hookGrant: 5,
+      owner, requestId, characterId, message: text, penalty: 0, isVip: false, vipLimit: 200, hookGrant: 5,
     })
     assert.equal(reserved.replay, false)
     assert.equal(await chat.beginChatProvider(db, reserved.operation), true)
-    await chat.storeChatResponse(db, reserved.operation, reply, {})
+    await chat.storeChatResponse(db, reserved.operation, response, {})
     const published = await chat.publishChat(db, reserved.operation, 5)
     assert.equal(published.status, 'published')
     return published

@@ -8,6 +8,7 @@ type Offer = {
   message_id: number
   expires_at: number
   price?: number
+  spontaneous?: true
 }
 type Reminder = {offer_id: number; message_id: number; expires_at: number; text: string}
 type CommercialPresentation =
@@ -67,6 +68,7 @@ export async function writeCommercialTurnPresentation(
     }
   }
 
+  if(presentation.kind==='offer'&&presentation.offer.spontaneous)throw Error('chat_commercial_presentation_required')
   // Old writers and operations already in flight retain their historical representation.
   await tx.execute({
     sql: "UPDATE conversation_history SET content=content||? WHERE id=? AND telegram_id=? AND character_id=? AND role='assistant'",
@@ -95,7 +97,7 @@ export function commercialTurnFields(presentation: CommercialPresentation | null
 }
 
 export async function readCommercialPresentationText(
-  db: ChatSQL, owner: string, character: number, ids: readonly number[],
+  db: ChatSQL, owner: string, character: number, ids: readonly number[], availability?:CommercialOfferAvailability,
 ) {
   const text = new Map<number, string>()
   const validIds = [...new Set(ids.filter(id => Number.isSafeInteger(id) && id > 0))]
@@ -108,7 +110,10 @@ export async function readCommercialPresentationText(
     args: [owner, character, ...validIds],
   })
   for (const row of rows) {
-    text.set(Number(row.assistant_message_id), presentationText(JSON.parse(String(row.commercial_json))))
+    const presentation=JSON.parse(String(row.commercial_json)) as CommercialPresentation
+    if(presentation.kind==='offer'&&presentation.offer.spontaneous&&
+       !await actionableCommercialOffer(db,{owner,character,offer:presentation.offer},availability))continue
+    text.set(Number(row.assistant_message_id), presentationText(presentation))
   }
   return text
 }

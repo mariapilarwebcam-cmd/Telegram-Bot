@@ -1,3 +1,7 @@
+## Fase 4A — composición fotográfica provisional
+
+Se publican diálogo y composición por separado. La composición valida la escena actual y los derechos y termina en una transacción de tarjeta y texto. Pasaron 9/9 en la tanda final, incluidas caducidad, revocación, reapertura, rechazo de trabajos tardíos y dos escritores concurrentes. Se conservaron las 12 pruebas F y las dos de presentación canónica. TypeScript correcto. La modalidad queda apagada por defecto. Siguiente bloque, validación integrada 4B.
+
 ## Fase 3B — aperturas e iniciativa
 
 En ES/EN las aperturas proponen un inicio sin atribuir acciones ni cercanía al usuario. La identidad, los intereses y los niveles se conservan. El director respeta peticiones de cambiar de tema y expresiones de incomodidad aunque haya vínculo alto. Pasaron 780/781 pruebas, incluyendo variantes de las 72 identidades, inicio e historial y los cinco niveles. La huella antigua de operaciones de chat ya falla en `7f7e7f1`. TypeScript correcto. La evaluación ciega de respuestas reales sigue pendiente. Siguiente bloque, 4A.

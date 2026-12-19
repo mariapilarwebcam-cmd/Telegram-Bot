@@ -313,6 +313,7 @@ export async function chatOperationResponse(db:ChatSQL,op:ChatOperation,availabi
  const body=chatOperationBody(op)
  if(!body.commercial_presentation_text||!body.commercial_offer)return body
  if(await actionableCommercialOffer(db,{owner:op.user_id,character:op.character_id,offer:body.commercial_offer},availability))return body
- const {commercial_offer:_offer,commercial_opportunity_message_id:_message,...rest}=body
+ const {commercial_offer:offer,commercial_opportunity_message_id:_message,...rest}=body
+ if(offer.spontaneous)delete rest.commercial_presentation_text
  return {...rest,photo_offer_available:false}
 }

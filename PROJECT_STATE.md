@@ -1,3 +1,9 @@
+## Fase 4A — oferta fotográfica espontánea
+
+La ruta canónica compone la oferta tras publicar el diálogo. La transacción exige una escena actual respaldada por el usuario, conserva los controles de preferencia y frecuencia y comprueba la elegibilidad de la foto reutilizable. Caducidad, revocación, turno posterior o cierre de recuperación descartan la composición. Texto y tarjeta se adjuntan juntos y el replay los retira juntos cuando caducan o pierden disponibilidad. La modalidad queda apagada por defecto y se documenta en `docs/redesign/PHASE4A_SPONTANEOUS_PHOTOS.md`.
+
+Pasaron 9/9 en la tanda final, incluidas dos conexiones que compiten por la misma publicación y la ruta HTTP con una inferencia. Pasaron las 12 pruebas F y las dos de presentación canónica en las tandas anteriores. TypeScript correcto. Pendiente la calidad real de las ofertas. El siguiente bloque autorizado es 4B, validación integrada y protocolo real.
+
 ## Fase 3B — voz y aperturas
 
 Se reemplazó la selección de aperturas que atribuían acciones, presencia, horarios o cercanía al usuario por dos opciones de apertura por identidad e idioma, con saludo por arquetipo e intereses existentes por personaje. Las 72 identidades y sus cinco niveles conservan los perfiles originales. Los saludos publicados se recuperan del historial. El director respeta solicitudes de cambiar de tema y expresiones de incomodidad incluso si hay vínculo corroborado. El diálogo posterior sigue siendo generado por el modelo.

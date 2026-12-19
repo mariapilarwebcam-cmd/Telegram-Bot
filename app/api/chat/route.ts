@@ -1,3 +1,4 @@
+import {spontaneousPhotoEnabled,spontaneousPhotoScene} from '@/lib/spontaneous-photo'
 import {conversationLearningMode} from '@/lib/conversation-learning-jobs'
 import {applyMediaDeclaration} from '@/lib/commercial-media-learning'
 import {mediaPreflight} from '@/lib/commercial-media'
@@ -281,6 +282,7 @@ async function bl12_POST(request: Request) {
       return NextResponse.json(await chatOperationResponse(db,saved,offerAvailability),{status:chatOperationStatus(saved)})
     }
     const natural=operation.conversation_style==='natural'
+    const separatePhoto=unifiedProjection&&!natural
     const advancedMemory=NARRATIVE_MEMORY_ENABLED&&reservation.advancedMemory===true
     const balances=await queryOne<{gems:number;bonus_gems:number;hook_messages_remaining:number}>(
       'SELECT gems,bonus_gems,hook_messages_remaining FROM users WHERE telegram_id=?',[tid])
@@ -405,11 +407,12 @@ async function bl12_POST(request: Request) {
       fFrame={...fFrame,eligible:false}
      }else{
       if(photoIntent!=='none'&&photoBlock)commercialBlock=photoBlock
-      fHints='\nEligible media: '+[photosReady?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
+      fHints='\nEligible media: '+[photosReady&&(!separatePhoto||photoExplicit)?'photo':'',audioReady?'audio':''].filter(Boolean).join(',')+'. Explicit preferences: '+fFrame.state.preferences.filter(p=>p.choice==='prefer').map(p=>p.tag).join(',')+'.'
      }
      if(nextUserMsgCount%12===0){await matureCommercialExposures(db,tid,character_id);await synchronizeAudioCommerce(db,tid,character_id)}
     }catch{fFrame=null;commercialBlock='schema'}
-    let fNonce=COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible?randomUUID():undefined
+    let fNonce=COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible&&(!separatePhoto||photoExplicit||audioReady)?randomUUID():undefined
+    let spontaneousUntil:number|undefined
     let photoContext:string|undefined
     let spontaneousScene=false
     let relationship:RelationshipSnapshot|null=null,relationshipDelta:EmotionalChange|undefined
@@ -566,7 +569,7 @@ async function bl12_POST(request: Request) {
       const systemPrompt=withResponseBudget(basePrompt,profile,lang,length)+turnContext+
         (learningFrame?learningInstruction(learningFrame.nonce,learningFrame.sources):'')
        const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+
-         (photosReady&&!natural?'\nPhoto: cite the current request or the character’s recent activity in the current scene'+(photoSetting?' ('+photoSetting+')':'')+', or the user’s actual arrival there. Discussing photos is not a request.':'') : ''
+         (photosReady&&!natural&&(!separatePhoto||photoExplicit)?'\nPhoto: cite the current request or the character’s recent activity in the current scene'+(photoSetting?' ('+photoSetting+')':'')+', or the user’s actual arrival there. Discussing photos is not a request.':'') : ''
       const evidence={learningSources:learningFrame?.sources,originalTurns:fNonce?[...contextRows,{role:'user',content:message}]:undefined}
       if(COMMERCIAL_INTELLIGENCE_ENABLED||visualSnapshot){
         const generated=await generateCommercialChatResponse(messages,systemPrompt+mediaInstruction+(visualSnapshot?visualInstruction(vNonce,localScene,false):''),intensity,learningFrame?.nonce,fNonce,visualSnapshot?vNonce:undefined,resources,evidence)
@@ -623,6 +626,16 @@ async function bl12_POST(request: Request) {
         commercialDiagnostic='offer_unavailable'
       }
       photoDeclinedByCharacter=photoDeclinedByCharacter||!natural&&declinesPhotoDelivery(responseText)
+      if(separatePhoto&&!photoExplicit&&commercialSignal?.media!=='audio'){
+        commercialSignal=undefined
+        const scene=COMMERCIAL_INTELLIGENCE_ENABLED&&spontaneousPhotoEnabled()&&fFrame?.eligible&&photosReady&&!photoDeclinedByCharacter&&!audioExplicit&&
+          direction?.initiative!=='respect'?spontaneousPhotoScene(message,responseText):null
+        if(scene&&scene===photoSetting){
+          spontaneousUntil=Math.floor(Date.now()/1000)+30
+          photoContext=scene
+          commercialSignal={v:2,media:'photo',fit:'yes',scene,source:{turn:providerMessages.length-1,start:0,end:message.length}}
+        }
+      }
       if(photoDeclinedByCharacter&&commercialSignal?.fit==='yes'&&commercialSignal.media!=='audio'){
         commercialSignal=undefined
         commercialDiagnostic='offer_unavailable'
@@ -731,14 +744,15 @@ async function bl12_POST(request: Request) {
     const wasEligible=shouldShowPhotoBanner
     shouldShowPhotoBanner=false
     if(!fReady&&commercialSignal?.fit==='yes')commercialBlock='schema'
-    if(assistantMessageId&&fReady&&fFrame?.eligible&&(!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')&&
+    if(assistantMessageId&&fReady&&fFrame?.eligible&&(!separatePhoto||photoExplicit||commercialSignal?.media==='audio'||spontaneousUntil!==undefined&&spendState?.level!=='rest')&&
+       (!COMMERCIAL_INTELLIGENCE_ENABLED||commercialSignal?.fit==='yes')&&
        (natural||commercialSignal?.media==='audio'||photosReady&&!photoDeclinedByCharacter)){try{
       const opportunities=await import('@/lib/commercial-opportunities')
       const ready=await (await import('@/lib/commercial-events')).commercialPhotoStorageReady()
       const prepared=await opportunities.prepareCommercialOpportunity(db,{userId:tid,character,level:newLevel.level,...(COMMERCIAL_INTELLIGENCE_ENABLED?{f:true,presentationLevel:Math.min(newLevel.level,(await import('@/lib/content-policy')).levelForIntensity(intensity)),faceLevel:newLevel.level,signal:commercialSignal}:{}),messageId:assistantMessageId,
         profile,explicit:commercialSignal?.media==='audio'?(natural?audioExplicit:fFrame?.explicit):
           photoExplicit&&(!COMMERCIAL_INTELLIGENCE_ENABLED||(commercialSignal?.source.turn===providerMessages.length-1&&providerMessages[commercialSignal.source.turn]?.role==='user')),
-        sequence:nextUserMsgCount,text:message,contextText:photoContext??opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,lang,privateReady:ready,conversationStyle:mode,
+        sequence:nextUserMsgCount,text:message,contextText:photoContext??opportunities.conversationalPhotoContext(message,providerHistory),eligible:wasEligible,spontaneousUntil,lang,privateReady:ready,conversationStyle:mode,
         ...(traceCommercial?{onBlocked:(reason:CommercialBlockReason)=>{commercialBlock=reason}}:{})})
       if(prepared.enabled){
         if('opportunity' in prepared&&prepared.opportunity){const o=prepared.opportunity
