@@ -44,11 +44,11 @@ export async function recordIndividualFeedback(db:DB,owner:string,id:number,pola
   return {ok:true,version:2,message_id:id,feedback:polarity,revision}
  })
 }
-export async function consolidateFeedback(db:DB,owner:string,character:number,profile:EconomicProfile,count:number){
+export async function consolidateFeedback(db:DB|SQL,owner:string,character:number,profile:EconomicProfile,count:number,withinPublication=false){
  if(count%policyFor(profile).consolidate!==0)return
  if(!await individualFeedbackInstalled(db))return
  if(!await one(db,'SELECT message_id FROM narrative_learning_feedback WHERE user_id=? AND character_id=? AND (processed_revision<revision OR message_at<unixepoch()-?) LIMIT 1',[owner,character,RESOURCE_LIMITS.feedbackDays*86400]))return
- return atomic(db,async tx=>{
+ const consolidate=async(tx:SQL)=>{
   const expired=await tx.execute({sql:'DELETE FROM narrative_learning_feedback WHERE user_id=? AND character_id=? AND message_at<unixepoch()-?',args:[owner,character,RESOURCE_LIMITS.feedbackDays*86400]})
   const state=await readMemory(tx,owner,character);if(!state?.enabled)return
   const pending=await one(tx,'SELECT message_id FROM narrative_learning_feedback WHERE user_id=? AND character_id=? AND processed_revision<revision LIMIT 1',[owner,character]);if(!pending&&!expired.rowsAffected)return
@@ -69,7 +69,8 @@ export async function consolidateFeedback(db:DB,owner:string,character:number,pr
   const changed=JSON.stringify(m)!==JSON.stringify(state.memory),saved=changed?await saveMemory(tx,state,m,{work:null}):state
   await tx.execute({sql:'UPDATE narrative_learning_feedback SET processed_revision=revision WHERE user_id=? AND character_id=? AND processed_revision<revision',args:[owner,character]})
   return {changed,state:saved}
- })
+ }
+ return withinPublication?consolidate(db):atomic(db as DB,consolidate)
 }
 export async function clearIndividualLearning(db:SQL,state:State,key?:string){
  if(!await individualFeedbackInstalled(db))return

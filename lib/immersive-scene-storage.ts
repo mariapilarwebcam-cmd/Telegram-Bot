@@ -10,24 +10,26 @@ type SceneReceipt={v:1;epoch:string|null;accepted?:string;anchor?:true;activity?
 const retainedSceneTurns=24
 export const scenePersistenceAllowed=(privacy:ScenePrivacy|null)=>privacy?.enabled!==0&&!privacy?.memory.paused
 
-function authorizedText(privacy:ScenePrivacy|null,id:number,text:string){
+function authorizedText(privacy:ScenePrivacy|null,id:number,text:string,ignoreFeedback=false){
  if(!safeSource(text))return ''
  if(!privacy)return text
- if(id<=(privacy.memory.feedbackFloor??0))return ''
+ if(!ignoreFeedback&&id<=(privacy.memory.feedbackFloor??0))return ''
  const masked=redactSource(privacy,id,text)
  return masked.excluded||masked.redacted.length?'':masked.text
 }
 
-export async function readNarrativeScene(db:SceneDB,owner:string,character:number,privacy:ScenePrivacy|null){
+export async function readNarrativeScene(db:SceneDB,owner:string,character:number,privacy:ScenePrivacy|null,ignoreFeedback=false,before:number|null=null){
  const empty={scene:emptyNarrativeScene(),through:0,hasRecords:false,proposal:undefined as {id:string;text:string}|undefined}
  if(!scenePersistenceAllowed(privacy))return empty
  const {rows}=await db.execute({sql:`WITH latest AS (
    SELECT id FROM chat_operations WHERE user_id=? AND character_id=? AND status='published'
+     AND (? IS NULL OR assistant_message_id<?)
    ORDER BY assistant_message_id DESC LIMIT 1
   ), matching AS (
    SELECT id,rowid AS admitted,CASE WHEN json_valid(metadata_json) THEN CASE WHEN json_type(metadata_json,'$.narrative_scene')='object' THEN json_extract(metadata_json,'$.narrative_scene') END END AS packet
    FROM chat_operations
    WHERE user_id=? AND character_id=? AND status='published' AND conversation_style='immersive'
+     AND (? IS NULL OR assistant_message_id<?)
   ), valid AS (
    SELECT * FROM matching WHERE json_extract(packet,'$.v')=1 AND json_extract(packet,'$.epoch') IS ?
   ), recent AS (
@@ -59,12 +61,12 @@ export async function readNarrativeScene(db:SceneDB,owner:string,character:numbe
   FROM selected o
    LEFT JOIN conversation_history u ON u.id=o.user_message_id AND u.telegram_id=o.user_id AND u.character_id=o.character_id AND u.role='user'
    LEFT JOIN conversation_history a ON a.id=o.assistant_message_id AND a.telegram_id=o.user_id AND a.character_id=o.character_id AND a.role='assistant'
-  ORDER BY o.admitted`,args:[owner,character,owner,character,privacy?.epoch??null,retainedSceneTurns,owner,character]})
+  ORDER BY o.admitted`,args:[owner,character,before,before,owner,character,before,before,privacy?.epoch??null,retainedSceneTurns,owner,character]})
  let scene=empty.scene,through=0,hasRecords=false,proposal=empty.proposal
  const proposals=new Map<string,string>()
  for(const turn of rows as PublishedTurn[]){
-  const user=turn.user_text===turn.message?authorizedText(privacy,turn.user_message_id,turn.user_text):''
-  const reply=user&&turn.assistant_text===turn.response_text?authorizedText(privacy,turn.assistant_message_id,turn.assistant_text):''
+  const user=turn.user_text===turn.message?authorizedText(privacy,turn.user_message_id,turn.user_text,ignoreFeedback):''
+  const reply=user&&turn.assistant_text===turn.response_text?authorizedText(privacy,turn.assistant_message_id,turn.assistant_text,ignoreFeedback):''
   const assistant=sceneCues(reply,'assistant')
   const offer=assistantSceneProposal(assistant)
   if(turn.id===turn.latest_id&&offer)proposal={id:turn.id,text:offer}

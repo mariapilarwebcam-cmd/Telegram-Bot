@@ -153,7 +153,7 @@ function deterministicUuidFactory() {
   }
 }
 
-async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = false } = {}) {
+async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = false, unified = false } = {}) {
   const isVip = scenario.funding === 'vip'
   const acquired = scenario.funding === 'acquired_turn'
   const h = await operations.setup(t, {
@@ -170,8 +170,12 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
     )
   }
 
-  if (canonical) await h.db.executeMultiple(
+  if (canonical || unified) await h.db.executeMultiple(
     fs.readFileSync(path.join(root, 'migrations/042_chat_turn_presentation.sql'), 'utf8'),
+  )
+
+  if (unified) await h.db.executeMultiple(
+    fs.readFileSync(path.join(root, 'migrations/043_conversation_projection.sql'), 'utf8'),
   )
 
   // The baseline schema uses the real users.language column. The economic
@@ -185,7 +189,7 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
   )
 
   let memoryEnabled = false
-  if (acquired || isVip) {
+  if (acquired || isVip || unified) {
     const memory = loader()('lib/narrative-memory.ts')
     const created = await memory.createMemory(h.db, OWNER, 1)
     await memory.mutateMemory(h.db, created, { type: 'enabled', value: true })

@@ -1,6 +1,8 @@
 import {AUDIO_RENDER_POLICY} from './audio-render-policy'
 import {selectMemory} from './narrative-memory-selection'
 import {estimatedTokens} from './chat-resource-policy'
+import {conversationProjectionInstalled} from './conversation-projection-schema'
+import {readProjectedRelationship} from './conversation-projection'
 import {readRelationship,sharedRelationshipPrompt} from './relationship-context'
 import {resolveContentPolicy} from './content-policy'
 import {NARRATIVE_MEMORY_ENABLED} from './narrative-memory-policy'
@@ -18,8 +20,13 @@ export async function loadMultimediaConversation(db:SQL,owner:string,characterId
  const policy=resolveContentPolicy(level,{latestText,history:authorized.filter((r:any)=>typeof r.content==='string'),rememberedPreference:memory?.enabled?memory.memory.pace:undefined})
  let relationshipPrompt=''
  try{
-  const r=await readRelationship(db,owner,characterId,-1,memory)
-  relationshipPrompt=sharedRelationshipPrompt(await modeRelationshipContext(db,owner,characterId,'immersive',r))
+  if(await conversationProjectionInstalled(db)){
+   const relationship=await readProjectedRelationship(db,memory)
+   relationshipPrompt=sharedRelationshipPrompt(relationship?.view??null)
+  }else{
+   const r=await readRelationship(db,owner,characterId,-1,memory)
+   relationshipPrompt=sharedRelationshipPrompt(await modeRelationshipContext(db,owner,characterId,'immersive',r))
+  }
  }catch{/* Optional state never breaks an existing multimedia operation. */}
  let memoryPrompt=''
  if(audioMemory&&memory?.enabled&&!memory.memory.paused){

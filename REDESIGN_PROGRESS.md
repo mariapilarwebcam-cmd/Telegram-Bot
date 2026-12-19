@@ -1,5 +1,13 @@
 # REDESIGN_PROGRESS — Rediseño del núcleo conversacional
 
+## Fase 2 — Memoria básica y proyección única
+
+Implementación local completada y verificada. La migración aditiva 043 registra el orden de admisión, la generación y la proyección por conversación. La escritura determinista se integra con la publicación canónica. El control existente permite activar, pausar, corregir y borrar memoria básica. La capa de financiación avanzada conserva las comprobaciones anteriores. La vista visual utiliza el mismo lugar confirmado que la escena y la dirección distingue ánimo, experiencias corroboradas y acuerdos del nivel de producto.
+
+Pasaron 8/8 pruebas finales de fase 2, incluida la novena valoración, la recuperación tras una falla transaccional y una negativa con el máximo vínculo corroborado. En dos tandas de regresión hubo 65/70 y 62/62 aprobadas. Los cinco fallos de la primera tanda se reprodujeron con las fuentes del SHA oficial, cuatro respuestas 202 frente a 200 y un sufijo V incompleto visible. TypeScript y la comprobación del diff finalizaron sin errores. La comparación de los seis recorridos con consentimiento activo, las migraciones y el contrato siguiente se documentan en `docs/redesign/PHASE2_PROJECTION.md`.
+
+La fase 3A queda pendiente. Su primera comprobación será convertir R0-04 en una prueba sobre dos fuentes canónicas, para que una evidencia válida posterior pueda aplicarse sin dar por resuelto un recibo ausente.
+
 ## Fase 1 — Canon, presentación y recuperación
 
 La migración local aditiva `042_chat_turn_presentation.sql` crea un registro por turno publicado y protege sus dos filas canónicas frente a mutaciones. Las oportunidades de foto y audio, los recordatorios y el seguimiento guardan su presentación en la misma transacción que sus efectos comerciales. El replay reconstruye la presentación persistida, y el historial devuelve su texto por separado. Los turnos históricos siguen usando su representación anterior. Se aplicó 042 exclusivamente en SQLite sintético.

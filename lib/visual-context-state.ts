@@ -1,3 +1,5 @@
+import {conversationProjectionInstalled} from './conversation-projection-schema'
+import {readConversationProjection} from './conversation-projection'
 import {createHash} from 'node:crypto'
 import {readMemory,filterRecentMemory,type SQL,type State} from '@/lib/narrative-memory'
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
@@ -6,7 +8,7 @@ import {readChatMessageStyles} from './chat-mode-context'
 import type {ConversationStyle} from './conversation-style'
 type Field={value:Components;sources:number[]}
 type Document={v:1;fields:Partial<Record<Slot,Field>>;evidence?:Record<string,string>}
-export type VisualSnapshot={revision:number;through:number;stamp:string;document:Document;guard?:{epoch:string;revision:number;enabled:number}}
+export type VisualSnapshot={unified?:true;revision:number;through:number;stamp:string;document:Document;guard?:{epoch:string;revision:number;enabled:number}}
 const hash=(s:string)=>createHash('sha256').update(s).digest('hex')
 const stamp=(m:State|null)=>m?hash(m.epoch+'|'+m.revision+'|'+m.enabled+'|'+m.memory.paused):'none'
 const EXPECTED_VISUAL_DDL="CREATE TABLE visual_context_states (\n user_id TEXT NOT NULL,\n character_id INTEGER NOT NULL,\n revision INTEGER NOT NULL DEFAULT 0 CHECK(typeof(revision)='integer' AND revision BETWEEN 0 AND 9007199254740991),\n through_id INTEGER NOT NULL DEFAULT 0 CHECK(typeof(through_id)='integer' AND through_id BETWEEN 0 AND 9007199254740991),\n operation_id TEXT,\n memory_stamp TEXT NOT NULL,\n state_json TEXT NOT NULL DEFAULT '{\"v\":1,\"fields\":{}}'\n CHECK(json_valid(state_json) AND coalesce(json_extract(state_json,'$.v')=1,0) AND length(CAST(state_json AS BLOB))<=4096),\n PRIMARY KEY(user_id,character_id),\n FOREIGN KEY(character_id) REFERENCES user_characters(id) ON DELETE CASCADE,\n FOREIGN KEY(user_id) REFERENCES users(telegram_id) ON DELETE CASCADE\n)"
@@ -22,8 +24,13 @@ export async function visualSchema(db:SQL){
  return true
 }
 export async function readVisualState(db:SQL,owner:string,character:number,m?:State|null):Promise<VisualSnapshot|null>{
- if(!await visualSchema(db))return null
+ const unified=await conversationProjectionInstalled(db)
+ if(!unified&&!await visualSchema(db))return null
  const current=m===undefined?(NARRATIVE_MEMORY_ENABLED?await readMemory(db,owner,character):null):m
+ if(unified){
+  const view=await readConversationProjection(db,current)
+  return {unified:true,revision:view.revision,through:view.sourceId,stamp:stamp(current),document:{v:1,fields:view.visual??{}}}
+ }
  const row=(await db.execute({sql:'SELECT v.* FROM visual_context_states v JOIN user_characters c ON c.id=v.character_id AND c.telegram_id=v.user_id WHERE v.user_id=? AND v.character_id=?',args:[owner,character]})).rows[0]
  if(!row)return {revision:-1,through:0,stamp:stamp(current),document:{v:1,fields:{}},guard:current?{epoch:current.epoch,revision:current.revision,enabled:current.enabled}:undefined}
  if(!Number.isSafeInteger(row.revision)||!Number.isSafeInteger(row.through_id))throw Error('visual_state_invalid')
@@ -96,8 +103,10 @@ export async function applyVisualDelta(db:SQL,owner:string,character:number,oper
 export async function loadVisualPresentation(db:SQL,owner:string,character:number,level:number,gender:string,m?:State|null,style?:ConversationStyle){
  const state=await readVisualState(db,owner,character,m)
  if(!state)return {fields:{},privateScope:undefined,semantic:true}
- const latest=(await db.execute({sql:'SELECT MAX(id) n FROM conversation_history WHERE telegram_id=? AND character_id=?',args:[owner,character]})).rows[0]
- if(Number(latest?.n??0)>state.through)return {fields:{},privateScope:undefined,semantic:true}
+ if(!state.unified){
+  const latest=(await db.execute({sql:'SELECT MAX(id) n FROM conversation_history WHERE telegram_id=? AND character_id=?',args:[owner,character]})).rows[0]
+  if(Number(latest?.n??0)>state.through)return {fields:{},privateScope:undefined,semantic:true}
+ }
  const fields:Partial<Record<Slot,string>>={}
  const styles=style?await readChatMessageStyles(db,owner,character,Object.values(state.document.fields).flatMap(f=>f?.sources??[])):undefined
  for(const slot of VISUAL_SLOTS){const f=state.document.fields[slot];if(f&&(!styles||f.sources.length&&f.sources.every(source=>styles.get(source)===style))){const text=renderVisual(slot,f.value,level,gender);if(text)fields[slot]=text}}

@@ -7,6 +7,8 @@ import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commerc
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,selectNarrativeLength,completionBudget,visibleCharacterBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
+import {readConversationProjection,corroboratedFamiliarity,planInstruction,projectedRelationshipView,type ProjectionVisualChange} from '@/lib/conversation-projection'
+import {conversationProjectionInstalled} from '@/lib/conversation-projection-schema'
 import {commercialTurnContext} from '@/lib/chat-turn-presentation'
 import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,projectImmersiveContext,readChatMoments} from '@/lib/chat-mode-context'
 import {advanceNarrativeScene,emptyNarrativeScene,narrativeSceneInstruction,sceneCues} from '@/lib/immersive-scene-state'
@@ -14,7 +16,7 @@ import {makeSceneReceipt,readNarrativeScene,scenePersistenceAllowed} from '@/lib
 import {prepareLearning,learningReceipt,consolidateLearning,type LearningFrame} from '@/lib/narrative-learning'
 import {learningInstruction,type LearningDelta} from '@/lib/narrative-learning-protocol'
 import {consolidateFeedback} from '@/lib/narrative-feedback'
-import {readVisualState,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
+import {readVisualState,visualSchema,applyVisualDelta,preserveVisualAfterAdditiveLearning,type VisualSnapshot} from '@/lib/visual-context-state'
 import {visualInstruction,validateVisualDelta,visualSceneFromText,visualProtocol,type VisualDelta} from '@/lib/visual-context-protocol'
 import {randomUUID} from 'node:crypto'
 import {COMMERCIAL_INTELLIGENCE_ENABLED,updateCommercialContext} from '@/lib/commercial-context'
@@ -215,6 +217,7 @@ async function bl12_POST(request: Request) {
     }
 
 
+    const unifiedProjection=NARRATIVE_MEMORY_ENABLED&&await conversationProjectionInstalled(db)
     let memoryUnavailable=false
     let memory:State|null=null
     let memoryPrivacy:Awaited<ReturnType<typeof readMemoryPrivacy>>=null
@@ -228,7 +231,7 @@ async function bl12_POST(request: Request) {
 
         penalty:penaltyGems,isVip,vipLimit:VIP_DAILY_MESSAGE_LIMIT,hookGrant:HOOK_MODE_MESSAGES,
         validateNew:NARRATIVE_MEMORY_ENABLED||request_id.startsWith('m1_')?async (tx,advancedMemory)=>{
-          if(NARRATIVE_MEMORY_ENABLED&&advancedMemory){
+          if(NARRATIVE_MEMORY_ENABLED&&(advancedMemory||unifiedProjection)){
             try{memory=await readMemory(tx,tid,character_id);sourceEpoch=memory?.enabled?memory.epoch:null}
             catch{memoryUnavailable=true;if(request_id.startsWith('m1_'))throw Error('memory_admission_unavailable')}
           }else if(NARRATIVE_MEMORY_ENABLED&&!request_id.startsWith('m1_')){
@@ -236,6 +239,7 @@ async function bl12_POST(request: Request) {
           }
           if(request_id.startsWith('m1_')&&(!NARRATIVE_MEMORY_ENABLED||!memory?.enabled||generationOf(request_id)!==memory.epoch))
             throw Object.assign(Error('memory_generation_stale'),{generation:NARRATIVE_MEMORY_ENABLED&&memory?.enabled?memory.epoch:null})
+          if(unifiedProjection&&memory?.enabled&&!memory.memory.paused)return {projectionEpoch:memory.epoch}
         }:undefined})
     }catch(error:any){
       if(error?.message==='memory_generation_stale')return NextResponse.json({error:'memory_generation_stale',protocol:'chat_generation_v1',pre_reservation_rejected:true,retry_safe:true,request_id,generation:error.generation},{status:409})
@@ -271,7 +275,7 @@ async function bl12_POST(request: Request) {
     const resource=await economicProfile(db,tid,isVip),profile=resource.profile
     const historyProfile=advancedMemory||profile==='recurring_free'?profile:'new_free'
     const mode='immersive' as const
-    const historyLimit=policyFor(historyProfile).historyRows
+    const historyLimit=unifiedProjection&&historyProfile==='recurring_free'?8:policyFor(historyProfile).historyRows
     const rawHistory = memoryUnavailable?[]:await getModeChatHistory(db,tid,character_id,mode,historyLimit,true)
     const userMsgCount = await countUserMessages(tid, character_id)
 
@@ -312,7 +316,7 @@ async function bl12_POST(request: Request) {
 
     const isPeakDesire = hadRecentHotReaction || levelUp
 
-    sortedHistory=selectRecentContext(sortedHistory,historyProfile)
+    sortedHistory=selectRecentContext(sortedHistory,historyProfile,unifiedProjection)
     const messages = sortedHistory.map((m: any) => ({
       role: m.role,
       content: immersiveTurnText(m),
@@ -322,7 +326,7 @@ async function bl12_POST(request: Request) {
     const narrativePolicy = resolveContentPolicy(newLevel.level, { latestText: message, history: memory?.enabled?sortedHistory.filter((m:any)=>m.id>memory!.memory.pace_source):sortedHistory, maximumLevel:advancedMemory&&memoryUnavailable?1:undefined, rememberedPreference:memory?.enabled?memory.memory.pace:undefined })
     const personality=composeCharacterPersonality({
       gender:character.gender,archetype:character.archetype,name:character.character_name,
-      language:lang,level:newLevel.level,channel:'immersive',
+      language:lang,level:newLevel.level,channel:'immersive',evidenceDirected:unifiedProjection,
       personalInterests:immersivePersonalInterests(character.gender+'_'+character.archetype,lang),
     })
     const genderRules = buildGenderRules(user.gender, character.gender, lang)
@@ -353,7 +357,7 @@ async function bl12_POST(request: Request) {
     let intensity = getIntensity(nextUserMsgCount, isHookModeAfter, narrativePolicy.effectiveLevel)
     let ceilingSource=narrativePolicy.ceilingSource
     let sceneOrigin:string='unconfirmed'
-    let memoryPrompt=memory?.enabled&&sourceEpoch===memory.epoch?await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):''
+    let memoryPrompt=!unifiedProjection&&memory?.enabled&&!memory.memory.paused&&sourceEpoch===memory.epoch?await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):''
     let commercialSignal:CommercialSignal|undefined
     const audioExplicit=/\b(?:quiero|want|send|mandame|enviame)\b[^.!?]{0,40}\b(?:audio|voice|voz)\b/i.test(message)
     let commercialDiagnostic:CommercialDiagnostic='preflight_blocked'
@@ -401,28 +405,39 @@ async function bl12_POST(request: Request) {
     let rhythmHistory=authorizedModeHistory
     let scenePrivacy:ScenePrivacy|null=memory??memoryPrivacy
     let resumedScene:Awaited<ReturnType<typeof readNarrativeScene>>|undefined
-    const loadScene=async(tx:Parameters<typeof readNarrativeScene>[0],privacy:ScenePrivacy|null)=>{
+    let priorProjection:Awaited<ReturnType<typeof readConversationProjection>>|undefined
+    const loadScene=async(tx:Parameters<typeof readNarrativeScene>[0],privacy:ScenePrivacy|null,full?:State|null)=>{
       scenePrivacy=privacy
+      if(unifiedProjection){
+        const projection=await readConversationProjection(tx,full??null)
+        resumedScene={scene:projection.scene,through:projection.boundary,hasRecords:true,proposal:projection.proposal}
+        priorProjection=projection
+        return
+      }
       if(!natural&&!memoryUnavailable&&rawHistory.length)try{
         resumedScene=await readNarrativeScene(tx,tid,character_id,privacy)
       }catch{/* History and the current turn remain available if optional continuity cannot be read. */}
     }
     try{
 
-      if(advancedMemory){
-        const admitted=await admitMemoryProvider(db,memory,async (tx,current)=>{try{relationship=await readRelationship(tx,tid,character_id,currentUserMsgCount,current)}catch{relationship=null}if(current||!memory)await loadScene(tx,current);return beginChatProvider(tx,operation!)},{user_id:tid,character_id})
+      if(advancedMemory||unifiedProjection){
+        const admitted=await admitMemoryProvider(db,memory,async (tx,current)=>{
+          if(!unifiedProjection)try{relationship=await readRelationship(tx,tid,character_id,currentUserMsgCount,current)}catch{relationship=null}
+          if(current||!memory)await loadScene(tx,current,current?.epoch===sourceEpoch?current:null)
+          return beginChatProvider(tx,operation!)
+        },{user_id:tid,character_id})
         started=admitted.started
         if(!admitted.useMemory&&(memory?(memory.enabled===1||!admitted.current||admitted.current.revision!==memory.revision):!!admitted.current)){
           batch=null;memory=admitted.current
           if(memory){
             rhythmHistory=filterRecentMemory(memory,rawHistory).sort((a:any,b:any)=>(a.id||0)-(b.id||0))
-            const fresh=selectRecentContext(rhythmHistory,historyProfile)
+            const fresh=selectRecentContext(rhythmHistory,historyProfile,unifiedProjection)
             sortedHistory=fresh
             messages.splice(0,messages.length,...fresh.map((m:any)=>({role:m.role,content:immersiveTurnText(m)})),{role:'user',content:message})
             const policy=resolveContentPolicy(newLevel.level,{latestText:message,history:fresh.filter((m:any)=>m.id>memory!.memory.pace_source),rememberedPreference:memory.enabled?memory.memory.pace:undefined})
             intensity=getIntensity(nextUserMsgCount,isHookModeAfter,policy.effectiveLevel)
             ceilingSource=policy.ceilingSource
-            memoryPrompt=memory.enabled?await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):''
+            memoryPrompt=!unifiedProjection&&memory.enabled&&!memory.memory.paused?await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile):''
           }else{
             sortedHistory=[]
             rhythmHistory=[]
@@ -450,27 +465,35 @@ async function bl12_POST(request: Request) {
 
       // Project only after the memory admission check, using the same authorized rows.
       contextRows=providerHistory=sortedHistory
+      if(unifiedProjection&&memory?.enabled&&!memory.memory.paused&&memory.epoch===sourceEpoch){
+        const plan=priorProjection?.plan
+        memoryPrompt=await modeMemoryText(db,tid,character_id,mode,memory.memory,message,profile,{
+          advanced:advancedMemory,settledPlanSource:plan?.status==='fulfilled'||plan?.status==='cancelled'?plan.source:undefined,
+        })
+      }
       let turnContext=turnCommercialPrompt+(memoryPrompt?'\n'+memoryPrompt:'')+(languageContext.instruction?'\n'+languageContext.instruction:'')
       if(!natural&&/\b(?:regalos?|obsequios?|gifts?|outfits?|atuendos?)\b/i.test(message))try{
         const {confirmedOutfitGiftContext}=await import('@/lib/gift-events')
         turnContext+=await confirmedOutfitGiftContext(db,{userId:tid,characterId:character_id},message,lang)
       }catch{/* An unavailable gift record never becomes a delivery claim. */}
        if(advancedMemory)try{learningFrame=await prepareLearning(db,memory,message,providerHistory,currentUserMsgCount,profile,mode);}catch{/* Optional extraction never causes another provider attempt. */}
-       if(advancedMemory)try{visualSnapshot=await readVisualState(db,tid,character_id,memory)}catch{/* Optional context never prevents ordinary chat. */}
+       if(advancedMemory)try{
+        if(!unifiedProjection||await visualSchema(db))visualSnapshot=await readVisualState(db,tid,character_id,memory)
+       }catch{/* Optional context never prevents ordinary chat. */}
       // Consent/source filtering may have changed during admission; validate F only against the actual authorized turns.
       if(sensitiveCommercialContext(messages)){fNonce=undefined;commercialBlock='policy';if(fFrame)fFrame={...fFrame,eligible:false}}
       const localPhotoSignal=!natural&&!audioExplicit&&COMMERCIAL_INTELLIGENCE_ENABLED&&fFrame?.eligible&&photosReady
         ?explicitPhotoSignal(messages):undefined
       if(localPhotoSignal)fNonce=undefined
       let previousScene=resumedScene?.scene??emptyNarrativeScene()
-      if(!natural&&!memoryUnavailable&&scenePersistenceAllowed(scenePrivacy)&&!resumedScene?.hasRecords){
+      if(!unifiedProjection&&!natural&&!memoryUnavailable&&scenePersistenceAllowed(scenePrivacy)&&!resumedScene?.hasRecords){
         // Published turns before deployment have no receipt. Reuse only the already authorized history.
         const original=new Map(rawHistory.map(row=>[row.id,row.content]))
         for(const row of rhythmHistory)if(row.role==='user'&&row.id>(scenePrivacy?.memory.feedbackFloor??0)&&original.get(row.id)===row.content)
           previousScene=advanceNarrativeScene(previousScene,sceneCues(row.content,'user')).scene
       }
       const liveScene=advanceNarrativeScene(previousScene,sceneCues(message,'user'),resumedScene?.proposal?.text)
-      if(!natural)turnContext+=narrativeSceneInstruction(liveScene.scene)
+      if(!natural)turnContext+=narrativeSceneInstruction(liveScene.scene)+planInstruction(priorProjection?.plan)
       const projection=projectImmersiveContext(messages,natural?undefined:liveScene.scene)
       sceneOrigin=projection.sceneOrigin
       providerMessages.splice(0,providerMessages.length,...projection.messages)
@@ -491,6 +514,14 @@ async function bl12_POST(request: Request) {
         ?{...(compatible?visualContext:{}),scene:{base:visualScene}}
         :{}
       let directorRelation:{emotion:string;familiarity:number}|null=null
+      if(unifiedProjection&&memory?.enabled&&memory.epoch===sourceEpoch&&!memory.memory.paused){
+        const bond=await corroboratedFamiliarity(db,memory).catch(()=>({familiarity:0,shared:0,agreements:0}))
+        const mood=changedThisTurn?undefined:priorProjection?.mood
+        const view=projectedRelationshipView(mood,bond.familiarity)
+        directorRelation=view
+        turnContext+=relationshipInstruction(view,!!visualSnapshot)
+        if(bond.shared||bond.agreements)turnContext+='\nCorroborated shared experiences: '+bond.shared+'. Reciprocated agreements: '+bond.agreements+'. Use these as conversation history. A refusal or limit always governs this turn.'
+      }
       if(relationship)try{
         const view=await modeRelationshipContext(db,tid,character_id,mode,relationship,true)
         const mood=moments?.emotion
@@ -502,7 +533,7 @@ async function bl12_POST(request: Request) {
       const directionContext={
         seed:operation.id,language:lang,message,history:providerMessages.slice(0,-1),
         personality:CHARACTER_PERSONALITIES[character.gender+'_'+character.archetype][lang].identity,
-        stageProgress:immersiveFamiliarity(newLevel.level,nextUserMsgCount),
+        stageProgress:unifiedProjection?Math.min(100,(directorRelation?.familiarity??0)*30):immersiveFamiliarity(newLevel.level,nextUserMsgCount),
         familiarity:directorRelation?.familiarity??0,mood:directorRelation?.emotion,
         establishedScene:!!(liveScene.scene.location||liveScene.scene.activity||liveScene.scene.events.length),
         changedScene:changedThisTurn,recall:asksForChatMemory(message),
@@ -511,8 +542,8 @@ async function bl12_POST(request: Request) {
       if(direction)turnContext+=immersiveDirectionInstruction(directionContext,direction)
       const length=selectNarrativeLength({...directionContext,initiative:direction?.initiative})
       const resources:ChatResourceOptions={profile,maxVisibleChars:visibleCharacterBudget(profile,length),
-        maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot,R:!!relationship},length),onUsage:value=>{usage=value}}
-      const basePrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt,nextUserMsgCount,visualSnapshot?visualProtocol:'')
+        maxTokens:completionBudget(profile,{D:!!learningFrame,F:!!fNonce,V:!!visualSnapshot,R:!!relationship||unifiedProjection&&!!visualSnapshot&&!!memory?.enabled},length),onUsage:value=>{usage=value}}
+      const basePrompt=buildSystemPrompt(lang,intensity,newLevel.level,characterPrompt,nextUserMsgCount,visualSnapshot?visualProtocol:'',unifiedProjection)
       const systemPrompt=withResponseBudget(basePrompt,profile,lang,length)+turnContext+
         (learningFrame?learningInstruction(learningFrame.nonce,learningFrame.sources):'')
        const mediaInstruction=fNonce?fInstruction(fNonce,true,fHints)+
@@ -588,14 +619,25 @@ async function bl12_POST(request: Request) {
       const saved=await getChatOperation(db,tid,request_id)
       return NextResponse.json(saved?chatOperationBody(saved):{status:'pending',review_required:true},{status:202})
     }
-    const modeMoment=memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
+    const projectionVisual:ProjectionVisualChange[]=unifiedProjection&&advancedMemory&&visualDelta&&validateVisualDelta(visualDelta,providerMessages,responseText)
+      ?visualDelta.ops.flatMap(change=>{
+        const index=change.source.turn
+        if(!['character','both'].includes(change.subject)||change.time!=='current'||index<providerMessages.length-1)return []
+        const role=index===providerMessages.length?'assistant':'user'
+        const original=role==='assistant'?responseText:message
+        const projected=role==='assistant'?responseText:providerMessages[index]?.content
+        const span=projected===undefined?undefined:originalChatSpan(change.source,projected,original)
+        return span?[{slot:change.slot,value:change.negated?null:change.value,role,start:span.start,end:span.end}]:[]
+      }):[]
+    const modeMoment=!unifiedProjection&&memory?.enabled&&!memory.memory.paused?captureChatMoment(responseText,providerMessages.length,mode,relationshipDelta,visualDelta):undefined
     const traceCommercial=natural
       ? !!fNonce||photoIntent!=='none'||commercialBlock!==undefined
       : !!fNonce||photoIntent!=='none'||audioExplicit||spontaneousScene&&commercialBlock!==undefined||commercialBlock!=='cooldown'&&commercialBlock!==undefined
     await storeChatResponse(db,operation,responseText,{
       ...(traceCommercial?{commercial_diagnostic:{code:commercialDiagnostic==='offer_unavailable'&&commercialSignal?'pending':commercialDiagnostic,reason:commercialBlock}}:{}),
       mode_moment:modeMoment,
-      narrative_scene:!natural&&NARRATIVE_MEMORY_ENABLED&&!memoryUnavailable?makeSceneReceipt(message,responseText,scenePrivacy,resumedScene?.proposal):undefined,
+      conversation_projection:unifiedProjection&&sourceEpoch?{advanced:advancedMemory,visual:projectionVisual,mood:relationshipDelta}:undefined,
+      narrative_scene:!natural&&NARRATIVE_MEMORY_ENABLED&&!memoryUnavailable&&(!unifiedProjection||!!sourceEpoch)?makeSceneReceipt(message,responseText,scenePrivacy,resumedScene?.proposal):undefined,
       is_vip:isVip,vip_daily_limit:isVip?VIP_DAILY_MESSAGE_LIMIT:undefined,
       is_hook_mode:isHookModeAfter,intensity,level:newLevel.level,level_up:levelUp,
       learning:learningReceipt(learningFrame,learningDelta,undefined,learningFailure),text_usage:usage,resource_policy:{version:RESOURCE_VERSION,profile,evidence:resource.evidence,ceiling_source:ceilingSource,scene_origin:sceneOrigin},
@@ -606,7 +648,7 @@ async function bl12_POST(request: Request) {
 
 
     await afterPublishedMemory(async()=>{
-      if(!visualSnapshot||!visualDelta||!validateVisualDelta(visualDelta,providerMessages,responseText))return
+      if(unifiedProjection||!visualSnapshot||!visualDelta||!validateVisualDelta(visualDelta,providerMessages,responseText))return
       const evidence=contextRows.map(({id,role,content})=>({id:Number(id),role,content}))
       evidence.push({id:Number(published.user_message_id),role:'user',content:message})
       evidence.push({id:Number(published.assistant_message_id),role:'assistant',content:responseText})
@@ -621,10 +663,10 @@ async function bl12_POST(request: Request) {
     })
     if(relationship)await afterPublishedMemory(()=>applyRelationship(db,relationship!,operation!.id,relationshipDelta,providerMessages,responseText))
     let learnedState:State|undefined
-    if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message,responseText);if(r.changed&&'state' in r)learnedState=r.state})
-    if(advancedMemory)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
-    if(memory&&learnedState&&visualSnapshot)await afterPublishedMemory(()=>preserveVisualAfterAdditiveLearning(db,memory!,learnedState!))
-    await afterPublishedMemory(async()=>{
+    if(advancedMemory&&!unifiedProjection)await afterPublishedMemory(async()=>{const r=await consolidateLearning(db,tid,character_id,published.id,profile,nextUserMsgCount,message,responseText);if(r.changed&&'state' in r)learnedState=r.state})
+    if(advancedMemory&&!unifiedProjection)await afterPublishedMemory(async()=>{const r=await consolidateFeedback(db,tid,character_id,profile,nextUserMsgCount);if(r?.changed)learnedState=r.state})
+    if(!unifiedProjection&&memory&&learnedState&&visualSnapshot)await afterPublishedMemory(()=>preserveVisualAfterAdditiveLearning(db,memory!,learnedState!))
+    if(!unifiedProjection)await afterPublishedMemory(async()=>{
       const pace=preference(message)
       if(sourceEpoch&&pace)await persistPace(db,tid,character_id,sourceEpoch,published.user_message_id!,pace==='reset'?'usual':pace)
     })

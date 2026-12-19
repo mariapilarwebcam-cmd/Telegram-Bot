@@ -2,6 +2,7 @@ import {acquiredMessageUnits,reserveAcquiredMessages} from './acquired-messages'
 import {recoveryInstalled,one as recoveryOne} from './operational-recovery-schema'
 import {onboardingState} from './onboarding-state'
 import {effectiveConversationStyle,type ConversationStyle} from './conversation-style'
+import {applyConversationPublication} from './conversation-projection'
 import {validatedBubbles} from './chat-history-presentation'
 import {actionableCommercialOffer,chatTurnPresentationInstalled,commercialTurnFields,readChatTurnPresentation} from './chat-turn-presentation'
 import { isVipArchetype } from './constants'
@@ -60,7 +61,7 @@ export async function chatVipUsage(db:ChatSQL,owner:string):Promise<number>{
  return used
 }
 export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:string;characterId:number;message:string;penalty:number;
- isVip:boolean;vipLimit:number;hookGrant:number;validateNew?:(tx:ChatSQL,advancedMemory:boolean)=>Promise<void>}){
+ isVip:boolean;vipLimit:number;hookGrant:number;validateNew?:(tx:ChatSQL,advancedMemory:boolean)=>Promise<void|{projectionEpoch:string}>}){
  await chatSchemaReady(db)
  return write(db,async tx=>{
   const intent=chatIntent(input.characterId,input.message,input.penalty)
@@ -116,7 +117,7 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
   const acquiredDebit=mode==='bonus'||mode==='vip_bonus'?Math.min(acquired,units):0
   // Paid access follows this reservation's funding. A pass or hook never borrows a balance it leaves unused.
   const advancedMemory=Boolean(vip)||acquiredDebit>0
-  if(input.validateNew)await input.validateNew(tx,advancedMemory)
+  const admission=await input.validateNew?.(tx,advancedMemory)
   const id=randomUUID(),slots=Number((await one(tx,'SELECT CASE WHEN LENGTH(?)>600 THEN 2 ELSE 1 END AS slots',[input.message])).slots)
   await tx.execute({sql:`INSERT INTO chat_operations(id,user_id,request_id,character_id,intent_hash,message,penalty,history_slots,mode,units,pass_id,hook_grant,conversation_style)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,args:[id,input.owner,input.requestId,input.characterId,intent,input.message,input.penalty,slots,mode,units,passId,mode==='hook_initial'?input.hookGrant:0,effectiveConversationStyle(user.conversation_style)]})
@@ -124,6 +125,7 @@ export async function reserveChat(db:ChatSQL,input:{owner:string;requestId:strin
    VALUES(?,?,?,?,?)`,args:[input.owner,-units,mode==='vip_bonus'?'message_vip_overflow':'message',
     input.penalty?'Mensaje + recargo por longitud':'Mensaje de chat','chat:'+id+':debit']})
   await reserveAcquiredMessages(tx,id,acquiredDebit,hookUnits)
+  if(admission)await tx.execute({sql:'INSERT INTO conversation_projection_admissions(operation_id,epoch) VALUES(?,?)',args:[id,admission.projectionEpoch]})
   return {operation:(await getChatOperation(tx,input.owner,input.requestId))!,replay:false,advancedMemory}
  })
 }
@@ -203,7 +205,7 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   const used=await chatVipUsage(tx,saved.user_id)
   const pass=saved.mode==='pass'?await one(tx,'SELECT messages_used FROM message_passes WHERE id=? AND user_id=?',[saved.pass_id,saved.user_id]):null
   const count=await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])
-  const {learning:_learning,text_usage:_usage,resource_policy:_resource,display_bubbles:_bubbles,mode_moment:_moment,...publicMetadata}=metadata
+  const {learning:_learning,text_usage:_usage,resource_policy:_resource,display_bubbles:_bubbles,mode_moment:_moment,conversation_projection:_projection,...publicMetadata}=metadata
   delete publicMetadata.narrative_scene
   const body={...publicMetadata,...(bubbles?{display_bubbles:bubbles}:{}),conversation_style:saved.conversation_style,response:responseText,user_message_id:ids[0],assistant_message_id:ids[1],
    remaining_gems:Number(user?.gems||0),remaining_bonus_gems:Number(user?.bonus_gems||0),
@@ -212,6 +214,14 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
    vip_messages_today:metadata.is_vip?used:undefined,vip_remaining:metadata.is_vip?Math.max(0,Number(metadata.vip_daily_limit)-used):undefined,
    total_user_messages:Number(count.n),operation_id:saved.id,request_id:saved.request_id}
   await tx.execute({sql:'UPDATE chat_operations SET result_json=? WHERE id=?',args:[JSON.stringify(body),saved.id]})
+  if(metadata.conversation_projection&&metadata.narrative_epoch&&saved.conversation_style==='immersive'){
+   // A failed projection write leaves the saved response ready for idempotent publication recovery.
+   const applied=await applyConversationPublication(tx,{operation:saved.id,owner:saved.user_id,character:saved.character_id,
+    epoch:metadata.narrative_epoch,userId:ids[0],assistantId:ids[1],user:saved.message,assistant:responseText!,
+    profile:metadata.resource_policy.profile,count:Number(count.n),advanced:metadata.conversation_projection.advanced===true,
+    visual:metadata.conversation_projection.visual,mood:metadata.conversation_projection.mood})
+   await tx.execute({sql:"UPDATE conversation_projection_admissions SET disposition=? WHERE operation_id=? AND disposition='pending'",args:[applied?'applied':'stale',saved.id]})
+  }
   return (await getChatOperation(tx,saved.user_id,saved.request_id))!
  })
 }

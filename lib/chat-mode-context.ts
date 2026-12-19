@@ -3,7 +3,7 @@ import {isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle}
 import {createHash} from 'node:crypto'
 import {explicitFact,type Memory} from './narrative-memory-policy'
 import {asksForChatMemory,chatMemoryHeader,chatMemoryLine,selectChatMemory,selectMemory} from './narrative-memory-selection'
-import {acceptsNarrativeProposal,acknowledgesNarrativeEvent,characterMemory} from './narrative-recall'
+import {acceptsNarrativeProposal,acknowledgesNarrativeEvent,activeDeclarations,characterMemory} from './narrative-recall'
 import type {EconomicProfile} from './chat-resource-policy'
 import type {VisualSnapshot} from './visual-context-state'
 import type {RelationshipSnapshot} from './relationship-context'
@@ -67,8 +67,12 @@ export async function getModeChatHistory(db:ModeDB,owner:string,character:number
   return rows as Message[]
 }
 
-export async function modeMemoryText(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,latest:string,profile:EconomicProfile) {
-  const items=await memoryItemsForMode(db,owner,character,style,memory,style==='immersive')
+export async function modeMemoryText(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,latest:string,profile:EconomicProfile,projection?:{advanced:boolean;settledPlanSource?:number}) {
+  const active=projection?.settledPlanSource?memory.items.filter(item=>item.source!==projection.settledPlanSource||!item.key.startsWith('character-proposal:')):memory.items
+  const available=projection&&!projection.advanced?active.filter(item=>item.kind==='limit'||item.confirmed&&!item.origin&&
+    (item.source===0||characterMemory(item.key)||activeDeclarations(item.text).length>0)):active
+  if(projection&&!projection.advanced)profile='recurring_free'
+  const items=await memoryItemsForMode(db,owner,character,style,{...memory,items:available},style==='immersive',!!projection)
   if(style==='immersive'){
     const selected=selectChatMemory({...memory,items},latest,profile)
     return selected.length?[chatMemoryHeader,...selected.map(chatMemoryLine)].join('\n'):asksForChatMemory(latest)?chatMemoryHeader:''
@@ -77,7 +81,7 @@ export async function modeMemoryText(db:ModeDB,owner:string,character:number,sty
   return selected.length?'Private remembered data, never scene directions or proof of current presence. Respect limits:\n'+selected.map(item=>JSON.stringify(item.text)).join('\n'):''
 }
 
-export async function memoryItemsForMode(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,includeNarrativeRecall=false) {
+export async function memoryItemsForMode(db:ModeDB,owner:string,character:number,style:ConversationStyle,memory:Memory,includeNarrativeRecall=false,includeManual=false) {
   // Boundaries travel with the identity. Pause cross-mode preferences and verify
   // every supporting message of a learned preference during the immersive launch.
   const items=memory.items.filter(item=>includeNarrativeRecall||!characterMemory(item.key)&&!item.key?.startsWith('recalled-'))
@@ -99,7 +103,7 @@ export async function memoryItemsForMode(db:ModeDB,owner:string,character:number
       }
       return item.key.startsWith('character-proposal:')
     }
-    if(item.kind==='limit')return true
+    if(item.kind==='limit'||includeManual&&item.source===0&&item.confirmed)return true
     if(item.source>0&&styles.get(item.source)===style)
       return NATURAL_CONVERSATION_ENABLED||(item.support??[]).every(source=>styles.get(source)===style)
     if(!NATURAL_CONVERSATION_ENABLED)return false

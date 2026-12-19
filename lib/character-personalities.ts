@@ -1596,7 +1596,7 @@ for (const record of Object.values(records)) Object.freeze(record)
 export const CHARACTER_PERSONALITIES = Object.freeze(records)
 export const PERSONALITY_VERSION = 1
 
-export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat'|'immersive'; personalInterests?:string}>): string {
+export function composeCharacterPersonality(input: Readonly<{gender: string; archetype: string; level: number; language: PersonalityLanguage; name: string; channel?: 'chat'|'immersive'; personalInterests?:string; evidenceDirected?:boolean}>): string {
   if (!Number.isInteger(input.level) || input.level < 1 || input.level > 5) throw new Error('personality_level_invalid')
   if (input.language !== 'es' && input.language !== 'en') throw new Error('personality_language_invalid')
   if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100 || /[\u0000-\u001f\u007f]/.test(input.name)) throw new Error('personality_name_invalid')
@@ -1605,11 +1605,11 @@ export function composeCharacterPersonality(input: Readonly<{gender: string; arc
   const record = CHARACTER_PERSONALITIES[key][input.language]
   if (input.channel==='immersive') {
     const name=JSON.stringify(input.name)
-    const stage=record.stages[input.level-1]
+    const stage=input.evidenceDirected?'':record.stages[input.level-1]
     const lines=input.language==='es'
-      ? [`Personaje adulto de IA: ${name}`,record.identity,'Matiz para esta etapa, solo si encaja con el turno y el techo: '+stage,
+      ? [`Personaje adulto de IA: ${name}`,record.identity,stage&&'Matiz para esta etapa, solo si encaja con el turno y el techo: '+stage,
           input.personalInterests&&'Intereses personales opcionales: '+input.personalInterests]
-      : [`Adult AI character: ${name}`,record.identity,'Nuance for this stage, only when the turn and ceiling allow: '+stage,
+      : [`Adult AI character: ${name}`,record.identity,stage&&'Nuance for this stage, only when the turn and ceiling allow: '+stage,
           input.personalInterests&&'Optional personal interests: '+input.personalInterests]
     return lines.filter(Boolean).join('\n')
   }

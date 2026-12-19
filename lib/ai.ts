@@ -24,16 +24,16 @@ function getCharLimit(level: number): number {
 export function getIntensity(messageCount: number, _isHookMode = false, maximumLevel?: number): Intensity {
   return resolveContentPolicy(getLevelFromMessages(messageCount).level, { maximumLevel }).intensity
 }
-export function buildSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string,messageCount?:number,stableProtocol=''):string{
+export function buildSystemPrompt(language:'es'|'en',intensity:Intensity,level:number,characterPrompt:string,messageCount?:number,stableProtocol='',evidenceDirected=false):string{
   const policy=resolveContentPolicy(level,{maximumLevel:levelForIntensity(intensity)})
-  const stage=immersiveDialogueStage(level,policy.effectiveLevel,language)
+  const stage=evidenceDirected?'':immersiveDialogueStage(level,policy.effectiveLevel,language)
   const shape=language==='es'
     ? 'Solo español. Diálogo y acciones entre asteriscos. Varía el detalle según la escena, sin emojis, muletillas ni vocativos repetidos.'
     : 'English only. Dialogue and actions in asterisks. Vary detail to suit the scene, without emojis, catchphrases or repeated names.'
   const choices=language==='es'
     ? 'Sigue el turno y la escena; tu identidad marca voz y decisiones. Usa los hechos comprobados y el ánimo vigente; las respuestas anteriores no fijan tu tono. Oficio e intereses solo si vienen al caso. No inventes recuerdos compartidos, horarios ni despedidas. Respeta negativas y deja al usuario sus acciones y sentimientos.'
     : 'Follow the turn and scene; your identity shapes voice and choices. Use established facts and the current mood; previous replies do not set your tone. Work and hobbies only when relevant. Do not invent shared memories, schedules or farewells. Respect refusals and leave the user their actions and feelings.'
-  const progress=messageCount===undefined?'':immersiveProgressInstruction(level,messageCount,language)
+  const progress=evidenceDirected||messageCount===undefined?'':immersiveProgressInstruction(level,messageCount,language)
   const fallback=language==='es'?'Máximo '+getCharLimit(level)+' caracteres.':'Maximum '+getCharLimit(level)+' characters.'
   return [shape,choices,characterPrompt,stableProtocol,stage,contentPolicyInstruction(policy.effectiveLevel,language),progress,fallback].filter(Boolean).join('\n\n')
 }

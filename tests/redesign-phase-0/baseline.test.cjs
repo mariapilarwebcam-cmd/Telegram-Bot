@@ -14,14 +14,15 @@ test('phase 0 baseline reproduces the six real-route synthetic conversations and
 
   const historical = structuredClone(captured)
   for (const item of historical.cases) {
-    // Migration 042 adds one linked row and one serialized finalization per turn.
+    // Include 042 overhead and the optional 043 discovery reads while this fixture uses 042 alone.
+    const addedReads = item.advanced_memory ? 6 : 5
     for (const turn of item.turns) {
-      turn.sql.reads -= 4
+      turn.sql.reads -= addedReads
       turn.sql.writes -= 1
       turn.sql.transactions -= 1
       turn.sql.commits -= 1
     }
-    item.totals.sql_reads -= 4 * item.turns.length
+    item.totals.sql_reads -= addedReads * item.turns.length
     item.totals.sql_writes -= item.turns.length
     item.totals.sql_transactions -= item.turns.length
   }

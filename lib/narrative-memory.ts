@@ -1,7 +1,7 @@
 import {RESOURCE_LIMITS} from './chat-resource-policy'
 import {narrativeSchema} from './narrative-memory-schema'
 import {randomBytes,randomUUID,createHmac} from 'node:crypto'
-import {emptyMemory,validMemory,explicitFact,normalize,bytes,sensitive,safeSource,admissibleMemoryText,conceptKeys,conceptSpans,type Memory,type Fact,generationOf} from './narrative-memory-policy'
+import {emptyMemory,validMemory,explicitFact,normalize,preferenceScope,bytes,sensitive,safeSource,admissibleMemoryText,conceptKeys,conceptSpans,type Memory,type Fact,generationOf} from './narrative-memory-policy'
 import {verifyDelta,type Source,type Delta} from './narrative-memory-protocol'
 export interface SQL {execute(input:any):Promise<any>}
 export type State={user_id:string;character_id:number;epoch:string;revision:number;enabled:number;cursor:number;next_check_count:number;salt:string;memory_json:string;work_json:string|null;memory:Memory}
@@ -50,8 +50,13 @@ export async function saveMemory(db:SQL,s:State,memory:Memory,options:{cursor?:n
  if(r.rows.length!==1)throw Error('memory_conflict')
  return {...s,...options,memory,memory_json:text,work_json:work,revision:s.revision+1,next_check_count:options.next??s.next_check_count,epoch:options.epoch??s.epoch,enabled:options.enabled??s.enabled}
 }
-export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:number;jsonBytes:number}){
+export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:number;jsonBytes:number},unified=false){
  const m=structuredClone(s.memory)
+ if(action.type==='pause'&&unified){
+  if(typeof action.value!=='boolean'||!s.enabled)throw Error('memory_invalid')
+  m.paused=action.value
+  return saveMemory(db,s,m,{work:null,epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))})
+ }
  if(action.type==='clear'){await (await import('./relationship-context')).forgetRelationship(db,s);const floor=await checkHistory(db);await (await import('./narrative-feedback')).clearIndividualLearning(db,s);return saveMemory(db,s,{...emptyMemory(),feedbackFloor:floor},{cursor:Math.max(s.cursor,floor),work:null,epoch:randomBytes(16).toString('hex')})}
  if(action.type==='enabled'){
   await (await import('./relationship-context')).forgetRelationship(db,s)
@@ -61,8 +66,11 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
  }
 
  if(action.type==='add'){
-  if(!admissibleMemoryText(action.text)||m.items.length>=RESOURCE_LIMITS.maxFacts)throw Error('memory_invalid')
-  const explicit=explicitFact(action.text),key=conceptKeys(action.text)[0]??normalize(action.text)
+  if(!admissibleMemoryText(action.text))throw Error('memory_invalid')
+  const explicit=explicitFact(action.text)
+  const key=unified&&explicit?.kind==='preference'?preferenceScope(explicit.key):conceptKeys(action.text)[0]??normalize(action.text)
+  if(unified&&explicit?.kind==='preference')m.items=m.items.filter(item=>item.kind!=='preference'||preferenceScope(item.key)!==key)
+  if(m.items.length>=RESOURCE_LIMITS.maxFacts)throw Error('memory_invalid')
   if(!explicit?.important&&budget&&m.items.length>=budget.items)throw Error('memory_capacity')
   m.suppressed=m.suppressed.filter(h=>!conceptDigests(s,action.text,key).includes(h))
   m.items.push({id:randomUUID(),kind:explicit?.kind??'fact',text:action.text,key,source:0,start:0,end:action.text.length,confirmed:true,since:await checkHistory(db)})
@@ -76,7 +84,7 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   m.paused=false
   await (await import('./narrative-feedback')).clearIndividualLearning(db,s,item.key)
   const keys=conceptDigests(s,item.text,item.key)
-  if(!conceptKeys(item.text).length&&item.source>0&&item.origin!=='feedback'){
+  if((unified||!conceptKeys(item.text).length)&&item.source>0&&item.origin!=='feedback'){
    m.forgotten??=[]
    if(m.forgotten.length<32)m.forgotten.push({source:item.source,start:item.start,end:item.end})
    else{m.paused=true;await saveMemory(db,s,m,{work:null});throw Error('memory_privacy_capacity')}
@@ -86,7 +94,10 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   m.items=m.items.filter(f=>f.id!==item.id&&!conceptDigests(s,f.text,f.key).some(key=>keys.includes(key)))
   if(action.type==='correct'){
    if(!admissibleMemoryText(action.text))throw Error('memory_invalid')
-   const f={...item,key:conceptKeys(action.text)[0]??normalize(action.text),text:action.text,confirmed:true,source:0,start:0,end:action.text.length}
+   const declared=explicitFact(action.text)
+   const key=unified&&declared?.kind==='preference'?preferenceScope(declared.key):conceptKeys(action.text)[0]??normalize(action.text)
+   if(unified&&declared?.kind==='preference')m.items=m.items.filter(f=>f.kind!=='preference'||preferenceScope(f.key)!==key)
+   const f={...item,key,text:action.text,confirmed:true,source:0,start:0,end:action.text.length}
    delete f.origin;delete f.support;delete f.until;f.since=await checkHistory(db)
    // Explicit user correction, never take a new key from the client.
    m.items.push(f)
@@ -96,7 +107,8 @@ export async function mutateMemory(db:SQL,s:State,action:any,budget?:{items:numb
   if(suppressed(s,item.text,item.key,item.source))throw Error('memory_suppressed')
   item.confirmed=true
  }else throw Error('memory_action_invalid')
- return saveMemory(db,s,m,{work:null})
+ const privacyChange=unified&&(action.type==='correct'||action.type==='forget')
+ return saveMemory(db,s,m,{work:null,...(privacyChange?{epoch:randomBytes(16).toString('hex'),cursor:Math.max(s.cursor,await checkHistory(db))}:{})})
 }
 export type Batch={state:State;sources:Source[];nonce:string;count:number}
 export async function prepareBatch(db:SQL,s:State,count:number):Promise<Batch|null>{

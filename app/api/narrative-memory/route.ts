@@ -3,15 +3,17 @@ import {economicProfile,policyFor,RESOURCE_LIMITS} from '@/lib/chat-resource-pol
 import {withPrivateRoute} from '@/lib/private-route'
 import {NARRATIVE_MEMORY_ENABLED} from '@/lib/narrative-memory-policy'
 import {db} from '@/lib/turso'
+import {conversationProjectionInstalled} from '@/lib/conversation-projection-schema'
 import {readMemory,createMemory,mutateMemory} from '@/lib/narrative-memory'
 async function read(request:Request){
  if(!NARRATIVE_MEMORY_ENABLED)return Response.json({available:false,generation:null})
  const character=Number(new URL(request.url).searchParams.get('character_id')),owner=request.headers.get('x-telegram-id-validated')!
  if(!Number.isSafeInteger(character)||character<1)return Response.json({error:'invalid_character'}, {status:400})
+ const basic=await conversationProjectionInstalled(db)
  const eligible=await advancedMemoryAllowed(db,owner)
  const generationOnly=new URL(request.url).searchParams.get('generation_only')==='1'
- const s=eligible||!generationOnly?await readMemory(db,owner,character):null
- return Response.json({available:true,eligible,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items:s.memory.items,paused:s.memory.paused}:null,generation:eligible&&s?.enabled?s.epoch:null})
+ const s=basic||eligible||!generationOnly?await readMemory(db,owner,character):null
+ return Response.json({available:true,basic,eligible,state:s?{epoch:s.epoch,revision:s.revision,enabled:!!s.enabled,items:s.memory.items,paused:s.memory.paused}:null,generation:(basic||eligible)&&s?.enabled&&!s.memory.paused?s.epoch:null})
 }
 async function write(request:Request){
  if(!NARRATIVE_MEMORY_ENABLED)return Response.json({error:'memory_disabled'}, {status:409})
@@ -20,16 +22,18 @@ async function write(request:Request){
   if(!Number.isSafeInteger(b.character_id)||b.character_id<1)return Response.json({error:'invalid_character'},{status:400})
   const tx=await db.transaction('write')
   try{
+   const basic=await conversationProjectionInstalled(tx)
    const reducing=b.type==='forget'||b.type==='clear'||b.type==='enabled'&&b.value===false
-   if(!reducing&&!await advancedMemoryAllowed(tx,owner)){
+   if(!basic&&!reducing&&!await advancedMemoryAllowed(tx,owner)){
     await tx.rollback()
     return Response.json({error:'memory_entitlement_required'},{status:403})
    }
    let s=await readMemory(tx,owner,b.character_id)
    if(!s){if(b.type!=='enabled'||b.value!==true||b.revision!==null)throw Error('memory_conflict');s=await createMemory(tx,owner,b.character_id)}
    else if(b.epoch!==s.epoch||b.revision!==s.revision)throw Error('memory_conflict')
-   const profile=b.type==='add'?policyFor((await economicProfile(tx,owner,false)).profile):undefined
-   const next=await mutateMemory(tx,s,b,profile?{items:profile.items,jsonBytes:Math.min(RESOURCE_LIMITS.memoryJSON,profile.memoryBytes-RESOURCE_LIMITS.memoryOperationalReserve)}:undefined);await tx.commit()
+   const advanced=b.type==='add'&&await advancedMemoryAllowed(tx,owner)
+   const profile=b.type==='add'?policyFor(basic&&!advanced?'recurring_free':(await economicProfile(tx,owner,false)).profile):undefined
+   const next=await mutateMemory(tx,s,b,profile?{items:profile.items,jsonBytes:Math.min(RESOURCE_LIMITS.memoryJSON,profile.memoryBytes-RESOURCE_LIMITS.memoryOperationalReserve)}:undefined,basic);await tx.commit()
    return Response.json({ok:true,epoch:next.epoch,revision:next.revision})
   }catch(error){if(error instanceof Error&&error.message==='memory_privacy_capacity')await tx.commit();else await tx.rollback().catch(()=>{});throw error}finally{tx.close?.()}
  }catch{return Response.json({error:'memory_change_unconfirmed'},{status:409})}

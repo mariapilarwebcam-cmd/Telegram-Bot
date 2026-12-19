@@ -43,7 +43,8 @@ export async function economicProfile(db:{execute:(q:any)=>Promise<any>},owner:s
   return {profile:classifyEvidence({vip:!!r.active_vip,purchases:Number(r.purchases),purchaseDays:Number(r.days),everBuyer:!!r.buyer||!!r.credited_history,messages:Number(r.messages),ageDays:Number(r.age)}),evidence:r.active_vip?'existing_active_subscription':r.buyer?'verified_receipts':r.credited_history?'known_credited_history':r.attempts?'uncredited_attempts':'no_purchase_history'}
  }catch{return {profile:'occasional',evidence:'classification_unavailable_conservative'}}
 }
-export function selectRecentContext<T extends {role:string;content:string}>(rows:readonly T[],profile:EconomicProfile):T[]{
+export function selectRecentContext<T extends {role:string;content:string}>(rows:readonly T[],profile:EconomicProfile,completeExchanges=false):T[]{
+ if(completeExchanges&&profile==='recurring_free')return selectRecurringExchanges(rows)
  const p=policyFor(profile),chosen=new Set<number>()
  // Mandatory floor: latest complete user -> assistant exchange is never clipped.
  let user=-1,assistant=-1
@@ -59,6 +60,20 @@ export function selectRecentContext<T extends {role:string;content:string}>(rows
   if(chosen.size<p.historyRows&&used+cost<=p.historyTokens){chosen.add(i);used+=cost}
  }
  return [...chosen].sort((a,b)=>a-b).map(i=>rows[i])
+}
+function selectRecurringExchanges<T extends {role:string;content:string}>(rows:readonly T[]):T[]{
+ const exchanges:T[]=[]
+ let tokens=0
+ for(let i=rows.length-1;i>0&&exchanges.length<8;i--){
+  const assistant=rows[i],user=rows[i-1]
+  if(assistant.role!=='assistant'||user.role!=='user')continue
+  const cost=estimatedTokens(user.content)+estimatedTokens(assistant.content)
+  if(exchanges.length&&tokens+cost>224)break
+  exchanges.unshift(user,assistant)
+  tokens+=cost
+  i--
+ }
+ return exchanges
 }
 export type NarrativeLength='brief'|'standard'|'scene'
 type AppendixBudget={D:boolean;F:boolean;V:boolean;R?:boolean}

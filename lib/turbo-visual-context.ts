@@ -1,3 +1,5 @@
+import {conversationProjectionInstalled} from './conversation-projection-schema'
+import {readProjectedRelationship} from './conversation-projection'
 import {readRelationship} from './relationship-context'
 import {loadVisualPresentation} from './visual-context-state'
 import {createHash} from 'node:crypto'
@@ -144,9 +146,11 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
 
  const rows=!NATURAL_CONVERSATION_ENABLED?await immersiveLaunchMediaHistory(db,owner,characterId):
   (await db.execute({sql:"SELECT h.id,h.role,h.content,c.gender,c.archetype FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
+ const unified=NARRATIVE_MEMORY_ENABLED&&await conversationProjectionInstalled(db)
  const advanced=NARRATIVE_MEMORY_ENABLED&&await hasActiveMemoryVip(db,owner)
- const state=advanced?await readMemory(db,owner,characterId):null
- const privacy=advanced?state:NARRATIVE_MEMORY_ENABLED?await readMemoryPrivacy(db,owner,characterId):null
+ const scoped=unified||advanced?await readMemory(db,owner,characterId):null
+ const state=advanced?scoped:null
+ const privacy=unified||advanced?scoped:NARRATIVE_MEMORY_ENABLED?await readMemoryPrivacy(db,owner,characterId):null
  const allowed=privacy?filterRecentMemory(privacy,rows):rows
  const policy=resolveContentPolicy(level,{latestText,history:allowed,rememberedPreference:state?.enabled?state.memory.pace:undefined})
  const messages:Array<{role:string;content:string}>=allowed.filter((r:any)=>typeof r.content==='string').map((r:any)=>({role:r.role,content:r.content.replace(/https?:\/\/\S+|\[\[[^\]]*\]\]|!\[[^\]]*\]\([^)]*\)/g,'').slice(0,600)}))
@@ -164,11 +168,23 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
  }
  const privacyScope=Object.keys(memoryPresentation).length+Object.keys(memoryExclusions).length?createHash('sha256').update('visual-private-v1|'+owner+'|'+characterId).digest('hex'):undefined
  let semantic:{fields:VisualFields;semantic:boolean;privateScope?:string}={fields:{},semantic:true}
- try{semantic=await loadVisualPresentation(db,owner,characterId,policy.effectiveLevel,gender,state,
-  NATURAL_CONVERSATION_ENABLED?undefined:'immersive')}catch{/* Invalid or missing state never revives historical keyword guesses. */}
+ try{
+  semantic=await loadVisualPresentation(db,owner,characterId,policy.effectiveLevel,gender,scoped,
+   NATURAL_CONVERSATION_ENABLED?undefined:'immersive')
+  if(unified&&!advanced){
+   const scene=semantic.fields.scene
+   semantic={fields:scene?{scene}:{},semantic:true,privateScope:scene?semantic.privateScope:undefined}
+  }
+ }catch{/* Invalid or missing state never revives historical keyword guesses. */}
  let relationshipStamp=''
- try{const r=await readRelationship(db,owner,characterId,-1,state);const view=NATURAL_CONVERSATION_ENABLED?r?.view:await modeRelationshipContext(db,owner,characterId,'immersive',r);const e=view?.emotion;const expressions:Record<string,string>={joy:'gentle smile',enthusiasm:'gentle smile',calm:'calm attentive expression',sadness:'subdued reflective expression',concern:'calm attentive expression',annoyance:'serious expression',affection:'appreciative smile',playfulness:'playful smile'};if(r&&e&&e!=='neutral'&&!semantic.fields.expression&&expressions[e]){const who=(NATURAL_CONVERSATION_ENABLED?rows[0]:(await db.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,owner]})).rows[0]) as any,identity=who?CHARACTER_PERSONALITIES[who.gender+'_'+who.archetype]?.en.identity??'':'';const choices=e==='joy'||e==='enthusiasm'?/reserved|precise|stoic|restrained/i.test(identity)?['confident expression','gentle smile']:/playful|teasing|jokes|humor/i.test(identity)?['playful smile','appreciative smile','gentle smile']:['gentle smile','appreciative smile']:[expressions[e]];semantic.fields.expression=variant(characterId+'|'+r.through+'|'+identity,choices);relationshipStamp=JSON.stringify([r.epoch,r.revision,view]);semantic.privateScope=createHash('sha256').update('relationship-private|'+owner+'|'+characterId).digest('hex')}}catch{/* Optional projection never widens rights. */}
- const memoryStamp=state?createHash('sha256').update(JSON.stringify([state.epoch,state.revision,state.enabled,state.memory])+relationshipStamp).digest('hex'):'none'
+ try{
+ const legacy=unified?null:await readRelationship(db,owner,characterId,-1,state)
+ const projected=unified?await readProjectedRelationship(db,state):null
+ const r=projected??legacy
+ const view=unified?projected?.view:NATURAL_CONVERSATION_ENABLED?legacy?.view:await modeRelationshipContext(db,owner,characterId,'immersive',legacy)
+ const e=view?.emotion;const expressions:Record<string,string>={joy:'gentle smile',enthusiasm:'gentle smile',calm:'calm attentive expression',sadness:'subdued reflective expression',concern:'calm attentive expression',annoyance:'serious expression',affection:'appreciative smile',playfulness:'playful smile'};if(r&&e&&e!=='neutral'&&!semantic.fields.expression&&expressions[e]){const who=(NATURAL_CONVERSATION_ENABLED?rows[0]:(await db.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,owner]})).rows[0]) as any,identity=who?CHARACTER_PERSONALITIES[who.gender+'_'+who.archetype]?.en.identity??'':'';const choices=e==='joy'||e==='enthusiasm'?/reserved|precise|stoic|restrained/i.test(identity)?['confident expression','gentle smile']:/playful|teasing|jokes|humor/i.test(identity)?['playful smile','appreciative smile','gentle smile']:['gentle smile','appreciative smile']:[expressions[e]];semantic.fields.expression=variant(characterId+'|'+r.through+'|'+identity,choices);relationshipStamp=JSON.stringify([r.epoch,r.revision,view]);semantic.privateScope=createHash('sha256').update('relationship-private|'+owner+'|'+characterId).digest('hex')}}catch{/* Optional projection never widens rights. */}
+ const memoryStamp=state?createHash('sha256').update(JSON.stringify([state.epoch,state.revision,state.enabled,state.memory])+relationshipStamp).digest('hex'):
+  unified&&scoped?createHash('sha256').update(JSON.stringify([scoped.epoch,scoped.enabled,semantic.fields])).digest('hex'):'none'
  return {messages,policy,memoryPresentation,memoryExclusions,privacyScope,memoryStamp,semanticFields:semantic.fields,semantic:semantic.semantic,semanticScope:semantic.privateScope}
 }
 

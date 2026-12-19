@@ -33,6 +33,16 @@ export function explicitFact(text:string):{text:string;key:string;kind?:'prefere
  if(habit)return {text:clean,key:'habit:'+habit[1],kind:'fact',correction}
  return null
 }
+export function preferenceScope(key:string){
+ if(!key.startsWith('likes:'))return key
+ const object=key.slice('likes:'.length)
+ const qualified=/^(.+?) (?:con|sin|with|without) (?:a little |un poco de )?([a-z]+(?: [a-z]+)?)$/.exec(object)
+ if(!qualified)return key
+ const attributes:Readonly<Record<string,string>>={azucar:'sugar',leche:'milk',miel:'honey',sal:'salt',hielo:'ice'}
+ const topic=objects[qualified[1]]??qualified[1]
+ const attribute=attributes[qualified[2]]??qualified[2]
+ return 'likes:'+topic+':'+attribute
+}
 export function importantDeclarations(text:string){
  if(!safeSource(text))return []
  const result:Array<{text:string;key:string;kind?:'preference'|'fact'|'limit';important?:boolean;correction?:boolean;start:number;end:number}>=[]
