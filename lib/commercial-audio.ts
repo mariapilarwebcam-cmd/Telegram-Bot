@@ -1,4 +1,5 @@
 import {mediaAffinity} from './commercial-media-learning'
+import {writeCommercialTurnPresentation} from './chat-turn-presentation'
 import {newAudioVoiceSnapshot,assertAudioVoiceSnapshot} from './audio-render-policy'
 import {resolveConversationLanguage} from './conversation-language'
 import {launchVoiceSnapshot,assertAudioVoiceSnapshotV3} from './audio-voice-contract-v3'
@@ -59,8 +60,9 @@ export async function prepareCommercialAudio(db:MediaDB,input:any){
  const es=(voiceTerms.v===2?voiceTerms.voiceSnapshot.voice.language:input.lang)!=='en',invitation=character.character_name+': '+(promo?(es?'Si te apetece, puedo preparar una muestra de audio gratuita.':'If you like, I can prepare a free audio sample.'):(es?'Podria contartelo en un audio. Puedes consultar las opciones antes de aceptarlo.':'I could tell you in an audio. You can review the options before accepting.'))
  await tx.execute({sql:'INSERT INTO commercial_audio_opportunities(id,user_id,character_id,message_id,mode,revision,context_json,invitation,expires_at) VALUES(?,?,?,?,?,?,?,?,?)',args:[opportunity,user,id,message,promo?'audio_promo':'audio',frame.revision,JSON.stringify(context),invitation,frame.now+P.opportunitySeconds]})
  await recordAction(tx,user,id,'audio',opportunity,message,sequence,frame.explicit)
- await tx.execute({sql:'UPDATE conversation_history SET content=content||? WHERE id=?',args:['\n\n'+invitation,message]})
- await tx.commit();return {enabled:true,opportunity:{id:opportunity,mode:promo?'audio_promo':'audio',invitation,message_id:message,price:context.price}}
+ const offer={id:opportunity,mode:promo?'audio_promo' as const:'audio' as const,invitation,message_id:message,price:context.price,expires_at:frame.now+P.opportunitySeconds}
+ await writeCommercialTurnPresentation(tx,user,id,message,{kind:'offer',offer})
+ await tx.commit();return {enabled:true,opportunity:offer}
  }catch(e){await tx.rollback().catch(()=>{});throw e}finally{tx.close?.()}
 }
 // Called only from the new-intent economy transaction, never from recovery.

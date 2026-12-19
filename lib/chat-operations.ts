@@ -3,6 +3,7 @@ import {recoveryInstalled,one as recoveryOne} from './operational-recovery-schem
 import {onboardingState} from './onboarding-state'
 import {effectiveConversationStyle,type ConversationStyle} from './conversation-style'
 import {validatedBubbles} from './chat-history-presentation'
+import {actionableCommercialOffer,chatTurnPresentationInstalled,commercialTurnFields,readChatTurnPresentation} from './chat-turn-presentation'
 import { isVipArchetype } from './constants'
 import { createHash,randomUUID } from 'node:crypto'
 type Row=Record<string,any>
@@ -196,6 +197,9 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   // Removing this pending projection and adding the pair share one transaction.
   const user=await one(tx,'SELECT gems,bonus_gems,hook_messages_remaining FROM users WHERE telegram_id=?',[saved.user_id])
   await tx.execute({sql:"UPDATE chat_operations SET status='published',user_message_id=?,assistant_message_id=?,result_json='{}',updated_at=datetime('now') WHERE id=?",args:[ids[0],ids[1],saved.id]})
+  if(await chatTurnPresentationInstalled(tx))await tx.execute({
+   sql:'INSERT INTO chat_turn_presentations(operation_id,user_message_id,assistant_message_id) VALUES(?,?,?)',args:[saved.id,...ids],
+  })
   const used=await chatVipUsage(tx,saved.user_id)
   const pass=saved.mode==='pass'?await one(tx,'SELECT messages_used FROM message_passes WHERE id=? AND user_id=?',[saved.pass_id,saved.user_id]):null
   const count=await one(tx,"SELECT COUNT(*) n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[saved.user_id,saved.character_id])
@@ -211,9 +215,25 @@ export async function publishChat(db:ChatSQL,op:ChatOperation,hookGrant:number){
   return (await getChatOperation(tx,saved.user_id,saved.request_id))!
  })
 }
+function storeChatPresentation(tx:ChatSQL,op:ChatOperation,body:Row){
+ return tx.execute({sql:"UPDATE chat_operations SET presentation_json=? WHERE id=? AND user_id=? AND status='published' AND presentation_json IS NULL",args:[JSON.stringify(body),op.id,op.user_id]})
+}
 export async function chatPresentation(db:ChatSQL,op:ChatOperation,body:Row){
- await db.execute({sql:'UPDATE chat_operations SET presentation_json=? WHERE id=? AND user_id=? AND status=\'published\' AND presentation_json IS NULL',args:[JSON.stringify(body),op.id,op.user_id]})
- return (await getChatOperation(db,op.user_id,op.request_id))!
+ if(!await chatTurnPresentationInstalled(db)){
+  await storeChatPresentation(db,op,body)
+  return (await getChatOperation(db,op.user_id,op.request_id))!
+ }
+ return write(db,async tx=>{
+  const saved=(await getChatOperation(tx,op.user_id,op.request_id))!
+  if(saved.presentation_json||saved.status!=='published')return saved
+  const turn=await readChatTurnPresentation(tx,saved.id)
+  const presentation=turn?{...body,response:JSON.parse(saved.result_json||'{}').response,...commercialTurnFields(turn.commercial)}:body
+  if(turn?.commercial?.kind==='offer'&&presentation.commercial_diagnostic) {
+   presentation.commercial_diagnostic={code:'offer_created'}
+  }
+  await storeChatPresentation(tx,saved,presentation)
+  return (await getChatOperation(tx,op.user_id,op.request_id))!
+ })
 }
 export async function recoverChatPresentation(db:ChatSQL,op:ChatOperation,immediate=false){
  const age=Date.now()-Date.parse(op.updated_at.replace(' ','T')+'Z')
@@ -233,4 +253,11 @@ export function chatOperationBody(op:ChatOperation){
  }
  return {status:op.status==='refunded'?'refunded':'pending',request_id:op.request_id,operation_id:op.id,
   review_required:op.status==='review',reason:op.reason}
+}
+export async function chatOperationResponse(db:ChatSQL,op:ChatOperation){
+ const body=chatOperationBody(op)
+ if(!body.commercial_presentation_text||!body.commercial_offer)return body
+ if(await actionableCommercialOffer(db,{owner:op.user_id,character:op.character_id,offer:body.commercial_offer}))return body
+ const {commercial_offer:_offer,commercial_opportunity_message_id:_message,...rest}=body
+ return {...rest,photo_offer_available:false}
 }

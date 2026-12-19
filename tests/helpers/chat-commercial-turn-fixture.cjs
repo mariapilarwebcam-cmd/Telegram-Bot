@@ -12,7 +12,7 @@ const characterId = 1
 const message = 'Quiero una foto en el jardin.'
 const reply = 'Miro hacia el jardin.'
 
-function commercialTurnFixture(t) {
+function commercialTurnFixture(t, {canonical = false} = {}) {
   const fixture = room(t)
   const { native, db } = fixture
   for (const file of [
@@ -33,6 +33,7 @@ function commercialTurnFixture(t) {
       interested_in='both', onboarding_complete=1, bonus_gems=20 WHERE telegram_id='u';
     INSERT INTO user_inventory(user_id,item_type,item_key) VALUES('u','photo_token','synthetic');
   `)
+  if(canonical)native.exec(fs.readFileSync(path.join(root,'migrations/042_chat_turn_presentation.sql'),'utf8'))
   const character = native.prepare('SELECT * FROM user_characters WHERE id=?').get(characterId)
   const chat = core(true)
   const opportunities = moduleFor(fixture)

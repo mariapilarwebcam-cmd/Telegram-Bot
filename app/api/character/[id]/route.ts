@@ -1,4 +1,5 @@
 import { withPrivateRoute } from '@/lib/private-route'
+import {readCommercialPresentationText} from '@/lib/chat-turn-presentation'
 import {readDisplayBubbles} from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle} from '@/lib/conversation-style'
 import {getModeChatHistory,readChatMessageStyles} from '@/lib/chat-mode-context'
@@ -26,10 +27,15 @@ type HistoryMessage={id?:number;role?:string;content?:string;display_bubbles_jso
 
 async function messagePresentation(messages:readonly HistoryMessage[],owner:string,characterId:number){
   const finalBubbleIds=new Set<number>()
-  const styles=await readChatMessageStyles(db,owner,characterId,messages.map(message=>Number(message.id)),finalBubbleIds)
+  const ids=messages.map(message=>Number(message.id))
+  const [styles,commercialText]=await Promise.all([
+    readChatMessageStyles(db,owner,characterId,ids,finalBubbleIds),
+    readCommercialPresentationText(db,owner,characterId,ids).catch(()=>new Map<number,string>()),
+  ])
   return messages.map(({display_bubbles_json,...message})=>{
     const display_bubbles=message.role==='assistant'?readDisplayBubbles(display_bubbles_json,message.content):undefined
     return {...message,conversation_style:styles.get(Number(message.id))??null,
+      commercial_presentation_text:commercialText.get(Number(message.id)),
       ...(display_bubbles?{display_bubbles,...(finalBubbleIds.has(Number(message.id))?{display_bubbles_final:true}:{})}:{})}
   })
 }

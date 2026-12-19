@@ -58,7 +58,7 @@ function route(db,options={}){
   'next/server':{NextResponse:{json:(b,i)=>Response.json(b,i)}},
  }).call(null,'app/api/chat/route.ts').POST
  return {chat,counts,queries,post:async body=>{if(options.vip)await db.execute("INSERT OR IGNORE INTO subscriptions(id,telegram_id,status,expires_at) VALUES(999,'123456789','active','2099-01-01 00:00:00')");return post(new Request('https://local.invalid/api/chat',{method:'POST',
-  headers:{'x-telegram-id-validated':OWNER},body:JSON.stringify({character_id:1,message:'hola',request_id:require('crypto').randomUUID(),...body})}))}}
+  headers:{'x-telegram-id-validated':options.owner??OWNER},body:JSON.stringify({character_id:1,message:'hola',request_id:require('crypto').randomUUID(),...body})}))}}
 }
 async function setup(t,options={}){
  const h=await baseSetup(t,{migration:false,stars:false})

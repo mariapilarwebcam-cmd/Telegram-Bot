@@ -1,3 +1,7 @@
+## Fase 1 del rediseño conversacional — Canon, presentación y recuperación
+
+Migración aditiva 042 verificada en SQLite sintético. Las filas del diálogo publicado se protegen frente a mutaciones. La presentación comercial se vincula al chat y se escribe con la oportunidad en la misma transacción. La reapertura y el replay comparten el registro, preservando el formato histórico para turnos anteriores. Las pruebas verifican concurrencia, recuperación, caducidad, rechazo y débito único. En los seis recorridos de fase 0 se conservaron el prompt, el modelo y las 18 llamadas simuladas, con 12 lecturas, 3 escrituras y 3 transacciones adicionales por conversación. La latencia y la calidad reales siguen pendientes. Siguiente bloque autorizado, fase 2 de memoria básica y proyección única.
+
 ## Correcciones de la fase 0 del rediseño conversacional
 
 La revisión independiente aprobó con correcciones. Se precisaron los contratos comerciales, el alcance de los contadores y los límites temporales del arnés. R0-01 y R0-05 verifican ahora una oferta realmente persistida y un solo débito. Pruebas focalizadas con Node 22, 2/2. Matriz, 2/2 más cuatro pendientes. El bloque solo cambia documentación y pruebas. Siguiente paso autorizado, fase 1 de canon, presentación y recuperación. El riesgo abierto es la pérdida de presentación tras una interrupción posterior a la escritura de la oferta.

@@ -10,9 +10,22 @@ const fixture = path.join(root, 'tests/fixtures/redesign-phase-0/baseline-v1.jso
 const expected = JSON.parse(fs.readFileSync(fixture, 'utf8'))
 
 test('phase 0 baseline reproduces the six real-route synthetic conversations and their prompts', async () => {
-  const captured = await captureBaseline()
+  const captured = await captureBaseline(undefined, { canonical: true })
 
-  assert.deepEqual(stableBaseline(captured), stableBaseline(expected))
+  const historical = structuredClone(captured)
+  for (const item of historical.cases) {
+    // Migration 042 adds one linked row and one serialized finalization per turn.
+    for (const turn of item.turns) {
+      turn.sql.reads -= 4
+      turn.sql.writes -= 1
+      turn.sql.transactions -= 1
+      turn.sql.commits -= 1
+    }
+    item.totals.sql_reads -= 4 * item.turns.length
+    item.totals.sql_writes -= item.turns.length
+    item.totals.sql_transactions -= item.turns.length
+  }
+  assert.deepEqual(stableBaseline(historical), stableBaseline(expected))
   assert.equal(captured.cases.length, 6)
 
   const matrix = new Set(captured.cases.map((item) => `${item.language}/${item.funding}`))

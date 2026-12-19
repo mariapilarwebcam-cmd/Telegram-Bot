@@ -1,3 +1,4 @@
+import {writeCommercialTurnPresentation} from './chat-turn-presentation'
 import {COMMERCIAL_POLICY as P,type MediaKind} from './commercial-policy'
 import {commercialState,mediaSchema,mediaOne,mediaOwner,mediaPreflight,mediaEvent,recordAction,type MediaDB} from './commercial-media'
 export async function prepareCommercialFollowup(db:MediaDB,input:{user:string;character:number;message:number;sequence:number;profile:any;latest:string;language:string;name:string}){
@@ -21,7 +22,7 @@ export async function prepareCommercialFollowup(db:MediaDB,input:{user:string;ch
  await tx.execute({sql:"INSERT INTO commercial_followups(user_id,character_id,media,reference,purpose,message_id) VALUES(?,?,?,?,'followup',?)",args:[input.user,input.character,medium,r.reference,input.message]})
  await mediaEvent(tx,{user:input.user,character:input.character,media:medium,reference:r.reference,kind:'followup',key:'followup:'+input.message,source:'server',message:input.message,sequence:input.sequence})
  await recordAction(tx,input.user,input.character,medium,r.reference,input.message,input.sequence)
- await tx.execute({sql:'UPDATE conversation_history SET content=content||? WHERE id=?',args:['\n\n'+text,input.message]})
+ await writeCommercialTurnPresentation(tx,input.user,input.character,input.message,{kind:'followup',text})
  await tx.commit();return text
  }catch(e){await tx.rollback().catch(()=>{});throw e}finally{tx.close?.()}
 }

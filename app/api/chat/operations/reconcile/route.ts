@@ -4,7 +4,7 @@ import { NextResponse } from 'next/server'
 import { authenticateTelegramRequest } from '@/lib/telegram-auth'
 import { db } from '@/lib/turso'
 import { HOOK_MODE_MESSAGES } from '@/lib/constants'
-import { validChatRequestId,chatSchemaReady,getChatOperation,publishChat,refundChat,markChatReview,recoverChatPresentation,chatOperationStatus,chatOperationBody } from '@/lib/chat-operations'
+import { validChatRequestId,chatSchemaReady,getChatOperation,publishChat,refundChat,markChatReview,recoverChatPresentation,chatOperationStatus,chatOperationResponse } from '@/lib/chat-operations'
 async function bl12_POST(request:Request){
  try{
   const auth=await authenticateTelegramRequest(request)
@@ -23,7 +23,7 @@ async function bl12_POST(request:Request){
   }
   if(op.status==='published')await recoverReferralBenefits(db,auth.telegramId)
   op=await recoverChatPresentation(db,op)
-  return NextResponse.json(chatOperationBody(op),{status:chatOperationStatus(op)})
+  return NextResponse.json(await chatOperationResponse(db,op),{status:chatOperationStatus(op)})
  }catch{return NextResponse.json({error:'chat_reconciliation_unavailable'},{status:503})}
 }
 

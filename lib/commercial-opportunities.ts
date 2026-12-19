@@ -1,4 +1,5 @@
 import {readPhotoConversationStyle} from './photo-conversation-style'
+import {writeCommercialTurnPresentation} from './chat-turn-presentation'
 import {NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {composeWardrobePhoto} from './image-presentation-selection'
 import type {PoolMatchDescriptor} from './photo-pool-matching'
@@ -144,7 +145,9 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
     if(mediaFrame)await recordAction(tx,userId,characterId,'photo','offer:'+o.id,messageId,sequence,mediaFrame.explicit)
     const text=input.lang==='en'?`${character.character_name}: The photo I sent is still there, if you feel like seeing it. No rush.`:`${character.character_name}: La foto que te envie sigue ahi, por si te apetece verla. Sin prisa.`
     await tx.execute({sql:'UPDATE commercial_controls SET last_reminder_at=?,last_offer_sequence=?,last_offer_at=? WHERE user_id=? AND character_id=?',args:[now,sequence,now,userId,characterId]})
-    await tx.execute({sql:'UPDATE conversation_history SET content=content||? WHERE id=?',args:['\n\n'+text,messageId]});await tx.commit();return {enabled:true,reminder:{offer_id:Number(o.id),message_id:messageId,text,expires_at:Math.min(now+86400,Number(o.created_at)+86400)}} as const}
+    const reminder={offer_id:Number(o.id),message_id:messageId,text,expires_at:Math.min(now+86400,Number(o.created_at)+86400)}
+    await writeCommercialTurnPresentation(tx,userId,characterId,messageId,{kind:'reminder',reminder})
+    await tx.commit();return {enabled:true,reminder} as const}
   }
   if(!mediaFrame&&((!input.explicit&&!input.eligible)||!input.explicit&&(sequence-Number(control.last_offer_sequence)<COMMERCIAL_LIMITS.offerMessages||now-Number(control.last_offer_at)<COMMERCIAL_LIMITS.offerSeconds))){
     input.onBlocked?.(!input.eligible?'policy':'cooldown');await tx.commit();return {enabled:true} as const
@@ -205,7 +208,9 @@ export async function prepareCommercialOpportunity(db:Pick<Client,'transaction'>
   if(mediaFrame)await recordAction(tx,userId,characterId,'photo',id,messageId,sequence,mediaFrame.explicit)
   await appendCommercialEvent(tx,{key:'opportunity:'+messageId,userId,characterId,messageId,kind:'opportunity_detected',payload:{opportunity_id:id,mode,scene:selectedScene,decision}})
   await tx.execute({sql:'UPDATE commercial_controls SET last_offer_sequence=?,last_offer_at=? WHERE user_id=? AND character_id=?',args:[sequence,now,userId,characterId]})
-  await tx.execute({sql:'UPDATE conversation_history SET content=content||? WHERE id=?',args:['\n\n'+text,messageId]})
+  await writeCommercialTurnPresentation(tx,userId,characterId,messageId,{kind:'offer',offer:{
+    id,mode,invitation:text,message_id:messageId,expires_at:now+COMMERCIAL_LIMITS.opportunitySeconds,
+  }})
   const opportunity=(await tx.execute({sql:'SELECT * FROM commercial_opportunities WHERE id=?',args:[id]})).rows[0];await tx.commit();return {enabled:true,opportunity} as const
  }catch(error){await tx.rollback().catch(()=>{});throw error}
 }

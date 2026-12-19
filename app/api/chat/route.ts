@@ -7,6 +7,7 @@ import {prepareCommercialFollowup,matureCommercialExposures} from '@/lib/commerc
 import {readRelationship,applyRelationship,type RelationshipSnapshot} from '@/lib/relationship-context'
 import {relationshipInstruction,type EmotionalChange} from '@/lib/relationship-context-protocol'
 import {RESOURCE_VERSION,economicProfile,policyFor,selectRecentContext,selectNarrativeLength,completionBudget,visibleCharacterBudget,withResponseBudget,type ChatResourceOptions,type TextUsage} from '@/lib/chat-resource-policy'
+import {commercialTurnContext} from '@/lib/chat-turn-presentation'
 import {captureChatMoment,getModeChatHistory,immersiveTurnText,modeMemoryText,modeRelationshipContext,modeVisualContext,originalChatSpan,projectImmersiveContext,readChatMoments} from '@/lib/chat-mode-context'
 import {advanceNarrativeScene,emptyNarrativeScene,narrativeSceneInstruction,sceneCues} from '@/lib/immersive-scene-state'
 import {makeSceneReceipt,readNarrativeScene,scenePersistenceAllowed} from '@/lib/immersive-scene-storage'
@@ -24,7 +25,7 @@ import {extractionInstruction,type Delta} from '@/lib/narrative-memory-protocol'
 import { withPrivateRoute } from '@/lib/private-route'
 import { recoverReferralBenefits } from '@/lib/registration-referrals'
 import { validChatRequestId,chatIntent,chatSchemaReady,getChatOperation,reserveChat,chatVipUsage,
- beginChatProvider,storeChatResponse,markChatReview,refundChat,publishChat,chatPresentation,recoverChatPresentation,chatOperationStatus,chatOperationBody,type ChatOperation } from '@/lib/chat-operations'
+ beginChatProvider,storeChatResponse,markChatReview,refundChat,publishChat,chatPresentation,recoverChatPresentation,chatOperationStatus,chatOperationBody,chatOperationResponse,type ChatOperation } from '@/lib/chat-operations'
 import { isOfficialCharacter } from '@/lib/character-catalog'
 // app/api/chat/route.ts
 
@@ -173,7 +174,7 @@ async function bl12_POST(request: Request) {
         if(prior.status==='response_ready')prior=await publishChat(db,prior,HOOK_MODE_MESSAGES)
         if(prior.status==='published')await recoverReferralBenefits(db,tid)
         prior=await recoverChatPresentation(db,prior)
-        return NextResponse.json(chatOperationBody(prior),{status:chatOperationStatus(prior)})
+        return NextResponse.json(await chatOperationResponse(db,prior),{status:chatOperationStatus(prior)})
       }
     }
     if (!isOfficialCharacter(character.gender, character.archetype)) return NextResponse.json({error:'character_archived'},{status:410})
@@ -254,7 +255,7 @@ async function bl12_POST(request: Request) {
       if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
       if(saved.status==='published')await recoverReferralBenefits(db,tid)
       saved=await recoverChatPresentation(db,saved)
-      return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved)})
+      return NextResponse.json(await chatOperationResponse(db,saved),{status:chatOperationStatus(saved)})
     }
     const natural=operation.conversation_style==='natural'
     const advancedMemory=NARRATIVE_MEMORY_ENABLED&&reservation.advancedMemory===true
@@ -363,7 +364,8 @@ async function bl12_POST(request: Request) {
      fFrame=await mediaPreflight(db,tid,character_id,profile,nextUserMsgCount,photoExplicit||audioExplicit)
      if(!fFrame?.eligible)commercialBlock=fFrame?.reason??'schema'
     }catch{commercialBlock='schema' /* Optional 035 never prevents ordinary dialogue. */}
-    const turnCommercialPrompt=photoAcknowledgment+(fFrame?'':vipUpsellPrompt)
+    const priorCommercial=await commercialTurnContext(db,tid,character_id,message).catch(()=> '')
+    const turnCommercialPrompt=photoAcknowledgment+(fFrame?'':vipUpsellPrompt)+priorCommercial
     let fHints=''
     let photosReady=false,audioReady=false
     let photoBlock:CommercialBlockReason|undefined
@@ -706,7 +708,7 @@ async function bl12_POST(request: Request) {
       photo_offer_available:shouldShowPhotoBanner,commercial_opportunity_message_id:commercialOpportunityMessageId,
       commercial_offer:commercialOffer,commercial_reminder:commercialReminder,
       low_gems_warning:isLowGemsWarning,low_gems_count:isLowGemsWarning?newBonusGems:0})
-    return NextResponse.json(chatOperationBody(presented))
+    return NextResponse.json(await chatOperationResponse(db,presented))
   } catch (error:any) {
     if(ownerForRecovery&&requestForRecovery){
       try{
@@ -716,7 +718,7 @@ async function bl12_POST(request: Request) {
           if(saved.status==='response_ready')saved=await publishChat(db,saved,HOOK_MODE_MESSAGES)
           if(saved.status==='published')await recoverReferralBenefits(db,saved.user_id)
           if(saved.status==='published'&&!saved.presentation_json)saved=await recoverChatPresentation(db,saved,true)
-          return NextResponse.json(chatOperationBody(saved),{status:chatOperationStatus(saved,500)})
+          return NextResponse.json(await chatOperationResponse(db,saved),{status:chatOperationStatus(saved,500)})
         }
       }catch{/* Preserve persisted state; never guess whether commit/provider happened. */}
     }

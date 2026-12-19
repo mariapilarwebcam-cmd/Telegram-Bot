@@ -153,7 +153,7 @@ function deterministicUuidFactory() {
   }
 }
 
-async function captureScenario(t, scenario, { providerDelayMs = 15 } = {}) {
+async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = false } = {}) {
   const isVip = scenario.funding === 'vip'
   const acquired = scenario.funding === 'acquired_turn'
   const h = await operations.setup(t, {
@@ -169,6 +169,10 @@ async function captureScenario(t, scenario, { providerDelayMs = 15 } = {}) {
       fs.readFileSync(path.join(root, 'migrations/038_acquired_message_entitlements.sql'), 'utf8'),
     )
   }
+
+  if (canonical) await h.db.executeMultiple(
+    fs.readFileSync(path.join(root, 'migrations/042_chat_turn_presentation.sql'), 'utf8'),
+  )
 
   // The baseline schema uses the real users.language column. The economic
   // fixture predates users.created_at, which economicProfile reads for age.

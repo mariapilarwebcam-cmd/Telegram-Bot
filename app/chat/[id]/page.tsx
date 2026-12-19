@@ -50,6 +50,7 @@ interface Message {
   conversation_style?: ConversationStyle | null
   display_bubbles?:string[]
   display_bubbles_final?:boolean
+  commercial_presentation_text?:string
   created_at?: string
   reaction?: string | null
   individualFeedback?: number
@@ -597,7 +598,7 @@ export default function ChatPage() {
       }else if(result.kind==='opened'){
         const data=result.data
         setMessages(current=>appendUniqueMessage(current,{id:data.assistant_message_id,role:'assistant',content:data.response,
-          conversation_style:isConversationStyle(data.conversation_style)?data.conversation_style:null,display_bubbles:validatedBubbles(data.display_bubbles)}))
+          commercial_presentation_text:data.commercial_presentation_text,conversation_style:isConversationStyle(data.conversation_style)?data.conversation_style:null,display_bubbles:validatedBubbles(data.display_bubbles)}))
         if(Number.isFinite(data.remaining_gems))setGems(data.remaining_gems)
         if(Number.isFinite(data.hook_messages_remaining))setHookRemaining(data.hook_messages_remaining)
         if(typeof data.is_vip==='boolean')setIsVip(data.is_vip)
@@ -724,7 +725,7 @@ export default function ChatPage() {
               copy.push({id:data.user_message_id,role:'user',content:text,conversation_style:turnStyle})
             }
             if(!copy.some(m=>m.id===data.assistant_message_id))copy.push({id:data.assistant_message_id,role:'assistant',content:data.response,
-              conversation_style:turnStyle,display_bubbles:validatedBubbles(data.display_bubbles),display_bubbles_final:data.display_bubbles_final===true})
+              commercial_presentation_text:data.commercial_presentation_text,conversation_style:turnStyle,display_bubbles:validatedBubbles(data.display_bubbles),display_bubbles_final:data.display_bubbles_final===true})
             return turnStyle?copy.map(message=>(message.id===data.user_message_id||message.id===data.assistant_message_id)
               &&!message.conversation_style?{...message,conversation_style:turnStyle}:message):copy
           })
@@ -2152,6 +2153,9 @@ export default function ChatPage() {
                   onKeyDown={e=>{if((e.key==='Enter'||e.key===' ')&&(e.target as HTMLElement).closest('[data-locked-id]')){e.preventDefault();(e.target as HTMLElement).click()}}}
                   {...renderChatMessage(displayedContent)}
                 />}
+
+                {!isUser&&m.commercial_presentation_text&&
+                  <div className="mt-2 whitespace-pre-wrap text-sm">{m.commercial_presentation_text}</div>}
 
                 {audioReference&&
                   <PrivateAudio source={audioReference}

@@ -1,5 +1,15 @@
 # REDESIGN_PROGRESS — Rediseño del núcleo conversacional
 
+## Fase 1 — Canon, presentación y recuperación
+
+La migración local aditiva `042_chat_turn_presentation.sql` crea un registro por turno publicado y protege sus dos filas canónicas frente a mutaciones. Las oportunidades de foto y audio, los recordatorios y el seguimiento guardan su presentación en la misma transacción que sus efectos comerciales. El replay reconstruye la presentación persistida, y el historial devuelve su texto por separado. Los turnos históricos siguen usando su representación anterior. Se aplicó 042 exclusivamente en SQLite sintético.
+
+La aceptación focalizada usa dos conexiones que compiten por una oferta, una interrupción antes de completar la presentación, reenvío HTTP, reapertura del historial, caducidad y rechazo. También verifica que un escritor que llega después del cierre de recuperación revierte sus efectos y que una única reserva financia el turno. El modelo recibe estados comerciales tipados para referencias a fotos o audio.
+
+Comparación con la captura de fase 0. Se conservaron los prompts efectivos, el historial, el modelo, los tokens estimados y las dieciocho llamadas simuladas de los seis recorridos. Cada conversación de tres turnos añade 12 lecturas, 3 escrituras y 3 transacciones en el arnés. Las cifras y la calidad de conversación real deben validarse con el despliegue autorizado correspondiente.
+
+Node 22: 2/2 pruebas de fase 1; 12/12 comprobaciones de transacciones y oportunidades F; 39/39 casos de audio; 8/8 en la comparación y las reproducciones de fase 0; 35/36 en operaciones de chat. Persiste la prueba histórica que espera 500 y recibe 200. La prueba 038 que reportaba EPERM pasó. TypeScript y comprobación del diff sin errores.
+
 ## Correcciones de la fase 0
 
 La revisión independiente aprobó la fase 0 con correcciones. Se precisaron el alcance de los contadores SQL, los dobles del arnés y la diferencia entre el retardo configurado y los tiempos locales. Se retiró la segunda copia del cuerpo enviado al proveedor. El contrato separa las invitaciones de presentación del diálogo publicado y sitúa la aceptación después de publicar.
