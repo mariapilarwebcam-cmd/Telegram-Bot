@@ -1,3 +1,9 @@
+## Fase 4B — cierre técnico y validación integral
+
+El rediseño está implementado y validado localmente hasta 4B. La matriz quedó completa. Se verificaron conjuntamente la publicación canónica, una oferta espontánea con tarjeta y texto, el procesamiento de una fuente de memoria, el replay, un solo débito y una sola inferencia conversacional. Las 43 comprobaciones integradas quedaron acreditadas. Una terminación nativa de Windows `0xC0000005` en la captura de fase 2 se recuperó con la repetición secuencial de ambas capturas, que pasó 3/3. Pasaron 9/9 comprobaciones económicas focalizadas, TypeScript y el preflight y verify de 044 en SQLite sintético.
+
+La captura 4B conserva 18 inferencias conversacionales simuladas, financiación y unidades. Frente al cierre de fases 1/2, ahorra 139 tokens estimados por turno avanzado y aumenta seis lecturas por conversación, con las mismas escrituras y transacciones. 042/043/044 quedan verificadas localmente. El protocolo real, la comparación y los fallos históricos reproducidos están en `docs/redesign/PHASE4B_VALIDATION.md`. La extracción auxiliar y la oferta espontánea quedan apagadas por defecto. Siguiente tarea, auditoría independiente integral y validación autorizada en Telegram.
+
 ## Fase 4A — oferta fotográfica espontánea
 
 La ruta canónica compone la oferta tras publicar el diálogo. La transacción exige una escena actual respaldada por el usuario, conserva los controles de preferencia y frecuencia y comprueba la elegibilidad de la foto reutilizable. Caducidad, revocación, turno posterior o cierre de recuperación descartan la composición. Texto y tarjeta se adjuntan juntos y el replay los retira juntos cuando caducan o pierden disponibilidad. La modalidad queda apagada por defecto y se documenta en `docs/redesign/PHASE4A_SPONTANEOUS_PHOTOS.md`.

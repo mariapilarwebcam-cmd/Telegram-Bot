@@ -153,7 +153,7 @@ function deterministicUuidFactory() {
   }
 }
 
-async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = false, unified = false } = {}) {
+async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = false, unified = false, semanticLearning = false } = {}) {
   const isVip = scenario.funding === 'vip'
   const acquired = scenario.funding === 'acquired_turn'
   const h = await operations.setup(t, {
@@ -180,6 +180,10 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
       fs.readFileSync(path.join(root, 'migrations/043_conversation_projection.sql'), 'utf8'),
     )
   }
+
+  if (semanticLearning) await h.db.executeMultiple(
+    fs.readFileSync(path.join(root, 'migrations/044_conversation_learning.sql'), 'utf8'),
+  )
 
   // The baseline schema uses the real users.language column. The economic
   // fixture predates users.created_at, which economicProfile reads for age.
@@ -215,6 +219,7 @@ async function captureScenario(t, scenario, { providerDelayMs = 15, canonical = 
   try {
     const route = h.route({
       vip: isVip,
+      ...(semanticLearning?{env:{CONVERSATION_SEMANTIC_LEARNING:'active'}}:{}),
       realTransport: async (url, init) => {
         const payload = JSON.parse(init.body)
         providerCalls.push(payload)

@@ -144,18 +144,18 @@
       "phase": "0",
       "fixture": "tests/redesign-phase-0/baseline.test.cjs",
       "test_name": "phase 0 historical baseline remains frozen and complete",
-      "current_evidence": "La captura histórica de fase 0 permanece íntegra (hash de fichero verificado) y el candidato actual se valida aparte en la captura versionada de 042/043.",
+      "current_evidence": "La captura histórica de fase 0 permanece íntegra (hash de fichero verificado) y el candidato final se valida aparte con los seis casos en 042/043/044.",
       "acceptance": "Cambiar el prompt, los presupuestos, el modelo, el acceso a memoria o los contadores SQL exige revisar y actualizar explícitamente la línea base con el diff revisado."
     },
     {
       "id": "G0-02",
-      "title": "Línea base versionada del candidato con 042/043 y consentimiento activo",
-      "requirement": "La ruta normal unificada conserva prompts, modelo, deuda única y llamadas simuladas; la captura distingue medidas sintéticas de latencia del proveedor.",
+      "title": "Línea base versionada del candidato con 042/043/044 y consentimiento activo",
+      "requirement": "La ruta unificada conserva modelo, financiación y una llamada por turno. La captura registra cambios de prompt y distingue tiempos sintéticos de latencia del proveedor.",
       "status": "baseline_guard",
-      "phase": "2",
-      "fixture": "tests/redesign-phase-0/candidate.test.cjs",
-      "test_name": "the phase 2 candidate baseline is reproducible with 042/043 and all six profiles consenting",
-      "current_evidence": "tests/fixtures/redesign-phase-0/baseline-phase2-candidate-v1.json contiene los seis casos con memoria activa y migraciones 042/043; los tiempos son una muestra local.",
+      "phase": "4B",
+      "fixture": "tests/redesign-phase-0/phase4-candidate.test.cjs",
+      "test_name": "the final candidate repeats all six routes with 044 active and preserves dialogue and funding",
+      "current_evidence": "tests/fixtures/redesign-phase-0/baseline-phase4-candidate-v1.json contiene los seis casos con memoria y extractor activos. La captura de fase 2 con 042/043 también se reprodujo en el candidato final.",
       "acceptance": "Cualquier cambio de prompt, tokens, SQL o modelo debe revisar el diff del candidato y de la captura histórica de fase 0."
     }
   ],

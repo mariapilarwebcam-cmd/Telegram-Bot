@@ -1,0 +1,290 @@
+{
+  "contract": "phase4-candidate-baseline-v1",
+  "migrations": [
+    "042",
+    "043",
+    "044"
+  ],
+  "transport": "simulated",
+  "token_basis": "project estimator ceil(UTF-8 bytes / 3) plus message overhead; no usage was returned",
+  "timing_basis": "local wall-clock sample; informative, excluded from reproducibility assertions",
+  "deterministic_sha256": "a1824d102da355f6e14cc2c14d578acee3eeec0c4a98551aa5f159ffc5c106d9",
+  "cases": [
+    {
+      "id": "es-recurring-free",
+      "profile": "recurring_free",
+      "funding": "recurring_free",
+      "memory_enabled": true,
+      "advanced": false,
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "calls": 3,
+      "input": [
+        1195,
+        1272,
+        1306
+      ],
+      "output": [
+        18,
+        18,
+        18
+      ],
+      "sql": [
+        180,
+        49,
+        21
+      ],
+      "facts": 1,
+      "operations": [
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        }
+      ],
+      "local_ms": 551.822
+    },
+    {
+      "id": "en-recurring-free",
+      "profile": "recurring_free",
+      "funding": "recurring_free",
+      "memory_enabled": true,
+      "advanced": false,
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "calls": 3,
+      "input": [
+        1074,
+        1146,
+        1181
+      ],
+      "output": [
+        17,
+        17,
+        17
+      ],
+      "sql": [
+        180,
+        49,
+        21
+      ],
+      "facts": 1,
+      "operations": [
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        }
+      ],
+      "local_ms": 377.54
+    },
+    {
+      "id": "es-acquired-turn",
+      "profile": "recurring_free",
+      "funding": "acquired_turn",
+      "memory_enabled": true,
+      "advanced": true,
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "calls": 3,
+      "input": [
+        1837,
+        1914,
+        1949
+      ],
+      "output": [
+        18,
+        18,
+        18
+      ],
+      "sql": [
+        195,
+        52,
+        21
+      ],
+      "facts": 1,
+      "operations": [
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        }
+      ],
+      "local_ms": 369.014
+    },
+    {
+      "id": "en-acquired-turn",
+      "profile": "recurring_free",
+      "funding": "acquired_turn",
+      "memory_enabled": true,
+      "advanced": true,
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "calls": 3,
+      "input": [
+        1716,
+        1789,
+        1824
+      ],
+      "output": [
+        17,
+        17,
+        17
+      ],
+      "sql": [
+        195,
+        52,
+        21
+      ],
+      "facts": 1,
+      "operations": [
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "bonus",
+          "units": 1,
+          "conversation_style": "immersive"
+        }
+      ],
+      "local_ms": 356.215
+    },
+    {
+      "id": "es-vip",
+      "profile": "vip",
+      "funding": "vip",
+      "memory_enabled": true,
+      "advanced": true,
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "calls": 3,
+      "input": [
+        1837,
+        1914,
+        1949
+      ],
+      "output": [
+        18,
+        18,
+        18
+      ],
+      "sql": [
+        195,
+        46,
+        21
+      ],
+      "facts": 1,
+      "operations": [
+        {
+          "status": "published",
+          "funding_mode": "vip_daily",
+          "units": 0,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "vip_daily",
+          "units": 0,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "vip_daily",
+          "units": 0,
+          "conversation_style": "immersive"
+        }
+      ],
+      "local_ms": 400.231
+    },
+    {
+      "id": "en-vip",
+      "profile": "vip",
+      "funding": "vip",
+      "memory_enabled": true,
+      "advanced": true,
+      "model": "deepseek/deepseek-v4-flash-0731",
+      "calls": 3,
+      "input": [
+        1716,
+        1789,
+        1824
+      ],
+      "output": [
+        17,
+        17,
+        17
+      ],
+      "sql": [
+        195,
+        46,
+        21
+      ],
+      "facts": 1,
+      "operations": [
+        {
+          "status": "published",
+          "funding_mode": "vip_daily",
+          "units": 0,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "vip_daily",
+          "units": 0,
+          "conversation_style": "immersive"
+        },
+        {
+          "status": "published",
+          "funding_mode": "vip_daily",
+          "units": 0,
+          "conversation_style": "immersive"
+        }
+      ],
+      "local_ms": 388.924
+    }
+  ]
+}

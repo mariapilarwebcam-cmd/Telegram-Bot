@@ -123,13 +123,20 @@ test('spontaneous mode starts off and missing stock never turns into a generatio
  }
 })
 
-test('the canonical HTTP route publishes provisional photo separately from its only conversation inference',async t=>{
+test('the integrated HTTP route publishes one photo separately, learns from the canonical source, and replays once',async t=>{
  const h=await setup(t,{faceLevel:3})
  h.native.exec("UPDATE users SET created_at=datetime('now','-30 days');")
  for(let n=0;n<15;n++)h.native.prepare("INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES('u',1,'user','Hola.')").run()
+ h.native.exec(migration('044_conversation_learning.sql'))
+ const activeEnv={...env,CONVERSATION_SEMANTIC_LEARNING:'active'}
+ const active=loader({env:activeEnv})
+ const memory=active('lib/narrative-memory.ts')
+ const initial=await memory.createMemory(h.db,user,1)
+ await memory.mutateMemory(h.db,initial,{type:'enabled',value:true})
  const context=load('lib/commercial-context.ts')
+ const message=text+' Siempre pido té.'
  let calls=0
- const endpoint=route(h.db,{launch:true,owner:user,env,opportunities:h.opportunities,profile:'recurring_free',
+ const endpoint=route(h.db,{launch:true,owner:user,env:activeEnv,opportunities:h.opportunities,profile:'recurring_free',
   commercialEvents:{commercialPhotoStorageReady:async()=>true},
   fContext:{...context,COMMERCIAL_INTELLIGENCE_ENABLED:true},
   realTransport:async(_url,init)=>{
@@ -139,14 +146,24 @@ test('the canonical HTTP route publishes provisional photo separately from its o
    return Response.json({choices:[{message:{content:reply},finish_reason:'stop'}]})
   }})
  const request_id=randomUUID()
- const response=await endpoint.post({request_id,message:text})
+ const response=await endpoint.post({request_id,message})
  const body=await response.json()
  assert.equal(response.status,200,JSON.stringify(body))
  assert.equal(body.response,reply)
  assert.equal(body.commercial_offer?.mode,'pool',JSON.stringify(body))
  assert.match(body.commercial_presentation_text,/foto/i)
- const replay=await (await endpoint.post({request_id,message:text})).json()
+ const learning=active('lib/conversation-learning-jobs.ts')
+ const drained=await learning.runConversationLearning(h.db,async candidates=>{
+  assert.equal(candidates[0].quote,'Siempre pido té.')
+  return [0]
+ },Date.now()+10000)
+ assert.equal(drained.processed,1)
+ const remembered=(await memory.readMemory(h.db,user,1)).memory.items.find(item=>item.text==='Siempre pido té.')
+ assert.equal(remembered.source,body.user_message_id)
+ assert.equal(remembered.confirmed,true)
+ const replay=await (await endpoint.post({request_id,message})).json()
  assert.equal(replay.commercial_offer?.id,body.commercial_offer.id)
  assert.equal(h.count('commercial_opportunities'),1)
+ assert.equal(h.count('gem_transactions'),1)
  assert.equal(calls,1)
 })

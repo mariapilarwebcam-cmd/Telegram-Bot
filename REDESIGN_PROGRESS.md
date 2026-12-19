@@ -1,3 +1,7 @@
+## Fase 4B — cierre técnico local
+
+La captura final versiona seis casos reproducibles sobre 042/043/044, con 18 inferencias conversacionales simuladas, acceso avanzado según perfil y financiación y unidades idénticas al cierre de fases 1/2. La matriz vincula los trece casos originales a pruebas ejecutadas. Quedaron acreditadas 43 comprobaciones integradas y 9/9 económicas focalizadas. Una terminación nativa en paralelo de la captura de fase 2 (`0xC0000005`) se recuperó al repetir ambas capturas secuencialmente (3/3). TypeScript, el manifiesto, preflight/verify de 044 y la integridad histórica correctos. La calidad real y la decisión de activar extracción y ofertas siguen pendientes de auditoría y validación autorizada en Telegram. Ver `docs/redesign/PHASE4B_VALIDATION.md`.
+
 ## Fase 4A — composición fotográfica provisional
 
 Se publican diálogo y composición por separado. La composición valida la escena actual y los derechos y termina en una transacción de tarjeta y texto. Pasaron 9/9 en la tanda final, incluidas caducidad, revocación, reapertura, rechazo de trabajos tardíos y dos escritores concurrentes. Se conservaron las 12 pruebas F y las dos de presentación canónica. TypeScript correcto. La modalidad queda apagada por defecto. Siguiente bloque, validación integrada 4B.
