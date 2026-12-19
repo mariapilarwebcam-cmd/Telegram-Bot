@@ -49,11 +49,19 @@ test('phase 0 regression and acceptance matrix covers every required scenario', 
   assert.match(names['R0-06'], /feedbackFloor/)
   assert.match(names['R0-09'], /nivel alto/i)
   assert.match(names['R0-10'], /vínculo alto/i)
-  assert.deepEqual(matrix.rows.find((row) => row.id === 'R0-11').subcases, [
-    'caducidad entre autorización y publicación',
-    'revocación o negativa entre autorización y publicación',
-    'publicación concurrente y aceptación solo después de publicar',
+  const r04=matrix.rows.find((row) => row.id === 'R0-04')
+  assert.deepEqual(r04.modes, ['off', 'compare', 'active'])
+  assert.ok(fs.readFileSync(path.join(root, r04.recovery_test.fixture), 'utf8').includes(`test('${r04.recovery_test.test_name}'`))
+  const r11=matrix.rows.find((row) => row.id === 'R0-11')
+  assert.deepEqual(r11.subcases, [
+    'reserva o publicación espontánea antes de la aceptación',
+    'caducidad entre publicación y aceptación',
+    'revocación o negativa entre publicación y aceptación',
+    'aceptación concurrente y consumo único',
   ])
+  for(const supporting of r11.supporting_tests){
+    assert.ok(fs.readFileSync(path.join(root,supporting.fixture),'utf8').includes(`test('${supporting.test_name}'`),supporting.test_name)
+  }
 })
 
 test('phase 0 docs and baseline artifact exist with their required sections', () => {

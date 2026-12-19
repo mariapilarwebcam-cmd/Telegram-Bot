@@ -1,0 +1,25 @@
+{
+  "contract": "final-validation-manifest-v1",
+  "base_sha": "c6479d89fa29cfd7e0fc8f0f92e5a0865f3bd260",
+  "purpose": "Comprobaciones focalizadas realmente ejecutadas por el runner local; no incluye la tanda histórica amplia ni las pruebas cuyo cargador depende de ./acquired-messages.",
+  "integrated": [
+    "tests/conversation-learning-focused.test.cjs",
+    "tests/spontaneous-photo-focused.test.cjs",
+    "tests/phase2-corrections-focused.test.cjs",
+    "tests/conversation-projection-focused.test.cjs",
+    "tests/chat-turn-presentation-corrective-focused.test.cjs",
+    "tests/chat-turn-presentation-focused.test.cjs",
+    "tests/redesign-phase-0/known-regressions.test.cjs",
+    "tests/redesign-phase-0/matrix.test.cjs",
+    "tests/redesign-phase-0/phase4-candidate.test.cjs",
+    "tests/redesign-phase-0/baseline.test.cjs",
+    "tests/redesign-phase-0/static-boundaries.test.cjs",
+    "tests/immersive-phase-d-focused.test.mjs",
+    "tests/narrative-memory-chat-focused.test.cjs"
+  ],
+  "economic": [
+    "tests/commercial-audio-v3-focused.test.cjs",
+    "tests/commercial-opportunity-transaction-focused.test.cjs",
+    "tests/photo-canonical-rights-focused.test.cjs"
+  ]
+}

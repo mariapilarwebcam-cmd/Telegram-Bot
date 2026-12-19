@@ -17,11 +17,15 @@ Los tokens de entrada son estimaciones por turno. El SQL cuenta lecturas, escrit
 
 La captura final está en `tests/fixtures/redesign-phase-0/baseline-phase4-candidate-v1.json`. Conserva la medida, el contrato de financiación y una huella de los prompts efectivos y demás campos estables. Se reproduce con el Node 22 local y `node tests/redesign-phase-0/capture-phase4-candidate.cjs`. Los artefactos de fase 0 y del cierre de fases 1/2 quedan disponibles para comparación.
 
-Se acreditaron 43 pruebas de integración y 9/9 económicas focalizadas. La captura de fase 2 terminó con `0xC0000005` en una de las tandas simultáneas. Las capturas 042/043 y 042/043/044 pasaron juntas al repetirlas secuencialmente (3/3). TypeScript y la verificación de integridad quedaron correctos.
+La cifra histórica «43 integradas / 9 económicas» no tenía un manifiesto que la reprodujera. Tras la auditoría final se sustituye por `tests/redesign-phase-0/run-final-validation.ps1`, que ejecuta exactamente las suites listadas en `tests/fixtures/redesign-phase-0/final-validation-manifest-v1.json` y escribe `final-validation-report-v1.json`. El resultado ejecutado es **13 suites integradas · 77/77 pruebas** y **3 suites económicas · 70/70**, sin `todo`; sólo se acredita lo contado por ese runner. La captura de fase 2 terminó con `0xC0000005` en una de las tandas simultáneas. Las capturas 042/043 y 042/043/044 pasaron juntas al repetirlas secuencialmente (3/3). TypeScript y la verificación de integridad quedaron correctos.
+
+El runner reintenta una sola vez, en un proceso nuevo, exclusivamente la terminación nativa de Node `0xC0000005` (código `-1073741819`) sin salida TAP; nunca reintenta un fallo de prueba. Esta condición se observó intermitentemente también al repetir la captura candidata. B-01 permanece pospuesto.
 
 ## Verificación de migraciones y vuelta atrás
 
 042 y 043 validan prerequisitos y esquema de presentación y proyección. 044 añade la cola de aprendizaje mediante su propio preflight, instalación y verificación. En una base local se reproducen esquemas ausentes, incompatibles e instalación válida. El modo apagado conserva el diálogo, las correcciones y el modelo anterior de extracción. El apagado de las ofertas espontáneas detiene nuevas publicaciones de esa modalidad y conserva la vía explícita y los derechos adquiridos. Los casos de expiración, recuperación y competencia se comprueban antes de habilitar ambas modalidades.
+
+La capacidad efectiva, la saturación, el agotamiento y la medición separada de inferencias conversacionales y auxiliares se detallan en `PHASE3A_CAPACITY_AND_MEASUREMENT.md`. El límite superior actual es 3 jobs por tick de un cron de cinco minutos (36/hora); no debe activarse escritura real por encima de esa demanda sin revisar el presupuesto o la frecuencia.
 
 ## Protocolo para una validación autorizada en Telegram
 

@@ -50,9 +50,18 @@
       "status": "accepted",
       "phase": "3A",
       "fixture": "tests/conversation-learning-focused.test.cjs",
-      "test_name": "R0-04: failed auxiliary evidence does not block later valid canonical evidence or repeat the chat inference",
-      "current_evidence": "La tarea real de extracción auxiliar procesa una fuente canónica posterior mientras la primera está diferida. La primera conserva su identificador y vuelve a procesarse al vencer el retraso. El camino legado mantiene su reproducción histórica.",
-      "acceptance": "Un recibo omitido/inválido tiene un estado durable reintentable y no impide aplicar evidencia válida posterior; cobertura, antigüedad y agotados quedan medidos."
+      "test_name": "R0-04: an absent D receipt does not block later valid evidence in off, compare and active modes",
+      "current_evidence": "Aceptación parametrizada ejecutada en off, compare y active: el recibo ausente conserva cursor y trazabilidad, pero permite aplicar evidencia posterior válida. La prueba de recuperación reinyecta un recibo de puesta al día que resuelve el primer límite pendiente sin borrar el resto.",
+      "acceptance": "Un recibo omitido/inválido tiene un estado durable reintentable y no impide aplicar evidencia válida posterior; cobertura, antigüedad y agotados quedan medidos.",
+      "modes": [
+        "off",
+        "compare",
+        "active"
+      ],
+      "recovery_test": {
+        "fixture": "tests/redesign-phase-0/known-regressions.test.cjs",
+        "test_name": "R0-04 legacy: absent D evidence remains pending without blocking later valid receipts and can be recovered"
+      }
     },
     {
       "id": "R0-05",
@@ -127,14 +136,25 @@
       "status": "accepted",
       "phase": "1 y 4A",
       "fixture": "tests/spontaneous-photo-focused.test.cjs",
-      "test_name": "R0-11: spontaneous reservation and copy publish once or both disappear when expired, revoked, or superseded",
+      "test_name": "R0-11 acceptance after publication serializes concurrency, expiry, revocation and a single consumption",
       "subcases": [
-        "caducidad entre autorización y publicación",
-        "revocación o negativa entre autorización y publicación",
-        "publicación concurrente y aceptación solo después de publicar"
+        "reserva o publicación espontánea antes de la aceptación",
+        "caducidad entre publicación y aceptación",
+        "revocación o negativa entre publicación y aceptación",
+        "aceptación concurrente y consumo único"
       ],
-      "current_evidence": "La prueba aplica caducidad, preferencia revocada y turno posterior antes de publicar. Dos conexiones compiten por la misma oportunidad y recuperan un único resultado. La expiración posterior retira texto y tarjeta del replay y del historial.",
-      "acceptance": "La caducidad, la revocación o una publicación concurrente invalidan la concesión antes de publicar. Una oferta admitida publica juntos la invitación y la tarjeta una sola vez. La aceptación queda bloqueada hasta la publicación y después se serializa con caducidad y revocación. La vía explícita conserva los controles de derechos, precio e idempotencia."
+      "current_evidence": "La aceptación posterior a la presentación se prueba con el derecho real y el escritor de entrega: dos hilos compiten, solo hay una concesión de acceso, una generación y ningún débito duplicado; la repetición reutiliza el resultado. Caducidad y revocación posteriores a la publicación rechazan la aceptación sin débito, concesión ni entrega.",
+      "acceptance": "La oferta espontánea solo existe tras la publicación atómica de invitación y tarjeta; la aceptación posterior revalida caducidad, revocación y disponibilidad y serializa la competencia con consumo único.",
+      "supporting_tests": [
+        {
+          "fixture": "tests/spontaneous-photo-focused.test.cjs",
+          "test_name": "R0-11: spontaneous reservation and copy publish once or both disappear when expired, revoked, or superseded"
+        },
+        {
+          "fixture": "tests/commercial-opportunities-focused.test.cjs",
+          "test_name": "pool result, publication and status commit together; repeated acceptance never republishes"
+        }
+      ]
     },
     {
       "id": "G0-01",

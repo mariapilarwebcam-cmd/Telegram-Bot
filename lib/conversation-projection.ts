@@ -8,7 +8,7 @@ import {readMemory,redactSource,saveMemory,type State,type SQL} from './narrativ
 import {normalize,safeSource} from './narrative-memory-policy'
 import {readNarrativeScene} from './immersive-scene-storage'
 import {renderVisual,visualSceneFromText,VISUAL_SLOTS,type Components,type Slot} from './visual-context-protocol'
-import {readRelationship,type RelationshipView} from './relationship-context'
+import {readRelationship,eligibleExperiences,type RelationshipView} from './relationship-context'
 import {relationshipChange,EMOTIONS,RELATIONSHIP_LIMITS,type Emotion,type EmotionalChange} from './relationship-context-protocol'
 import type {EconomicProfile} from './chat-resource-policy'
 
@@ -99,10 +99,14 @@ async function readDocument(db:SQL,state:State,before?:number):Promise<Projectio
 }
 
 export async function corroboratedFamiliarity(db:SQL,state:State){
+ const eligibleLegacy=new Set(eligibleExperiences(state).map(item=>item.id))
+ const legacyCandidates=new Set(state.memory.items.filter(item=>item.kind==='event'&&item.confirmed&&item.source>0&&
+   eligibleLegacy.has(item.id)&&(!item.support||item.support.length===1&&item.support[0]===item.source)).map(item=>item.id))
  const experiences=state.memory.items.filter(item=>item.confirmed&&item.source>0&&
-   (item.kind==='event'||/^(?:character-event:|character-proposal:)/.test(item.key))&&item.support?.length===1)
+   (item.kind==='event'||/^(?:character-event:|character-proposal:)/.test(item.key))&&
+   (item.support?.length===1||legacyCandidates.has(item.id)))
  if(!experiences.length)return {familiarity:0,shared:0,agreements:0}
- const ids=[...new Set(experiences.flatMap(item=>[item.source,...item.support!]))]
+ const ids=[...new Set(experiences.flatMap(item=>[item.source,...(item.support??[])]))]
  const {rows}=await db.execute({
   sql:`SELECT h.id,h.role,h.content FROM conversation_history h WHERE h.telegram_id=? AND h.character_id=?
     AND h.id IN (${ids.map(()=>'?').join(',')}) AND EXISTS(
@@ -114,9 +118,14 @@ export async function corroboratedFamiliarity(db:SQL,state:State){
  })
  const source=new Map<number,{role:string;content:string}>(rows.map((entry:any)=>[Number(entry.id),entry]))
  const verified=experiences.filter(item=>{
-  const event=source.get(item.source),ack=source.get(item.support![0])
-  return event?.role==='assistant'&&ack?.role==='user'&&
-   authorized(state,item.source,event.content).slice(item.start,item.end)===item.text&&
+  const event=source.get(item.source)
+  if(!event||authorized(state,item.source,event.content).slice(item.start,item.end)!==item.text)return false
+  // Legacy direct user experience: verified against its canonical user message.
+  // Historical items are converted to the current Fact support shape on write.
+  if(legacyCandidates.has(item.id)&&event.role==='user'&&
+     (!item.support||item.support.length===1&&item.support[0]===item.source))return true
+  const ack=item.support?.length===1?source.get(item.support[0]):undefined
+  return event.role==='assistant'&&ack?.role==='user'&&
    (item.key.startsWith('character-proposal:')?acceptsNarrativeProposal:acknowledgesNarrativeEvent)(authorized(state,item.support![0],ack.content))
  })
  const shared=new Set(verified.filter(item=>!item.key.startsWith('character-proposal:')).map(item=>item.source)).size
@@ -194,11 +203,44 @@ function authorized(state: State,id: number,text: string) {
  return masked.excluded || masked.redacted.length ? '' : masked.text
 }
 
+async function verifiedLegacyExperienceIds(db:SQL,state:State){
+ const eligible=new Set(eligibleExperiences(state).map(item=>item.id))
+ const candidates=state.memory.items.filter(item=>item.kind==='event'&&item.confirmed&&item.source>0&&
+   eligible.has(item.id)&&(!item.support||item.support.length===1&&item.support[0]===item.source))
+ if(!candidates.length)return new Set<string>()
+ const ids=[...new Set(candidates.map(item=>item.source))]
+ const {rows}=await db.execute({sql:`SELECT h.id,h.role,h.content FROM conversation_history h WHERE h.telegram_id=?
+   AND h.character_id=? AND h.role='user' AND h.id IN (${ids.map(()=>'?').join(',')})
+   AND EXISTS(SELECT 1 FROM chat_operations o WHERE o.user_id=h.telegram_id AND o.character_id=h.character_id
+     AND o.status='published' AND o.conversation_style='immersive' AND o.user_message_id=h.id)`,
+  args:[state.user_id,state.character_id,...ids]})
+ const source=new Map<number,{role:string;content:string}>(rows.map((row:any)=>[Number(row.id),row]))
+ return new Set(candidates.filter(item=>{
+  const event=source.get(item.source)
+  return event?.role==='user'&&authorized(state,item.source,event.content).slice(item.start,item.end)===item.text
+ }).map(item=>item.id))
+}
+
+/** Converts verified historical direct user experiences to the current support marker. */
+export async function migrateLegacyExperienceFacts(db:SQL,state:State):Promise<State>{
+ const ids=await verifiedLegacyExperienceIds(db,state)
+ if(!ids.size)return state
+ const memory=structuredClone(state.memory)
+ let changed=false
+ memory.items=memory.items.map(item=>{
+  if(!ids.has(item.id)||item.support)return item
+  changed=true
+  return {...item,support:[item.source]}
+ })
+ return changed?await saveMemory(db,state,memory):state
+}
+
 /** Applies one admitted update to the single narrative authority inside its caller's transaction. */
 export async function applyConversationPublication(tx: SQL, input: Publication):Promise<'applied'|'stale'|'deferred'> {
  const {operation,owner,character,epoch,userId,assistantId,profile,count,advanced}=input
- const state=await readMemory(tx,owner,character)
- if (!state?.enabled || state.memory.paused || state.epoch!==epoch) return 'stale'
+  let state=await readMemory(tx,owner,character)
+  if (!state?.enabled || state.memory.paused || state.epoch!==epoch) return 'stale'
+  state=await migrateLegacyExperienceFacts(tx,state)
  const {rows} = await tx.execute({
   sql: `SELECT a.admitted_order, EXISTS(
       SELECT 1 FROM chat_operations older JOIN conversation_projection_admissions task ON task.operation_id=older.id

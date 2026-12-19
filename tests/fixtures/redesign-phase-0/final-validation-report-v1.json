@@ -1,0 +1,161 @@
+{
+    "contract":  "final-validation-report-v1",
+    "base_sha":  "c6479d89fa29cfd7e0fc8f0f92e5a0865f3bd260",
+    "node_version":  "v22.24.0",
+    "suites":  [
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/conversation-learning-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  11,
+                       "passed":  11,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/spontaneous-photo-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  8,
+                       "passed":  8,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/phase2-corrections-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  10,
+                       "passed":  10,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/conversation-projection-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  8,
+                       "passed":  8,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/chat-turn-presentation-corrective-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  5,
+                       "passed":  5,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/chat-turn-presentation-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  2,
+                       "passed":  2,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/redesign-phase-0/known-regressions.test.cjs",
+                       "exit_code":  0,
+                       "tests":  7,
+                       "passed":  7,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/redesign-phase-0/matrix.test.cjs",
+                       "exit_code":  0,
+                       "tests":  2,
+                       "passed":  2,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/redesign-phase-0/phase4-candidate.test.cjs",
+                       "exit_code":  0,
+                       "tests":  1,
+                       "passed":  1,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/redesign-phase-0/baseline.test.cjs",
+                       "exit_code":  0,
+                       "tests":  1,
+                       "passed":  1,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/redesign-phase-0/static-boundaries.test.cjs",
+                       "exit_code":  0,
+                       "tests":  3,
+                       "passed":  3,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/immersive-phase-d-focused.test.mjs",
+                       "exit_code":  0,
+                       "tests":  7,
+                       "passed":  7,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "integrated",
+                       "file":  "tests/narrative-memory-chat-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  12,
+                       "passed":  12,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "economic",
+                       "file":  "tests/commercial-audio-v3-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  40,
+                       "passed":  40,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "economic",
+                       "file":  "tests/commercial-opportunity-transaction-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  3,
+                       "passed":  3,
+                       "failed":  0,
+                       "todo":  0
+                   },
+                   {
+                       "category":  "economic",
+                       "file":  "tests/photo-canonical-rights-focused.test.cjs",
+                       "exit_code":  0,
+                       "tests":  27,
+                       "passed":  27,
+                       "failed":  0,
+                       "todo":  0
+                   }
+               ],
+    "totals":  {
+                   "integrated_suites":  13,
+                   "integrated_tests":  77,
+                   "integrated_passed":  77,
+                   "economic_suites":  3,
+                   "economic_tests":  70,
+                   "economic_passed":  70,
+                   "failed":  0,
+                   "todo":  0
+               }
+}

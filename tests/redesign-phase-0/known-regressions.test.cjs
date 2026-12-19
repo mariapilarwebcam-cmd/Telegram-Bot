@@ -74,15 +74,16 @@ test('known regression R0-03: a manual memory addition is stored but not injecte
   assert.doesNotMatch(injected, /Me gusta el jazz/)
 })
 
-test('known regression R0-04: a missing D receipt blocks later valid D evidence at consolidation', async (t) => {
+test('R0-04 legacy: absent D evidence remains pending without blocking later valid receipts and can be recovered', async (t) => {
   const h = fixture(t)
   const state = await h.activate()
   const invalid = { learning: { v: 2, epoch: state.epoch, status: 'invalid', map: [0] } }
 
   // Five user turns produced no usable D receipt. The sixth has valid,
   // in-bounds evidence for a fact that the deterministic regexes do not own.
+  const missing = []
   for (let index = 0; index < 5; index++) {
-    h.publish(state, `Neutral synthetic message ${index + 1}.`, undefined, 'Neutral synthetic reply.', invalid)
+    missing.push(h.publish(state, `Neutral synthetic message ${index + 1}.`, undefined, 'Neutral synthetic reply.', invalid).assistant)
   }
   const evidence = 'The telescope was a gift from my grandfather.'
   const delta = { v: 2, seen: [0], ops: [[0, 0, evidence.length, 'fact']] }
@@ -91,14 +92,35 @@ test('known regression R0-04: a missing D receipt blocks later valid D evidence 
   const result = await h.learning.consolidateLearning(h.A, 'u', 1, last.id, 'vip', 6, evidence, 'Neutral synthetic reply.')
   assert.equal(result.blocked, true)
   assert.equal(result.cursor, state.cursor)
-  assert.equal(result.changed, false)
+  assert.equal(result.changed, true)
+  assert.deepEqual(Array.from(result.pending), missing)
   const stored = await h.memory.readMemory(h.A, 'u', 1)
-  assert.equal(stored.memory.items.some((item) => item.text.includes('telescope')), false)
+  assert.equal(stored.memory.items.some((item) => item.text.includes('telescope')), true)
 
-  // Even another due pass cannot jump over the absent receipt.
+  // A repeated pass is idempotent and keeps the same durable recovery boundary.
   const again = await h.learning.consolidateLearning(h.A, 'u', 1, last.id, 'vip', 12, evidence, 'Neutral synthetic reply.')
   assert.equal(again.blocked, true)
-  assert.equal((await h.memory.readMemory(h.A, 'u', 1)).memory.items.length, 0)
+  assert.equal(again.changed, false)
+  assert.equal(again.cursor, state.cursor)
+  assert.deepEqual(Array.from(again.pending), missing)
+  assert.equal((await h.memory.readMemory(h.A, 'u', 1)).memory.items.filter((item) => item.text.includes('telescope')).length, 1)
+
+  // A later catch-up receipt may cite the older source. Its verified evidence is
+  // applied, the first recovery boundary advances, and the rest stays pending.
+  const oldText = 'Neutral synthetic message 1.'
+  const retry = h.publish(result.state, 'Retry source.', undefined, 'Retry reply.', {
+    learning: {
+      v: 2, epoch: state.epoch, status: 'complete', map: [0, missing[0]],
+      delta: { v: 2, seen: [0, 1], ops: [[1, 0, oldText.length, 'fact']] },
+    },
+  })
+  const recovered = await h.learning.consolidateLearning(h.A, 'u', 1, retry.id, 'vip', 12, 'Retry source.', 'Retry reply.')
+  assert.equal(recovered.cursor, missing[0])
+  assert.equal(recovered.blocked, true)
+  assert.deepEqual(Array.from(recovered.pending), missing.slice(1))
+  const afterRecovery = await h.memory.readMemory(h.A, 'u', 1)
+  assert.equal(afterRecovery.memory.items.some((item) => item.text === oldText), true)
+  assert.equal(afterRecovery.memory.items.some((item) => item.text.includes('telescope')), true)
 })
 
 test('known regression R0-06: feedback-floor eviction hides a previously recovered location', async (t) => {

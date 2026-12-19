@@ -145,16 +145,21 @@ test('legacy visual and relationship state is imported once, validated against c
   const h = await unifiedFixture(t, { legacy: true, withProjection: false })
   let s = await h.memory.createMemory(h.db, OWNER, 1)
   s = await h.memory.mutateMemory(h.db, s, { type: 'enabled', value: true })
-  const text = 'Fuimos al parque contigo.'
-  const source = Number((await h.db.execute({ sql: "INSERT INTO conversation_history(telegram_id,character_id,role,content) VALUES(?,1,'assistant',?) RETURNING id", args: [OWNER, text] })).rows[0].id)
-  const item = { id: 'legacy-event', kind: 'event', text, key: 'legacy-event:1', source, start: 0, end: text.length, confirmed: true }
-  s = await h.memory.saveMemory(h.db, s, { ...s.memory, items: [...s.memory.items, item] }, { work: null })
+  const first = await h.post('Nuestro picnic juntos.', 'Qué buen recuerdo.', { vip: true })
+  const second = await h.post('Nuestro paseo juntos.', 'Me alegra recordarlo.', { vip: true })
+  s = await h.state()
+  const text = 'Nuestro picnic juntos.'
+  const text2 = 'Nuestro paseo juntos.'
+  const item = { id: 'legacy-event', kind: 'event', text, key: 'legacy-event:1', source: first.user_message_id, start: 0, end: text.length, confirmed: true }
+  const item2 = { id: 'legacy-event-2', kind: 'event', text: text2, key: 'legacy-event:2', source: second.user_message_id, start: 0, end: text2.length, confirmed: true }
+  s = await h.memory.saveMemory(h.db, s, { ...s.memory, items: [...s.memory.items, item, item2] }, { work: null })
   const oldRelationship = h.load('lib/relationship-context.ts')
-  assert.equal((await oldRelationship.readRelationship(h.db, OWNER, 1, -1, s)).view.familiarity, 1)
+  assert.equal((await oldRelationship.readRelationship(h.db, OWNER, 1, -1, s)).view.familiarity, 2)
   const digest = value => crypto.createHash('sha256').update(value).digest('hex')
   const stamp = digest(s.epoch + '|' + s.revision + '|' + s.enabled + '|' + s.memory.paused)
-  const visualDoc = { v: 1, fields: { clothing: { value: { base: 'evening dress' }, sources: [source] } }, evidence: { [source]: digest(text) } }
-  await h.db.execute({ sql: 'INSERT INTO visual_context_states(user_id,character_id,revision,through_id,operation_id,memory_stamp,state_json) VALUES(?,1,1,?,?,?,?)', args: [OWNER, source, 'legacy-fixture', stamp, JSON.stringify(visualDoc)] })
+  const visualSource = second.assistant_message_id
+  const visualDoc = { v: 1, fields: { clothing: { value: { base: 'evening dress' }, sources: [visualSource] } }, evidence: { [visualSource]: digest('Me alegra recordarlo.') } }
+  await h.db.execute({ sql: 'INSERT INTO visual_context_states(user_id,character_id,revision,through_id,operation_id,memory_stamp,state_json) VALUES(?,1,1,?,?,?,?)', args: [OWNER, visualSource, second.operation_id, stamp, JSON.stringify(visualDoc)] })
   const oldVisual = await h.visual.readVisualState(h.db, OWNER, 1)
   assert.equal(oldVisual.document.fields.clothing.value.base, 'evening dress')
 
@@ -163,14 +168,31 @@ test('legacy visual and relationship state is imported once, validated against c
   assert.equal(importedVisual.unified, true)
   assert.equal(importedVisual.document.fields.clothing?.value.base, 'evening dress')
   const importedRelationship = await h.projection.readProjectedRelationship(h.db, await h.state())
-  assert.equal(importedRelationship.view.familiarity, 0, 'an unbound legacy event cannot establish a corroborated relationship')
+  assert.equal(importedRelationship.view.familiarity, 2)
 
   // A newer manual edition preserves and materializes the imported state; from
   // then on the unified row is authoritative and the legacy table is ignored.
   const saved = await h.change('add', { text: 'Me gusta el jazz.' })
   assert.ok(saved.conversation_json)
   assert.equal((await h.visual.readVisualState(h.db, OWNER, 1, saved)).document.fields.clothing?.value.base, 'evening dress')
-  assert.equal((await h.projection.readProjectedRelationship(h.db, saved)).view.familiarity, 0)
+  assert.equal((await h.projection.readProjectedRelationship(h.db, saved)).view.familiarity, 2)
+  // The next unified publication converts the verified direct user experiences
+  // to the current support format without consulting a message counter.
+  await h.post('Hola.', 'Te escucho.', { vip: true })
+  let converted = await h.state()
+  assert.deepEqual(Array.from(converted.memory.items.find(value => value.id === item.id).support), [first.user_message_id])
+  assert.deepEqual(Array.from(converted.memory.items.find(value => value.id === item2.id).support), [second.user_message_id])
+  assert.equal((await h.projection.readProjectedRelationship(h.db, converted)).view.familiarity, 2)
+  // Revocation hides the relationship; re-consenting keeps only retained memory.
+  const revoked = await h.change('enabled', { value: false })
+  assert.equal(await h.projection.readProjectedRelationship(h.db, revoked), null)
+  converted = await h.change('enabled', { value: true })
+  assert.equal((await h.projection.readProjectedRelationship(h.db, converted)).view.familiarity, 2)
+  // Forgetting and correcting the backed facts remove their familiarity.
+  const forgot = await h.change('forget', { id: item.id })
+  assert.equal((await h.projection.readProjectedRelationship(h.db, forgot)).view.familiarity, 1)
+  const corrected = await h.change('correct', { id: item2.id, text: 'Me gusta el jazz.' })
+  assert.equal((await h.projection.readProjectedRelationship(h.db, corrected)).view.familiarity, 0)
   await h.db.execute("UPDATE visual_context_states SET state_json='{\"v\":1,\"fields\":{}}'")
   assert.equal((await h.visual.readVisualState(h.db, OWNER, 1, saved)).document.fields.clothing?.value.base, 'evening dress')
 })

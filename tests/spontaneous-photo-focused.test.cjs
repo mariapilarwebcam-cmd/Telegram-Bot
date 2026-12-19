@@ -16,6 +16,7 @@ const load=loader({env})
 const window=()=>Math.floor(Date.now()/1000)+30
 const {spontaneousPhotoScene}=load('lib/spontaneous-photo.ts')
 const readPresentation=load('lib/chat-turn-presentation.ts').readCommercialPresentationText
+const {getImageCost}=load('lib/levels.ts')
 
 async function setup(t,{stock=true,on=true,faceLevel=1}={}){
  const h=commercialTurnFixture(t,{canonical:true})
@@ -166,4 +167,98 @@ test('the integrated HTTP route publishes one photo separately, learns from the 
  assert.equal(h.count('commercial_opportunities'),1)
  assert.equal(h.count('gem_transactions'),1)
  assert.equal(calls,1)
+})
+
+test('R0-11 acceptance after publication serializes concurrency, expiry, revocation and a single consumption',async t=>{
+ async function visible(t){
+  const h=await setup(t)
+  const op=await h.publish(randomUUID(),text,reply)
+ const prepared=await h.prepare(op)
+  assert.ok(prepared.opportunity)
+  const stored=await h.chat.chatPresentation(h.db,op,JSON.parse(op.result_json))
+  assert.equal(JSON.parse(stored.presentation_json).commercial_offer?.id,prepared.opportunity.id)
+  const offer=prepared.opportunity,context=JSON.parse(String(offer.context_json)),level=1,price=getImageCost(level)
+  const accept=()=>h.delivery.deliverExistingPhoto(h.db,{userId:user,characterId:1,imageId:Number(offer.image_id),
+   characterName:h.character.character_name,direct:false,price,level,isVip:false,source:'pool',tagKey:'commercial:'+offer.id,imageIndex:null,
+   poolSelection:{userId:user,photoStyle:context.photoStyle??'immersive',characterKey:context.characterKey,level,turbo:!!context.turbo,
+    privateMode:!!context.privateMode,outfit:context.outfit??h.character.equipped_outfit??null,tagKey:context.poolKey},
+   beforeDelivery:tx=>h.opportunities.validatePoolOpportunity(tx,user,h.character,level,offer.id),
+   onPublication:(tx,result)=>h.opportunities.finishOpportunity(tx,offer.id,result),
+   consumeVipQuota:async()=>false,
+   recordDebit:tx=>tx.execute({sql:"INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description) VALUES(?,?,'image','Fotografia seleccionada')",args:[user,-price]}),
+   recordGeneration:tx=>tx.execute({sql:"INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES(?,?,?,?,?)",args:[user,1,'commercial:'+offer.id,'pool',level]})
+  }).catch(async error=>{
+   if(error?.message==='commercial_opportunity_published'){
+    const row=await h.opportunities.readOpportunity(h.db,user,1,offer.id)
+    if(row.status==='published')return JSON.parse(String(row.result_json))
+   }
+   throw error
+  })
+  return {...h,offer,accept}
+ }
+ function acceptWorker(h,offer,price,level){
+  return new Promise((resolve,reject)=>{
+   const source=`const {parentPort,workerData}=require('node:worker_threads')
+   const {modules}=require(workerData.rights)
+   const {moduleFor}=require(workerData.commercial)
+   const h=modules(workerData.file),op=moduleFor(h,{f:true,env:workerData.env}),offer=workerData.offer,context=JSON.parse(String(offer.context_json))
+   const exec=(tx,kind)=>kind==='debit'
+    ?tx.execute({sql:"INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description) VALUES(?,?,'image','Fotografia seleccionada')",args:[workerData.user,-workerData.price]})
+    :tx.execute({sql:"INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES(?,?,?,?,?)",args:[workerData.user,1,'commercial:'+offer.id,'pool',workerData.level]})
+   h.delivery.deliverExistingPhoto(h.db,{userId:workerData.user,characterId:1,imageId:Number(offer.image_id),
+    characterName:workerData.character.character_name,direct:false,price:workerData.price,level:workerData.level,isVip:false,source:'pool',tagKey:'commercial:'+offer.id,imageIndex:null,
+    poolSelection:{userId:workerData.user,photoStyle:context.photoStyle??'immersive',characterKey:context.characterKey,level:workerData.level,turbo:!!context.turbo,
+     privateMode:!!context.privateMode,outfit:context.outfit??workerData.character.equipped_outfit??null,tagKey:context.poolKey},
+    beforeDelivery:tx=>op.validatePoolOpportunity(tx,workerData.user,workerData.character,workerData.level,offer.id),
+    onPublication:(tx,result)=>op.finishOpportunity(tx,offer.id,result),consumeVipQuota:async()=>false,
+    recordDebit:tx=>exec(tx,'debit'),recordGeneration:tx=>exec(tx,'generation')})
+    .then(result=>parentPort.postMessage(result)).catch(async error=>{
+     if(error.message==='commercial_opportunity_published'){
+      const row=await op.readOpportunity(h.db,workerData.user,1,offer.id)
+      if(row.status==='published'){parentPort.postMessage(JSON.parse(String(row.result_json)));return}
+     }
+     parentPort.postMessage({error:error.message})
+    })`
+   const worker=new Worker(source,{eval:true,workerData:{rights:require.resolve('./helpers/photo-rights-harness.cjs'),
+    commercial:require.resolve('./helpers/commercial-opportunities-harness.cjs'),file:h.file,env,offer,user,character:h.character,price,level}})
+   worker.once('error',reject)
+   worker.once('message',value=>typeof value==='object'&&value?.error?reject(Error(value.error)):resolve(value))
+  })
+ }
+ await t.test('two concurrent acceptances publish once and one debit',async t=>{
+  const h=await visible(t)
+  const before={debits:Number(h.count('gem_transactions')),grants:Number(h.count('photo_access_grants'))}
+  const remote=acceptWorker(h,h.offer,getImageCost(1),1)
+  const [a,b]=await Promise.all([h.accept(),remote])
+  assert.equal(a.message_id,b.message_id)
+  assert.equal(h.native.prepare('SELECT status FROM commercial_opportunities WHERE id=?').get(h.offer.id).status,'published')
+  assert.equal(h.count('image_generations'),1)
+  // The first reuse is free in this fixture; the single consumption is the
+  // access grant and the single image generation, not an invented debit.
+  assert.equal(h.count('gem_transactions'),before.debits)
+  assert.equal(h.count('photo_access_grants'),before.grants+1)
+  const repeated=await h.accept()
+  assert.equal(repeated.message_id,a.message_id)
+  assert.equal(h.count('gem_transactions'),before.debits)
+  assert.equal(h.count('photo_access_grants'),before.grants+1)
+  assert.equal(h.count('image_generations'),1)
+ })
+ await t.test('expiry after publication blocks acceptance without debit or delivery',async t=>{
+  const h=await visible(t)
+  h.native.prepare('UPDATE commercial_opportunities SET expires_at=unixepoch()-1 WHERE id=?').run(h.offer.id)
+  const before={debits:Number(h.count('gem_transactions')),grants:Number(h.count('photo_access_grants'))}
+  await assert.rejects(h.accept(),/commercial_opportunity_expired/)
+  assert.equal(h.count('gem_transactions'),before.debits)
+  assert.equal(h.count('photo_access_grants'),before.grants)
+  assert.equal(h.count('image_generations'),0)
+ })
+ await t.test('revocation after publication blocks acceptance without debit or delivery',async t=>{
+  const h=await visible(t)
+  h.native.exec("INSERT OR IGNORE INTO commercial_controls(user_id,character_id,blocked) VALUES('u',1,1);UPDATE commercial_controls SET blocked=1 WHERE user_id='u' AND character_id=1")
+  const before={debits:Number(h.count('gem_transactions')),grants:Number(h.count('photo_access_grants'))}
+  await assert.rejects(h.accept(),/commercial_opportunity_declined/)
+  assert.equal(h.count('gem_transactions'),before.debits)
+  assert.equal(h.count('photo_access_grants'),before.grants)
+  assert.equal(h.count('image_generations'),0)
+ })
 })

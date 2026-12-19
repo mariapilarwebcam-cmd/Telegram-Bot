@@ -19,6 +19,7 @@ export const GET=withCronMonitoring('payment-reconciliation',async(request,repor
   })
   const learning=await conversationLearningHealth(db).catch(()=>undefined)
   if(learning?.age_alert)console.warn('[conversation-learning]',{code:'candidate_age_exceeded',oldest_seconds:learning.oldest_seconds,pending:learning.pending,exhausted:learning.exhausted})
+  if(Number(learning?.exhausted)>0)console.warn('[conversation-learning]',{code:'candidates_exhausted',exhausted:learning.exhausted,pending:learning.pending,oldest_seconds:learning.oldest_seconds})
   console.info('[operational-recovery]',{...metrics,...value,...(learning?{learning}:{})})
   report(!('busy' in value)&&'errors' in value&&value.errors===0)
   return Response.json({...value,database:metrics,...(learning?{learning}:{})},{status:'errors' in value&&value.errors?503:200})

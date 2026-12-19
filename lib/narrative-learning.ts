@@ -41,7 +41,7 @@ function applyQuote(state:State,m:Memory,text:string,source:number,start:number,
  const key=scope(rawKey),same=m.items.filter(f=>scope(f.key)===key)
  const existing=same.reduce<Fact|undefined>((latest,f)=>!latest||(f.since??f.source)>(latest.since??latest.source)?f:latest,undefined)
  if(suppressed(state,text,key,source)&&!(existing&&explicit&&source>(existing.since??existing.source)&&(existing.source>0||existing.since!==undefined||explicit.correction)))return true // Explicit privacy exclusion, never reconstruction.
- if(existing&&(!explicit&&existing.confirmed||existing.text===text&&(!support||existing.support?.includes(support[0]))||existing.source>source||existing.since!==undefined&&source<=existing.since||existing.source===0&&existing.since===undefined&&!explicit?.correction))return true
+  if(existing&&(!explicit&&existing.confirmed||existing.text===text&&(!support||existing.support?.includes(support[0]))||existing.source>source||existing.source===source&&existing.start>start||existing.since!==undefined&&source<=existing.since||existing.source===0&&existing.since===undefined&&!explicit?.correction))return true
  const character=characterMemory(key)
  const item:Fact={id:existing?.id??randomUUID(),kind:explicit?.kind??kind,text,key,source,start,end,confirmed:!!explicit&&(!character||!!support),...(support?{support}:{})}
  const p=policyFor(profile),critical=explicit?.important||item.kind==='limit'
@@ -57,7 +57,7 @@ function applyQuote(state:State,m:Memory,text:string,source:number,start:number,
 export async function applySemanticLearning(db:SQL,state:State,source:number,profile:EconomicProfile,declarations:ReturnType<typeof activeDeclarations>){
  const memory=structuredClone(state.memory)
  let promoted=0
- for(const fact of declarations){
+ for(const fact of [...declarations].sort((a,b)=>a.start-b.start||a.end-b.end||a.kind.localeCompare(b.kind))){
   const before=JSON.stringify(memory.items)
   applyQuote(state,memory,fact.text,source,fact.start,fact.end,fact.kind,profile,fact,undefined,true)
   if(JSON.stringify(memory.items)!==before)promoted++
@@ -117,6 +117,7 @@ export async function consolidateLearning(db:SQL,owner:string,character:number,o
   for(const index of r.delta.seen)if(Number.isInteger(index)&&index>=0&&index<r.map.length){const id=r.map[index]===0?Number(row.assistant_message_id):r.map[index];receipts.set(id,{receipt:r,index})}
  }
  let cursor=state.cursor,blocked=false
+ const pending:number[]=[]
  for(const row of rows){
   const id=Number(row.assistant_message_id)
   if(sourceGeneration(row)!==state.epoch){cursor=id;continue}
@@ -124,7 +125,12 @@ export async function consolidateLearning(db:SQL,owner:string,character:number,o
   if(masked.excluded||!safeSource(masked.text)){cursor=id;continue}
   const record=receipts.get(id),local=activeDeclarations(masked.text).filter(declaration=>
    (!options.corroboratedOnly||!declaration.key.startsWith('recalled-event:'))&&!masked.redacted.some(([a,b])=>declaration.start<b&&declaration.end>a))
-  if(!record&&!local.length){blocked=true;break} // No silent omission of missing/truncated extraction.
+  if(!record&&!local.length){
+   // Keep the durable cursor before this row so prepareLearning can offer it as a
+   // catch-up source on the next cadence, but do not let one absent receipt hide
+   // later valid evidence. The immutable operation metadata remains the trace.
+   blocked=true;pending.push(id);continue
+  }
   let accepted=true
   for(const declaration of local)if(!applyQuote(state,m,declaration.text,Number(row.user_message_id),declaration.start,declaration.end,declaration.kind,profile,declaration,undefined,options.scopedPreferences)&&declaration.kind==='limit'){accepted=false;break}
   if(record){
@@ -136,9 +142,9 @@ export async function consolidateLearning(db:SQL,owner:string,character:number,o
    }
   }
   if(!accepted){m.paused=true;blocked=true;break}
-  cursor=id
+  if(!pending.length)cursor=id
  }
  const changed=JSON.stringify(m)!==before||cursor!==state.cursor
  const saved=changed?await saveMemory(db,state,m,{cursor,work:null,next:count+policyFor(profile).consolidate}):state
- return {changed,blocked,cursor,state:saved}
+ return {changed,blocked,cursor,state:saved,pending}
 }

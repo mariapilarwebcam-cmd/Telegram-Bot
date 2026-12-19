@@ -29,9 +29,51 @@ test('a later preference and its correction fence an older job under competing w
  assert.equal(Number((await h.jobs())[0].promoted),0)
 })
 
+test('semantic selections are applied in canonical order and a later correction always wins',async t=>{
+ const h=await setup(t,'active')
+ const message='Siempre pido café con leche. Ahora siempre pido café sin leche.'
+ await h.post(message)
+ let quotes
+ const outcome=await h.run(async spans=>{
+  quotes=Array.from(spans,span=>span.quote)
+  return [1,0]
+ })
+ assert.equal(outcome.processed,1)
+ assert.deepEqual(quotes,[
+  'Siempre pido café con leche.',
+  'Ahora siempre pido café sin leche.',
+ ])
+ const items=(await h.state()).memory.items.filter(item=>item.key==='likes:coffee:milk')
+ assert.equal(items.length,1)
+ assert.equal(items[0].text,'Ahora siempre pido café sin leche.')
+ assert.equal(items[0].source,1)
+ assert.equal(items[0].confirmed,true)
+ assert.deepEqual((await h.jobs()).map(row=>[row.status,Number(row.verified),Number(row.promoted)]),[['applied',2,2]])
+})
+
+test('exhausted semantic candidates are reported and can be safely requeued through revalidation',async t=>{
+ const h=await setup(t,'active')
+ await h.post('Siempre pido café con leche.')
+ for(let attempt=0;attempt<4;attempt++){
+  await h.db.execute("UPDATE conversation_learning_jobs SET next_at=0 WHERE status='pending'")
+  const outcome=await h.run(async()=>{throw Error('synthetic auxiliary outage')})
+  assert.equal(outcome.processed,1)
+ }
+ const exhausted=(await h.db.execute('SELECT operation_id,status,attempts FROM conversation_learning_jobs')).rows[0]
+ assert.equal(exhausted.status,'exhausted')
+ assert.equal(Number(exhausted.attempts),4)
+ assert.equal(Number((await h.worker.conversationLearningHealth(h.db)).exhausted),1)
+ assert.equal(await h.worker.requeueExhaustedConversationLearning(h.db,exhausted.operation_id),true)
+ assert.equal((await h.jobs())[0].status,'pending')
+ const applied=await h.run(async()=>[0])
+ assert.equal(applied.processed,1)
+ assert.equal((await h.jobs())[0].status,'applied')
+ assert.equal((await h.state()).memory.items.some(item=>item.text==='Siempre pido café con leche.'),true)
+})
+
 
 async function setup(t,mode){
- const env={CONVERSATION_SEMANTIC_LEARNING:mode}
+ const env=mode==='off'?{}:{CONVERSATION_SEMANTIC_LEARNING:mode}
  const h=await unifiedFixture(t,{env})
  await h.db.executeMultiple(migration('044_conversation_learning.sql'))
  await h.change('enabled',{value:true})
@@ -109,6 +151,47 @@ test('R0-04: failed auxiliary evidence does not block later valid canonical evid
  await h.db.execute("UPDATE conversation_learning_jobs SET next_at=0 WHERE status='pending'")
  await h.run(async()=>[0])
  assert.deepEqual((await h.jobs()).map(row=>row.status),['applied','applied'])
+})
+
+test('R0-04: an absent D receipt does not block later valid evidence in off, compare and active modes',async t=>{
+ const evidence='The telescope was a gift from my grandfather.'
+ for(const mode of ['off','compare']){
+  await t.test(mode,async t=>{
+   const h=await setup(t,mode)
+   const start=(await h.state()).cursor
+   for(let n=0;n<6;n++){
+    const message=n===5?evidence:`Neutral synthetic message ${n+1}.`
+    const endpoint=h.routeFor({vip:true,realTransport:async(_url,init)=>{
+     const payload=JSON.parse(init.body)
+     const nonce=/<D:([^>]+)>/.exec(payload.messages[0].content)?.[1]
+     if(n===5)assert.ok(nonce)
+     const appendix=n===5&&nonce?'<D:'+nonce+'>'+JSON.stringify({v:3,seen:[0],ops:[[0,evidence,'fact']]}):''
+     return Response.json({choices:[{message:{content:'Neutral synthetic reply.'+appendix},finish_reason:'stop'}]})
+    }})
+    const response=await endpoint.post({message})
+    assert.equal(response.status,200,await response.text())
+   }
+   const saved=await h.state()
+   assert.equal(saved.memory.items.some(item=>item.text===evidence),true)
+   assert.equal(saved.cursor,start,'the first pending receipt remains the durable recovery boundary')
+   const invalid=(await h.db.execute("SELECT COUNT(*) AS n FROM chat_operations WHERE json_extract(metadata_json,'$.learning.status')='invalid'")).rows[0].n
+   assert.ok(Number(invalid)>=5)
+  })
+ }
+ await t.test('active',async t=>{
+  const h=await setup(t,'active')
+  await h.post('Siempre pido té.')
+  const failed=await h.run(async()=>{throw Error('synthetic auxiliary timeout')})
+  assert.equal(failed.processed,1)
+  await h.post('Siempre pido café con leche.')
+  const later=await h.run(async spans=>{
+   assert.equal(spans[0].quote,'Siempre pido café con leche.')
+   return [0]
+  })
+  assert.equal(later.processed,1)
+  assert.deepEqual((await h.jobs()).map(row=>row.status),['pending','applied'])
+  assert.equal((await h.state()).memory.items.some(item=>item.text==='Siempre pido café con leche.'),true)
+ })
 })
 
 test('revocation during extraction and invalid indices cannot write remembered data',async t=>{

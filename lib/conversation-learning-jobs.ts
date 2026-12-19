@@ -75,7 +75,7 @@ async function sourceForJob(db:SQL,job:Job){
 function checkedSelection(value:unknown,spans:readonly SemanticSpan[]){
  if(!Array.isArray(value)||value.length>spans.length||new Set(value).size!==value.length||
     !value.every(index=>Number.isInteger(index)&&index>=0&&index<spans.length))return undefined
- return (value as number[]).map(index=>spans[index])
+ return (value as number[]).slice().sort((a,b)=>spans[a].start-spans[b].start||a-b).map(index=>spans[index])
 }
 
 function legacyComparison(raw:string,epoch:string,spans:readonly SemanticSpan[]){
@@ -146,4 +146,13 @@ export async function conversationLearningHealth(db:SQL){
  const delay=await one(db,`SELECT finished_at-created_at AS seconds FROM conversation_learning_jobs WHERE finished_at IS NOT NULL
   ORDER BY seconds LIMIT 1 OFFSET (SELECT MAX(0,(COUNT(*)*95+99)/100-1) FROM conversation_learning_jobs WHERE finished_at IS NOT NULL)`)
  return {...counts,p95_seconds:delay?.seconds??null,age_alert:Number(counts.oldest_seconds)>=1800}
+}
+
+/** Operator-only recovery for a candidate whose four automated attempts were exhausted.
+ * The source, consent generation, admission and evidence are revalidated by the next run. */
+export async function requeueExhaustedConversationLearning(db:SQL,operationId:string){
+ const result=await db.execute({sql:`UPDATE conversation_learning_jobs
+  SET status='pending',attempts=0,next_at=0,lease=NULL,finished_at=NULL,seen=0,verified=0,legacy=0,overlap=0,promoted=0
+  WHERE operation_id=? AND status='exhausted'`,args:[operationId]})
+ return Number(result.rowsAffected??0)===1
 }
