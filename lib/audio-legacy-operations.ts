@@ -129,12 +129,12 @@ const audioDiagnosticCodes=new Set([
  'invalid_audio','invalid_audio_format','audio_storage_namespace_changed',
  'operation_deadline_exceeded',...audioPhraseErrors,
 ])
-function audioDiagnostic(stage:AudioExecutionStage,error:unknown){
+function audioDiagnostic(stage:AudioExecutionStage,error:unknown,operationId:number){
  const message=error instanceof Error?error.message:''
- try{console.warn('[audio-operation-failure]',{stage,code:audioDiagnosticCodes.has(message)?message:'audio_stage_failed'})}catch{/* Diagnostics never affect settlement. */}
+ try{console.warn('[audio-operation-failure]',{operationId,stage,code:audioDiagnosticCodes.has(message)?message:'audio_stage_failed'})}catch{/* Diagnostics never affect settlement. */}
 }
 async function tryAudioRestitution(db:AudioLegacyDependencies['db'],lease:MultimediaLease){
- try{return await resolveAudioBeforeTTS(db,lease)}catch(error){audioDiagnostic('restitution',error);return false}
+ try{return await resolveAudioBeforeTTS(db,lease)}catch(error){audioDiagnostic('restitution',error,lease.operationId);return false}
 }
 async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNullable<Awaited<ReturnType<typeof previous>>>):Promise<AudioLegacyReply>{
  if(found.operation.status==='review'&&!found.detail.artifact_manifest_json){
@@ -246,7 +246,7 @@ export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:Aud
   const response=await publish(input,deps,lease)
   return response
  }catch(error){
-  audioDiagnostic(stage,error)
+  audioDiagnostic(stage,error,lease.operationId)
   const prior=await previous(input,deps)
   if(!prior?.detail)throw Error('audio_operation_missing')
   if(prior.operation.status==='pending'&&!prior.detail.artifact_manifest_json){

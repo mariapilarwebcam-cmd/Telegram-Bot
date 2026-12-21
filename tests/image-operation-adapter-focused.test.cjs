@@ -50,6 +50,24 @@ test('verified pool delivery does not instantiate an unconfigured generation pro
 })
 
 
+test('manual photo reuses compatible acquired pool original for free without provider',async t=>{
+ const h=fixture(t,{seed:true,providerMissing:true})
+ const {PHOTO}=require('./helpers/multimedia-existing-fixture.cjs')
+ h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true'
+ await h.commerce.appendCommercialEvent(h.db,{key:'fixture-manual-acquired',userId:'u',characterId:1,kind:'acquisition_confirmed',photoId:PHOTO,imageId:10,mode:'gems'})
+ const i=h.input()
+ const first=await h.api.dispatchProtectedImage(i)
+ assertPublished(h,first)
+ assert.equal(first.body.source,'pool')
+ assert.equal(first.body.cost,0)
+ assert.equal(first.body.image_url,'/api/photos/content?photo_id='+PHOTO+'&variant=original')
+ assert.equal(h.calls.factory,0)
+ assert.equal(h.native.prepare('SELECT count(*) n FROM gem_transactions').get().n,0)
+ const replay=await h.api.reconcileProtectedImage(i)
+ assert.equal(replay.body.message_id,first.body.message_id)
+ assert.equal(h.native.prepare('SELECT count(*) n FROM conversation_history').get().n,1)
+})
+
 test('protected pool opportunity binds request and publishes once within durable operation',async t=>{
  const h=fixture(t,{seed:true});h.env.COMMERCIAL_PHOTO_POOL_ENABLED='true'
  const character=h.native.prepare('SELECT * FROM user_characters WHERE id=1').get()

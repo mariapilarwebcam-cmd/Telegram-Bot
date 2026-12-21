@@ -449,7 +449,11 @@ async function durableAudioRequest(phase: 'phrase' | 'tts', payload: unknown, si
         } : {}) }, body,
     })
     controller.signal.throwIfAborted()
-    if (!response.ok) { await response.body?.cancel(); throw new Error('audio_' + phase + '_provider_failed') }
+    if (!response.ok) {
+      try { console.warn('[audio-provider-http]', { phase, status: response.status }) } catch { /* Keep the provider outcome intact. */ }
+      await response.body?.cancel()
+      throw new Error('audio_' + phase + '_provider_failed')
+    }
     const data = await readDurableAudioJSON(response, phase === 'phrase' ? 65536 : 12 * 1024 * 1024, controller.signal)
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('audio_provider_response_invalid')
     if ((data.error !== undefined && data.error !== null) || (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length))) {

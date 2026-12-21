@@ -18,12 +18,18 @@ async function chatRecoverySql(db:DB){
    ${pending} OR(c.status='review' AND ${unseen('chat','c.id')}))`
 }
 const audioBeforeTTS="o.operation_kind='audio' AND o.operation_source='client' AND o.provider_started_at IS NOT NULL AND o.provider_finished_at IS NULL AND o.generated_at IS NULL AND o.stored_at IS NULL AND o.published_at IS NULL AND o.refunded=0 AND d.operation_id IS NOT NULL AND d.artifact_manifest_json IS NULL AND d.result_json IS NULL AND d.compensated_at IS NULL AND (d.funding_kind<>'vip_audio' OR EXISTS(SELECT 1 FROM users u WHERE u.telegram_id=o.user_id AND u.audio_last_refill_at=d.vip_cycle_marker AND typeof(u.audio_tokens)='integer' AND u.audio_tokens BETWEEN 0 AND 4)) AND EXISTS(SELECT 1 FROM inventory_audio_details a WHERE a.operation_id=o.id AND a.phrase_state='started' AND a.tts_state='queued')"
-const MEDIA=`SELECT o.*,(${audioBeforeTTS}) AS audio_before_tts,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
+// Query the existing Runware task during the documented default output lifetime.
+const runwareLookup=`o.operation_kind='image' AND o.operation_source='client' AND o.provider_started_at IS NOT NULL
+ AND o.provider_reference=o.provider_attempt_id AND d.artifact_manifest_json IS NULL AND o.created_at>=datetime('now','-604800 seconds')
+ AND json_extract(d.snapshot_json,'$.terms.artifactOrigin')='generated'
+ AND json_extract(d.snapshot_json,'$.terms.plan.providerId')='runware'
+ AND json_extract(d.snapshot_json,'$.terms.plan.modelId')='runware:z-image@turbo'`
+const MEDIA=`SELECT o.*,(${audioBeforeTTS}) AS audio_before_tts,(${runwareLookup}) AS runware_lookup,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
  WHERE o.status IN('pending','review') AND o.created_at<=datetime('now','-300 seconds') AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()
  AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id)
  AND ((d.artifact_manifest_json IS NOT NULL AND ${due("'media_'||o.id")}) OR(o.status='pending' AND o.provider_started_at IS NULL AND ${due("'media_'||o.id")})
- OR((${audioBeforeTTS}) AND ${due("'media_'||o.id")})
- OR(NOT (${audioBeforeTTS}) AND d.artifact_manifest_json IS NULL AND (o.provider_started_at IS NOT NULL OR o.status='review') AND ${unseen('multimedia','o.id',revision)}))`
+ OR(((${audioBeforeTTS}) OR (${runwareLookup})) AND ${due("'media_'||o.id")})
+ OR(NOT (${audioBeforeTTS}) AND NOT COALESCE((${runwareLookup}),0) AND d.artifact_manifest_json IS NULL AND (o.provider_started_at IS NOT NULL OR o.status='review') AND ${unseen('multimedia','o.id',revision)}))`
 const GIFTS=`SELECT e.*,d.provider_started_at,d.artifact_manifest_json,d.review_reason,${revision} AS evidence_version FROM gift_events e LEFT JOIN gift_photo_operation_details d ON d.event_id=e.id
  WHERE e.photo_status<>'ready' AND COALESCE(d.lease_until,e.lease_until,0)<=unixepoch() AND
  ((d.artifact_manifest_json IS NOT NULL AND ${due("'gift_'||e.id")}) OR(d.artifact_manifest_json IS NULL AND (d.provider_started_at IS NOT NULL OR d.review_reason IS NOT NULL OR(d.event_id IS NULL AND e.attempt_count>0)) AND ${unseen('gift','e.id',revision)}))`
@@ -44,6 +50,9 @@ const TON_DUE=`SELECT 1 FROM crypto_invoices i LEFT JOIN crypto_recovery_operati
  AND NOT EXISTS(SELECT 1 FROM crypto_invoice_reviews v WHERE v.reference=i.reference AND v.telegram_id=i.telegram_id)
  AND (o.invoice_reference IS NULL OR(o.next_attempt_at<=unixepoch()*1000 AND(o.lease_token IS NULL OR o.lease_until<=unixepoch()*1000)))`
 const ALERTS="SELECT 1 FROM recovery_incidents WHERE (alert_state='pending' AND resolved_at IS NULL AND next_alert_at<=unixepoch()) OR(alert_state='sending' AND alert_at<unixepoch()-120)"
+const CLOSE_MEDIA=`SELECT z.incident_key FROM recovery_incidents z JOIN inventory_operation_results o ON o.id=CAST(z.reference AS INTEGER)
+ WHERE z.kind='multimedia' AND z.resolved_at IS NULL
+ AND (o.status IN('succeeded','failed') OR EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id))`
 const CLOSE_STARS="SELECT z.incident_key FROM recovery_incidents z JOIN stars_payment_inbox s ON z.kind='stars' AND z.reference=CAST(s.id AS TEXT) WHERE z.resolved_at IS NULL AND s.status='applied'"
 const CLOSE_CRYPTO="SELECT z.incident_key FROM recovery_incidents z JOIN crypto_invoices i ON z.kind='payment' AND z.reference=i.reference WHERE z.resolved_at IS NULL AND i.consuming_payment_id IS NOT NULL"
 
@@ -87,18 +96,21 @@ export function recoveryLanes(services:{
   await services.chat(sql,row)
   if(row.status==='review')await incident(sql,'chat',String(row.id),'outcome_uncertain')
  }).run(db,cursor,deadline)},
- scan('multimedia',MEDIA,'o.id',true,async(db,row,deadline)=>{
-  if(!row.audio_before_tts&&!row.artifact_manifest_json&&(row.provider_started_at!==null||row.status==='review')){
-   await incident(db,'multimedia',String(row.id),'outcome_uncertain',Number(row.evidence_version));return
-  }
-  await attemptItem(db,'media_'+row.id,async()=>{
-   if(row.operation_kind==='image')await services.image(row,deadline);else if(row.operation_kind==='audio')await services.audio(row,deadline)
-   const live=await one(db,"SELECT o.status,EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id) AS resolved FROM inventory_operation_results o WHERE o.id=?",[row.id])
-   const retry=!!live&&['pending','review'].includes(live.status)&&!live.resolved
-   if(retry)await incident(db,'multimedia',String(row.id),row.artifact_manifest_json?'artifact_unavailable':'outcome_uncertain',Number(row.evidence_version))
-   return retry
-  })
- }),
+ {name:'multimedia',run:async(db,cursor,deadline)=>{
+  await close(db,CLOSE_MEDIA)
+  return scan('multimedia',MEDIA,'o.id',true,async(db,row,deadline)=>{
+   if(!row.audio_before_tts&&!row.runware_lookup&&!row.artifact_manifest_json&&(row.provider_started_at!==null||row.status==='review')){
+    await incident(db,'multimedia',String(row.id),'outcome_uncertain',Number(row.evidence_version));return
+   }
+   await attemptItem(db,'media_'+row.id,async()=>{
+    if(row.operation_kind==='image')await services.image(row,deadline);else if(row.operation_kind==='audio')await services.audio(row,deadline)
+    const live=await one(db,"SELECT o.status,EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id) AS resolved FROM inventory_operation_results o WHERE o.id=?",[row.id])
+    const retry=!!live&&['pending','review'].includes(live.status)&&!live.resolved
+    if(retry)await incident(db,'multimedia',String(row.id),row.artifact_manifest_json?'artifact_unavailable':'outcome_uncertain',Number(row.evidence_version))
+    return retry
+   })
+  }).run(db,cursor,deadline)
+ }},
  scan('gifts',GIFTS,'e.id',true,async(db,row,deadline)=>{
   if(!row.artifact_manifest_json){await incident(db,'gift',String(row.id),'outcome_uncertain',Number(row.evidence_version));return}
   await attemptItem(db,'gift_'+row.id,async()=>{
@@ -132,7 +144,7 @@ export function recoveryLanes(services:{
 }
 type Payments={stars:boolean;ton:boolean;bot?:string}
 export async function recoveryWorkLanes(db:DB,payments:Payments){
- const sets:Record<string,string>={chat:await chatRecoverySql(db),multimedia:MEDIA,gifts:GIFTS,stars_watch:STARS_WATCH+' UNION ALL SELECT 0,0,0 WHERE EXISTS('+CLOSE_STARS+')',crypto_watch:CRYPTO_WATCH+' UNION ALL SELECT 0 WHERE EXISTS('+CLOSE_CRYPTO+')',inventory_watch:INVENTORY,delivery_watch:DELIVERY,alerts:ALERTS}
+ const sets:Record<string,string>={chat:await chatRecoverySql(db),multimedia:'SELECT 1 FROM ('+MEDIA+') UNION ALL SELECT 1 WHERE EXISTS('+CLOSE_MEDIA+')',gifts:GIFTS,stars_watch:STARS_WATCH+' UNION ALL SELECT 0,0,0 WHERE EXISTS('+CLOSE_STARS+')',crypto_watch:CRYPTO_WATCH+' UNION ALL SELECT 0 WHERE EXISTS('+CLOSE_CRYPTO+')',inventory_watch:INVENTORY,delivery_watch:DELIVERY,alerts:ALERTS}
  if(payments.stars&&payments.bot&&/^[1-9][0-9]{0,19}$/.test(payments.bot))sets.stars=STARS_DUE+" AND bot_id='"+payments.bot+"'"
  if(payments.ton){sets.ton=TON_DUE;sets.discovery=CRYPTO;sets.vip_ton=VIP}
  const learning=await conversationLearningDue(db)

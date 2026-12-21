@@ -78,11 +78,24 @@ test('Runware: failed durable callback prevents any external request', async () 
   assert.equal(h.events.length, 0)
 })
 
+test('Runware: abort after durable UUID can prevent HTTP entirely', async () => {
+  const h=fixture(), controller=new AbortController()
+  const invoke=h.load('@/lib/runware').createRunwareInference({signal:controller.signal},h.env)
+  await assert.rejects(invoke({model:'runware:z-image@turbo'},{attemptId:UUID,async onReference(reference){
+    h.events.push(['reference',reference])
+    controller.abort()
+  },async onNotSent(reference){h.events.push(['not_sent',reference])},onTransportStage(){assert.fail('must not attempt HTTP')}}),/operation_deadline_exceeded/)
+  assert.deepEqual(h.events,[['reference',UUID],['not_sent',UUID]])
+})
+
 test('Runware: ambiguous transport does not retry or invent another UUID', async () => {
   const h = fixture({ fetchError: new Error('lost response') })
   const { provider, input } = h.turbo()
-  await assert.rejects(provider.generate({ ...input, attempt: { attemptId: UUID } }), /runware_transport_error/)
-  assert.equal(h.events.length, 1); assert.equal(h.events[0][1].taskUUID, UUID)
+  await assert.rejects(provider.generate({ ...input, attempt: { attemptId: UUID,
+    async onNotSent(){assert.fail('a transport error cannot prove no dispatch')},
+    onTransportStage(stage){h.events.push([stage])},
+  } }), /runware_transport_error/)
+  assert.equal(h.events.length, 2); assert.deepEqual(h.events[0],['http_attempted']); assert.equal(h.events[1][1].taskUUID, UUID)
 })
 
 test('Wiro: SDK taskid is persisted after start and before wait, never the socket credential', async () => {

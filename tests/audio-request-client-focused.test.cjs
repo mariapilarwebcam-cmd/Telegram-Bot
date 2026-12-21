@@ -68,6 +68,32 @@ test('audio: mount reconciliation without a pending record never generates',asyn
  assert.equal((await h.api.requestAudio({...h.input,reconcileOnly:true})).status,409)
  assert.equal(h.calls.length,0)
 })
+test('audio: checking after another view cleared the pointer cannot consume another resource', async () => {
+  const h = setup(async () => assert.fail('checking a cleared intention cannot send HTTP'))
+  const response = await h.api.requestAudio({...h.input,newIntent:false,reconcileOnly:true})
+  assert.equal((await response.json()).error,'operation_unknown')
+  assert.equal(h.calls.length,0)
+})
+
+test('audio: only a confirmed restitution closes the pointer and displays the refund', async () => {
+  const h = setup(async (_url, _init, attempt) => {
+    if (attempt === 1) throw Error('lost response')
+    if (attempt === 2) return Response.json({error:'operation_failed'}, {status:409})
+    return Response.json({error:'operation_failed',refunded:true,resolution:'exact_restitution',message:'provider detail'}, {status:409})
+  })
+  await h.api.requestAudio(h.input)
+  const incomplete = await h.api.requestAudio({...h.input,reconcileOnly:true})
+  assert.equal((await incomplete.json()).error,'audio_request_unresolved')
+  assert(h.values.has('a33:pending-audio:'+h.input.scope))
+  const reply = await h.api.requestAudio({...h.input,reconcileOnly:true})
+  const data = await reply.json()
+  assert.match(h.api.audioRequestError(data,'es'), /Se devolvió/)
+  assert.doesNotMatch(h.api.audioRequestError(data,'en'), /provider detail/)
+  assert(!h.values.has('a33:pending-audio:'+h.input.scope))
+  assert.equal(h.calls.filter(call=>call.url.endsWith('/generate')).length,1)
+  assert.equal(new Set(h.calls.map(call=>call.body.request_id)).size,1)
+})
+
 test('audio: missing storage is explicit pre-consumption failure, with no automatic retry',async()=>{
  const h=setup(async()=>Response.json({error:'audio_storage_unavailable'},{status:503}))
  assert.equal((await h.api.requestAudio(h.input)).status,503)
@@ -103,7 +129,7 @@ test('audio BL08: server3.3 with old economic endpoint cannot consume through an
  assert.equal(legacy,0);assert.deepEqual(h.calls.map(x=>x.url),['/api/audio-operations/v2/generate','/api/audio-operations/v2/reconcile'])
  assert.equal(h.calls[0].body.request_id,h.calls[1].body.request_id)
 })
-for(const error of ['audio_operations_disabled','audio_services_unavailable'])test('audio BL08 preflight '+error+' closes only unconsumed intent without fallback',async()=>{
+for(const error of ['audio_operations_disabled','audio_services_unavailable','audio_voice_not_configured','audio_voice_configuration_invalid'])test('audio BL08 preflight '+error+' closes only unconsumed intent without fallback',async()=>{
  const h=setup(async()=>Response.json({error},{status:503}));const r=await h.api.requestAudio(h.input)
  assert.equal(r.status,503);assert.equal(h.values.size,0);assert.equal(h.calls.length,1);assert.equal(h.calls[0].url,'/api/audio-operations/v2/generate')
 })

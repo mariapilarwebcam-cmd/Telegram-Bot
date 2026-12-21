@@ -39,7 +39,8 @@ export async function previewResolution(db:DB,actor:string,operation:number,evid
  return atomic(db,async tx=>{
   await recoverySchema(tx)
   const o=await one(tx,'SELECT o.*,d.funding_kind,d.units FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id WHERE o.id=?',[operation])
-  if(!o||!['pending','review'].includes(o.status)||o.published_at!==null||o.refunded)throw Error('resolution_ineligible')
+  if(!o||!['pending','review'].includes(o.status)||o.published_at!==null||o.delivered_at!==null||o.stored_at!==null||o.refunded||
+   await one(tx,'SELECT 1 FROM recovery_verified_artifacts WHERE operation_id=?',[operation]))throw Error('resolution_ineligible')
   const token=randomBytes(32).toString('hex')
   await query(tx,'INSERT INTO recovery_admin_confirmations(token,actor,operation_id,evidence_sha256,expires_at)VALUES(?,?,?,?,unixepoch()+300)',[token,actor,operation,evidence])
   return {token,operation_id:operation,funding:o.funding_kind,units:o.units,expires_in:300,evidence_required:'definitive_non_delivery'}
@@ -70,7 +71,8 @@ export async function confirmResolution(db:DB,actor:string,token:string){
 }
 
 async function recordMultimediaRestitution(tx:MultimediaTx,permit:(scope:'inventory',action:()=>Promise<unknown>)=>Promise<unknown>,o:any,d:any,actor:string,evidence:string){
-  if(!o||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.message_id!==null||o.audio_message_id!==null||d.result_json!==null||d.compensated_at!==null)throw Error('resolution_ineligible')
+  if(!o||!d||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.delivered_at!==null||o.stored_at!==null||o.message_id!==null||o.audio_message_id!==null||d.result_json!==null||d.compensated_at!==null||
+   await one(tx,'SELECT 1 FROM recovery_verified_artifacts WHERE operation_id=?',[o.id]))throw Error('resolution_ineligible')
   let effect='no_debit:'+o.id
   if(d.funding_kind==='gems'){
    const original=await one(tx,"SELECT id FROM gem_transactions WHERE id=? AND telegram_id=? AND amount=? AND charge_id=?",[d.debit_ledger_id,o.user_id,-d.units,'multimedia:v1:'+o.id+':debit'])
@@ -110,6 +112,39 @@ export async function resolveAudioBeforeTTS(db:DB,lease:MultimediaLease):Promise
   const evidence=createHash('sha256').update(JSON.stringify(['audio_before_tts_v1',o.id,lease.fence,a.phrase_state,a.tts_state,d.funding_kind,d.units])).digest('hex')
   try{await recordMultimediaRestitution(tx,permit,o,d,'system:audio_before_tts',evidence)}catch(error){
    // A quota from an older cycle or already at the cap requires the existing review policy.
+   if(error instanceof Error&&error.message==='resolution_vip_policy_required')return false
+   throw error
+  }
+  return true
+ })
+}
+
+/** Only for a definitive rejection of the original correlated Runware task. */
+export function resolveRejectedRunwareImage(db:DB,lease:MultimediaLease,reference:string,code:string){
+ return resolveRunwareNonDelivery(db,lease,reference,'rejection',code)
+}
+
+// Call only from the original Runware invocation when it explicitly reports no dispatch.
+export function resolveUnsentRunwareImage(db:DB,lease:MultimediaLease,reference:string){
+ return resolveRunwareNonDelivery(db,lease,reference,'not_sent','operation_deadline_exceeded')
+}
+
+async function resolveRunwareNonDelivery(db:DB,lease:MultimediaLease,reference:string,source:'rejection'|'not_sent',code:string){
+ if(!await recoveryInstalled(db))return false
+ return withMultimediaLease(db,lease,async(tx,permit)=>{
+  const o=await one(tx,"SELECT * FROM inventory_operation_results WHERE id=? AND operation_kind='image' AND operation_source='client'",[lease.operationId])
+  if(!o||o.provider_started_at===null||o.provider_attempt_id!==reference||o.provider_reference!==reference||
+   o.provider_finished_at!==null||o.generated_at!==null||o.stored_at!==null||o.image_id!==null||o.r2_key!==null||o.blur_r2_key!==null)return false
+  const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[o.id])
+  if(!d||d.artifact_manifest_json!==null)return false
+  const terms=JSON.parse(String(d.snapshot_json)).terms
+  if(terms?.artifactOrigin!=='generated'||terms.plan?.providerId!=='runware'||terms.plan?.modelId!=='runware:z-image@turbo')return false
+  const actor='system:runware_'+source
+  const evidenceKind=source==='rejection'?'runware_definitive_rejection_v1':'runware_not_sent_v1'
+  const evidence=createHash('sha256').update(JSON.stringify([evidenceKind,o.id,reference,code])).digest('hex')
+  const prior=await one(tx,'SELECT actor,evidence_sha256 FROM recovery_resolutions WHERE operation_id=?',[o.id])
+  if(prior)return prior.actor===actor&&prior.evidence_sha256===evidence
+  try{await recordMultimediaRestitution(tx,permit,o,d,actor,evidence)}catch(error){
    if(error instanceof Error&&error.message==='resolution_vip_policy_required')return false
    throw error
   }

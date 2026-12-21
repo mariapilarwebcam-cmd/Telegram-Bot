@@ -25,9 +25,9 @@ import {buildTurboPoolKey} from '@/lib/runware-turbo-pool'
 import {commercialPhotosEnabled,commercialPhotoPoolEnabled,commercialPhotoStorageReady,commercialPhotoGenerationReady} from '@/lib/commercial-activation'
 import {beginPhotoPoolGeneration} from '@/lib/commercial-events'
 import {readOpportunity,validatePoolOpportunity,claimGenerationOpportunityTx,finishOpportunity} from '@/lib/commercial-opportunities'
-import {findReusablePhoto,publishExistingPhotoRows} from '@/lib/photo-pool-delivery'
+import {findReusablePhoto,listReusablePhotos,publishExistingPhotoRows} from '@/lib/photo-pool-delivery'
 import {verifyExistingPoolPhoto} from '@/lib/multimedia-existing-artifacts'
-import {resolveCanonicalPhoto} from '@/lib/photo-rights'
+import {hasPhotoRight,resolveCanonicalPhoto} from '@/lib/photo-rights'
 import type {InventoryOperationTx} from '@/lib/inventory-operations'
 
 type Input={owner:string;characterId:number;requestId?:string;fingerprint:string;body:any;recent:string[];userHint:string;signal:AbortSignal;deadlineAt:number}
@@ -108,6 +108,20 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   return {photoStyle,wardrobe,poolMatch:composition?.poolMatch,resolvedOutfit:wardrobe?wardrobe.outfit:c.equipped_outfit??null,privateVisual:composition?.privateVisual??false,renderLevel,faceLevel,prompt,tagKey,quotaTagKey,mood,levelBucket,character:c,level:s.level,direct:i.body.is_direct_request===true,inventory:s.source==='inventory',userHint:hint,poolKey,turbo:!!turbo,scene:composition?.sceneKey??mood,profileVersion:turbo?.profile.version??null,
    providerId:selected.providerId,modelId:selected.modelId,providerRequest:{prompt,referenceImageUrl:reference,level:renderLevel,identity,...(selected.referenceContract?{referenceContract:selected.referenceContract}:{})},opportunityId:opportunity?.id??null}
  }
+ const findPoolPhoto=async(context:PoolContext)=>{
+  const query={...context,userId:i.owner,privateMode:true}
+  const available=await findReusablePhoto(db,query)
+  if(available)return {...available,requiresAcquiredRight:false}
+  // Exhaust compatible acquired originals before falling through to generation.
+  if(i.body.is_direct_request===true){
+   const acquired=await listReusablePhotos(db,{...query,includeOwned:true,excludePending:false})
+   for(const image of acquired){
+    if(await hasPhotoRight(db,i.owner,await resolveCanonicalPhoto(db,Number(image.id)),false))return {...image,requiresAcquiredRight:true}
+   }
+  }
+  return null
+ }
+ const poolContext=(context:PoolContext,requiresRight:boolean):PoolContext=>requiresRight?{...context,excludePending:false,requireOwned:true}:context
  const deps:ImageOperationDependencies={db:imageCommercialDB(db,{owner:i.owner,characterId:i.characterId,requestId:i.requestId??''}),ready:()=>ready,prepare:buildPlan,
   admitGenerated:async character=>{
    i.signal.throwIfAborted();if(Date.now()>=i.deadlineAt-15000)throw Error('operation_deadline_exceeded')
@@ -134,12 +148,13 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     return async attempt=>{if(plan.wardrobe)await assertWardrobeFresh(db,i.owner,i.characterId,plan.wardrobe);if(visualGuard)await visualGuard();if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
    }}
   },
+  lookupRunwareResult:async(reference,signal)=>(await import('./runware')).lookupRunwareImageTask(reference,combined(signal)),
   store:async(url,plan,onPrepared,signal)=>{
    const category=plan.inventory?'exclusive':plan.privateVisual||plan.userHint?'private':plan.turbo?'reusable':'unclassified'
    return storeGeneratedImage(url,combined(signal),{characterKey:plan.character.gender+'_'+plan.character.archetype,category,metadata:{provenance:'generated',photoStyle:plan.photoStyle,model:plan.modelId,provider:plan.providerId,level:plan.renderLevel??plan.level,faceLevel:plan.faceLevel??plan.level,outfit:plan.resolvedOutfit??null,poolMatch:plan.poolMatch??null,scene:plan.scene,profileVersion:plan.profileVersion,poolKey:plan.poolKey??null},poolTicket}, {onPrepared,providerId:plan.providerId})
   },
-  recover:async(manifest,signal)=>{
-   const stored=await recoverStoredGeneratedImage(manifest,combined(signal))
+  recover:async(manifest,signal,repair)=>{
+   const stored=await recoverStoredGeneratedImage(manifest,combined(signal),repair)
    if(!stored)throw Error('image_artifact_unavailable')
    return stored
   },
@@ -195,8 +210,8 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
        existingWardrobe=resolved.wardrobe
        context={...context,level:conversation.policy.effectiveLevel,faceLevel:level,match:resolved.composition.poolMatch,outfit:resolved.wardrobe.outfit,wardrobe:resolved.wardrobe,excludePending:true,tagKey:buildTurboPoolKey({...resolved.composition,characterKey:routing.characterKey,profile:routing.profile,level:conversation.policy.effectiveLevel})}
        visualGuard=()=>assertVisualFresh(db,i.owner,i.characterId,conversation.policy.effectiveLevel,c.gender,conversation)
-       image=await findReusablePhoto(db,{...context,userId:i.owner,privateMode:true})
-       return image?{verify:async()=>{await visualGuard?.();return verifyExistingPoolPhoto(db,{owner:i.owner,characterId:i.characterId,imageId:Number(image.id),context})}}:null
+       image=await findPoolPhoto(context)
+       return image?{verify:async()=>{await visualGuard?.();return verifyExistingPoolPhoto(db,{owner:i.owner,characterId:i.characterId,imageId:Number(image.id),context:poolContext(context,image.requiresAcquiredRight===true)})}}:null
       }
      }
      if(i.userHint)return null
@@ -206,12 +221,12 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
      const recent=conversation.messages.map(m=>m.content)
      const heat=await calculateDynamicHeatScore(recent,false,async(sql,args)=>(await db.execute({sql,args})).rows as any)
      const mood=extractMoodFromConversation(conversation.messages,heat)
-     if(!mood)return null
+     if(turbo&&!mood)return null
      const cp=await (await import('@/lib/commercial-opportunities')).commercialContext(db,c,level,recent.join(' '),undefined,existingPhotoStyle)
-     context={...context,tagKey:turbo?cp.poolKey:buildTagKey(c.archetype,c.gender,mood,getLevelBucket(level))}
-     image=await findReusablePhoto(db,{...context,userId:i.owner,privateMode:true})
+     context={...context,tagKey:turbo?cp.poolKey:buildTagKey(c.archetype,c.gender,mood||'default',getLevelBucket(level))}
+     image=await findPoolPhoto(context)
     }
-    return image?{verify:()=>verifyExistingPoolPhoto(db,{owner:i.owner,characterId:i.characterId,imageId:Number(image.id),context})}:null
+    return image?{verify:()=>verifyExistingPoolPhoto(db,{owner:i.owner,characterId:i.characterId,imageId:Number(image.id),context:poolContext(context,image.requiresAcquiredRight===true)})}:null
    },
    publish:async(tx,context,{plan,selection})=>{
     const photo=await resolveCanonicalPhoto(tx,context.imageId)

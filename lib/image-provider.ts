@@ -28,13 +28,18 @@ export const IMAGE_PROVIDER_CAPABILITIES: Readonly<Record<ImageProviderId, Image
 export type ImageGenerationAttempt = Readonly<{
   attemptId: string
   onReference?: (reference: string) => Promise<void>
+  // Only the transport can attest that it stopped before calling fetch.
+  onNotSent?: (reference: string) => Promise<void>
+  onTransportStage?: (stage: 'http_attempted' | 'http_response') => void
 }>
 
 export function assertImageGenerationAttempt(attempt: ImageGenerationAttempt | undefined): void {
   if (attempt === undefined) return
   if (!attempt || typeof attempt.attemptId !== 'string' ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(attempt.attemptId) ||
-      (attempt.onReference !== undefined && typeof attempt.onReference !== 'function')) {
+      (attempt.onReference !== undefined && typeof attempt.onReference !== 'function') ||
+      (attempt.onNotSent !== undefined && typeof attempt.onNotSent !== 'function') ||
+      (attempt.onTransportStage !== undefined && typeof attempt.onTransportStage !== 'function')) {
     throw new Error('image_provider_attempt_invalid')
   }
 }

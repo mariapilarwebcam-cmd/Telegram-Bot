@@ -78,6 +78,25 @@ for (const error of ['operation_unknown', 'operation_in_progress', 'operation_un
   })
 }
 
+test('photo review retains the same intent and only reports the safe review status', async () => {
+  const h = setup(async (_body, attempt) => attempt < 3
+    ? Response.json({error:'operation_under_review',message:'private detail'}, {status:409})
+    : result())
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await h.api.requestImage(h.input)
+    const data = await response.json()
+    assert.deepEqual(data,{error:'operation_under_review'})
+    assert.match(h.api.photoRequestError(data,'es'), /en revisión/)
+    assert.equal(h.storage.values.size,1)
+  }
+  assert.equal((await h.api.requestImage({...h.input,reconcileOnly:true})).status,200)
+  assert.equal(h.storage.values.size,0)
+  assert.deepEqual(h.calls.map(call=>call.url), [
+    '/api/generate-image','/api/image-operations/reconcile','/api/image-operations/reconcile',
+  ])
+  assert(h.calls.every(call=>call.body.request_id === 'request-1'))
+})
+
 test('S32-05 confirmed terminal failure permits a new intent only on a subsequent explicit call', async () => {
   const h = setup(async (_, n) => n === 1
     ? Response.json({}, { status: 500 })
@@ -158,7 +177,7 @@ test('a reopen with a missing or concurrently cleared pointer cannot submit gene
   assert.equal(h.storage.values.size, 0)
 })
 
-for (const code of ['commercial_photo_services_unavailable','commercial_photos_disabled','photo_private_configuration_required']) {
+for (const code of ['commercial_photo_services_unavailable','commercial_photos_disabled','photo_private_configuration_required','image_services_unavailable']) {
   test('pre-reservation rejection leaves no pending intent: '+code, async () => {
     const h = setup(async () => Response.json({error:code,message:'<pre>private details</pre>'},{status:503}))
     const response = await h.api.requestImage(h.input)

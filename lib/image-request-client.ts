@@ -12,17 +12,24 @@ const unavailable = () => Response.json({
   error: 'image_reconciliation_unavailable',
   message: 'No se puede comprobar la foto en esta version. La solicitud sigue pendiente; no se generara otra foto.',
 }, { status: 409 })
+type OperationError = { error?: unknown; refunded?: unknown }
+const terminalFailure = (status: number, data: OperationError | null) =>
+  status === 409 && data?.error === 'operation_failed' && typeof data.refunded === 'boolean'
+const review = () => Response.json({ error: 'operation_under_review' }, { status: 409 })
+
 const isResult = (data: any, accepts: (reference: string) => boolean) => Number.isSafeInteger(data?.message_id) && data.message_id > 0 &&
   (data.is_locked === true
     ? Number.isSafeInteger(data.offer_id) && data.offer_id > 0 && typeof data.blur_url === 'string' && accepts(data.blur_url)
     : typeof data.image_url === 'string' && accepts(data.image_url))
 
-export function photoRequestError(data: {error?: unknown; refunded?: unknown} | null, lang: string): string {
+export function photoRequestError(data: OperationError | null, lang: string): string {
   const es = lang === 'es'
   switch (data?.error) {
     case 'operation_failed':
       if (data.refunded === true) return es ? 'No se pudo preparar la foto. Se devolvió el recurso utilizado.' : 'The photo could not be prepared. The resource used was returned.'
       return es ? 'No se pudo preparar la foto. Puedes volver a intentarlo.' : 'The photo could not be prepared. You can try again.'
+    case 'operation_under_review':
+      return es ? 'La foto está en revisión. Puedes comprobar esta misma solicitud sin un nuevo cobro.' : 'The photo is under review. You can check this same request without another charge.'
     case 'insufficient_gems':
       return es ? 'No tienes suficientes gemas compradas.' : 'You do not have enough purchased gems.'
     case 'image_request_unresolved':
@@ -31,6 +38,23 @@ export function photoRequestError(data: {error?: unknown; refunded?: unknown} | 
     default:
       return es ? 'No se pudo solicitar la foto en este momento.' : 'The photo could not be requested right now.'
   }
+}
+
+export function audioRequestError(data: OperationError | null, lang: string): string {
+  const es = lang === 'es'
+  switch (data?.error) {
+    case 'operation_failed':
+      if (data.refunded === true) return es ? 'No se pudo preparar el audio. Se devolvió el recurso utilizado.' : 'The audio could not be prepared. The resource used was returned.'
+      break
+    case 'operation_under_review':
+      return es ? 'El audio está en revisión. Puedes comprobar esta misma solicitud sin un nuevo cobro.' : 'The audio is under review. You can check this same request without another charge.'
+    case 'operation_unknown':
+      return es ? 'Ya no hay una solicitud de audio pendiente.' : 'There is no longer a pending audio request.'
+    case 'audio_request_unresolved':
+    case 'audio_reconciliation_unavailable':
+      return es ? 'El audio sigue pendiente. Puedes comprobar esta misma solicitud en el chat.' : 'The audio is still pending. You can check this same request in the chat.'
+  }
+  return es ? 'No se pudo obtener el audio.' : 'The audio could not be retrieved.'
 }
 
 export async function requestImage(input: {
@@ -65,12 +89,13 @@ export async function requestImage(input: {
       if (response.status === 404) return unavailableResponse()
       const data = await response.clone().json()
       if ((response.ok && validResult(data)) ||
-          (response.status === 409 && data.error === 'operation_failed')) {
+          terminalFailure(response.status, data)) {
         if(response.ok) input.onResult?.(data,pending.requestId)
         clearPending(pending.requestId)
         return response
       }
-      // Includes unknown/untracked legacy requests, pending, review and conflicts.
+      if (response.status === 409 && data?.error === 'operation_under_review') return review()
+      // Includes unknown/untracked legacy requests, pending and conflicts.
       // Never send an economic POST or invent a new ID to escape uncertainty.
       return pendingResponse()
     }
@@ -93,16 +118,17 @@ export async function requestImage(input: {
       clearPending(pending.requestId)
       return response
     }
+    if (response.status === 409 && data?.error === 'operation_under_review') return review()
     // Explicit pre-consumption rejections are safe to close. Everything else reconciles.
     const noConsumption = new Set([
       'invalid_request_id', 'invalid_operation_input', 'gift_photo_temporarily_unavailable',
       'turbo_delivery_disabled', 'invalid_inventory_item_key', 'insufficient_gems',
-      'premium_required', 'rest_mode', 'audio_token_unavailable',
+      'premium_required', 'rest_mode', 'audio_token_unavailable', 'audio_request_invalid',
     ])
     if ((response.status >= 400 && response.status < 500 && noConsumption.has(data?.error)) ||
-        (audio && response.status===503 && ['audio_storage_unavailable','audio_services_unavailable','audio_operations_disabled','audio_legacy_operations_disabled'].includes(data?.error)) ||
-        (response.status===409 && data?.error==='operation_failed' && typeof data.refunded==='boolean') ||
-        (!audio && ((response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable','commercial_photos_disabled',
+        (audio && response.status===503 && ['audio_storage_unavailable','audio_services_unavailable','audio_operations_disabled','audio_legacy_operations_disabled','audio_voice_not_configured','audio_voice_configuration_invalid'].includes(data?.error)) ||
+        terminalFailure(response.status, data) ||
+        (!audio && ((response.status===503 && ['photo_storage_unavailable','photo_schema_unavailable','commercial_photos_disabled','image_services_unavailable',
             'commercial_photo_services_unavailable','commercial_photo_pool_disabled','photo_private_configuration_required'].includes(data?.error)) ||
           (response.status===409 && data?.error==='photo_client_update_required')))) {
       clearPending(pending.requestId)

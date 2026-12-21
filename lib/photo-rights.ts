@@ -95,7 +95,7 @@ export async function grantPhotoRight(tx:PhotoSQL,userId:string,photo:CanonicalP
   await tx.execute({sql:'INSERT OR IGNORE INTO photo_access_grants(user_id,photo_id,source,source_ref) VALUES(?,?,?,?)',args:[userId,photo.id,source,ref]})
 }
 /** Historic payment/publication evidence is promoted once; first_user_id and markdown are NOT proof. */
-export async function hasPhotoRight(tx:PhotoSQL,userId:string,photo:CanonicalPhoto):Promise<boolean>{
+export async function hasPhotoRight(tx:PhotoSQL,userId:string,photo:CanonicalPhoto,promoteHistory=true):Promise<boolean>{
   if(await commercialEpoch(tx)){
     const fresh=await tx.execute({sql:"SELECT 1 FROM commercial_events WHERE user_id=? AND photo_id=? AND kind='acquisition_confirmed'",args:[userId,photo.id]})
     return fresh.rows.length>0 // Never infer rights from failed historical tests after cutover.
@@ -117,7 +117,7 @@ export async function hasPhotoRight(tx:PhotoSQL,userId:string,photo:CanonicalPho
     WHERE g.user_id=? AND a.photo_id=? AND c.gender||'_'||c.archetype=? AND g.photo_status='ready')`,
     args:[userId,photo.id,photo.character_key,userId,photo.id,photo.character_key,userId,photo.id,photo.character_key]})
   if(!owned.rows.length)return false
-  await grantPhotoRight(tx,userId,photo,'verified_history','photo:'+photo.id)
+  if(promoteHistory)await grantPhotoRight(tx,userId,photo,'verified_history','photo:'+photo.id)
   return true
 }
 export function photoDeliveryReference(photo:CanonicalPhoto,variant:'original'|'preview'='original'){

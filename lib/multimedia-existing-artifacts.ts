@@ -15,7 +15,7 @@ import { isOfficialCharacter } from './character-catalog'
 const query = (tx: InventoryOperationTx, sql: string, args: any[] = []) => tx.execute({sql,args})
 const one = async (tx: InventoryOperationTx, sql: string, args: any[] = []) => (await query(tx,sql,args)).rows[0]
 
-export type PoolContext = {photoStyle?:ConversationStyle;match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
+export type PoolContext = {requireOwned?:boolean;photoStyle?:ConversationStyle;match?:PoolMatchDescriptor;wardrobe?:WardrobeResolution;faceLevel?:number;scene?:string|null;excludePending?:boolean;excludeOpportunityId?:string;characterKey:string;level:number;turbo:boolean;outfit:string|number|null;tagKey?:string}
 type Verified = Readonly<{owner:string;characterId:number;imageId:number;photoId:string;epochToken:string;namespace:string;
   key:string;previewKey:string;sha256:string;previewSha256:string;bytes:number;previewBytes:number;verifiedAt:number;context:Readonly<PoolContext>}>
 const verified = new WeakMap<object,number>()
@@ -85,6 +85,7 @@ export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:stri
       if(selected.photo.id!==proof.photoId||selected.pool.token!==proof.epochToken||selected.photo.original_key!==proof.key||selected.photo.preview_key!==proof.previewKey||asset.content_sha256!==proof.sha256||asset.storage_namespace!==proof.namespace)throw Error('existing_selection_changed')
       if(await one(tx,"SELECT 1 FROM multimedia_existing_artifacts a JOIN inventory_operation_results o ON o.id=a.operation_id WHERE a.photo_id=? AND o.user_id=? AND o.status IN('pending','review') AND o.refunded=0",[proof.photoId,input.owner]))throw Error('existing_photo_acquisition_pending')
       const owned=await hasPhotoRight(tx,input.owner,selected.photo)
+      if(proof.context.requireOwned&&!owned)throw Error('existing_right_changed_review_required')
       const character=await one(tx,'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
       if(!owned&&(!character||!isOfficialCharacter(character.gender,character.archetype)))throw Error('character_archived')
       const plan=owned?{funding:{kind:'free'} as MultimediaFunding,snapshot:{...(await input.ownedSnapshot?.(tx,proof.context)??{}),canonicalReplay:true}}:await input.selectFunding(tx,proof.context)

@@ -1,3 +1,17 @@
+## Incidencia P0 multimedia en producción
+
+En el último corte de Turso oficial, el 21 de diciembre de 2026 a las 00:53:09 UTC, desde el despliegue de `37c28f4` constan dos solicitudes multimedia, ambas de Maya. La foto 19 sigue en revisión con 40 gemas retenidas. El audio 20 falló antes de DeepInfra y restituyó sus 20 gemas con un recibo único. El cron notificó la foto a soporte y la consulta posterior de estado a Runware devolvió HTTP 401. La generación de esa foto sigue indeterminada.
+
+El candidato local mantiene la identidad de cada solicitud, consulta el intento original de Runware con espera acotada, verifica los archivos privados antes de publicar y restituye solo rechazos definitivos corroborados. Se prepara 045 para recuperar una foto ya en revisión con resultado verificable pero sin manifiesto local. Los estados de revisión y restitución se muestran en la Mini App. La intervención creativa queda suspendida. [Diagnóstico y procedimiento](docs/redesign/P0_MULTIMEDIA_RECOVERY.md)
+
+Validación local con Node 22. Pasaron TypeScript, 56 pruebas de cliente y transporte, seis casos SQLite de recuperación y restitución y 43 casos de derechos, oferta y proyección. Se reprodujeron cinco fallos en el SHA publicado, dos de preparación de audio, dos de pool fotográfico y uno de la prueba de migración 032. Las comprobaciones remotas de inferencia siguen pendientes.
+
+### Continuación del P0 con registros de producción
+
+Vercel confirmó HTTP 409 en ambas operaciones. Para el audio 20, BaseTen terminó la frase y el parser rechazó su formato. Se aceptan envoltorios inequívocos sin cambiar proveedor, modelo, voz o temperatura. La foto 19 permanece indeterminada con 40 gemas pendientes. Se identificó el camino de revisión posterior al débito y se añadió telemetría por etapa para nuevos intentos.
+
+045 valida el DDL de 032 en la instalación y el verify. La recuperación de R2 conserva el manifiesto, las huellas y la identidad, crea solo objetos ausentes y verifica el contenido recuperado antes de publicar. Los dos casos de pool y los dos de fidelidad de audio se corrigen dentro de multimedia. La quinta prueba ejecuta 032 con finales LF y conserva el diagnóstico de preflight original. La prueba real autorizada quedó bloqueada por credenciales y el gasto nuevo fue USD 0.
+
 ## Revisión y cierre de las correcciones finales
 
 Revisión focalizada de `c6479d89fa29cfd7e0fc8f0f92e5a0865f3bd260..069ade1a4236dd659c9ddd2e657a1e43119c5f75`. Se reprodujeron y corrigieron tres bloqueos. Una reafirmación conserva ahora la fuente nueva frente a un trabajo semántico intermedio (A-01). Los recibos ausentes quedan pendientes aun con otra generación posterior y una ventana de más de 96 fuentes. Off y compare recuperan después la fuente original por la ruta HTTP y active conserva su procesamiento individual (A-02). La familiaridad solo cuenta fuentes cuyo texto coincide con la operación publicada y pasa privacidad y consentimiento (A-03).

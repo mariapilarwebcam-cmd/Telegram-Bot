@@ -10,7 +10,7 @@ function harness(options={}){
   'node:crypto':crypto,'@/lib/r2-upload':{downloadImage:async(url,signal)=>{downloads.push({kind:'legacy',url,signal});calls.push('download');return {buffer:Buffer.from('raw')}},uploadToR2:async()=>{throw Error('public upload forbidden')}},
   '@/lib/image-download':{downloadRunwareImage:async(url,signal)=>{downloads.push({kind:'runware',url,signal});calls.push('runware_download');if(options.secureDownload)return options.secureDownload(url,signal);if(options.secureError)throw Error(options.secureError);return {buffer:Buffer.from('raw'),contentType:'image/webp',width:64,height:64}}},
   '@/lib/photo-catalog':catalog,'@/lib/photo-r2':{privatePhotoStorageReady:()=>true,privatePhotoNamespace:()=> 'test/private',
-   putPrivatePhoto:async(k,b)=>{calls.push('put');objects.set(k,b)},getPrivatePhoto:async k=>{calls.push('get');return objects.get(k)||null},validPhotoBytes:b=>Buffer.from(b).subarray(0,4).toString()==='RIFF'},
+   putPrivatePhoto:async(k,b)=>{calls.push('put');objects.set(k,b)},putMissingPrivatePhoto:async(k,b)=>{calls.push('put_if_missing');if(!objects.has(k))objects.set(k,b)},getPrivatePhoto:async k=>{calls.push('get');return objects.get(k)||null},validPhotoBytes:b=>Buffer.from(b).subarray(0,4).toString()==='RIFF'},
   '@/lib/turso':{db:{execute:async input=>({rows:input.sql.includes('WHERE content_sha256=')?(options.duplicate?[{id:'known'}]:[]):row?[row]:[]})}},'@/lib/photo-contracts':{photoReference:id=>'/private/'+id}
  },{PHOTO_PRIVATE_DELIVERY_ENABLED:options.disabled?'false':'true'})
  const context={characterKey:'female_model',category:'private',metadata:{provenance:'generated'}}
@@ -45,6 +45,54 @@ test('missing object remains unresolved and never starts new work',async()=>{
  const h=harness();await h.api.storeGeneratedImage('x',undefined,h.context,{onPrepared:h.prepare});h.objects.delete(h.manifest.previewKey);h.calls.length=0
  assert.equal(await h.api.recoverStoredGeneratedImage(h.manifest,new AbortController().signal),null);assert.deepEqual(h.calls,['get','get'])
 })
+for(const missing of ['preview','original','both'])test('repair restores exact missing Runware '+missing+' once',async()=>{
+ const h=harness();await h.api.storeGeneratedImage('x',undefined,h.context,{providerId:'runware',onPrepared:h.prepare})
+ const m=h.manifest,manifest=JSON.stringify(m)
+ if(missing!=='preview')h.objects.delete(m.key)
+ if(missing!=='original')h.objects.delete(m.previewKey)
+ let lookups=0,guards=0
+ const repair={original:async()=>{lookups++;return 'https://im.runware.ai/existing.webp'},beforeWrite:async()=>{guards++}}
+ const signal=new AbortController().signal
+ const restored=await h.api.recoverStoredGeneratedImage(m,signal,repair)
+ assert.equal(restored.r2Key,m.key)
+ assert.equal(JSON.stringify(m),manifest)
+ assert.equal(lookups,missing==='preview'?0:1)
+ assert.equal(guards,missing==='both'?2:1)
+ h.setRow();await h.api.recoverStoredGeneratedImage(m,signal,repair)
+ assert.equal(h.calls.filter(x=>x==='put_if_missing').length,guards)
+ assert.deepEqual(h.objects.get(m.key),original);assert.deepEqual(h.objects.get(m.previewKey),preview)
+})
+
+test('R2 repair sends an atomic conditional PUT and only tolerates an existing object',async()=>{
+ const inputs=[]
+ let failure
+ const photo=compile('lib/photo-r2.ts',{'@aws-sdk/client-s3':{
+  S3Client:class{async send(command){inputs.push(command.input);if(failure)throw {$metadata:{httpStatusCode:failure}}}destroy(){}},
+  PutObjectCommand:class{constructor(input){this.input=input}},
+ }},{
+  PHOTO_R2_PRIVATE_CONFIRMED:'true',PHOTO_R2_SHARED_BUCKET_POLICY:'private-bucket-v1',
+  PHOTO_R2_DIRECT_PUBLIC_ACCESS_DISABLED_CONFIRMED:'true',PHOTO_R2_ACCOUNT_ID:'a'.repeat(32),
+  PHOTO_R2_ACCESS_KEY_ID:'synthetic',PHOTO_R2_SECRET_ACCESS_KEY:'synthetic',PHOTO_R2_BUCKET_NAME:'isolated-test',
+ })
+ const signal=new AbortController().signal,key='private-photos/v1/original/33333333-3333-4333-8333-333333333333.webp'
+ await photo.putMissingPrivatePhoto(key,original,signal)
+ failure=412;await photo.putMissingPrivatePhoto(key,original,signal)
+ failure=403;await assert.rejects(photo.putMissingPrivatePhoto(key,original,signal),error=>error.$metadata.httpStatusCode===403)
+ assert(inputs.every(input=>input.Key===key&&input.IfNoneMatch==='*'&&input.Body===original))
+})
+
+test('repair cannot overwrite a conflicting object or populate an unrelated namespace',async()=>{
+ const h=harness();await h.api.storeGeneratedImage('x',undefined,h.context,{providerId:'runware',onPrepared:h.prepare})
+ const m=h.manifest
+ h.objects.delete(m.previewKey)
+ const wrong=Buffer.from('RIFF0000WEBPwrong')
+ const repair={original:async()=>assert.fail('verified original available'),beforeWrite:async()=>{h.objects.set(m.previewKey,wrong)}}
+ const signal=new AbortController().signal
+ await assert.rejects(h.api.recoverStoredGeneratedImage(m,signal,repair),/evidence_mismatch/)
+ assert.equal(h.objects.get(m.previewKey),wrong)
+ await assert.rejects(h.api.recoverStoredGeneratedImage({...m,storageNamespace:'other/bucket'},signal,repair),/storage_context_changed/)
+})
+
 test('corrupt stored object cannot be published',async()=>{
  const h=harness();await h.api.storeGeneratedImage('x',undefined,h.context,{onPrepared:h.prepare});h.objects.set(h.manifest.key,Buffer.from('RIFF0000WEBPwrong___'));h.calls.length=0
  await assert.rejects(h.api.recoverStoredGeneratedImage(h.manifest,new AbortController().signal),/evidence_mismatch/);assert.deepEqual(h.calls,['get','get'])

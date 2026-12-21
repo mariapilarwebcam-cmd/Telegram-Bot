@@ -28,6 +28,18 @@ export async function putPrivatePhoto(key:string,bytes:Uint8Array,signal?:AbortS
     ContentType:'image/webp',CacheControl:'private, no-store, max-age=0'}),{abortSignal:signal})}
   finally {client.destroy()}
 }
+// Only fill an absent object. A concurrent winner is verified by the caller.
+export async function putMissingPrivatePhoto(key:string,bytes:Uint8Array,signal:AbortSignal){
+  if(!validPhotoBytes(bytes))throw Error('invalid_photo_object')
+  const {client,bucket}=connection()
+  try{
+    signal.throwIfAborted()
+    await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:bytes,IfNoneMatch:'*',
+      ContentType:'image/webp',CacheControl:'private, no-store, max-age=0'}),{abortSignal:signal})
+  }catch(error:any){
+    if(error?.name!=='PreconditionFailed'&&error?.$metadata?.httpStatusCode!==412)throw error
+  }finally{client.destroy()}
+}
 export async function getPrivatePhoto(key:string,signal:AbortSignal):Promise<Uint8Array|null>{
   const {client,bucket}=connection();let body:any
   try {const r=await client.send(new GetObjectCommand({Bucket:bucket,Key:key}),{abortSignal:signal});body=r.Body
