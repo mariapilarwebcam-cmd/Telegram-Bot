@@ -4,7 +4,7 @@ import type {PoolMatchDescriptor} from './photo-pool-matching'
 // BL07 compatibility preparation only. No route, cron, gate or pool activation.
 import { createHash } from 'node:crypto'
 import { findOperation, getOperation, publishOperation, type InventoryOperationTx } from './inventory-operations'
-import { reserveMultimedia, withMultimediaLease, requireMultimediaCompatibility, readPublicMultimediaReplay,
+import { reserveMultimedia, withMultimediaLease, requireMultimediaCompatibility, readPublicMultimediaReplay, type MultimediaPublication,
   type MultimediaDB, type MultimediaTx, type MultimediaLease, type MultimediaFunding } from './multimedia-operations'
 import { listReusablePhotos } from './photo-pool-delivery'
 import { resolveCanonicalPhoto, assertPhotoCharacter, hasPhotoRight, grantPhotoRight, photoDeliveryReference } from './photo-rights'
@@ -66,7 +66,7 @@ export async function verifyExistingPoolPhoto(db:InventoryOperationTx,input:{own
 }
 // Caller supplies the unchanged economic rules, evaluated inside the write lock.
 // Already-acquired rights override the plan to free; no debit callback is invoked.
-export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:string;characterId:number;requestId:string;fingerprint:string;requireInactiveScope?:boolean;
+export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:string;characterId:number;requestId:string;fingerprint:string;requireInactiveScope?:boolean;publicationDeadlineAt?:number;
   verify:()=>Promise<Verified>;ownedSnapshot?:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<Record<string,unknown>>;onReserved?:(tx:MultimediaTx,id:number)=>Promise<void>;selectFunding:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<{funding:MultimediaFunding;snapshot:Record<string,unknown>}>}){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId))throw Error('invalid_request_id')
   // Replay precedes gates, R2 and selection. Existing S32/generated rows are
@@ -76,7 +76,7 @@ export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:stri
   const proof=await input.verify()
   if(!verified.has(proof)||Date.now()>verified.get(proof)!||proof.owner!==input.owner||proof.characterId!==input.characterId)throw Error('existing_verification_required')
   return reserveMultimedia(db,{owner:input.owner,kind:'image',characterId:input.characterId,requestId:input.requestId,fingerprint:input.fingerprint,
-    funding:{kind:'free'},snapshot:{},requireInactiveScope:input.requireInactiveScope,prepare:async tx=>{
+    funding:{kind:'free'},snapshot:{},requireInactiveScope:input.requireInactiveScope,publicationDeadlineAt:input.publicationDeadlineAt,prepare:async tx=>{
       await requireExistingArtifactSchema(tx)
       if(Date.now()>verified.get(proof)!)throw Error('existing_verification_expired')
       if(!commercialPhotoPoolEnabled()||!await commercialPhotoStorageReady())throw Error('existing_pool_unavailable')
@@ -116,7 +116,7 @@ export async function adoptExistingPoolArtifact(db:MultimediaDB,lease:Multimedia
 // Adapter seam, not a new pool publisher: the callback reuses existing row/offer
 // writers in this same transaction. It MUST NOT debit or invoke any provider.
 export async function publishExistingPoolArtifact(db:MultimediaDB,lease:MultimediaLease,
-  publication:(tx:MultimediaTx,context:{imageId:number;original:string;preview:string;owned:boolean})=>Promise<{messageId:number;offerId:number|null;locked:boolean;price:number;offerCreated:boolean}>){
+  publication:(tx:MultimediaTx,context:{imageId:number;original:string;preview:string;owned:boolean})=>Promise<{messageId:number;offerId:number|null;locked:boolean;price:number;offerCreated:boolean}>, deadline:MultimediaPublication={}){
   return withMultimediaLease(db,lease,async(tx,permit)=>{
     await requireExistingArtifactSchema(tx)
     const o=await getOperation(tx,lease.operationId),d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[o.id])
@@ -140,5 +140,5 @@ export async function publishExistingPoolArtifact(db:MultimediaDB,lease:Multimed
       return publishOperation(tx,{operationId:o.id,image:{imageId:Number(a.image_id),offerId:result.offerId,messageId:result.messageId,locked:result.locked}})
     })
     return readPublicMultimediaReplay(tx,o.user_id,'image',o.operation_key)
-  })
+  },deadline)
 }

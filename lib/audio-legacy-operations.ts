@@ -104,15 +104,16 @@ async function reply(input:Identity,deps:AudioLegacyDependencies):Promise<AudioL
  }
  return response
 }
-async function publish(input:Identity,deps:AudioLegacyDependencies,lease:MultimediaLease){
+async function publish(input:Identity,deps:AudioLegacyDependencies,lease:MultimediaLease,deadlineAt=deps.deadlineAt){
  await withMultimediaLease(deps.db,lease,async(tx,permit)=>{
+  const assertCurrent=()=>{if(deadlineAt!==undefined&&Date.now()>=deadlineAt)throw Error('operation_deadline_exceeded')}
   const operation=await getOperation(tx,lease.operationId),d=await one(tx,'SELECT snapshot_json FROM multimedia_operation_details WHERE operation_id=?',[operation.id]),detail=await one(tx,'SELECT * FROM inventory_audio_details WHERE operation_id=?',[operation.id])
   const terms=JSON.parse(String(d.snapshot_json)).terms
   if(detail?.phrase_state!=='finished'||detail?.tts_state!=='finished')throw Error('audio_publication_evidence_incomplete')
-  await deps.publish(multimediaPublicationTx(tx,permit),{operation,plan:terms.plan,selection:terms.economicSelection,detail},async result=>{
+  await deps.publish(multimediaPublicationTx(tx,permit,assertCurrent),{operation,plan:terms.plan,selection:terms.economicSelection,detail},async result=>{
    await sql(tx,'UPDATE multimedia_operation_details SET result_json=? WHERE operation_id=?',[JSON.stringify(result),operation.id])
   })
- })
+ },{deadlineAt,signal:deps.requestSignal})
  return reply(input,deps)
 }
 async function stored(deps:AudioLegacyDependencies,lease:MultimediaLease,value:AudioLegacyStored){
@@ -156,7 +157,7 @@ async function recover(input:Identity,deps:AudioLegacyDependencies,found:NonNull
    await renewMultimediaLease(deps.db,lease,deps.settleFailures?75:300)
    if(found.operation.stored_at===null)await stored(deps,lease,value)
    return await publish(input,deps,lease)
-  }catch{return reply(input,deps)}
+  }catch{await settleExpiredClientMedia(deps.db,found.operation.id);return reply(input,deps)}
  }
  if(found.operation.provider_started_at!==null){
   if(await tryAudioRestitution(deps.db,lease)||found.operation.status==='review')return reply(input,deps)
@@ -179,7 +180,8 @@ export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:Aud
  if(!uuid(input.requestId))return {status:400,body:{error:'request_id_required'}}
  if(!deps.ready())return {status:503,body:{error:'audio_services_unavailable'}}
  let selection!:AudioLegacySelection,plan!:AudioLegacyPlan,lease:MultimediaLease|undefined
- const reservation=await reserveMultimedia(deps.db,{owner:input.owner,kind:'audio',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,funding:{kind:'free'},snapshot:{},requireInactiveScope:deps.settleFailures,prepare:async tx=>{
+ const reservation=await reserveMultimedia(deps.db,{owner:input.owner,kind:'audio',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,funding:{kind:'free'},snapshot:{},requireInactiveScope:deps.settleFailures,
+  publicationDeadlineAt:deps.settleFailures?deadlineAt:undefined,prepare:async tx=>{
   await requireMultimediaCompatibility(tx)
   selection=await selectLegacyAudioEconomy(tx,input)
   plan=await deps.prepare(tx,selection)
@@ -246,12 +248,12 @@ export async function handleLegacyAudioOperation(input:AudioLegacyInput,deps:Aud
   await stored(deps,lease,value)
   operationBudget.check()
   stage='publication'
-  const response=await publish(input,deps,lease)
-  return response
+  return await publish(input,deps,lease,deadlineAt)
  }catch(error){
   audioDiagnostic(stage,error,lease.operationId)
+  if(error instanceof Error&&['multimedia_commit_uncertain','multimedia_rollback_uncertain'].includes(error.message))return reply(input,deps)
   if(deps.settleFailures){
-   try{if(await compensateUnpublishedMultimedia(deps.db,lease,'request_failed'))return reply(input,deps)}catch{/* Reconcile against the durable outcome, with expiry as fallback. */}
+   try{if(await compensateUnpublishedMultimedia(deps.db,lease,Date.now()>=deadlineAt?'deadline_elapsed':'request_failed'))return reply(input,deps)}catch{/* Reconcile against the durable outcome, with expiry as fallback. */}
   }
   const prior=await previous(input,deps)
   if(!prior?.detail)throw Error('audio_operation_missing')

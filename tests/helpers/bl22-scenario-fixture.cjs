@@ -19,7 +19,9 @@ function schema(native,revision){
  native.prepare("INSERT INTO user_characters(id,telegram_id,character_name,gender,archetype)VALUES(?,?,'Synthetic','female','model')").run(id,owner)
  }
  native.exec("INSERT INTO gacha_outfits(id,name,prompt_tag,rarity)VALUES('outfit_maid_sexy','Synthetic maid','maid outfit','rare');INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level)VALUES('123456789',1,'prior_fixture','synthetic-historical-first-photo',1)")
- if(!revision)for(const migration of ['029_narrative_memory.sql','030_commercial_context.sql','031_visual_context.sql']){native.exec(fs.readFileSync(path.join(root,'migrations',migration),'utf8'));applied.push(migration)}
+ if(!revision)for(const migration of ['029_narrative_memory.sql','030_commercial_context.sql','031_visual_context.sql',
+  ...fs.readdirSync(path.join(root,'migrations')).filter(p=>/^0(?:3[2-9]|4[0-5])_.*\.sql$/.test(p)&&!p.endsWith('.preflight.sql')&&!p.endsWith('.verify.sql')).sort()
+ ]){try{const sql=fs.readFileSync(path.join(root,'migrations',migration),'utf8');native.exec(/^04[2-5]_/.test(migration)?sql.replace(/\r\n/g,'\n'):sql);applied.push(migration)}catch(error){throw Error(migration+': '+error.message)}}
  return applied
 }
 async function fixture(t,options={}){

@@ -4,9 +4,11 @@ import {resolutionReply} from './operational-recovery'
 import { randomUUID } from 'node:crypto'
 import { startOperation, consumeForOperation, getOperation, findOperation,
   type InventoryOperationTx, type InventoryItemType } from './inventory-operations'
-export interface MultimediaTx extends InventoryOperationTx { commit(): Promise<void>; rollback(): Promise<void>; close?(): void }
+export interface MultimediaTx extends InventoryOperationTx { prepareCommit?(): Promise<void>; commit(): Promise<void>; rollback(): Promise<void>; close?(): void }
 export interface MultimediaDB extends InventoryOperationTx { transaction(mode: 'write'): Promise<MultimediaTx> }
 export type MultimediaLease = { operationId: number; token: string; fence: number }
+export type MultimediaPublication = { deadlineAt?:number; signal?:AbortSignal }
+export const multimediaPublicationDeadlinePath='$.terms.publicationDeadlineAt'
 export type MultimediaFunding = { kind: 'gems'; units: number } | { kind: 'vip_photo' | 'vip_audio' } |
   { kind: 'inventory'; itemType: InventoryItemType; itemKey?: string } | { kind: 'free' }
 const sql = (tx: InventoryOperationTx, query: string, args: any[] = []) => tx.execute({ sql: query, args })
@@ -18,11 +20,13 @@ export function validVipPhotoCycleMarker(value: unknown, storageType: unknown): 
     /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)) && String(Number(value)) === value
 }
 
-async function write<T>(db: MultimediaDB, work: (tx: MultimediaTx) => Promise<T>): Promise<T> {
+async function write<T>(db: MultimediaDB, work: (tx: MultimediaTx) => Promise<T>, beforeCommit?:()=>void): Promise<T> {
   const tx = await db.transaction('write'); let committing = false
   try {
     const result = await work(tx)
     if (await one(tx, 'SELECT operation_id FROM multimedia_operation_details WHERE write_scope IS NOT NULL LIMIT 1')) throw Error('multimedia_open_permit')
+    if(tx.prepareCommit)await tx.prepareCommit()
+    beforeCommit?.()
     committing = true; await tx.commit(); return result
   } catch (error) {
     let rollbackFailed = false
@@ -47,6 +51,7 @@ export async function reserveMultimedia(db: MultimediaDB, input: {
   owner: string; kind: 'image' | 'audio'; requestId: string; characterId: number;
   fingerprint: string; snapshot: Record<string, unknown>; funding: MultimediaFunding;
   requireInactiveScope?:boolean;
+  publicationDeadlineAt?:number;
   prepare?: (tx: MultimediaTx) => Promise<{funding: MultimediaFunding; snapshot: Record<string, unknown>}>;
   onReserved?: (tx: MultimediaTx, operationId: number) => Promise<void>
 }) {
@@ -59,12 +64,15 @@ export async function reserveMultimedia(db: MultimediaDB, input: {
     if (started.operation.character_id !== input.characterId) throw Error('idempotency_conflict')
     // Never upgrade, recharge or rebuild snapshots of an existing operation.
     if (started.kind === 'replay') return {replay:true, operation:started.operation}
+    const deadline=input.publicationDeadlineAt
+    if(deadline!==undefined&&(!Number.isSafeInteger(deadline)||Date.now()>=deadline))throw Error('operation_deadline_exceeded')
     if(input.requireInactiveScope&&await one(tx,"SELECT 1 FROM sqlite_schema WHERE name='recovery_resolutions'")&&await one(tx,`SELECT 1 FROM inventory_operation_results o
       JOIN multimedia_operation_details d ON d.operation_id=o.id
       WHERE o.user_id=? AND o.character_id=? AND o.operation_kind=? AND o.operation_source='client'
       AND o.status='pending' AND d.lease_until>unixepoch()
+      AND COALESCE(json_extract(d.snapshot_json,'${multimediaPublicationDeadlinePath}')>?,1)
       AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id) LIMIT 1`,
-      [input.owner,input.characterId,input.kind]))throw Error('media_generation_active')
+      [input.owner,input.characterId,input.kind,Date.now()]))throw Error('media_generation_active')
     const selected = input.prepare ? await input.prepare(tx) : {funding:input.funding,snapshot:input.snapshot}
     const id = started.operation.id, f = selected.funding
     if (!(await one(tx, 'SELECT id FROM user_characters WHERE id=? AND telegram_id=?', [input.characterId,input.owner]))) throw Error('character_not_owned')
@@ -92,8 +100,9 @@ export async function reserveMultimedia(db: MultimediaDB, input: {
       const changed = await sql(tx, 'UPDATE users SET '+balance+'='+balance+'-1 WHERE telegram_id=? AND '+balance+'=? AND CAST('+cycle+' AS TEXT)=?', [input.owner,before,marker])
       if (changed.rowsAffected !== 1) throw Error('vip_quota_conflict')
     }
+    const terms=deadline===undefined?selected.snapshot:{...selected.snapshot,publicationDeadlineAt:deadline}
     const snapshot = JSON.stringify({version:1,owner:input.owner,kind:input.kind,requestId:input.requestId,
-      characterId:input.characterId,fingerprint:input.fingerprint,terms:selected.snapshot,funding:{kind:f.kind,units}})
+      characterId:input.characterId,fingerprint:input.fingerprint,terms,funding:{kind:f.kind,units}})
     await sql(tx, 'INSERT INTO multimedia_operation_details(operation_id,contract_version,snapshot_json,funding_kind,units,inventory_reservation_id,debit_ledger_id,vip_cycle_marker,vip_before,vip_after) VALUES(?,1,?,?,?,?,?,?,?,?)',
       [id,snapshot,f.kind,units,reservation,debit,marker,before,after])
     await input.onReserved?.(tx,id)
@@ -124,10 +133,21 @@ export async function renewMultimediaLease(db: MultimediaDB, lease: MultimediaLe
   })
 }
 export async function withMultimediaLease<T>(db: MultimediaDB, lease: MultimediaLease,
-  work: (tx: MultimediaTx, permit: <R>(scope: 'operation' | 'audio' | 'inventory', action: () => Promise<R>) => Promise<R>) => Promise<T>) {
+  work: (tx: MultimediaTx, permit: <R>(scope: 'operation' | 'audio' | 'inventory', action: () => Promise<R>) => Promise<R>) => Promise<T>,
+  publication?:MultimediaPublication) {
+  let checkPublication:(()=>void)|undefined
   return write(db, async tx => {
     await requireMultimediaSchema(tx)
-    await assertLease(tx,lease)
+    const detail=await assertLease(tx,lease)
+    if(publication){
+      const stored=JSON.parse(String(detail.snapshot_json)).terms?.publicationDeadlineAt
+      if(stored!==undefined&&!Number.isSafeInteger(stored))throw Error('invalid_operation_deadline')
+      const deadlineAt=Math.min(stored??Infinity,publication.deadlineAt??Infinity)
+      checkPublication=()=>{
+        if(publication.signal?.aborted||Date.now()>=deadlineAt)throw Error('operation_deadline_exceeded')
+      }
+      checkPublication()
+    }
     const permit = async <R>(scope: 'operation' | 'audio' | 'inventory', action: () => Promise<R>): Promise<R> => {
       await assertLease(tx,lease)
       const opened = await sql(tx, 'UPDATE multimedia_operation_details SET write_scope=? WHERE operation_id=? AND lease_token=? AND fence=? AND lease_until>unixepoch() AND write_scope IS NULL',[scope,lease.operationId,lease.token,lease.fence])
@@ -137,11 +157,12 @@ export async function withMultimediaLease<T>(db: MultimediaDB, lease: Multimedia
       return result
     }
     const result = await work(tx,permit)
+    checkPublication?.()
     const checked = await one(tx, 'SELECT d.compensated_at,d.result_json,o.status,o.refunded FROM multimedia_operation_details d JOIN inventory_operation_results o ON o.id=d.operation_id WHERE d.operation_id=?',[lease.operationId])
     if ((checked.compensated_at !== null && (checked.status !== 'failed' || checked.refunded !== 1)) || (checked.result_json !== null && checked.status !== 'succeeded')) throw Error('multimedia_incomplete_closure')
     await assertLease(tx,lease)
     return result
-  })
+  },()=>checkPublication?.())
 }
 export async function compensateMultimedia(db: MultimediaDB, lease: MultimediaLease): Promise<'compensated' | 'review' | 'final'> {
   return withMultimediaLease(db,lease,async (tx,permit) => {
@@ -181,13 +202,14 @@ export async function readMultimediaIntent(db: InventoryOperationTx, owner: stri
 // Adapts the existing publication/reservation functions without changing them.
 // Each guarded statement gets its own one-use permit; reads remain unchanged.
 export function multimediaPublicationTx(tx: MultimediaTx,
-  permit: <R>(scope: 'operation' | 'audio' | 'inventory', action: () => Promise<R>) => Promise<R>): InventoryOperationTx {
+  permit: <R>(scope: 'operation' | 'audio' | 'inventory', action: () => Promise<R>) => Promise<R>,
+  beforePermit?:()=>void): InventoryOperationTx {
   return {execute(input) {
     const statement = input.sql.trim()
     const scope = /^UPDATE\s+inventory_operation_results\b/i.test(statement) ? 'operation' :
       /^UPDATE\s+inventory_consumption_reservations\b/i.test(statement) ? 'inventory' :
       /^(?:UPDATE\s+|INSERT\s+INTO\s+)inventory_audio_details\b/i.test(statement) ? 'audio' : null
-    return scope ? permit(scope,()=>tx.execute(input)) : tx.execute(input)
+    return scope ? permit(scope,()=>{beforePermit?.();return tx.execute(input)}) : tx.execute(input)
   }}
 }
 

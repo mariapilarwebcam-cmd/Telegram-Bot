@@ -1,7 +1,7 @@
 'use strict'
 // Test-only revision isolation. No installation, network, provider or economic authority.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),cp=require('node:child_process'),Module=require('node:module'),assert=require('node:assert/strict')
-const PREVIOUS='3465921029c6b23426bdbd5ae0ba7200c5c36288',root=path.resolve(__dirname,'../..')
+const PREVIOUS='84913b88fda6a70dca091504565a91e2a432a553',root=path.resolve(__dirname,'../..')
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex'),canonical=b=>sha(b.toString('utf8').replace(/\r\n/g,'\n'))
 const instances=new Map(),registered=new Map(),seen=new Map()
 let installed=false,manifestCache

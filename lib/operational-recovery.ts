@@ -1,6 +1,6 @@
 import {createHash,randomUUID,randomBytes} from 'node:crypto'
 import {atomic,one,query,recoverySchema,recoveryInstalled,type DB,type SQL} from './operational-recovery-schema'
-import {acquireMultimediaLease,withMultimediaLease,validVipPhotoCycleMarker,type MultimediaTx,type MultimediaLease} from './multimedia-operations'
+import {acquireMultimediaLease,withMultimediaLease,validVipPhotoCycleMarker,multimediaPublicationDeadlinePath,type MultimediaTx,type MultimediaLease} from './multimedia-operations'
 
 export async function incident(db:SQL,kind:string,reference:string,reason:string,evidenceVersion=0){
  if(!/^[a-z_]{1,40}$/.test(kind)||!/^[a-z_]{1,80}$/.test(reason)||!reference||reference.length>100||!Number.isSafeInteger(evidenceVersion)||evidenceVersion<0)throw Error('invalid_incident')
@@ -101,14 +101,19 @@ async function recordMultimediaRestitution(tx:MultimediaTx,permit:(scope:'invent
 export const clientFailurePolicy='compensate_unpublished_v1'
 
 export async function settleExpiredClientMedia(db:DB,operationId:number){
- const due=await one(db,`SELECT 1 FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id
+ const due=await one(db,`SELECT d.lease_token,d.fence,d.lease_until>unixepoch() AS live
+  FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id
   WHERE o.id=? AND o.operation_source='client' AND o.operation_kind IN('image','audio')
-  AND o.status IN('pending','review') AND o.created_at<=datetime('now','-75 seconds')
-  AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch() AND json_extract(d.snapshot_json,'$.terms.failurePolicy')=?`,
-  [operationId,clientFailurePolicy])
+  AND o.status IN('pending','review') AND json_extract(d.snapshot_json,'$.terms.failurePolicy')=?
+  AND (json_extract(d.snapshot_json,'${multimediaPublicationDeadlinePath}')<=?
+   OR (json_type(d.snapshot_json,'${multimediaPublicationDeadlinePath}') IS NULL
+       AND o.created_at<=datetime('now','-75 seconds') AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()))`,
+  [operationId,clientFailurePolicy,Date.now()])
  if(!due)return false
  try{
-  const lease=await acquireMultimediaLease(db,operationId,60)
+  // The schema forbids taking a live lease. Only an expired publication may
+  // settle under that lease, with the deadline rechecked in the write transaction.
+  const lease=due.live?{operationId,token:due.lease_token,fence:Number(due.fence)}:await acquireMultimediaLease(db,operationId,60)
   if(lease)await compensateUnpublishedMultimedia(db,lease,'deadline_elapsed')
  }catch{/* A contending writer or the expiry worker owns settlement. */}
  return true
@@ -121,7 +126,9 @@ export async function compensateUnpublishedMultimedia(db:DB,lease:MultimediaLeas
  try{return await withMultimediaLease(db,lease,async(tx,permit)=>{
   const o=await one(tx,"SELECT * FROM inventory_operation_results WHERE id=? AND operation_source='client' AND operation_kind IN('image','audio')",[lease.operationId])
   const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[lease.operationId])
-  if(!o||!d||JSON.parse(String(d.snapshot_json)).terms?.failurePolicy!==clientFailurePolicy)return false
+  const terms=d&&JSON.parse(String(d.snapshot_json)).terms
+  if(!o||!d||terms?.failurePolicy!==clientFailurePolicy)return false
+  if(reason==='deadline_elapsed'&&terms.publicationDeadlineAt!==undefined&&Date.now()<terms.publicationDeadlineAt)return false
   if(await one(tx,'SELECT 1 FROM recovery_resolutions WHERE operation_id=?',[o.id]))return true
   if(!['pending','review'].includes(o.status))return false
   const actor='system:media_'+reason

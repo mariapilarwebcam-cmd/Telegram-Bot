@@ -112,7 +112,20 @@ const reviewedChatStyleDDL:Record<string,string> = {
   users: '67dbd40f79f8777cdb5b6f4d57b66110469a334e0d9e611c4f872ffbe1145b84',
   conversation_history: '1cbb0786a8a72aeb57dbced73f0167b074cf37c3f88adf036ee2c9fa462379fe',
 }
-const reviewedAcquiredMessagesTrigger = 'e5a229262fc42e68230de37ac36ea0922dfdc45dd9650b862336ea7fa6d9033c'
+const reviewedAcquiredMessagesTriggers = new Set([
+  'e5a229262fc42e68230de37ac36ea0922dfdc45dd9650b862336ea7fa6d9033c',
+  // 038 installed with spaces around punctuation. Same expression and write target.
+  '8a81b003b4766deece23641d56f8872133ea37c240551b55564c2f778e0938e8',
+])
+const reviewedOpeningHistory = 'eff7de78b654cef8b24f0f8b944b672e32ff1b776ffedf523e33fa9daba9026e'
+const reviewedOpeningObjects = {
+  chat_opening_style_immutable: {type:'trigger', table:'conversation_history', hash:'272946f2ffffdd7be3a805b6c188cbf1c759927a0bd3b3d11cd52884bb654f11'},
+  chat_mode_openings: {type:'index', table:'conversation_history', hash:'9a1e53c457cc79f859c46af69e7a35c0fb3db418ba66e6749f82290027690ab5'},
+}
+const reviewedPresentationObjects = {
+  chat_turn_presentations: {type:'table', table:'chat_turn_presentations', hash:'a2111ee08dfe851fb92644cbd71dad5d10cc2299a63416ec3f3d6495e23b7730'},
+  chat_canonical_dialogue_immutable: {type:'trigger', table:'conversation_history', hash:'0237fd8adcb6a8b1dfdd4a7ecaaa008c90be70f763ae3732922d877bede9823d'},
+}
 // Optional BL14/025 writers on the shared history table. Only the complete,
 // reviewed definitions are accepted; no runtime migration or broad trigger bypass.
 const reviewedReactionDDL: Record<string, string> = {
@@ -135,17 +148,33 @@ const extendedGiftDDL:Record<string,string> = {
 export async function checkGiftSchema(db: SQL) {
   const rows = (await db.execute('SELECT name,type,tbl_name,sql FROM sqlite_schema')).rows as Row[]
   const issues: string[] = []
-  let styleTables=0
+  let styleTables=0,openingHistory=false
+  const has=(name:string)=>rows.some(r=>r.name===name)
+  const validate=(objects:Record<string,{type:string;table:string;hash:string}>)=>{
+    for(const [name,signature] of Object.entries(objects)){
+      const row=rows.find(r=>r.name===name)
+      if(!row||row.type!==signature.type||row.tbl_name!==signature.table||typeof row.sql!=='string'||ddlHash(row.sql)!==signature.hash)issues.push('definition:'+name)
+    }
+  }
   if(rows.some(r=>String(r.name).startsWith('recovery_')))for(const [name,signature] of Object.entries(RECOVERY_DDL)){const row=rows.find(r=>r.name===name);if(!row||row.type!==signature.type||row.tbl_name!==signature.table||typeof row.sql!=='string'||ddlHash(row.sql)!==signature.hash)issues.push('definition:'+name)}
   for (const [name, hash] of Object.entries(expected)) {
     const row = rows.find(r => r.name === name)
     const actual = typeof row?.sql === 'string' ? ddlHash(row.sql) : ''
     const reviewedVariant = name === 'gift_events_attempt_sequence' && actual === reviewedAttemptSequenceHash
-    const reviewedStyleTable = actual!=='' && actual===reviewedChatStyleDDL[name]
+    if(name==='conversation_history'&&actual===reviewedOpeningHistory)openingHistory=true
+    const reviewedStyleTable = (actual!=='' && actual===reviewedChatStyleDDL[name]) || (name==='conversation_history'&&openingHistory)
     if(reviewedStyleTable)styleTables++
     if (!row || (actual !== hash && !reviewedVariant && !reviewedStyleTable)) issues.push(`definition:${name}`)
   }
   if(styleTables===1)issues.push('definition:partial_chat_styles_039')
+  if(openingHistory||Object.keys(reviewedOpeningObjects).some(has)){
+    if(!openingHistory)issues.push('definition:opening_history_041')
+    validate(reviewedOpeningObjects)
+  }
+  if(Object.keys(reviewedPresentationObjects).some(has)){
+    if(styleTables!==2)issues.push('definition:presentation_styles_042')
+    validate(reviewedPresentationObjects)
+  }
   const extended=rows.some(r=>r.name==='gift_photo_operation_details')
   if(extended)for(const [name,hash] of Object.entries(extendedGiftDDL)){
     const row=rows.find(r=>r.name===name)
@@ -161,9 +190,10 @@ export async function checkGiftSchema(db: SQL) {
   for (const row of rows) {
     if(RECOVERY_DDL[String(row.name)]&&String(row.name).startsWith('recovery_'))continue
     if(row.name==='acquired_messages_consume_first'){
-      if(row.type!=='trigger'||row.tbl_name!=='users'||typeof row.sql!=='string'||ddlHash(row.sql)!==reviewedAcquiredMessagesTrigger)issues.push('definition:acquired_messages_consume_first')
+      if(row.type!=='trigger'||row.tbl_name!=='users'||typeof row.sql!=='string'||!reviewedAcquiredMessagesTriggers.has(ddlHash(row.sql)))issues.push('definition:acquired_messages_consume_first')
       continue
     }
+    if(Object.hasOwn(reviewedOpeningObjects,String(row.name))||Object.hasOwn(reviewedPresentationObjects,String(row.name)))continue
     const narrative=reviewedNarrativeDDL[String(row.name)]
     if(narrative){if(!(row.type==='trigger' && row.tbl_name===narrative.table && typeof row.sql==='string' && ddlHash(row.sql)===narrative.hash))issues.push('definition:'+String(row.name));continue}
     if (row.type === 'trigger' && row.tbl_name === 'conversation_history' &&

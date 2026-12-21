@@ -70,7 +70,7 @@ import { effectiveConversationStyle } from '@/lib/conversation-style'
 import {composeCharacterPersonality,CHARACTER_PERSONALITIES} from '@/lib/character-personalities'
 import {immersivePersonalInterests} from '@/lib/immersive-personal-interests'
 import {immersiveDirectionInstruction,planImmersiveDirection} from '@/lib/immersive-director'
-import {immersiveFamiliarity} from '@/lib/immersive-progression'
+import {immersiveDirectorProgress} from '@/lib/immersive-progression'
 import {asksForChatMemory} from '@/lib/narrative-memory-selection'
 import { preference,resolveContentPolicy } from '@/lib/content-policy'
 
@@ -555,7 +555,7 @@ async function bl12_POST(request: Request) {
       const directionContext={
         seed:operation.id,language:lang,message,history:providerMessages.slice(0,-1),
         personality:CHARACTER_PERSONALITIES[character.gender+'_'+character.archetype][lang].identity,
-        stageProgress:unifiedProjection?Math.min(100,(directorRelation?.familiarity??0)*30):immersiveFamiliarity(newLevel.level,nextUserMsgCount),
+        stageProgress:immersiveDirectorProgress(unifiedProjection,newLevel.level,nextUserMsgCount,directorRelation?.familiarity??0),
         familiarity:directorRelation?.familiarity??0,mood:directorRelation?.emotion,
         establishedScene:!!(liveScene.scene.location||liveScene.scene.activity||liveScene.scene.events.length),
         changedScene:changedThisTurn,recall:asksForChatMemory(message),

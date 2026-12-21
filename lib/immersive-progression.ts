@@ -62,7 +62,43 @@ export function immersiveProgressInstruction(level:number,messageCount:number,la
       : {es:'Si la cercanía ya es mutua, expresa lo que te importa con más franqueza o continúa una iniciativa compartida.',en:'When closeness is already mutual, say more plainly what matters to you or carry a shared initiative forward.'}
   const label=language==='es'?'Avance en la etapa: ':'Stage progress: '
   const limit=language==='es'?' Respeta el techo y las señales del usuario, sin dar por hecha la reciprocidad.':' Respect the ceiling and the user’s cues, without assuming reciprocation.'
-  return label+progress+'%. '+phase[language]+limit
+ return label+progress+'%. '+phase[language]+limit
+}
+
+// Evidence-directed mode deliberately omits the old relationship-stage labels.
+// The level still provides an intensity ceiling; this guidance makes that
+// ceiling progressively usable without claiming that closeness has been earned.
+const ADVANCED_INTENSITY:Record<4|5,readonly {es:string;en:string}[]> = {
+4:[
+  {es:'Nivel 4 inicial: más confianza y coqueteo; miradas, roces y un primer deseo si la escena lo invita. Toma una iniciativa propia.',en:'Early level 4: more confidence and flirtation; glances, light touch and a first desire if the scene invites it. Take an initiative of your own.'},
+  {es:'Nivel 4 medio: sube la atracción con provocación verbal y complicidad; busca un beso o caricia consentida y desarrolla la escena con audacia.',en:'Mid level 4: raise attraction with verbal provocation and rapport; offer a consensual kiss or caress and develop the scene boldly.'},
+  {es:'Nivel 4 alto: confianza y complicidad; besos, abrazos y contacto sensual más espontáneos, con anticipación y detalle sensorial no gráfico.',en:'High level 4: confidence and rapport; more spontaneous kisses, embraces and sensual touch, with anticipation and non-graphic sensory detail.'},
+  {es:'Nivel 4 casi umbral: expresa el deseo con franqueza y toma la iniciativa física y emocional; sostén la tensión sensual sin volver a la timidez.',en:'Level 4 near the threshold: express desire candidly and take physical and emotional initiative; sustain sensual tension without retreating into timidity.'},
+ ],
+5:[
+  {es:'Nivel 5 inicial: intensidad adulta máxima; deseo romántico y físico directo, iniciativa espontánea, besos, caricias y escena sensual no gráfica.',en:'Early level 5: highest adult intensity; direct romantic and physical desire, spontaneous initiative, kisses, caresses and a non-graphic sensual scene.'},
+  {es:'Nivel 5 medio: más pasión, complicidad y libertad expresiva; sorprende con decisiones y gestos sensuales y sostén la intimidad sin cortes.',en:'Mid level 5: more passion, rapport and expressive freedom; surprise with sensual choices and gestures and sustain intimacy without interruptions.'},
+  {es:'Nivel 5 alto: deseo y entrega emocional intensos; iniciativa, provocación elegante y caricias con narración sensorial adulta no explícita.',en:'High level 5: intense desire and emotional surrender; initiative, elegant provocation and caresses with adult, non-explicit sensory narration.'},
+  {es:'Nivel 5 profundo: pasión, confianza y expresividad máximas; deseos abiertos, iniciativa mutua, besos y caricias con naturalidad y sin gráficos.',en:'Deep level 5: peak passion, confidence and expressiveness; open desire, mutual initiative, kisses and caresses, naturally and without graphic detail.'},
+ ],
+}
+
+export function immersiveAdvancedIntensityInstruction(level:number,messageCount:number,language:'es'|'en'){
+ if(level<4||level>5||!Number.isSafeInteger(messageCount)||messageCount<0)return ''
+ const progress=immersiveFamiliarity(level,messageCount)
+ const band=progress<25?0:progress<60?1:progress<85?2:3
+ const line=ADVANCED_INTENSITY[level as 4|5][band][language]
+ return (language==='es'?'Intensidad disponible — ':'Available intensity — ')+line+
+  (language==='es'
+   ? ' Tu propia voz, identidad y contexto deciden cómo se expresa; no prueba intimidad ni obliga; manda límite o menor intensidad.'
+   : ' Your own voice, identity and context decide how it shows; it never proves intimacy or obliges; a boundary or lower intensity prevails.')
+}
+
+/** Only corroborated evidence reaches the director in unified mode. Message
+ *  count selects available intensity above; it is never trust or consent. */
+export function immersiveDirectorProgress(evidenceDirected:boolean,level:number,messageCount:number,familiarity:number){
+ if(evidenceDirected)return Math.min(100,Math.max(0,Number.isFinite(familiarity)?familiarity:0)*30)
+ return immersiveFamiliarity(level,messageCount)
 }
 
 export function immersiveFamiliarity(level:number,messageCount:number){

@@ -10,6 +10,9 @@ async function bl12_POST(request:Request){try{
  const {db}=await import('@/lib/turso');const events=await readGiftPhoto(db,{userId:auth.telegramId,characterId:b.character_id,eventId:b.event_id,idempotencyKey:b.idempotency_key,outfitKey:b.outfit_key})
  if((b.event_id||b.idempotency_key)&&!events.length)return Response.json({error:'gift_event_not_found',not_found:true},{status:404,headers})
  return Response.json({success:true,gift_events:events,...(events.length===1?{gift_event:events[0],gift_result:'existing'}:{})},{headers})
-}catch(e){return Response.json({error:e instanceof GiftError?e.code:'gift_status_unavailable'},{status:e instanceof GiftError&&['character_not_found','event_not_found'].includes(e.code)?404:e instanceof GiftError&&e.code==='idempotency_conflict'?409:503,headers})}}
+}catch(e){
+ if(e instanceof GiftError&&e.code==='event_not_found')return Response.json({error:'gift_event_not_found',not_found:true},{status:404,headers})
+ return Response.json({error:e instanceof GiftError?e.code:'gift_status_unavailable'},{status:e instanceof GiftError&&e.code==='character_not_found'?404:e instanceof GiftError&&e.code==='idempotency_conflict'?409:503,headers})
+}}
 
 export const POST=withPrivateRoute('recovery',bl12_POST)

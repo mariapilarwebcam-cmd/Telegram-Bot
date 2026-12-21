@@ -103,12 +103,13 @@ async function lookup(input:ImageOperationInput,deps:ImageOperationDependencies)
  return detail?{operation:row,detail}:null
 }
 async function result(input:ImageOperationInput,deps:ImageOperationDependencies){return readPublicMultimediaReplay(deps.db,input.owner,'image',input.requestId)}
-async function publication(input:ImageOperationInput,deps:ImageOperationDependencies,lease:MultimediaLease,stored:StoredImage){
+async function publication(input:ImageOperationInput,deps:ImageOperationDependencies,lease:MultimediaLease,stored:StoredImage,signal=deps.signal){
  await withMultimediaLease(deps.db,lease,async(tx,permit)=>{
+  const assertCurrent=()=>{if(deps.deadlineAt!==undefined&&Date.now()>=deps.deadlineAt)throw Error('operation_deadline_exceeded')}
   const operation=await getOperation(tx,lease.operationId)
   const d=await one(tx,'SELECT snapshot_json FROM multimedia_operation_details WHERE operation_id=?',[operation.id])
   const terms=JSON.parse(String(d.snapshot_json)).terms
-  await deps.publish(multimediaPublicationTx(tx,permit),{operation,plan:terms.plan,selection:terms.economicSelection,stored},async durable=>{
+  await deps.publish(multimediaPublicationTx(tx,permit,assertCurrent),{operation,plan:terms.plan,selection:terms.economicSelection,stored},async durable=>{
    const model=terms.plan.modelId
    if(typeof model==='string'&&model.trim()){
     await query(tx,'UPDATE image_generations SET model=? WHERE inventory_operation_id=? AND telegram_id=? AND character_id=? AND model=?',
@@ -116,7 +117,7 @@ async function publication(input:ImageOperationInput,deps:ImageOperationDependen
    }
    await query(tx,'UPDATE multimedia_operation_details SET result_json=? WHERE operation_id=?',[JSON.stringify(durable),operation.id])
   })
- })
+ },{deadlineAt:deps.deadlineAt,signal})
  return result(input,deps)
 }
 async function recordStored(deps:ImageOperationDependencies,lease:MultimediaLease,stored:StoredImage){
@@ -161,11 +162,11 @@ async function storeAndPublish(input:ImageOperationInput,deps:ImageOperationDepe
   await reopenVerifiedArtifact(deps.db,lease,JSON.stringify(stored.manifest))
   await recordGenerated(deps,lease)
   await recordStored(deps,lease,verified)
-  return publication(input,deps,lease,verified)
+  return publication(input,deps,lease,verified,signal)
  }
  await recordStored(deps,lease,stored)
  signal.throwIfAborted()
- return publication(input,deps,lease,stored)
+ return publication(input,deps,lease,stored,signal)
 }
 async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDependencies,found:NonNullable<Awaited<ReturnType<typeof lookup>>>,ownedLease?:MultimediaLease):Promise<ImageOperationReply>{
  const {operation,detail}=found
@@ -182,7 +183,13 @@ async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDepe
   if(!deps.existing)throw Error('existing_image_adapter_unavailable')
   await adoptExistingPoolArtifact(deps.db,lease)
   const terms=JSON.parse(String(found.detail.snapshot_json)).terms
-  return (await publishExistingPoolArtifact(deps.db,lease,(tx,c)=>deps.existing!.publish(tx,c,{plan:terms.plan,selection:terms.economicSelection})))!
+  try{
+   return (await publishExistingPoolArtifact(deps.db,lease,(tx,c)=>deps.existing!.publish(tx,c,{plan:terms.plan,selection:terms.economicSelection}),
+    {deadlineAt:deps.deadlineAt,signal:deps.signal}))!
+  }catch(error){
+   if(!ownedLease&&await settleExpiredClientMedia(deps.db,operation.id))return result(input,deps)
+   throw error
+  }
  }
  if(found.detail.artifact_manifest_json){
   // Recover only the same bytes and keys from the immutable manifest.
@@ -207,6 +214,7 @@ async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDepe
    }
    return await publication(input,deps,lease,stored)
   }catch{
+   if(await settleExpiredClientMedia(deps.db,operation.id))return result(input,deps)
    if(operation.status==='pending'){
     await withMultimediaLease(deps.db,lease,(tx,permit)=>permit('operation',()=>markReview(tx,{operationId:lease.operationId,reason:'storage_unconfirmed'}))).catch(()=>{})
    }
@@ -225,7 +233,7 @@ async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDepe
     if(!reopening)await recordGenerated(deps,lease)
     return await storeAndPublish(input,deps,lease,outcome.imageUrl,plan,signal,reopening)
    }
-  }catch{/* Keep the original operation pending or under review for the next check. */}
+  }catch{await settleExpiredClientMedia(deps.db,operation.id)}
   return result(input,deps)
  }
  if(found.operation.provider_started_at!==null){
@@ -244,6 +252,8 @@ export async function reconcileImageOperation(input:ImageOperationInput,deps:Ima
  return found?recoverExisting(input,deps,found):{status:409,body:{error:'operation_unknown',retry_safe:false}}
 }
 export async function handleImageOperation(input:ImageOperationInput,deps:ImageOperationDependencies):Promise<ImageOperationReply|null>{
+ const deadlineAt=deps.deadlineAt??Date.now()+45_000
+ const publicationDeadlineAt=deps.settleFailures?deadlineAt:undefined
  const resolved=await resolutionReply(deps.db,input.owner,'image',input.requestId);if(resolved)return resolved
  const previous=await lookup(input,deps)
  if(previous)return recoverExisting(input,deps,previous)
@@ -267,7 +277,8 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
  }
  const useExisting=async(chosen:any)=>{
   let verifiedImageId:number|undefined
-  const reserve=await reserveExistingPoolPhoto(deps.db,{...input,requireInactiveScope:deps.settleFailures,verify:async()=>{const proof=await chosen.verify();verifiedImageId=proof.imageId;return proof},
+  const reserve=await reserveExistingPoolPhoto(deps.db,{...input,requireInactiveScope:deps.settleFailures,publicationDeadlineAt,
+   verify:async()=>{const proof=await chosen.verify();verifiedImageId=proof.imageId;return proof},
    selectFunding:async(tx,context)=>{
     let agreedPrice:number|undefined
     if(!input.body.isDirectRequest){
@@ -296,7 +307,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   if(!found)throw Error('image_operation_missing')
   try{return await recoverExisting(input,deps,found,reserve.replay?undefined:initialLease)}catch(error){
    if(!reserve.replay&&initialLease&&deps.settleFailures){
-    try{if(await compensateUnpublishedMultimedia(deps.db,initialLease,'request_failed'))return result(input,deps)}catch{/* Expiry worker retries settlement. */}
+    try{if(await compensateUnpublishedMultimedia(deps.db,initialLease,Date.now()>=deadlineAt?'deadline_elapsed':'request_failed'))return result(input,deps)}catch{/* Expiry worker retries settlement. */}
    }
    throw error
   }
@@ -325,7 +336,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   return {status:503,body:{error:'image_operation_uncertain',request_id:input.requestId,retry_safe:false}}
  }
  let reserved:Awaited<ReturnType<typeof reserveMultimedia>>
- try{reserved=await reserveMultimedia(deps.db,{owner:input.owner,kind:'image',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,snapshot:{},funding:{kind:'free'},requireInactiveScope:deps.settleFailures,
+ try{reserved=await reserveMultimedia(deps.db,{owner:input.owner,kind:'image',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,snapshot:{},funding:{kind:'free'},requireInactiveScope:deps.settleFailures,publicationDeadlineAt,
   prepare:async tx=>{
    await requireMultimediaCompatibility(tx)
    // Detect missing 013 BEFORE any debit and verify the persisted context table.
@@ -357,7 +368,8 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   if(!durable||durable.operation.id!==lease.operationId)throw Error('image_operation_missing')
   if(durable.operation.status!=='pending'||durable.operation.provider_started_at!==null)return result(input,deps)
   const persistedPlan=generatedPlan(input,durable.detail)
-  const timeout=AbortSignal.timeout(Math.max(1,(deps.deadlineAt??Date.now()+45000)-Date.now()))
+  if(Date.now()>=deadlineAt)throw Error('operation_deadline_exceeded')
+  const timeout=AbortSignal.timeout(Math.max(1,deadlineAt-Date.now()))
   const signal=deps.signal?AbortSignal.any([deps.signal,timeout]):timeout
   const invoke=await admission.prepareInvocation(persistedPlan,signal)
   signal.throwIfAborted()
@@ -392,7 +404,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   if(notSentResolved)return result(input,deps)
   if(error instanceof Error&&['multimedia_commit_uncertain','multimedia_rollback_uncertain'].includes(error.message))return uncertain()
   if(deps.settleFailures){
-   try{if(await compensateUnpublishedMultimedia(deps.db,lease,'request_failed'))return result(input,deps)}catch{/* Durable replay or the expiry worker retries settlement. */}
+   try{if(await compensateUnpublishedMultimedia(deps.db,lease,Date.now()>=deadlineAt?'deadline_elapsed':'request_failed'))return result(input,deps)}catch{/* Durable replay or the expiry worker retries settlement. */}
   }
   const found=await lookup(input,deps)
   if(!found)throw Error('image_operation_missing')

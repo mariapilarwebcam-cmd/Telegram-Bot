@@ -19,10 +19,10 @@ import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapsho
 import { displayDialogue, presentHistoricalBubbles, validatedBubbles } from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle,isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from '@/lib/conversation-style'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
-import { requestImage, requestAudio, appendUniqueMessage, photoRequestError, reconcileArchivedMedia, archiveStaleMedia, mediaUserWaitMs } from '@/lib/image-request-client'
+import { requestImage, requestAudio, appendUniqueMessage, photoRequestError, reconcileArchivedMedia, archiveStaleMedia, hasActiveMediaPointer, mediaUserWaitMs } from '@/lib/image-request-client'
 import { appendAudioMessage, audioMessageReference, isPrivateAudioReference } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
-import {MultimediaFeedback} from '@/components/MultimediaFeedback'
+import {MultimediaFeedback, MultimediaProgress} from '@/components/MultimediaFeedback'
 import CommercialPreferences from '@/components/CommercialPreferences'
 import PrivateChatPhoto from '@/components/PrivateChatPhoto'
 import { createPhotoMemoryCache, type PhotoMemoryCache, type PhotoLoadIssue } from '@/lib/photo-memory-cache'
@@ -296,11 +296,10 @@ export default function ChatPage() {
     badgeKey: string
   } | null>(null)
 
-  const [showPremiumModal, setShowPremiumModal] = useState(false)
-  const [premiumModalReason, setPremiumModalReason] = useState<'audio' | 'image'>('audio')
 
   const [generatingImage, setGeneratingImage] = useState(false)
   const [generatingAudio, setGeneratingAudio] = useState(false)
+  const [mediaRecoveryActivity,setMediaRecoveryActivity]=useState<{scope:string;image:boolean;audio:boolean}|null>(null)
   const [audioRecoveryNotice, setAudioRecoveryNotice] = useState<{scope:string;error:unknown;refunded?:unknown} | null>(null)
   useEffect(()=>{
     if(!audioRecoveryNotice)return
@@ -872,7 +871,7 @@ export default function ChatPage() {
           const data=await response.json()
           if (!currentView() || imageScopeRef.current !== imageScope) return
           if (response.ok) setMessages(p => appendAudioMessage(p, data))
-          else if (data.error !== 'operation_unknown') {
+          else if (data.error === 'operation_failed') {
             setAudioRecoveryNotice({scope:imageScope,error:data.error,refunded:data.refunded})
             if (data.error === 'operation_failed' && data.refunded === true) void refresh().catch(() => {})
           }
@@ -1220,9 +1219,6 @@ export default function ChatPage() {
         })
       } else if (recovery === 'silent') {
         return
-      } else if (data.error === 'premium_required') {
-        setPremiumModalReason('image')
-        setShowPremiumModal(true)
       } else {
         setPhotoNotice({scope:imageScope,error:data.error,refunded:data.refunded})
       }
@@ -1247,13 +1243,16 @@ export default function ChatPage() {
     const controller=new AbortController()
     const current=viewScope.current.capture()
     const storage=multimediaPointerStore(localStorage,sessionStorage)
+    const syncActivity=()=>{
+      if(!current()||controller.signal.aborted)return
+      const read=(audio:boolean)=>{try{return hasActiveMediaPointer(imageScope,audio,storage)}catch{return false}}
+      const image=read(false),audio=read(true)
+      setMediaRecoveryActivity(previous=>previous?.scope===imageScope&&previous.image===image&&previous.audio===audio
+        ?previous:{scope:imageScope,image,audio})
+    }
     const check=()=>Promise.allSettled(([false,true] as const).map(async audio=>{
-      archiveStaleMedia(imageScope,audio,storage)
-      return reconcileArchivedMedia({
-      scope:imageScope,audio,storage,signal:controller.signal,
-      acceptsImageReference:reference=>trustedImageReference(reference)!==null,
-      send:(url,options)=>tgFetch(url,options,10000),
-      onOutcome(data,ok){
+      const send=(url:string,options:RequestInit)=>tgFetch(url,{...options,signal:controller.signal},10000)
+      const apply=(data:any,ok:boolean)=>{
         if(!current()||controller.signal.aborted)return
         if(ok&&audio&&isPrivateAudioReference(data.audio_url))setMessages(p=>appendAudioMessage(p,data))
         if(ok&&!audio){
@@ -1265,16 +1264,26 @@ export default function ChatPage() {
           }))
         }
         if(ok||data.refunded===true)void refresh().catch(()=>{})
-        if(!ok&&data.refunded===true){
-          if(audio)setAudioRecoveryNotice(previous=>previous?.scope===imageScope?{scope:imageScope,error:data.error,refunded:true}:previous)
-          else setPhotoNotice(previous=>previous?.scope===imageScope?{scope:imageScope,error:data.error,refunded:true}:previous)
+        if(!ok&&data.error==='operation_failed'&&data.refunded===true){
+          if(audio)setAudioRecoveryNotice({scope:imageScope,error:data.error,refunded:true})
+          else setPhotoNotice({scope:imageScope,error:data.error,refunded:true})
         }
       }
-      })
-    }))
+      const acceptsImageReference=(reference:string)=>trustedImageReference(reference)!==null
+      if(hasActiveMediaPointer(imageScope,audio,storage)){
+        const common={scope:imageScope,body:{character_id:characterId},storage,send,reconcileOnly:true,independent:true}
+        const response=audio?await requestAudio(common):await requestImage({...common,acceptsImageReference})
+        const data=await response.json()
+        if(response.status===200||(response.status===409&&data.error==='operation_failed'))apply(data,response.ok)
+      }
+      archiveStaleMedia(imageScope,audio,storage)
+      await reconcileArchivedMedia({scope:imageScope,audio,storage,signal:controller.signal,acceptsImageReference,send,onOutcome:apply})
+    })).then(syncActivity)
+    syncActivity()
     void check()
-    const timer=window.setInterval(()=>void check(),12000)
-    return ()=>{controller.abort();window.clearInterval(timer)}
+    const reads=window.setInterval(()=>void check(),12000)
+    const clock=window.setInterval(syncActivity,750)
+    return ()=>{controller.abort();window.clearInterval(reads);window.clearInterval(clock)}
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[historyLoaded,viewKey,character?.id])
 
@@ -1727,7 +1736,6 @@ export default function ChatPage() {
   const currentLevel = getLevelFromMessages(totalUserMessages)
   const currentImageCost = getImageCost(currentLevel.level)
   const currentAudioCost = getAudioCost(currentLevel.level)
-  const checkAudio=lang==='es'?`Audio · ficha, cuota VIP o ${currentAudioCost} gemas`:`Audio · token, VIP allowance or ${currentAudioCost} gems`
 
   if(!userLoading&&!user)return <BootstrapNotice/>
 
@@ -1769,7 +1777,6 @@ export default function ChatPage() {
   const isFirstImage = seenImageCount === 0
   const fantasyPassReady = canUseFantasyPass()
   const canAfford = photoPending() || hasPhotoToken || isVip || purchasedGems >= currentImageCost || isFirstImage
-  const photoPriceHint=lang==='es'?`Foto · ficha, cuota VIP o ${currentImageCost} gemas si es de pago`:`Photo · token, VIP allowance or ${currentImageCost} gems if paid`
 
   let headerBadgeText = ''
   let headerBadgeVariant: 'hook' | 'low-gems' | null = null
@@ -2076,8 +2083,6 @@ export default function ChatPage() {
           </div>
         </div>
       </header>
-      {audioRecoveryNotice?.scope===imageScope&&<MultimediaFeedback kind="audio" language={lang} outcome={audioRecoveryNotice} onShop={()=>router.push('/shop')} />}
-      {photoNotice?.scope===imageScope&&<MultimediaFeedback kind="image" language={lang} outcome={photoNotice} onShop={()=>router.push('/shop')} />}
       {photoRecoveryReference&&<div role="status">
         {lang==='es'?'Mostrando una foto.':'Showing one photo.'}
         <button type="button" onClick={()=>requestPhotoRecovery()}>{lang==='es'?'Volver al historial':'Return to history'}</button>
@@ -2311,6 +2316,12 @@ export default function ChatPage() {
       </div>
 
       <div className="chat-input-bar">
+        {(generatingImage||usingFantasyPass||(mediaRecoveryActivity?.scope===imageScope&&mediaRecoveryActivity.image))&&
+          <MultimediaProgress kind="image" language={lang} name={displayName} avatar={characterAvatar} />}
+        {(generatingAudio||(mediaRecoveryActivity?.scope===imageScope&&mediaRecoveryActivity.audio))&&
+          <MultimediaProgress kind="audio" language={lang} name={displayName} avatar={characterAvatar} />}
+        {audioRecoveryNotice?.scope===imageScope&&<MultimediaFeedback kind="audio" language={lang} outcome={audioRecoveryNotice} onShop={()=>router.push('/shop')} />}
+        {photoNotice?.scope===imageScope&&<MultimediaFeedback kind="image" language={lang} outcome={photoNotice} onShop={()=>router.push('/shop')} />}
         {photoOfferActive && (!hasFantasyPass||commercialOffer?.mode.startsWith('audio')) && (
           <div
             onClick={handleBannerTap} data-commercial-audio-reference={commercialOffer?.mode.startsWith('audio')?commercialOffer.id:undefined} data-commercial-character-id={characterId} data-commercial-opportunity-message-id={commercialEnabled&&!commercialOffer?.mode.startsWith('audio')?commercialOpportunity:undefined}
@@ -2418,9 +2429,8 @@ export default function ChatPage() {
           </div>
         )}
 
-        <small id="chat-media-price" style={{fontSize:12}}>{photoPriceHint} · {checkAudio}</small>
         <div className="chat-input-row">
-          <button type="button" onClick={()=>void requestVoiceNote()} disabled={generatingAudio} aria-busy={generatingAudio||undefined} className="chat-icon-btn" title={checkAudio} aria-label={checkAudio} aria-describedby="chat-media-price">
+          <button type="button" onClick={()=>void requestVoiceNote()} disabled={generatingAudio} aria-busy={generatingAudio||undefined} className="chat-icon-btn" title={lang==='es'?'Solicitar audio':'Request audio'} aria-label={lang==='es'?'Solicitar audio':'Request audio'}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M11 5 6 9H2v6h4l5 4V5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
               <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -2433,9 +2443,8 @@ export default function ChatPage() {
             onClick={handleCameraTap}
             disabled={generatingImage || usingFantasyPass}
             aria-busy={generatingImage || usingFantasyPass || undefined}
-            aria-describedby="chat-media-price"
             className={fantasyPassReady ? 'chat-icon-btn chat-fantasy-ready' : 'chat-icon-btn'}
-            title={photoPriceHint} aria-label={photoPriceHint}
+            title={lang==='es'?'Solicitar imagen':'Request image'} aria-label={lang==='es'?'Solicitar imagen':'Request image'}
             style={fantasyPassReady ? undefined : {
               boxShadow: photoOfferActive ? '0 0 20px rgba(236,72,153,0.9), 0 0 30px rgba(168,85,247,0.6)' : undefined,
               borderColor: photoOfferActive ? '#ec4899' : undefined,
@@ -2663,26 +2672,6 @@ export default function ChatPage() {
                 className="modal-btn secondary"
               >
                 {lang === 'es' ? 'Cerrar' : 'Close'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showPremiumModal && (
-        <div className="modal-backdrop">
-          <div className="modal-box">
-            <div style={{ width: 56, height: 56, borderRadius: 16, margin: '0 auto 16px', background: 'linear-gradient(135deg, #7c5cff 0%, #a855f7 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 28 }}>
-              {premiumModalReason === 'audio' ? '🔊' : '📸'}
-            </div>
-            <h3 className="modal-title" style={{ textAlign: 'center' }}>{t.premiumFeatureTitle}</h3>
-            <p className="modal-desc" style={{ textAlign: 'center', marginBottom: 20 }}>
-              {premiumModalReason === 'audio' ? t.premiumAudio : t.premiumImage}
-            </p>
-            <div className="modal-btn-row">
-              <button onClick={() => setShowPremiumModal(false)} className="modal-btn secondary">{t.close}</button>
-              <button onClick={() => { setShowPremiumModal(false); router.push('/shop') }} className="modal-btn primary">
-                {t.goToShop}
               </button>
             </div>
           </div>
@@ -2968,9 +2957,6 @@ export default function ChatPage() {
         </button>
       </dialog>
 
-      {(generatingImage||generatingAudio||usingFantasyPass)&&<span role="status" style={{position:'fixed',bottom:88,right:16,pointerEvents:'none',fontSize:13}}>
-        {lang==='es'?'Generando…':'Generating…'}
-      </span>}
     </div>
   )
 }

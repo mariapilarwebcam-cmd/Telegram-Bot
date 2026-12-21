@@ -51,7 +51,10 @@ export function imageCommercialDB(db:MultimediaDB,scope:ImageEventScope):Multime
   const tx=await db.transaction(mode)
   if(mode!=='write')return tx
   try{await projectImageCommercialEvents(tx,scope)}catch(e){try{await tx.rollback()}finally{tx.close?.()}throw e}
-  const wrapped:MultimediaTx={execute:input=>tx.execute(input),async commit(){await projectImageCommercialEvents(tx,scope);await tx.commit()},rollback:()=>tx.rollback(),close:()=>tx.close?.()}
+  let prepared=false
+  const prepareCommit=async()=>{await projectImageCommercialEvents(tx,scope);prepared=true}
+  const wrapped:MultimediaTx={execute:input=>tx.execute(input),prepareCommit,
+   async commit(){if(!prepared)await prepareCommit();await tx.commit()},rollback:()=>tx.rollback(),close:()=>tx.close?.()}
   return wrapped
  }}
 }

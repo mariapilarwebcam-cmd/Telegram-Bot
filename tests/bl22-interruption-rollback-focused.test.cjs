@@ -1,4 +1,4 @@
-﻿'use strict'
+'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 const {scenario,uuid}=require('./helpers/bl22-operation-worker.cjs')
 const same=(a,b)=>assert.deepEqual(JSON.parse(JSON.stringify(a)),JSON.parse(JSON.stringify(b)))
@@ -75,7 +75,7 @@ for(const [action,match,table]of [['chat',"SET status='published'",'chat_operati
  const b=s.h.balance(),result=s.h.one('SELECT result_json FROM '+table).result_json,ledger=s.h.count('gem_transactions'),history=s.h.count('conversation_history'),rng=s.counts.rng??0;await w.stop()
  // A committed chat result needs the existing two-minute presentation recovery path.
  if(action==='chat'){assert.equal((await s.run({action,id})).body.status,'pending');assert.equal(s.h.one('SELECT presentation_json FROM chat_operations').presentation_json,null)}
- const r=await s.run({action:action==='chat'?'recoverChat':action,id,nowOffsetMilliseconds:action==='chat'?121000:undefined});same(r.body,JSON.parse(result));same(s.h.balance(),b);assert.equal(s.h.count('gem_transactions'),ledger);assert.equal(s.h.count('conversation_history'),history);assert.equal(s.counts.rng??0,rng);assert.equal(s.h.count(table),1)
+ const r=await s.run({action:action==='chat'?'recoverChat':action,id,nowOffsetMilliseconds:action==='chat'?121000:undefined});same(r.body,action==='chat'?{...JSON.parse(result),refresh_presentation:true,photo_offer_available:false}:JSON.parse(result));same(s.h.balance(),b);assert.equal(s.h.count('gem_transactions'),ledger);assert.equal(s.h.count('conversation_history'),history);assert.equal(s.counts.rng??0,rng);assert.equal(s.h.count(table),1)
 })
 // B07 scope: dispatchProtectedImage (BL07 adapter) only, with the three flags below jointly OFF.
 // The observed new-admission rejection is the commercial-photo gate. No claim about
@@ -92,7 +92,7 @@ check('B08 stale live worker is fenced after lease expiry and a new recovery cla
  const rejected=await s.launch({action:'fencedStart',clockOffsetSeconds:302,lease:{operationId:old.operation_id,token:old.lease_token,fence:old.fence}});assert.equal((await rejected.failure()).code,'multimedia_lease_lost')
 })
 check('B10 actual previous image client retains pending then recovers against current backend only',async s=>{
- await credit(s.h);const previous='3465921029c6b23426bdbd5ae0ba7200c5c36288',id=uuid(),urls=[],scope=s.h.owner+':1',key='s32:pending-image:'+scope
+ await credit(s.h);const previous='84913b88fda6a70dca091504565a91e2a432a553',id=uuid(),urls=[],scope=s.h.owner+':1',key='s32:pending-image:'+scope
  require('./helpers/bl22-revision-dependencies.cjs').assertVersionIsolation()
  s.setServer(async(url,body)=>{
   urls.push(url);assert.equal(body.request_id,id);assert.equal(body.character_id,1)

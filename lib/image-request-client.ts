@@ -16,6 +16,11 @@ type OperationError = { error?: unknown; refunded?: unknown }
 const terminalFailure = (status: number, data: OperationError | null) =>
   status === 409 && data?.error === 'operation_failed' && typeof data.refunded === 'boolean'
 const review = () => Response.json({ error: 'operation_under_review' }, { status: 409 })
+const scopeCharacter=(scope:string):number|undefined=>{
+ try{const parsed=JSON.parse(scope);if(Array.isArray(parsed)&&parsed.length>=2){const id=Number(parsed[1]);if(Number.isSafeInteger(id)&&id>0)return id}}catch{}
+ const legacy=/(?:^|:)([1-9][0-9]*)$/.exec(scope),id=Number(legacy?.[1])
+ return Number.isSafeInteger(id)&&id>0?id:undefined
+}
 
 const isResult = (data: any, accepts: (reference: string) => boolean) => Number.isSafeInteger(data?.message_id) && data.message_id > 0 &&
   (data.is_locked === true
@@ -35,7 +40,7 @@ function multimediaFailureMessage(kind:'image'|'audio',data:OperationError|null,
   if(data?.error==='insufficient_gems')return es?'No tienes suficientes gemas compradas.':'You do not have enough purchased gems.'
   if(data?.error==='premium_required'||data?.error==='audio_token_unavailable')return es?'Este contenido no está disponible con tus recursos actuales.':'This content is unavailable with your current resources.'
   if(data?.error==='media_generation_active')return es?'Ya hay una solicitud en curso.':'A request is already in progress.'
-  const failure=es?(image?'No se pudo generar la foto.':'No se pudo generar el audio.'):
+  const failure=es?(image?'No se pudo generar la imagen.':'No se pudo generar el audio.'):
     (image?'The photo could not be generated.':'The audio could not be generated.')
   if(data?.error==='operation_failed'&&data.refunded===true)return failure+(es?' Se ha devuelto el recurso utilizado.':' The resource used was returned.')
   const pending=['operation_under_review','operation_in_progress','image_request_unresolved','image_reconciliation_unavailable',
@@ -89,6 +94,15 @@ export async function reconcileArchivedMedia(input:{scope:string;audio:boolean;s
 }
 
 export const mediaUserWaitMs={image:55_000,audio:50_000}
+const withinMediaWindow=(item:Pending,audio:boolean,now=Date.now())=>
+  typeof item.startedAt==='number'&&item.startedAt<=now&&now-item.startedAt<mediaUserWaitMs[audio?'audio':'image']
+
+export function hasActiveMediaPointer(scope:string,audio:boolean,storage:Store,now=Date.now()):boolean{
+  const saved=storage.getItem(pendingKey(scope,audio))
+  if(!saved)return false
+  const item:Pending=JSON.parse(saved)
+  return item.version===1&&typeof item.requestId==='string'&&Number.isSafeInteger(item.body?.character_id)&&withinMediaWindow(item,audio,now)
+}
 
 export function archiveStaleMedia(scope:string,audio:boolean,storage:Store){
   const key=pendingKey(scope,audio)
@@ -97,7 +111,7 @@ export function archiveStaleMedia(scope:string,audio:boolean,storage:Store){
   if(!saved)return
   const item:Pending=JSON.parse(saved)
   if(item.version!==1||typeof item.requestId!=='string'||!Number.isSafeInteger(item.body?.character_id))return
-  if(typeof item.startedAt==='number'&&Date.now()-item.startedAt<mediaUserWaitMs[audio?'audio':'image'])return
+  if(withinMediaWindow(item,audio))return
   archiveRequest(storage,scope,audio,item)
 }
 
@@ -118,21 +132,37 @@ export async function requestImage(input: {
     : (data: any) => isResult(data, input.acceptsImageReference ?? (value => value.length > 0))
   const pendingResponse=()=>audio?Response.json({error:'audio_request_unresolved',message:'Audio pendiente de confirmacion; no se iniciara otro.'},{status:409}):unresolved()
   const unavailableResponse=()=>audio?Response.json({error:'audio_reconciliation_unavailable',message:'No se puede comprobar el audio; la solicitud sigue pendiente.'},{status:409}):unavailable()
-  if (active.has(key)) return pendingResponse()
-  active.add(key)
+  const expectedCharacter=scopeCharacter(input.scope),bodyCharacter=Number(input.body.character_id)
+  if(expectedCharacter!==undefined&&Number.isSafeInteger(bodyCharacter)&&bodyCharacter>0&&bodyCharacter!==expectedCharacter)return pendingResponse()
+  // Independent status reads cannot hold the generation lock past the intent window.
+  const lock=input.independent&&input.reconcileOnly?key+':live-reconcile':key
+  if (active.has(lock)) return pendingResponse()
+  active.add(lock)
   try {
     let saved = input.storage.getItem(key)
+    let repaired=false
+    if(saved){
+      const parsed:Pending=JSON.parse(saved)
+      if(parsed.version===1&&typeof parsed.requestId==='string'&&!Number.isSafeInteger(parsed.body?.character_id)){
+        const characterId=expectedCharacter
+        if(characterId!==undefined){
+          const repairedPointer={...parsed,startedAt:typeof parsed.startedAt==='number'?parsed.startedAt:Date.now(),body:{...(parsed.body??{}),character_id:characterId}}
+          input.storage.setItem(key,JSON.stringify(repairedPointer))
+          saved=JSON.stringify(repairedPointer);repaired=true
+        }
+      }
+    }
     if(saved&&input.independent&&!input.reconcileOnly){
       const previous:Pending=JSON.parse(saved)
       if(previous.version!==1||!previous.requestId)return pendingResponse()
-      if(typeof previous.startedAt==='number'&&Date.now()-previous.startedAt<mediaUserWaitMs[audio?'audio':'image'])return pendingResponse()
-      detach(previous)
-      saved=null
+      if(!repaired&&withinMediaWindow(previous,audio))return pendingResponse()
+      if(!repaired){detach(previous);saved=null}
     }
     if (saved) {
       const pending: Pending = JSON.parse(saved)
       if (pending.version !== 1 || typeof pending.requestId !== 'string' ||
-          !Number.isSafeInteger(pending.body?.character_id)) return pendingResponse()
+          !Number.isSafeInteger(pending.body?.character_id) ||
+          expectedCharacter!==undefined&&pending.body.character_id!==expectedCharacter) return pendingResponse()
       const response = await input.send(audio ? '/api/audio-operations/v2/reconcile' : pending.body.commercial_opportunity_id ? '/api/photos/opportunities/reconcile' : '/api/image-operations/reconcile', {
         method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -199,7 +229,7 @@ export async function requestImage(input: {
   } catch {
     if(input.independent&&submitted){try{detach(submitted)}catch{/* The original pointer remains durable. */}}
     return pendingResponse()
-  } finally { active.delete(key) }
+  } finally { active.delete(lock) }
 }
 
 export function appendUniqueMessage<T extends { id?: number }>(messages: T[], incoming: T): T[] {

@@ -10,7 +10,7 @@ import {presentImmersiveReply,withoutImmersiveProviderArtifacts} from './dialogu
 
 import { getLevelFromMessages, type Intensity } from './levels'
 import { resolveContentPolicy, levelForIntensity, contentPolicyInstruction } from './content-policy'
-import {immersiveDialogueStage,immersiveProgressInstruction} from './immersive-progression'
+import {immersiveDialogueStage,immersiveProgressInstruction,immersiveAdvancedIntensityInstruction} from './immersive-progression'
 
 // ═══════════════════════════════════════════════════════════════
 // ✅ LÍMITE DE CARACTERES POR NIVEL (como Polybuzz)
@@ -33,9 +33,10 @@ export function buildSystemPrompt(language:'es'|'en',intensity:Intensity,level:n
   const choices=language==='es'
     ? 'Sigue el turno y la escena; tu identidad marca voz y decisiones. Usa los hechos comprobados y el ánimo vigente; las respuestas anteriores no fijan tu tono. Oficio e intereses solo si vienen al caso. No inventes recuerdos compartidos, horarios ni despedidas. Respeta negativas y deja al usuario sus acciones y sentimientos.'
     : 'Follow the turn and scene; your identity shapes voice and choices. Use established facts and the current mood; previous replies do not set your tone. Work and hobbies only when relevant. Do not invent shared memories, schedules or farewells. Respect refusals and leave the user their actions and feelings.'
-  const progress=evidenceDirected||messageCount===undefined?'':immersiveProgressInstruction(level,messageCount,language)
+ const progress=evidenceDirected||messageCount===undefined?'':immersiveProgressInstruction(level,messageCount,language)
+ const advanced=evidenceDirected&&messageCount!==undefined?immersiveAdvancedIntensityInstruction(policy.effectiveLevel,messageCount,language):''
   const fallback=language==='es'?'Máximo '+getCharLimit(level)+' caracteres.':'Maximum '+getCharLimit(level)+' characters.'
-  return [shape,choices,characterPrompt,stableProtocol,stage,contentPolicyInstruction(policy.effectiveLevel,language),progress,fallback].filter(Boolean).join('\n\n')
+ return [shape,choices,characterPrompt,stableProtocol,stage,advanced,contentPolicyInstruction(policy.effectiveLevel,language),progress,fallback].filter(Boolean).join('\n\n')
 }
 
 // ═══════════════════════════════════════════════════════════════

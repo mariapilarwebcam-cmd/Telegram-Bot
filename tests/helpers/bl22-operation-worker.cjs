@@ -1,8 +1,8 @@
-﻿'use strict'
+'use strict'
 // BL22-B: physical processes, synthetic shared SQLite and parent-owned external effects.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),{fork}=require('node:child_process'),{once}=require('node:events')
 const {fixture,uuid}=require('./bl22-scenario-fixture.cjs')
-const PREVIOUS='3465921029c6b23426bdbd5ae0ba7200c5c36288'
+const PREVIOUS='84913b88fda6a70dca091504565a91e2a432a553'
 const TIMEOUT=90000 // Failure guard only, never used to trigger an interruption.
 const elapsed=start=>Number(process.hrtime.bigint()-start)/1e6
 function sample(bucket,name,ms,busy=false){const row=bucket[name]??(bucket[name]={count:0,totalMs:0,maxMs:0,busyErrors:0});row.count++;row.totalMs+=ms;row.maxMs=Math.max(row.maxMs,ms);if(busy)row.busyErrors++}

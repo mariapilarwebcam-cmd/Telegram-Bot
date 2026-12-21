@@ -4,6 +4,101 @@ function load(file,extra={},overrides={}){const exports={};vm.runInNewContext(ts
 const store=()=>{const data=new Map();return {data,getItem:k=>data.get(k)??null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)}}
 test('view generation rejects A to B to A and unmounted responses',()=>{const s=load('lib/frontend-operation-scope.ts').createViewScope();s.enter('A');const a=s.capture();assert(a());s.enter('B');assert(!a());s.enter('A');assert(!a());const current=s.capture();s.leave();assert(!current())})
 test('persistent multimedia contains pointers only and migrates old session without copying private content',()=>{const local=store(),session=store(),key='s32:pending-image:["123",7]';session.setItem(key,JSON.stringify({version:1,requestId:'original',body:{character_id:7,prompt:'SECRET',recent_messages:['PRIVATE'],commercial_opportunity_id:'op-1'}}));const p=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,session);assert.equal(JSON.parse(p.getItem(key)).requestId,'original');assert(!local.getItem(key).includes('SECRET'));assert(!local.getItem(key).includes('PRIVATE'));assert.equal(session.getItem(key),null);const reopened=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,store());assert.equal(JSON.parse(reopened.getItem(key)).body.character_id,7)})
+test('P0 Maya: real pointer store archives historical review and sends a fresh photo once',async()=>{
+ const local=store(),session=store(),scope='["123",7]',key='s32:pending-image:'+scope
+ session.setItem(key,JSON.stringify({version:1,requestId:'historical',body:{character_id:7,recent_messages:['PRIVATE']}}))
+ const pointer=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,session)
+ const api=load('lib/image-request-client.ts')
+ const calls=[]
+ const result=await api.requestImage({scope,body:{character_id:7},storage:pointer,independent:true,uuid:()=>vipId,send:async(url,init)=>{
+  calls.push([url,JSON.parse(init.body).request_id])
+  return Response.json({error:'operation_failed',refunded:true},{status:409})
+ }})
+ assert.deepEqual(calls,[['/api/generate-image',vipId]])
+ assert.equal((await result.json()).refunded,true)
+ assert.equal(pointer.getItem(key),null)
+ assert.deepEqual(JSON.parse(pointer.getItem(key+':previous')).map(x=>x.requestId),['historical'])
+ assert(!JSON.stringify([...local.data]).includes('PRIVATE'))
+})
+test('P0 Maya: a late historical status read cannot block or clear a fresh photo',async()=>{
+ let now=1_000_000
+ const local=store(),scope='u:7',key='s32:pending-image:'+scope
+ const storage=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,store())
+ const api=load('lib/image-request-client.ts',{Date:{now:()=>now}})
+ storage.setItem(key,JSON.stringify({version:1,requestId:'historical',startedAt:now-1,body:{character_id:7}}))
+ let finishRead,finishImage
+ const oldResponse=new Promise(resolve=>{finishRead=resolve})
+ const newResponse=new Promise(resolve=>{finishImage=resolve})
+ const common={scope,body:{character_id:7},storage,independent:true}
+ const sent=[]
+ const reconcile=api.requestImage({...common,reconcileOnly:true,send:async(url,init)=>{
+  sent.push([url,JSON.parse(init.body).request_id]);return oldResponse
+ }})
+ const blocked=await api.requestImage({...common,send:()=>assert.fail('live intent must stay exclusive')})
+ assert.equal(blocked.status,409)
+ now+=api.mediaUserWaitMs.image
+ const photo=api.requestImage({...common,uuid:()=>vipId,send:async(url,init)=>{
+  sent.push([url,JSON.parse(init.body).request_id]);return newResponse
+ }})
+ assert.deepEqual(sent,[['/api/image-operations/reconcile','historical'],['/api/generate-image',vipId]])
+ finishRead(Response.json({error:'operation_failed',refunded:true},{status:409}))
+ assert.equal((await (await reconcile).json()).refunded,true)
+ assert.equal(JSON.parse(storage.getItem(key)).requestId,vipId)
+ finishImage(Response.json({error:'operation_failed',refunded:true},{status:409}))
+ assert.equal((await (await photo).json()).refunded,true)
+ assert.equal(storage.getItem(key),null)
+})
+test('P0 corrupt historical pointers cannot suppress new media; a missing-character identity reconciles and recoverable archive identities stay archived',async()=>{
+ const {multimediaPointerStore}=load('lib/multimedia-pointer-store.ts')
+ for(const audio of [false,true]){
+  const scope='["fixture-owner",7]',key=(audio?'a33:pending-audio:':'s32:pending-image:')+scope
+  const api=load('lib/image-request-client.ts')
+  for(const [oldPointer,archive,expected,reconciles] of [
+   ['{broken','{broken',[],false],
+   [JSON.stringify({version:1,requestId:'historic',body:{prompt:'PRIVATE'}}),'{}',[],true],
+   [JSON.stringify({version:1,requestId:'historic',body:{character_id:7}}),
+    JSON.stringify([{requestId:'recoverable',characterId:7,note:'PRIVATE'},{requestId:'broken'}]),['recoverable','historic'],false],
+  ]){
+   const local=store(),session=store(),storage=multimediaPointerStore(local,session)
+   local.setItem(key,oldPointer)
+   local.setItem(key+':previous',archive)
+   if(expected.includes('recoverable'))session.setItem(key+':previous',JSON.stringify([{requestId:'session-history',characterId:7}]))
+   const sent=[]
+   const response=await (audio?api.requestAudio:api.requestImage)({
+    scope,storage,body:{character_id:7},independent:true,newIntent:true,uuid:()=>vipId,send:async(url,init)=>{
+     sent.push([url,JSON.parse(init.body).request_id])
+     return Response.json({error:'operation_failed',refunded:true},{status:409})
+    }
+   })
+   assert.deepEqual(sent,[[audio
+    ?(reconciles?'/api/audio-operations/v2/reconcile':'/api/audio-operations/v2/generate')
+    :(reconciles?'/api/image-operations/reconcile':'/api/generate-image'),reconciles?'historic':vipId]])
+   assert.equal((await response.json()).refunded,true)
+   const identities=expected.includes('recoverable')?['session-history',...expected]:expected
+   assert.deepEqual(JSON.parse(storage.getItem(key+':previous')??'[]').map(entry=>entry.requestId),identities)
+   assert.equal(session.getItem(key+':previous'),null)
+   assert.equal(storage.getItem(key),null)
+   assert(!JSON.stringify([...local.data]).includes('PRIVATE'))
+  }
+ }
+})
+test('P0 reopening keeps live photo and audio clocks without storing private context or resending',async()=>{
+ const now=Date.now(),scope='u:7',local=store(),session=store()
+ const storage=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,session)
+ const api=load('lib/image-request-client.ts')
+ for(const audio of [false,true]){
+  const key=(audio?'a33:pending-audio:':'s32:pending-image:')+scope
+  storage.setItem(key,JSON.stringify({version:1,requestId:vipId,startedAt:now-10,body:{character_id:7,prompt:'PRIVATE',audio:'BYTES'}}))
+  assert.equal(api.hasActiveMediaPointer(scope,audio,storage,now),true)
+  assert.equal(api.hasActiveMediaPointer(scope,audio,storage,now+api.mediaUserWaitMs[audio?'audio':'image']),false)
+  assert.equal(api.hasActiveMediaPointer(scope,audio,storage,now-20),false)
+  const reconcile=await api.requestImage({scope,body:{character_id:7},storage,media:audio?'audio':undefined,reconcileOnly:true,independent:true,uuid:()=>assert.fail('reopen does not create an ID'),
+   send:async url=>{assert.match(url,/\/reconcile$/);return Response.json({error:'operation_failed',refunded:true},{status:409})}})
+  assert.equal((await reconcile.json()).refunded,true)
+  assert.equal(api.hasActiveMediaPointer(scope,audio,storage,now),false)
+ }
+ assert(!JSON.stringify([...local.data]).match(/PRIVATE|BYTES/))
+})
 test('audio durable pointer contains no text, bytes, prompt or signed URL',()=>{const local=store(),p=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,store()),key='a33:last-audio:owner';p.setItem(key,JSON.stringify({message_id:8,audio_url:'/api/audio-operations/content?message_id=8',audio_text:'SECRET',audio:'BYTES',prompt:'PRIVATE'}));assert.deepEqual(JSON.parse(local.getItem(key)),{message_id:8,audio_url:'/api/audio-operations/content?message_id=8'});assert.throws(()=>p.setItem(key,JSON.stringify({message_id:8,audio_url:'https://evil.test/?signature=SECRET'})))})
 test('legacy base64 audio is session-only and cannot enter persistent storage',()=>{const local=store(),session=store(),p=load('lib/multimedia-pointer-store.ts').multimediaPointerStore(local,session);session.setItem('a33:last-audio:x',JSON.stringify({audio:'legacy-bytes'}));assert.equal(JSON.parse(p.getItem('a33:last-audio:x')).audio,'legacy-bytes');assert.equal(local.data.size,0);assert.throws(()=>p.setItem('a33:last-audio:y',JSON.stringify({audio:'new-bytes'})));assert.equal(session.getItem('a33:last-audio:y'),null)})
 test('only exact trusted origins and reviewed paths load; private canonical references survive',()=>{const {trustedImageReference:f}=load('lib/trusted-image-reference.ts');const legacy='https://legacy.test/root',assets='https://app.test';assert.equal(f('https://evil.test/pixel',legacy,assets),null);assert.equal(f('http://legacy.test/root/orig/abcd.webp',legacy,assets),null);assert.equal(f('https://legacy.test.evil/root/female_actor.jpg',legacy,assets),null);assert.equal(f('https://app.test/female_actor.jpg',legacy,assets),'https://app.test/female_actor.jpg');assert.equal(f('https://legacy.test/root/orig/12345678-1234-4234-8234-123456789abc.webp',legacy,assets),'https://legacy.test/root/orig/12345678-1234-4234-8234-123456789abc.webp');assert.equal(f('https://legacy.test/root/private-photos/v1/original/a.webp',legacy,assets),null);assert.equal(f('https://app.test/female_actor.jpg?signature=secret',legacy,assets),null);const canonical='/api/photos/content?photo_id=12345678-1234-4234-8234-123456789abc&variant=original';assert.equal(f(canonical,legacy,assets),canonical)})

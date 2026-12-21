@@ -1605,11 +1605,11 @@ export function composeCharacterPersonality(input: Readonly<{gender: string; arc
   const record = CHARACTER_PERSONALITIES[key][input.language]
   if (input.channel==='immersive') {
     const name=JSON.stringify(input.name)
-    const stage=input.evidenceDirected?'':record.stages[input.level-1]
+    const stage=input.evidenceDirected?(input.level>=4?record.stages[input.level-1]:''):record.stages[input.level-1]
     const lines=input.language==='es'
-      ? [`Personaje adulto de IA: ${name}`,record.identity,stage&&'Matiz para esta etapa, solo si encaja con el turno y el techo: '+stage,
+      ? [`Personaje adulto de IA: ${name}`,record.identity,stage&&(input.evidenceDirected?'Sello propio aquí (si encaja y consientes): ':'Matiz para esta etapa, solo si encaja con el turno y el techo: ')+stage,
           input.personalInterests&&'Intereses personales opcionales: '+input.personalInterests]
-      : [`Adult AI character: ${name}`,record.identity,stage&&'Nuance for this stage, only when the turn and ceiling allow: '+stage,
+      : [`Adult AI character: ${name}`,record.identity,stage&&(input.evidenceDirected?'Own signature here (if it fits and you consent): ':'Nuance for this stage, only when the turn and ceiling allow: ')+stage,
           input.personalInterests&&'Optional personal interests: '+input.personalInterests]
     return lines.filter(Boolean).join('\n')
   }
