@@ -1,7 +1,7 @@
 import {withPrivateRoute} from '@/lib/private-route'
 import {authenticateTelegramRequest} from '@/lib/telegram-auth'
 import {db} from '@/lib/turso'
-import {previewResolution,confirmResolution,previewChatResolution,confirmChatResolution} from '@/lib/operational-recovery'
+import {previewResolution,confirmResolution,previewChatResolution,confirmChatResolution,compensateAuthorizedMultimedia} from '@/lib/operational-recovery'
 import {one,recoverySchema} from '@/lib/operational-recovery-schema'
 export const dynamic='force-dynamic'
 export const maxDuration=30
@@ -26,6 +26,10 @@ async function handle(request:Request){
     ))`,args:[auth.telegramId,body.evidence_sha256,body.incident_key]})
    return Response.json({acknowledged:result.rowsAffected===1,economic_effect:false})
   }
+  if(body.action==='compensate_undelivered'&&body.kind==='multimedia'&&
+   Object.keys(body).every(k=>['action','kind','operation_id','owner','debit_ledger_id','units','evidence_sha256'].includes(k)))
+   return Response.json(await compensateAuthorizedMultimedia(db,auth.telegramId,{operationId:body.operation_id,
+    owner:body.owner,debitId:body.debit_ledger_id,units:body.units,evidence:body.evidence_sha256}))
   if(body.action==='preview'&&Object.keys(body).every(k=>['action','kind','operation_id','evidence_sha256','certify_definitive_non_delivery'].includes(k))&&body.certify_definitive_non_delivery===true)
    return Response.json(await (body.kind==='chat'?previewChatResolution(db,auth.telegramId,body.operation_id,body.evidence_sha256):previewResolution(db,auth.telegramId,body.operation_id,body.evidence_sha256)))
   if(body.action==='confirm'&&Object.keys(body).every(k=>['action','kind','token'].includes(k))&&typeof body.token==='string')

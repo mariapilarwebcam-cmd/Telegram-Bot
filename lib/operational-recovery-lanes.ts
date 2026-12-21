@@ -1,6 +1,7 @@
 // Recovery-only. Never admits an inference or a new economic intention.
 import {query,one,type DB} from './operational-recovery-schema'
-import {incident} from './operational-recovery'
+import {incident,compensateUnpublishedMultimedia,clientFailurePolicy} from './operational-recovery'
+import {acquireMultimediaLease} from './multimedia-operations'
 import {conversationLearningDue} from './conversation-learning-jobs'
 import type {Lane} from './operational-recovery-runner'
 const cursorId=(value:string)=>/^[0-9]+$/.test(value)?Number(value):0
@@ -24,10 +25,11 @@ const runwareLookup=`o.operation_kind='image' AND o.operation_source='client' AN
  AND json_extract(d.snapshot_json,'$.terms.artifactOrigin')='generated'
  AND json_extract(d.snapshot_json,'$.terms.plan.providerId')='runware'
  AND json_extract(d.snapshot_json,'$.terms.plan.modelId')='runware:z-image@turbo'`
-const MEDIA=`SELECT o.*,(${audioBeforeTTS}) AS audio_before_tts,(${runwareLookup}) AS runware_lookup,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
- WHERE o.status IN('pending','review') AND o.created_at<=datetime('now','-300 seconds') AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()
+const compensationDue=`o.operation_source='client' AND o.operation_kind IN('image','audio') AND o.created_at<=datetime('now','-75 seconds') AND json_extract(d.snapshot_json,'$.terms.failurePolicy')='${clientFailurePolicy}'`
+const MEDIA=`SELECT o.*,(${compensationDue}) AS compensation_due,(${audioBeforeTTS}) AS audio_before_tts,(${runwareLookup}) AS runware_lookup,d.artifact_manifest_json,d.lease_until AS detail_lease,${revision} AS evidence_version FROM inventory_operation_results o LEFT JOIN multimedia_operation_details d ON d.operation_id=o.id
+ WHERE o.status IN('pending','review') AND (o.created_at<=datetime('now','-300 seconds') OR (${compensationDue})) AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch()
  AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id)
- AND ((d.artifact_manifest_json IS NOT NULL AND ${due("'media_'||o.id")}) OR(o.status='pending' AND o.provider_started_at IS NULL AND ${due("'media_'||o.id")})
+ AND (((${compensationDue}) AND ${due("'media_'||o.id")}) OR (d.artifact_manifest_json IS NOT NULL AND ${due("'media_'||o.id")}) OR(o.status='pending' AND o.provider_started_at IS NULL AND ${due("'media_'||o.id")})
  OR(((${audioBeforeTTS}) OR (${runwareLookup})) AND ${due("'media_'||o.id")})
  OR(NOT (${audioBeforeTTS}) AND NOT COALESCE((${runwareLookup}),0) AND d.artifact_manifest_json IS NULL AND (o.provider_started_at IS NOT NULL OR o.status='review') AND ${unseen('multimedia','o.id',revision)}))`
 const GIFTS=`SELECT e.*,d.provider_started_at,d.artifact_manifest_json,d.review_reason,${revision} AS evidence_version FROM gift_events e LEFT JOIN gift_photo_operation_details d ON d.event_id=e.id
@@ -99,6 +101,16 @@ export function recoveryLanes(services:{
  {name:'multimedia',run:async(db,cursor,deadline)=>{
   await close(db,CLOSE_MEDIA)
   return scan('multimedia',MEDIA,'o.id',true,async(db,row,deadline)=>{
+   if(row.compensation_due){
+    await attemptItem(db,'media_'+row.id,async()=>{
+     const lease=await acquireMultimediaLease(db,Number(row.id),60)
+     if(lease&&await compensateUnpublishedMultimedia(db,lease,'deadline_elapsed'))return false
+     const stillOpen=await one(db,"SELECT 1 FROM inventory_operation_results o WHERE o.id=? AND o.status IN('pending','review') AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id)",[row.id])
+     if(stillOpen)await incident(db,'multimedia',String(row.id),'compensation_pending',Number(lease?.fence??row.evidence_version))
+     return !!stillOpen
+    })
+    return
+   }
    if(!row.audio_before_tts&&!row.runware_lookup&&!row.artifact_manifest_json&&(row.provider_started_at!==null||row.status==='review')){
     await incident(db,'multimedia',String(row.id),'outcome_uncertain',Number(row.evidence_version));return
    }

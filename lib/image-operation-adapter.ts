@@ -35,7 +35,7 @@ const one=async(tx:InventoryOperationTx,sql:string,args:any[]=[]) => (await tx.e
 const inputOperation=(i:Input)=>({owner:i.owner,characterId:i.characterId,requestId:i.requestId??'',fingerprint:i.fingerprint,body:{isDirectRequest:i.body.is_direct_request===true,isFantasyPass:i.body.is_fantasy_pass===true}})
 const responseError=(e:unknown)=>{
  const code=e instanceof Error?e.message:''
- const known=['insufficient_gems','spending_rest','inventory_legacy_invalid','fantasy_pass_unavailable','character_archived','character_not_found','vip_cycle_invalid','image_context_limit','operation_conflict','idempotency_conflict','invalid_commercial_opportunity','commercial_opportunity_expired','commercial_opportunity_context_changed','commercial_opportunity_pending','commercial_opportunity_declined']
+ const known=['media_generation_active','insufficient_gems','spending_rest','inventory_legacy_invalid','fantasy_pass_unavailable','character_archived','character_not_found','vip_cycle_invalid','image_context_limit','operation_conflict','idempotency_conflict','invalid_commercial_opportunity','commercial_opportunity_expired','commercial_opportunity_context_changed','commercial_opportunity_pending','commercial_opportunity_declined']
  return {status:code==='insufficient_gems'?402:code==='character_archived'?410:known.includes(code)?409:503,body:{error:known.includes(code)?code:'image_operation_unavailable',retry_safe:false}}
 }
 async function publicReply(i:{owner:string;characterId:number;requestId:string},reply:Awaited<ReturnType<typeof reconcileImageOperation>>){
@@ -148,6 +148,7 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
     return async attempt=>{if(plan.wardrobe)await assertWardrobeFresh(db,i.owner,i.characterId,plan.wardrobe);if(visualGuard)await visualGuard();if(invoked)throw Error('image_invocation_consumed');invoked=true;combinedSignal.throwIfAborted();return selected.provider.generate({...plan.providerRequest,attempt})}
    }}
   },
+  settleFailures:true,signal:i.signal,deadlineAt:i.deadlineAt,
   lookupRunwareResult:async(reference,signal)=>(await import('./runware')).lookupRunwareImageTask(reference,combined(signal)),
   store:async(url,plan,onPrepared,signal)=>{
    const category=plan.inventory?'exclusive':plan.privateVisual||plan.userHint?'private':plan.turbo?'reusable':'unclassified'

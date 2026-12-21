@@ -87,7 +87,7 @@ test('audio: only a confirmed restitution closes the pointer and displays the re
   assert(h.values.has('a33:pending-audio:'+h.input.scope))
   const reply = await h.api.requestAudio({...h.input,reconcileOnly:true})
   const data = await reply.json()
-  assert.match(h.api.audioRequestError(data,'es'), /Se devolvió/)
+  assert.match(h.api.audioRequestError(data,'es'), /Se ha devuelto/)
   assert.doesNotMatch(h.api.audioRequestError(data,'en'), /provider detail/)
   assert(!h.values.has('a33:pending-audio:'+h.input.scope))
   assert.equal(h.calls.filter(call=>call.url.endsWith('/generate')).length,1)

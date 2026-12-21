@@ -46,6 +46,7 @@ export async function requireMultimediaSchema(tx: InventoryOperationTx) {
 export async function reserveMultimedia(db: MultimediaDB, input: {
   owner: string; kind: 'image' | 'audio'; requestId: string; characterId: number;
   fingerprint: string; snapshot: Record<string, unknown>; funding: MultimediaFunding;
+  requireInactiveScope?:boolean;
   prepare?: (tx: MultimediaTx) => Promise<{funding: MultimediaFunding; snapshot: Record<string, unknown>}>;
   onReserved?: (tx: MultimediaTx, operationId: number) => Promise<void>
 }) {
@@ -58,6 +59,12 @@ export async function reserveMultimedia(db: MultimediaDB, input: {
     if (started.operation.character_id !== input.characterId) throw Error('idempotency_conflict')
     // Never upgrade, recharge or rebuild snapshots of an existing operation.
     if (started.kind === 'replay') return {replay:true, operation:started.operation}
+    if(input.requireInactiveScope&&await one(tx,"SELECT 1 FROM sqlite_schema WHERE name='recovery_resolutions'")&&await one(tx,`SELECT 1 FROM inventory_operation_results o
+      JOIN multimedia_operation_details d ON d.operation_id=o.id
+      WHERE o.user_id=? AND o.character_id=? AND o.operation_kind=? AND o.operation_source='client'
+      AND o.status='pending' AND d.lease_until>unixepoch()
+      AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id) LIMIT 1`,
+      [input.owner,input.characterId,input.kind]))throw Error('media_generation_active')
     const selected = input.prepare ? await input.prepare(tx) : {funding:input.funding,snapshot:input.snapshot}
     const id = started.operation.id, f = selected.funding
     if (!(await one(tx, 'SELECT id FROM user_characters WHERE id=? AND telegram_id=?', [input.characterId,input.owner]))) throw Error('character_not_owned')

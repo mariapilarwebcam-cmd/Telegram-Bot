@@ -43,6 +43,55 @@ const idleMediaServices = {
  vip:async()=>({}), discovery:async()=>({}), alerts:async()=>({}),
 }
 const ledgerBalance=h=>h.a.prepare("SELECT purchased_gems,photo_tokens FROM users WHERE telegram_id='e-local-owner'").get()
+test('new economic policy fences competing requests, settles expiry once and leaves technical outcome unknown',async t=>{
+ const h=fixture(t),owner='e-local-owner',kind='image',requestId=crypto.randomUUID()
+ h.a.exec("UPDATE users SET purchased_gems=1000,gems=1000 WHERE telegram_id='e-local-owner'")
+ const submit=operationId=>h.m.reserveMultimedia(h.A,{owner,kind,requestId:operationId,characterId:1,fingerprint:'policy',
+  snapshot:{failurePolicy:h.lib.clientFailurePolicy},funding:{kind:'gems',units:40},requireInactiveScope:true,
+  onReserved:async(tx,id)=>{await tx.execute({sql:"UPDATE multimedia_operation_details SET lease_token='original-fixture-lease',lease_until=unixepoch()+75,fence=1 WHERE operation_id=?",args:[id]})}
+ })
+ const initial=await submit(requestId),id=initial.operation.id,lease={operationId:id,token:'original-fixture-lease',fence:1}
+ await h.m.withMultimediaLease(h.A,lease,(tx,p)=>p('operation',()=>h.ops.markProviderStarted(tx,id)))
+ assert.equal((await submit(requestId)).replay,true)
+ await assert.rejects(submit(crypto.randomUUID()),/media_generation_active/)
+ assert.equal(ledgerBalance(h).purchased_gems,960)
+ assert.equal(await h.lib.settleExpiredClientMedia(h.B,id),false)
+ h.clock.now+=80
+ let external=0
+ const lane=h.load('lib/operational-recovery-lanes.ts').recoveryLanes({...idleMediaServices,image:async()=>{external++}}).find(l=>l.name==='multimedia')
+ await lane.run(h.B,'',Date.now()+3000)
+ await lane.run(h.B,'',Date.now()+3000)
+ assert.equal(external,0)
+ assert.equal(ledgerBalance(h).purchased_gems,1000)
+ assert.equal((await h.lib.resolutionReply(h.B,owner,kind,requestId)).body.refunded,true)
+ const receipt=h.a.prepare('SELECT actor,units,effect_reference FROM recovery_resolutions').get()
+ assert.equal(receipt.actor,'system:media_deadline_elapsed');assert.equal(receipt.units,40)
+ assert.equal(h.a.prepare('SELECT amount FROM gem_transactions WHERE charge_id=?').get(receipt.effect_reference).amount,40)
+ assert.equal(h.a.prepare('SELECT provider_finished_at FROM inventory_operation_results WHERE id=?').get(id).provider_finished_at,null)
+ await assert.rejects(h.m.withMultimediaLease(h.A,lease,(tx,p)=>p('operation',()=>h.ops.markGenerated(tx,id))),/multimedia_lease_lost|recovery_operation_resolved/)
+ const fresh=await submit(crypto.randomUUID())
+ assert.notEqual(fresh.operation.id,id)
+ assert.equal(h.a.prepare('SELECT count(*) n FROM recovery_resolutions').get().n,1)
+})
+for(const fundingKind of ['inventory','audio_inventory','vip_photo','vip_audio'])test('new economic policy restores exact '+fundingKind+' under the original cycle',async t=>{
+ const h=fixture(t),owner='e-local-owner',kind=['audio_inventory','vip_audio'].includes(fundingKind)?'audio':'image'
+ const marker='2026-12-21 00:00:00'
+ h.a.exec("UPDATE users SET photo_tokens=3,photo_tokens_at=1234567890,audio_tokens=3,audio_last_refill_at='"+marker+"' WHERE telegram_id='e-local-owner'")
+ const itemType=kind==='audio'?'audio_token':'photo_token'
+ h.a.prepare("INSERT INTO user_inventory(user_id,item_type,item_key) VALUES('e-local-owner',?,'refund-exact')").run(itemType)
+ const funding=fundingKind.endsWith('inventory')?{kind:'inventory',itemType,itemKey:'refund-exact'}:
+  {kind:fundingKind,cycleMarker:kind==='audio'?marker:'1234567890',before:3,after:2}
+ const requestId=crypto.randomUUID()
+ const r=await h.m.reserveMultimedia(h.A,{owner,kind,requestId,characterId:1,fingerprint:'test',snapshot:{failurePolicy:h.lib.clientFailurePolicy},funding})
+ const lease=await h.m.acquireMultimediaLease(h.A,r.operation.id,60)
+ assert.equal(await h.lib.compensateUnpublishedMultimedia(h.A,lease,'request_failed'),true)
+ assert.equal(await h.lib.compensateUnpublishedMultimedia(h.B,lease,'request_failed'),true)
+ await assert.rejects(h.m.withMultimediaLease(h.B,lease,tx=>tx.execute({sql:"UPDATE multimedia_operation_details SET artifact_manifest_json='{}' WHERE operation_id=?",args:[r.operation.id]})),/recovery_operation_resolved/)
+ const u=h.a.prepare("SELECT photo_tokens,audio_tokens FROM users WHERE telegram_id='e-local-owner'").get()
+ assert.equal(u.photo_tokens,3);assert.equal(u.audio_tokens,3)
+ assert.equal(h.a.prepare("SELECT count(*) n FROM user_inventory WHERE user_id='e-local-owner' AND item_key='refund-exact' AND item_type=?").get(itemType).n,1)
+ assert.equal(h.a.prepare('SELECT count(*) n FROM recovery_resolutions').get().n,1)
+})
 for(const scenario of ['paid_cancelled','free_cancelled','paid_dispatched'])test('Runware original invocation '+scenario,async t=>{
  const abortBeforeFetch=scenario!=='paid_dispatched', paid=scenario!=='free_cancelled'
  const h=fixture(t),controller=new AbortController(),diagnostics=[]
@@ -98,6 +147,38 @@ for(const scenario of ['paid_cancelled','free_cancelled','paid_dispatched'])test
   assert.equal(h.a.prepare('SELECT count(*) n FROM gem_transactions').get().n,expected.length)
  }
  if(!paid)assert.equal((await image.selectImageEconomy(h.A,input)).firstPhoto,true)
+})
+
+
+for(const failure of ['admission','http-rejection','invalid-reply','deadline','lost-transport'])test('new image coordinator settles '+failure+' once through protected handling',async t=>{
+ const h=fixture(t),owner='e-local-owner'
+ h.a.exec(`CREATE TABLE IF NOT EXISTS spend_state(user_id TEXT PRIMARY KEY,gems_spent_24h INTEGER DEFAULT 0,level TEXT,last_updated INTEGER,rest_until INTEGER);
+ UPDATE users SET purchased_gems=1000,gems=1000 WHERE telegram_id='e-local-owner';
+ INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES('e-local-owner',1,'seed','fixture',1)`)
+ const controller=new AbortController(),env={RUNWARE_API_KEY:'fixture',MULTIMEDIA_LEGACY_OPERATIONS_ENABLED:'true',IMAGE_LEGACY_OPERATIONS_ENABLED:'true'}
+ let calls=0
+ const load=loader({env,crypto,'@aws-sdk/client-s3':{},'@/lib/turso':{db:h.A},'./turso':{db:h.A},fetch:async()=>{
+  calls++
+  if(failure==='http-rejection')return new Response('{}',{status:429})
+  if(failure==='invalid-reply')return Response.json({data:[{taskType:'imageInference',imageURL:'https://im.runware.ai/fixture.webp'}]})
+  if(failure==='deadline')controller.abort()
+  throw Error('synthetic transport failure')
+ }})
+ const service=load('lib/image-operations.ts'),invoke=load('lib/runware.ts').createRunwareInference({signal:controller.signal},env)
+ const input={owner,characterId:1,requestId:crypto.randomUUID(),fingerprint:'new-policy',body:{isDirectRequest:true}}
+ const deps={db:h.A,ready:()=>true,settleFailures:true,signal:controller.signal,
+  prepare:async()=>({tagKey:'test',prompt:'synthetic',providerId:'runware',modelId:'runware:z-image@turbo'}),
+  admitGenerated:async()=>({assertContext(){},prepareInvocation:async()=>{
+   if(failure==='admission')throw Error('visual_context_changed')
+   return async attempt=>({imageUrl:await invoke({model:'runware:z-image@turbo'},attempt)})
+  }}),
+  store:()=>assert.fail('must not store'),publish:()=>assert.fail('must not publish')}
+ const response=await service.handleImageOperation(input,deps)
+ assert.equal(response.body.refunded,true)
+ assert.deepEqual(await service.reconcileImageOperation(input,{...deps,db:h.B}),response)
+ assert.equal(calls,failure==='admission'?0:1)
+ assert.equal(ledgerBalance(h).purchased_gems,1000)
+ assert.deepEqual(h.a.prepare('SELECT amount FROM gem_transactions ORDER BY id').all().map(r=>r.amount),[-15,15])
 })
 
 for (const funding of [{kind:'gems',units:15},{kind:'inventory',itemType:'photo_token',itemKey:'exact-key'},{kind:'vip_photo'}]) {
@@ -403,6 +484,35 @@ test('administrative HTTP preview/confirm uses authenticated actor and exact ser
  assert.equal((await post({action:'confirm',token:p.token})).status,200)
  assert.equal(h.a.prepare("SELECT purchased_gems FROM users WHERE telegram_id='e-local-owner'").get().purchased_gems,1000)
 });
+
+test('administrative HTTP compensation verifies the 40-gem charge and preserves the uncertain Runware outcome',async t=>{
+ const h=fixture(t),owner='900001',actor='123',requestId=crypto.randomUUID()
+ h.a.exec("INSERT INTO users(telegram_id,gems,purchased_gems) VALUES('900001',100,100); INSERT INTO user_characters(id,telegram_id,character_name,gender,archetype) VALUES(89,'900001','Fixture','female','model')")
+ h.a.exec("INSERT INTO gem_transactions(id,telegram_id,amount,transaction_type,description) VALUES(391,'900001',0,'manual','fixture sequence')")
+ const r=await h.m.reserveMultimedia(h.A,{owner,kind:'image',requestId,characterId:89,fingerprint:'fixture',snapshot:{},funding:{kind:'gems',units:40}})
+ const id=r.operation.id, lease=await h.m.acquireMultimediaLease(h.A,id,60)
+ await h.m.withMultimediaLease(h.A,lease,async(tx,permit)=>{
+  await permit('operation',()=>h.ops.markProviderStarted(tx,id))
+  await permit('operation',()=>h.ops.markReview(tx,{operationId:id,reason:'provider_outcome_unknown'}))
+ })
+ h.clock.now+=61
+ const route=loader({'@/lib/private-route':{withPrivateRoute:(_k,f)=>f},'@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:actor})},'@/lib/turso':{db:h.A},env:{STARS_REVIEW_ADMIN_IDS:actor},crypto})('app/api/admin/recovery/route.ts')
+ const body={action:'compensate_undelivered',kind:'multimedia',operation_id:id,owner,debit_ledger_id:392,units:40,evidence_sha256:'d'.repeat(64)}
+ const post=payload=>route.POST(new Request('https://local.invalid/api/admin/recovery',{method:'POST',body:JSON.stringify(payload)}))
+ for(const change of [{owner:'900002'},{debit_ledger_id:393},{units:39}]){
+  const response=await post({...body,...change});assert.equal(response.status,409)
+ }
+ const applied=await post(body)
+ assert.equal(applied.status,200)
+ const receipt=await applied.json()
+ assert.equal(receipt.units,40);assert.equal(receipt.actor,'compensation:123');assert.equal(receipt.replay,false)
+ assert.equal((await (await post(body)).json()).replay,true)
+ assert.equal(h.a.prepare("SELECT purchased_gems FROM users WHERE telegram_id='900001'").get().purchased_gems,100)
+ assert.deepEqual(h.a.prepare('SELECT amount,description FROM gem_transactions WHERE charge_id=?').all(receipt.effect_reference).map(r=>[r.amount,r.description]),[[40,'Economic compensation for undelivered multimedia']])
+ assert.equal(h.a.prepare('SELECT review_reason FROM inventory_operation_results WHERE id=?').get(id).review_reason,'provider_outcome_unknown')
+ assert.throws(()=>h.b.prepare("UPDATE inventory_operation_results SET status='succeeded' WHERE id=?").run(id))
+})
+
 test('global budget exhaustion does not call a lane, and diagnostics do not expose SQL or owner data',async t=>{
  const h=fixture(t),runner=h.load('lib/operational-recovery-runner.ts');let called=0
  const r=await runner.runRecovery(h.A,[{name:'blocked',run:async()=>{called++;return {cursor:'',processed:0}}}],100)

@@ -26,6 +26,8 @@ test('complete plain speech from 0731 is accepted in v3 with fixed neutral deliv
  assert.equal(calls.length,1)
  assert.equal(calls[0].model,'deepseek/deepseek-v4-flash-0731')
  assert.equal(calls[0].max_tokens,650)
+ assert.match(calls[0].messages[0].content,/only the exact spoken words/)
+ assert.equal(protocol.parseAudioPreparation(JSON.stringify(capturedVoiceNote),1,'stop',true).text,capturedVoiceNote)
  assert.match(calls[0].url,/openrouter\.ai/)
  assert.equal(protocol.parseAudioPreparation('I saved the blue one (the one from yesterday).',1,'stop',true).text,
   'I saved the blue one (the one from yesterday).')
@@ -155,6 +157,48 @@ for(const style of ['natural','immersive'])test('admission freezes '+style+' aud
  assert.equal(saved.messages.some(m=>m.content==='(Sonríe)'),style==='immersive')
  assert.equal((await h.generate(body)).status,200)
  assert.deepEqual([h.calls.phrase,h.calls.tts,h.calls.put],[1,1,1])
+})
+
+
+for(const failure of ['invalid-phrase','tts-rejection','tts-disconnect'])test('v2 real routes settle '+failure+' in 032 without a second provider call',async t=>{
+ const h=fixture(t),owner='e-local-owner',requestId=randomUUID()
+ h.a.prepare('UPDATE users SET gems=1000,purchased_gems=1000 WHERE telegram_id=?').run(owner)
+ h.a.exec(require('node:fs').readFileSync(require('node:path').join(__dirname,'../migrations/037_linguistic_preferences.sql'),'utf8'))
+ const calls=[]
+ const storage={privateAudioStorageReady:()=>true,privateAudioNamespace:()=>'synthetic/private-audio',
+  putPrivateAudio:()=>assert.fail('no upload'),getPrivateAudio:()=>assert.fail('no read')}
+ const database={db:h.A,queryOne:async(sql,args=[])=>((await h.A.execute({sql,args})).rows[0]??null),query:async(sql,args=[])=>(await h.A.execute({sql,args})).rows,execute:(sql,args=[])=>h.A.execute({sql,args})}
+ const load=integratedLoader({env:{AUDIO_LEGACY_OPERATIONS_ENABLED:'true',MULTIMEDIA_LEGACY_OPERATIONS_ENABLED:'true',OPENROUTER_API_KEY:'fixture',DEEPINFRA_TOKEN:'fixture'},
+  '@/lib/private-route':{withPrivateRoute:(_name,callback)=>callback},
+  '@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:owner})},
+  '@/lib/turso':database,'./turso':database,'./audio-r2':storage,'@/lib/audio-r2':storage,
+  'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
+  '@aws-sdk/client-s3':{},
+  fetch:async url=>{
+   if(url.includes('openrouter.ai')){
+    calls.push('phrase')
+    return Response.json({choices:[{finish_reason:'stop',message:{content:failure==='invalid-phrase'?'{"v":2,"text":"incomplete':'I found a book by the window today.'}}]})
+   }
+   if(url.includes('deepinfra.com')){
+    calls.push('tts')
+    if(failure==='tts-rejection')return new Response('{}',{status:429})
+    throw Error('synthetic disconnect')
+   }
+   assert.fail('unexpected network destination')
+  }})
+ const routes=['generate','reconcile'].map(name=>load('app/api/audio-operations/v2/'+name+'/route.ts'))
+ const request=name=>new Request('https://local.invalid/api/audio-operations/v2/'+name,{
+  method:'POST',body:JSON.stringify({character_id:1,request_id:requestId}),
+ })
+ const failed=await routes[0].POST(request('generate')),receipt=await failed.json()
+ assert.equal(receipt.refunded,true,JSON.stringify(receipt))
+ const replay=await routes[1].POST(request('reconcile'))
+ assert.equal((await replay.json()).refunded,true)
+ assert.deepEqual(calls,failure==='invalid-phrase'?['phrase']:['phrase','tts'])
+ assert.equal(h.a.prepare('SELECT purchased_gems FROM users WHERE telegram_id=?').get(owner).purchased_gems,1000)
+ assert.deepEqual(h.a.prepare('SELECT amount FROM gem_transactions ORDER BY id').all().map(r=>r.amount),[-10,10])
+ assert.equal(h.a.prepare("SELECT count(*) n FROM recovery_resolutions WHERE actor='system:media_request_failed'").get().n,1)
+ assert.equal(h.a.prepare('SELECT published_at FROM inventory_operation_results').get().published_at,null)
 })
 
 test('expiry during the TTS admission transaction preserves the queued state and restitutes once',async t=>{

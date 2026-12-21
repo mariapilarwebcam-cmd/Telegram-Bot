@@ -1,6 +1,42 @@
 'use strict'
 const {test}=require('node:test'),assert=require('node:assert/strict'),{fixture}=require('./helpers/image-operation-adapter-fixture.cjs')
 function assertPublished(h,r){assert.equal(r?.status,200,JSON.stringify({r,...h.diagnostic()}));assert.equal(h.native.prepare("SELECT status FROM inventory_operation_results ORDER BY id DESC LIMIT 1").get().status,'succeeded')}
+
+test('manual image HTTP generation and reconciliation deliver one durable image and one charge',async t=>{
+ const fs=require('node:fs'),path=require('node:path'),ts=require('typescript'),crypto=require('node:crypto')
+ const {loader}=require('./helpers/narrative-memory-harness.cjs')
+ const h=fixture(t)
+ h.native.exec("INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level) VALUES('u',1,'prior','fixture',1)")
+ const routes=['app/api/generate-image/route.ts','app/api/image-operations/reconcile/route.ts']
+ // The legacy branch must stay unreachable. The protected dispatcher below is the actual adapter with SQLite.
+ const imports=routes.flatMap(file=>ts.createSourceFile(file,fs.readFileSync(path.join(__dirname,'..',file),'utf8'),ts.ScriptTarget.Latest,true).statements
+  .filter(ts.isImportDeclaration).map(entry=>entry.moduleSpecifier.text))
+ const unreachable=new Proxy({}, {get(_target,key){if(key==='__esModule')return false;return ()=>assert.fail('unexpected legacy helper: '+String(key))}})
+ const dependencies=Object.fromEntries(imports.map(name=>[name,unreachable]))
+ const fingerprint=h.inventory.buildRequestFingerprint
+ const load=loader({...dependencies,env:h.env,
+  'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
+  '@/lib/private-route':{withPrivateRoute:(_name,handler)=>handler},
+  '@/lib/telegram-auth':{authenticateTelegramRequest:async()=>({ok:true,telegramId:'u'})},
+  '@/lib/inventory-operations':{buildRequestFingerprint:fingerprint},
+  '@/lib/db-queries':{getCharacter:async()=>h.native.prepare("SELECT * FROM user_characters WHERE id=1 AND telegram_id='u'").get()},
+  '@/lib/inventory-operations-http':{hasExtendedImageOperation:async ({requestId})=>!!h.native.prepare('SELECT id FROM inventory_operation_results WHERE operation_key=?').get(requestId)},
+  '@/lib/image-operation-adapter':h.api})
+ const requestId=crypto.randomUUID()
+ const call=(route,body)=>load(route).POST(new Request('https://local.invalid/generate-image',{
+  method:'POST',headers:{'x-telegram-id-validated':'u'},body:JSON.stringify({character_id:1,request_id:requestId,...body}),
+ }))
+ const generated=await call(routes[0],{photo_protocol:1,is_direct_request:true})
+ assert.equal(generated.status,200,JSON.stringify(h.diagnostic()))
+ const original=await generated.json()
+ assert.match(original.image_url,/^\/api\/photos\/content/)
+ const replay=await call(routes[1],{})
+ assert.equal(replay.status,200)
+ assert.equal((await replay.json()).message_id,original.message_id)
+ assert.deepEqual(h.native.prepare('SELECT amount FROM gem_transactions').all().map(row=>row.amount),[-15])
+ assert.equal(h.calls.generate,1);assert.equal(h.calls.store,1)
+})
+
 test('real adapter publishes first-free private image with rights and gate-OFF replay',async t=>{
  const h=fixture(t),i=h.input(),r=await h.api.dispatchProtectedImage(i);assertPublished(h,r);assert.equal(r.body.is_locked,false);assert.match(r.body.image_url,/^\/api\/photos\/content\?photo_id=/)
  assert.equal(h.native.prepare('SELECT COUNT(*) n FROM photo_access_grants').get().n,1);assert.equal(h.native.prepare("SELECT purchased_gems FROM users WHERE telegram_id='u'").get().purchased_gems,100)

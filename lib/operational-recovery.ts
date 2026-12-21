@@ -70,16 +70,16 @@ export async function confirmResolution(db:DB,actor:string,token:string){
  })
 }
 
-async function recordMultimediaRestitution(tx:MultimediaTx,permit:(scope:'inventory',action:()=>Promise<unknown>)=>Promise<unknown>,o:any,d:any,actor:string,evidence:string){
-  if(!o||!d||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.delivered_at!==null||o.stored_at!==null||o.message_id!==null||o.audio_message_id!==null||d.result_json!==null||d.compensated_at!==null||
-   await one(tx,'SELECT 1 FROM recovery_verified_artifacts WHERE operation_id=?',[o.id]))throw Error('resolution_ineligible')
+async function recordMultimediaRestitution(tx:MultimediaTx,permit:(scope:'inventory',action:()=>Promise<unknown>)=>Promise<unknown>,o:any,d:any,actor:string,evidence:string,compensation=false){
+  if(!o||!d||!['pending','review'].includes(o.status)||o.refunded||o.published_at!==null||o.delivered_at!==null||o.message_id!==null||o.audio_message_id!==null||d.result_json!==null||d.compensated_at!==null||
+   (!compensation&&(o.stored_at!==null||await one(tx,'SELECT 1 FROM recovery_verified_artifacts WHERE operation_id=?',[o.id]))))throw Error('resolution_ineligible')
   let effect='no_debit:'+o.id
   if(d.funding_kind==='gems'){
    const original=await one(tx,"SELECT id FROM gem_transactions WHERE id=? AND telegram_id=? AND amount=? AND charge_id=?",[d.debit_ledger_id,o.user_id,-d.units,'multimedia:v1:'+o.id+':debit'])
    if(!original)throw Error('resolution_debit_unproven')
    if((await query(tx,'UPDATE users SET purchased_gems=purchased_gems+?,gems=gems+? WHERE telegram_id=?',[d.units,d.units,o.user_id])).rowsAffected!==1)throw Error('resolution_owner_missing')
    effect='multimedia:v1:'+o.id+':resolution'
-   await query(tx,"INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description,charge_id)VALUES(?,?,'refund','Certified non-delivery',?)",[o.user_id,d.units,effect])
+   await query(tx,"INSERT INTO gem_transactions(telegram_id,amount,transaction_type,description,charge_id)VALUES(?,?,'refund',?,?)",[o.user_id,d.units,compensation?'Economic compensation for undelivered multimedia':'Certified non-delivery',effect])
   }else if(d.funding_kind==='inventory'){
    const r=await one(tx,"SELECT * FROM inventory_consumption_reservations WHERE id=? AND operation_kind=? AND operation_key=? AND user_id=? AND status='pending'",[d.inventory_reservation_id,o.operation_kind,o.operation_key,o.user_id])
    if(!r)throw Error('resolution_reservation_unproven')
@@ -94,7 +94,83 @@ async function recordMultimediaRestitution(tx:MultimediaTx,permit:(scope:'invent
    effect='vip:'+o.id
   }else if(d.funding_kind!=='free')throw Error('resolution_funding_invalid')
   await query(tx,'INSERT INTO recovery_resolutions(operation_id,owner,evidence_sha256,actor,funding_kind,units,effect_reference)VALUES(?,?,?,?,?,?,?)',[o.id,o.user_id,evidence,actor,d.funding_kind,d.units,effect])
-  await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE kind='multimedia' AND reference=? AND resolved_at IS NULL",[String(o.id)])
+  if(compensation)await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch(),resolution_actor=?,resolution_evidence=? WHERE kind='multimedia' AND reference=? AND resolved_at IS NULL",[actor,evidence,String(o.id)])
+  else await query(tx,"UPDATE recovery_incidents SET resolved_at=unixepoch() WHERE kind='multimedia' AND reference=? AND resolved_at IS NULL",[String(o.id)])
+}
+
+export const clientFailurePolicy='compensate_unpublished_v1'
+
+export async function settleExpiredClientMedia(db:DB,operationId:number){
+ const due=await one(db,`SELECT 1 FROM inventory_operation_results o JOIN multimedia_operation_details d ON d.operation_id=o.id
+  WHERE o.id=? AND o.operation_source='client' AND o.operation_kind IN('image','audio')
+  AND o.status IN('pending','review') AND o.created_at<=datetime('now','-75 seconds')
+  AND COALESCE(d.lease_until,o.lease_until,0)<=unixepoch() AND json_extract(d.snapshot_json,'$.terms.failurePolicy')=?`,
+  [operationId,clientFailurePolicy])
+ if(!due)return false
+ try{
+  const lease=await acquireMultimediaLease(db,operationId,60)
+  if(lease)await compensateUnpublishedMultimedia(db,lease,'deadline_elapsed')
+ }catch{/* A contending writer or the expiry worker owns settlement. */}
+ return true
+}
+
+// An economic closure after failure does not certify what the provider produced.
+// The existing immutable receipt fences publication and every other restitution.
+export async function compensateUnpublishedMultimedia(db:DB,lease:MultimediaLease,reason:'request_failed'|'deadline_elapsed'){
+ if(!await recoveryInstalled(db))return false
+ try{return await withMultimediaLease(db,lease,async(tx,permit)=>{
+  const o=await one(tx,"SELECT * FROM inventory_operation_results WHERE id=? AND operation_source='client' AND operation_kind IN('image','audio')",[lease.operationId])
+  const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[lease.operationId])
+  if(!o||!d||JSON.parse(String(d.snapshot_json)).terms?.failurePolicy!==clientFailurePolicy)return false
+  if(await one(tx,'SELECT 1 FROM recovery_resolutions WHERE operation_id=?',[o.id]))return true
+  if(!['pending','review'].includes(o.status))return false
+  const actor='system:media_'+reason
+  const evidence=createHash('sha256').update(JSON.stringify([clientFailurePolicy,reason,o.id,o.provider_attempt_id,lease.fence,d.funding_kind,d.units])).digest('hex')
+  if(o.provider_started_at!==null&&o.provider_finished_at===null){
+   await incident(tx,'multimedia',String(o.id),'outcome_uncertain',Number(lease.fence))
+  }
+  await recordMultimediaRestitution(tx,permit,o,d,actor,evidence,true)
+  return true
+ })}catch(error){
+  if(error instanceof Error&&['resolution_ineligible','resolution_vip_policy_required','multimedia_lease_lost'].includes(error.message))return false
+  throw error
+ }
+}
+
+type AuthorizedCompensation={operationId:number;owner:string;debitId:number;units:number;evidence:string}
+export async function compensateAuthorizedMultimedia(db:DB,actor:string,input:AuthorizedCompensation){
+ if(!/^[1-9][0-9]{0,19}$/.test(actor)||!/^[1-9][0-9]{0,19}$/.test(input.owner)||
+  ![input.operationId,input.debitId,input.units].every(n=>Number.isSafeInteger(n)&&n>0)||!/^[a-f0-9]{64}$/.test(input.evidence))throw Error('resolution_input_invalid')
+ await recoverySchema(db)
+ const match=async(tx:SQL)=>one(tx,`SELECT o.*,d.funding_kind,d.units,d.debit_ledger_id FROM inventory_operation_results o
+ JOIN multimedia_operation_details d ON d.operation_id=o.id JOIN gem_transactions g ON g.id=d.debit_ledger_id
+ WHERE o.id=? AND o.user_id=? AND o.operation_source='client' AND o.operation_kind IN('image','audio')
+ AND d.funding_kind='gems' AND d.debit_ledger_id=? AND d.units=?
+ AND g.telegram_id=o.user_id AND g.amount=-d.units AND g.charge_id='multimedia:v1:'||o.id||':debit'`,
+ [input.operationId,input.owner,input.debitId,input.units])
+ const receipt=async(tx:SQL,replay:boolean)=>{
+  const r=await one(tx,`SELECT r.operation_id,r.units,r.effect_reference,r.actor,r.evidence_sha256,r.applied_at,g.id AS ledger_id
+   FROM recovery_resolutions r JOIN gem_transactions g ON g.charge_id=r.effect_reference AND g.telegram_id=r.owner AND g.amount=r.units
+   WHERE r.operation_id=? AND r.owner=? AND r.funding_kind='gems' AND r.units=?`,[input.operationId,input.owner,input.units])
+  return r?{...r,replay}:null
+ }
+ if(!await match(db))throw Error('resolution_debit_unproven')
+ const prior=await receipt(db,true);if(prior)return prior
+ let lease:MultimediaLease|null
+ try{lease=await acquireMultimediaLease(db,input.operationId,60)}catch(error){
+  const raced=await receipt(db,true);if(raced)return raced
+  throw error
+ }
+ if(!lease){const raced=await receipt(db,true);if(raced)return raced;throw Error('resolution_busy')}
+ return withMultimediaLease(db,lease,async(tx,permit)=>{
+  const o=await match(tx)
+  if(!o)throw Error('resolution_debit_unproven')
+  const d=await one(tx,'SELECT * FROM multimedia_operation_details WHERE operation_id=?',[o.id])
+  await recordMultimediaRestitution(tx,permit,o,d,'compensation:'+actor,input.evidence,true)
+  const applied=await receipt(tx,false)
+  if(!applied)throw Error('resolution_receipt_missing')
+  return applied
+ })
 }
 
 // Call only with the current lease after the owner stopped, or after expiry takeover.

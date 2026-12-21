@@ -19,9 +19,10 @@ import { openingMode,requestChatOpening,mergeOpeningMessages,type OpeningSnapsho
 import { displayDialogue, presentHistoricalBubbles, validatedBubbles } from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle,isConversationStyle,NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from '@/lib/conversation-style'
 import { requestChat,pendingChat,abandonChat,prepareChatIntent } from '@/lib/chat-request-client'
-import { requestImage, requestAudio, appendUniqueMessage, photoRequestError, audioRequestError } from '@/lib/image-request-client'
+import { requestImage, requestAudio, appendUniqueMessage, photoRequestError, reconcileArchivedMedia, archiveStaleMedia, mediaUserWaitMs } from '@/lib/image-request-client'
 import { appendAudioMessage, audioMessageReference, isPrivateAudioReference } from '@/lib/audio-playback'
 import PrivateAudio from '@/components/PrivateAudio'
+import {MultimediaFeedback} from '@/components/MultimediaFeedback'
 import CommercialPreferences from '@/components/CommercialPreferences'
 import PrivateChatPhoto from '@/components/PrivateChatPhoto'
 import { createPhotoMemoryCache, type PhotoMemoryCache, type PhotoLoadIssue } from '@/lib/photo-memory-cache'
@@ -301,8 +302,19 @@ export default function ChatPage() {
   const [generatingImage, setGeneratingImage] = useState(false)
   const [generatingAudio, setGeneratingAudio] = useState(false)
   const [audioRecoveryNotice, setAudioRecoveryNotice] = useState<{scope:string;error:unknown;refunded?:unknown} | null>(null)
-  const [photoReviewScope, setPhotoReviewScope] = useState<string | null>(null)
+  useEffect(()=>{
+    if(!audioRecoveryNotice)return
+    const timer=window.setTimeout(()=>setAudioRecoveryNotice(null),6500)
+    return ()=>window.clearTimeout(timer)
+  },[audioRecoveryNotice])
+  const [photoNotice,setPhotoNotice]=useState<{scope:string;error?:unknown;refunded?:unknown}|null>(null)
+  useEffect(()=>{
+    if(!photoNotice)return
+    const timer=window.setTimeout(()=>setPhotoNotice(null),6500)
+    return ()=>window.clearTimeout(timer)
+  },[photoNotice])
   const audioRequestInFlight = useRef(false)
+  const photoRequestInFlight = useRef<string|null>(null)
   const [activeAudioReference, setActiveAudioReference] = useState<string | null>(null)
   
   const [unlockingPhoto, setUnlockingPhoto] = useState<number | null>(null)
@@ -873,8 +885,8 @@ export default function ChatPage() {
     const currentView=viewScope.current.capture()
     const scope = imageScope
     const response = await requestImage({
-      scope, body, send: tgFetch, storage: multimediaPointerStore(localStorage,sessionStorage),
-      reconcileOnly, acceptsImageReference: reference => trustedImageReference(reference) !== null,
+      scope, body, send:(url,options)=>tgFetch(url,options,mediaUserWaitMs.image), storage: multimediaPointerStore(localStorage,sessionStorage),
+      reconcileOnly, independent:!body.commercial_opportunity_id&&!body.is_gift_photo&&!body.is_fantasy_pass, acceptsImageReference: reference => trustedImageReference(reference) !== null,
     })
     if (!currentView()||imageScopeRef.current !== scope) throw new Error('image_scope_changed')
     return response
@@ -1120,7 +1132,7 @@ export default function ChatPage() {
     setGeneratingAudio(true)
     setAudioRecoveryNotice(null)
     try {
-      const res=await requestAudio({scope,storage:multimediaPointerStore(localStorage,sessionStorage),send:tgFetch,newIntent:!reconcileOnly,reconcileOnly,
+      const res=await requestAudio({scope,storage:multimediaPointerStore(localStorage,sessionStorage),send:(url,options)=>tgFetch(url,options,mediaUserWaitMs.audio),newIntent:!reconcileOnly,reconcileOnly,independent:!opportunityId,
         body:{character_id:characterId,recent_messages:recentContext,text:lastAssistant?.content||'',...(opportunityId?{commercial_opportunity_id:opportunityId}:{}),
           // Preserve legacy premium/balance access, while allowing a real free token.
           audio_token_only:opportunityId&&commercialOffer?.mode==='audio_promo'?false:(!isPremium&&!isVip)||(!isVip&&(user.purchased_gems||0)<currentAudioCost)}})
@@ -1128,31 +1140,33 @@ export default function ChatPage() {
       if(!isCurrent())return
       if(!res.ok||res.status===202) {
         if (data.error === 'operation_failed' && data.refunded === true) void refresh().catch(() => {})
-        alert(audioRequestError(res.status === 202 ? { error: 'audio_request_unresolved' } : data, lang))
+        setAudioRecoveryNotice({scope,error:res.status===202?'audio_request_unresolved':data.error,refunded:data.refunded})
         return
       }
       if(opportunityId){setCommercialOffer(null);setPhotoOfferActive(false)}
       if(data.remaining_gems!==undefined)setGems(data.remaining_gems)
       refresh().catch(()=>{})
       if(!isPrivateAudioReference(data.audio_url)||!Number.isSafeInteger(data.message_id)||data.message_id<=0){
-        alert(lang==='es'?'No se pudo mostrar la nota de voz.':'The voice note could not be displayed.')
+        setAudioRecoveryNotice({scope,error:'audio_response_invalid'})
         return
       }
       setMessages(p=>appendAudioMessage(p,data))
       if(!data.replay)Analytics.audioGenerated({character_id:characterId,cost:data.cost,level:data.level??currentLevel.level,event_id:'audio:'+data.message_id})
-    } catch { if(isCurrent())alert(lang==='es'?'Audio pendiente de confirmación.':'Audio awaiting confirmation.') }
+    } catch { if(isCurrent())setAudioRecoveryNotice({scope,error:'audio_request_unresolved'}) }
     finally {if(isCurrent()){audioRequestInFlight.current=false;setGeneratingAudio(false)}}
   }
 
   const [hasPhotoToken,setHasPhotoToken]=useState(false)
   const photoPending=()=>{try{return !!multimediaPointerStore(localStorage,sessionStorage).getItem('s32:pending-image:'+JSON.stringify([String(user?.telegram_id??''),characterId]))}catch{return true}}
   const generateImage = async (isDirect: boolean = true, opportunityId?:string, recovery?: 'manual' | 'silent') => {
-    if (!user || !character || generatingImage || usingFantasyPass) return
+    const reconcileOnly = recovery !== undefined
+    if (!user || !character || photoRequestInFlight.current===imageScope || usingFantasyPass) return
 
     const isCurrent=viewScope.current.capture()
-    const reconcileOnly = recovery !== undefined || photoPending()
+    const scope=imageScope
+    if(!reconcileOnly)photoRequestInFlight.current=scope
 
-    setGeneratingImage(true)
+    if(!reconcileOnly){setPhotoNotice(null);setGeneratingImage(true)}
     try {
       const recentMessages = messages
         .slice(-4)
@@ -1170,7 +1184,6 @@ export default function ChatPage() {
       }, reconcileOnly)
       const data = await res.json()
       if(!isCurrent())return
-      setPhotoReviewScope(data.error === 'operation_under_review' ? imageScope : null)
       if (data.error === 'operation_failed' && data.refunded === true) void refresh().catch(() => {})
       if (res.ok) {
         const locked = data.is_locked === true
@@ -1207,19 +1220,17 @@ export default function ChatPage() {
         })
       } else if (recovery === 'silent') {
         return
-      } else if(isDirect&&!reconcileOnly&&res.status===402&&data.error==='insufficient_gems'){
-        if(window.confirm(lang==='es'?'No tienes suficientes gemas compradas. ¿Abrir la tienda?':'You do not have enough purchased gems. Open the shop?'))router.push('/shop')
       } else if (data.error === 'premium_required') {
         setPremiumModalReason('image')
         setShowPremiumModal(true)
       } else {
-        alert(photoRequestError(data, lang))
+        setPhotoNotice({scope:imageScope,error:data.error,refunded:data.refunded})
       }
     } catch {
-      if (isCurrent() && recovery !== 'silent') alert(photoRequestError(null, lang))
+      if (isCurrent() && recovery !== 'silent') setPhotoNotice({scope:imageScope,error:'image_request_unresolved'})
     } finally {
-      if(!isCurrent())return
-      setGeneratingImage(false)
+      if(!reconcileOnly&&photoRequestInFlight.current===scope)photoRequestInFlight.current=null
+      if(isCurrent()&&!reconcileOnly)setGeneratingImage(false)
     }
   }
 
@@ -1230,6 +1241,42 @@ export default function ChatPage() {
     // Reopening or reauthenticating can reconcile one retained intent; no polling.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [historyLoaded, viewKey, character?.id])
+
+  useEffect(()=>{
+    if(!historyLoaded||!user?.telegram_id||character?.id!==characterId)return
+    const controller=new AbortController()
+    const current=viewScope.current.capture()
+    const storage=multimediaPointerStore(localStorage,sessionStorage)
+    const check=()=>Promise.allSettled(([false,true] as const).map(async audio=>{
+      archiveStaleMedia(imageScope,audio,storage)
+      return reconcileArchivedMedia({
+      scope:imageScope,audio,storage,signal:controller.signal,
+      acceptsImageReference:reference=>trustedImageReference(reference)!==null,
+      send:(url,options)=>tgFetch(url,options,10000),
+      onOutcome(data,ok){
+        if(!current()||controller.signal.aborted)return
+        if(ok&&audio&&isPrivateAudioReference(data.audio_url))setMessages(p=>appendAudioMessage(p,data))
+        if(ok&&!audio){
+          const url=data.is_locked===true?data.blur_url:data.image_url
+          if(typeof url!=='string'||trustedImageReference(url)===null)return
+          const reference=data.is_locked===true?'locked:'+data.offer_id+'@'+url:url
+          setMessages(p=>p.some(m=>m.id===data.message_id)?p:appendUniqueMessage(p,{
+            id:data.message_id,role:'assistant',content:'*'+getDisplayName(character)+'*\n\n![Selfie]('+reference+')',
+          }))
+        }
+        if(ok||data.refunded===true)void refresh().catch(()=>{})
+        if(!ok&&data.refunded===true){
+          if(audio)setAudioRecoveryNotice(previous=>previous?.scope===imageScope?{scope:imageScope,error:data.error,refunded:true}:previous)
+          else setPhotoNotice(previous=>previous?.scope===imageScope?{scope:imageScope,error:data.error,refunded:true}:previous)
+        }
+      }
+      })
+    }))
+    void check()
+    const timer=window.setInterval(()=>void check(),12000)
+    return ()=>{controller.abort();window.clearInterval(timer)}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[historyLoaded,viewKey,character?.id])
 
   const handleUnlockPhoto = async (offerId: number, price: number) => {
     if (!user || unlockingPhoto) return
@@ -1337,16 +1384,14 @@ export default function ChatPage() {
     }else if(commercialOffer)void generateImage(false,commercialOffer.id)
   }
 
-  const pendingPhotoInView = photoPending()
-  const pendingAudioInView = audioPending()
   const handleCameraTap = () => {
-    void generateImage(true, undefined, pendingPhotoInView ? 'manual' : undefined)
+    void generateImage()
   }
 
-  const canUseFantasyPass = () => hasFantasyPass && !generatingImage && !usingFantasyPass && !photoPending()
+  const canUseFantasyPass = () => hasFantasyPass && !generatingImage && !usingFantasyPass
 
   const openImageTool = () => {
-    if (!pendingPhotoInView && canUseFantasyPass()) {
+    if (canUseFantasyPass()) {
       setChatTool({ kind: 'images', scope: imageScope })
     } else {
       handleCameraTap()
@@ -1674,7 +1719,6 @@ export default function ChatPage() {
   }
 
   const t = getTranslations(lang)
-  const checkAudio = pendingAudioInView ? (lang === 'es' ? 'Comprobar audio' : 'Check audio') : t.audioTooltip
   const gems = user?.gems || 0
   const bonusGems = (user as any)?.bonus_gems || 0
   const purchasedGems = user?.purchased_gems || 0
@@ -1683,6 +1727,7 @@ export default function ChatPage() {
   const currentLevel = getLevelFromMessages(totalUserMessages)
   const currentImageCost = getImageCost(currentLevel.level)
   const currentAudioCost = getAudioCost(currentLevel.level)
+  const checkAudio=lang==='es'?`Audio · ficha, cuota VIP o ${currentAudioCost} gemas`:`Audio · token, VIP allowance or ${currentAudioCost} gems`
 
   if(!userLoading&&!user)return <BootstrapNotice/>
 
@@ -1724,6 +1769,7 @@ export default function ChatPage() {
   const isFirstImage = seenImageCount === 0
   const fantasyPassReady = canUseFantasyPass()
   const canAfford = photoPending() || hasPhotoToken || isVip || purchasedGems >= currentImageCost || isFirstImage
+  const photoPriceHint=lang==='es'?`Foto · ficha, cuota VIP o ${currentImageCost} gemas si es de pago`:`Photo · token, VIP allowance or ${currentImageCost} gems if paid`
 
   let headerBadgeText = ''
   let headerBadgeVariant: 'hook' | 'low-gems' | null = null
@@ -2030,17 +2076,8 @@ export default function ChatPage() {
           </div>
         </div>
       </header>
-      {audioRecoveryNotice?.scope === imageScope && <div role="status">
-        {audioRequestError(audioRecoveryNotice, lang)}
-      </div>}
-      {historyLoaded && pendingPhotoInView && <div role="status">
-        {photoReviewScope === imageScope
-          ? (lang === 'es' ? 'La foto está en revisión.' : 'The photo is under review.')
-          : (lang === 'es' ? 'Hay una foto pendiente.' : 'A photo is pending.')}
-        <button type="button" disabled={generatingImage || usingFantasyPass} onClick={() => void generateImage(true, undefined, 'manual')}>
-          {lang === 'es' ? 'Comprobar foto' : 'Check photo'}
-        </button>
-      </div>}
+      {audioRecoveryNotice?.scope===imageScope&&<MultimediaFeedback kind="audio" language={lang} outcome={audioRecoveryNotice} onShop={()=>router.push('/shop')} />}
+      {photoNotice?.scope===imageScope&&<MultimediaFeedback kind="image" language={lang} outcome={photoNotice} onShop={()=>router.push('/shop')} />}
       {photoRecoveryReference&&<div role="status">
         {lang==='es'?'Mostrando una foto.':'Showing one photo.'}
         <button type="button" onClick={()=>requestPhotoRecovery()}>{lang==='es'?'Volver al historial':'Return to history'}</button>
@@ -2381,13 +2418,9 @@ export default function ChatPage() {
           </div>
         )}
 
+        <small id="chat-media-price" style={{fontSize:12}}>{photoPriceHint} · {checkAudio}</small>
         <div className="chat-input-row">
-          <button type="button" onClick={()=>{
-            if (pendingAudioInView || audioPending()) void requestVoiceNote(undefined, true)
-            else if (window.confirm(lang === 'es'
-              ? 'Solicitar audio puede consumir un token, cuota VIP o gemas. ¿Continuar?'
-              : 'Requesting audio may use a token, VIP allowance or gems. Continue?')) void requestVoiceNote()
-          }} disabled={generatingAudio} aria-busy={generatingAudio||undefined} className="chat-icon-btn" title={checkAudio} aria-label={checkAudio}>
+          <button type="button" onClick={()=>void requestVoiceNote()} disabled={generatingAudio} aria-busy={generatingAudio||undefined} className="chat-icon-btn" title={checkAudio} aria-label={checkAudio} aria-describedby="chat-media-price">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path d="M11 5 6 9H2v6h4l5 4V5z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
               <path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
@@ -2397,18 +2430,12 @@ export default function ChatPage() {
           <button
             type="button"
             ref={cameraTrigger}
-            onClick={openImageTool}
+            onClick={handleCameraTap}
             disabled={generatingImage || usingFantasyPass}
-            aria-busy={usingFantasyPass || undefined}
-            aria-haspopup={fantasyPassReady ? 'dialog' : undefined}
+            aria-busy={generatingImage || usingFantasyPass || undefined}
+            aria-describedby="chat-media-price"
             className={fantasyPassReady ? 'chat-icon-btn chat-fantasy-ready' : 'chat-icon-btn'}
-            title={usingFantasyPass
-              ? (lang === 'es' ? 'Usando Pase de Fantasía…' : 'Using Fantasy Pass…')
-              : fantasyPassReady
-                ? (lang === 'es' ? 'Imagen o Pase de Fantasía' : 'Image or Fantasy Pass')
-                : pendingPhotoInView ? (lang === 'es' ? 'Recuperar foto pendiente' : 'Recover pending photo')
-                  : hasPhotoToken ? (lang === 'es' ? 'Usar una ficha de foto' : 'Use a photo token')
-                    : lang === 'es' ? `Solicitar foto (${currentImageCost} gemas si es de pago)` : `Request photo (${currentImageCost} gems if paid)`}
+            title={photoPriceHint} aria-label={photoPriceHint}
             style={fantasyPassReady ? undefined : {
               boxShadow: photoOfferActive ? '0 0 20px rgba(236,72,153,0.9), 0 0 30px rgba(168,85,247,0.6)' : undefined,
               borderColor: photoOfferActive ? '#ec4899' : undefined,
@@ -2421,6 +2448,9 @@ export default function ChatPage() {
             </svg>
           </button>
 
+          {fantasyPassReady&&<button type="button" className="chat-icon-btn" onClick={openImageTool}
+            aria-haspopup="dialog" aria-label={lang==='es'?'Pase de Fantasía':'Fantasy Pass'}
+            title={lang==='es'?'Pase de Fantasía':'Fantasy Pass'}>✦</button>}
           {chatRecovery&&user&&<div role="status">
             <span>{lang==='es'?'Hay un mensaje pendiente.':'A message is pending.'}</span>
             <button disabled={loading} onClick={()=>{
@@ -2938,44 +2968,9 @@ export default function ChatPage() {
         </button>
       </dialog>
 
-      {generatingImage && !usingFantasyPass && (
-        <div 
-          className="modal-backdrop" 
-          style={{ 
-            zIndex: 9000, 
-            background: 'rgba(10, 5, 16, 0.85)', 
-            backdropFilter: 'blur(10px)',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 16
-          }}
-        >
-          <div style={{
-            width: 80,
-            height: 80,
-            borderRadius: '50%',
-            background: 'linear-gradient(135deg, #ec4899 0%, #a855f7 100%)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            fontSize: 36,
-            boxShadow: '0 0 40px rgba(236, 72, 153, 0.6)',
-            animation: 'pulseGlow 1.5s ease-in-out infinite'
-          }}>
-            📸
-          </div>
-          <div style={{ textAlign: 'center' }}>
-            <p style={{ color: '#fff', fontSize: 16, fontWeight: 700, margin: 0 }}>
-              {lang === 'es' ? `${displayName} está preparando la cámara...` : `${displayName} is preparing the camera...`}
-            </p>
-            <p style={{ color: '#a395c9', fontSize: 13, marginTop: 4 }}>
-              {lang === 'es' ? 'Esto puede tardar un poco más...' : 'This may take a little longer...'}
-            </p>
-          </div>
-        </div>
-      )}
+      {(generatingImage||generatingAudio||usingFantasyPass)&&<span role="status" style={{position:'fixed',bottom:88,right:16,pointerEvents:'none',fontSize:13}}>
+        {lang==='es'?'Generando…':'Generating…'}
+      </span>}
     </div>
   )
 }

@@ -247,7 +247,7 @@ export async function generateShortAudioLine(
 ): Promise<{ text: string; emotion: string; exaggeration: number }> {
   const modern=options?.snapshot?.version===2||options?.snapshot?.version===3
   const contentLevel=modern?Math.min(level,options?.presentationLevel??level):level
-  const systemPrompt = modern?characterPrompt+audioPreparationInstruction(lang,contentLevel,level,options.conversationStyle):buildShortAudioPrompt(characterPrompt, lang, level)
+  const systemPrompt = modern?characterPrompt+audioPreparationInstruction(lang,contentLevel,level,options.conversationStyle,options.snapshot.version===3):buildShortAudioPrompt(characterPrompt, lang, level)
 
   // Usar DeepSeek para generar la frase
   const temperature = contentLevel >= 4 ? 0.9 : 0.85

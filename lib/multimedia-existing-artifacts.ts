@@ -66,7 +66,7 @@ export async function verifyExistingPoolPhoto(db:InventoryOperationTx,input:{own
 }
 // Caller supplies the unchanged economic rules, evaluated inside the write lock.
 // Already-acquired rights override the plan to free; no debit callback is invoked.
-export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:string;characterId:number;requestId:string;fingerprint:string;
+export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:string;characterId:number;requestId:string;fingerprint:string;requireInactiveScope?:boolean;
   verify:()=>Promise<Verified>;ownedSnapshot?:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<Record<string,unknown>>;onReserved?:(tx:MultimediaTx,id:number)=>Promise<void>;selectFunding:(tx:MultimediaTx,context:Readonly<PoolContext>)=>Promise<{funding:MultimediaFunding;snapshot:Record<string,unknown>}>}){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.requestId))throw Error('invalid_request_id')
   // Replay precedes gates, R2 and selection. Existing S32/generated rows are
@@ -76,14 +76,16 @@ export async function reserveExistingPoolPhoto(db:MultimediaDB,input:{owner:stri
   const proof=await input.verify()
   if(!verified.has(proof)||Date.now()>verified.get(proof)!||proof.owner!==input.owner||proof.characterId!==input.characterId)throw Error('existing_verification_required')
   return reserveMultimedia(db,{owner:input.owner,kind:'image',characterId:input.characterId,requestId:input.requestId,fingerprint:input.fingerprint,
-    funding:{kind:'free'},snapshot:{},prepare:async tx=>{
+    funding:{kind:'free'},snapshot:{},requireInactiveScope:input.requireInactiveScope,prepare:async tx=>{
       await requireExistingArtifactSchema(tx)
       if(Date.now()>verified.get(proof)!)throw Error('existing_verification_expired')
       if(!commercialPhotoPoolEnabled()||!await commercialPhotoStorageReady())throw Error('existing_pool_unavailable')
       const selected=await candidate(tx,{...proof,context:{...proof.context}})
       const asset=await one(tx,'SELECT content_sha256,storage_namespace FROM photo_assets WHERE id=?',[proof.photoId])
       if(selected.photo.id!==proof.photoId||selected.pool.token!==proof.epochToken||selected.photo.original_key!==proof.key||selected.photo.preview_key!==proof.previewKey||asset.content_sha256!==proof.sha256||asset.storage_namespace!==proof.namespace)throw Error('existing_selection_changed')
-      if(await one(tx,"SELECT 1 FROM multimedia_existing_artifacts a JOIN inventory_operation_results o ON o.id=a.operation_id WHERE a.photo_id=? AND o.user_id=? AND o.status IN('pending','review') AND o.refunded=0",[proof.photoId,input.owner]))throw Error('existing_photo_acquisition_pending')
+      const recovery=await one(tx,"SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_resolutions'")
+      const unresolved=recovery?' AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=o.id)':''
+      if(await one(tx,"SELECT 1 FROM multimedia_existing_artifacts a JOIN inventory_operation_results o ON o.id=a.operation_id WHERE a.photo_id=? AND o.user_id=? AND o.status IN('pending','review') AND o.refunded=0"+unresolved,[proof.photoId,input.owner]))throw Error('existing_photo_acquisition_pending')
       const owned=await hasPhotoRight(tx,input.owner,selected.photo)
       if(proof.context.requireOwned&&!owned)throw Error('existing_right_changed_review_required')
       const character=await one(tx,'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])

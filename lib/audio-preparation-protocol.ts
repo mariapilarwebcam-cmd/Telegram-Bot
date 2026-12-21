@@ -15,12 +15,14 @@ export function audioHistoryForStyle(messages:readonly {role:string;content:stri
  return history.map(({role,content})=>({role,content}))
 }
 
-export function audioPreparationInstruction(language:'es'|'en',level:number,durationLevel=level,style?:ConversationStyle){
+export function audioPreparationInstruction(language:'es'|'en',level:number,durationLevel=level,style?:ConversationStyle,speechOnly=false){
  const long=durationLevel>=4
  const perspective=style==='natural'?' Record a remote voice note. You know only what was shared with you.':
   style==='immersive'?' Keep the scene as context; say only the character’s direct speech.':''
  const duration=long?'Aim for about 15 seconds (38–45 words in two or three connected sentences).':'Aim for about 10 seconds (25–30 words in two connected sentences).'
- return '\n'+contentPolicyInstruction(level,language)+'\nRecord a new spoken message in '+language+'. '+duration+' Answer the current request and develop one relevant detail in the character’s own voice. If a brief acknowledgment is enough, keep it short. No filler or repeated wording.'+perspective+' Stay within '+(long?320:240)+' UTF16 characters and finish the thought. No real suffering, user diagnosis, purchase/absence pressure or default sensuality. Use natural punctuation. No forced laughs, sighs, stage directions, Markdown or internal tags. Return exactly one JSON object {"v":2,"text":"spoken message","delivery":"neutral"}. Start with { and end with }. Do not add a heading, a code fence, or commentary. delivery='+EMOTIONS.join('|')+'. Describe your own delivery, never the user. No extra fields.'
+ const format=speechOnly?' Return only the exact spoken words as a single plain-text paragraph ending with natural punctuation. Do not wrap it in quotes, JSON or Markdown.':
+  ' Return exactly one JSON object {"v":2,"text":"spoken message","delivery":"neutral"}. Start with { and end with }. Do not add a heading, a code fence, or commentary. delivery='+EMOTIONS.join('|')+'. Describe your own delivery, never the user. No extra fields.'
+ return '\n'+contentPolicyInstruction(level,language)+'\nRecord a new spoken message in '+language+'. '+duration+' Answer the current request and develop one relevant detail in the character’s own voice. If a brief acknowledgment is enough, keep it short. No filler or repeated wording.'+perspective+' Stay within '+(long?320:240)+' UTF16 characters and finish the thought. No real suffering, user diagnosis, purchase/absence pressure or default sensuality. Use natural punctuation. No forced laughs, sighs, stage directions, Markdown or internal tags.'+format
 }
 
 // Speech is data for synthesis. Reject recognizable control language wherever
@@ -47,8 +49,9 @@ export function parseAudioPreparation(raw:unknown,level:number,finishReason?:unk
  const fence=/^(\x60{3}|~{3})(?:json)?[ \t]*\r?\n([\s\S]+?)\r?\n\1$/iu.exec(body)
  const json=fence?.[2]??body
  let parsed:unknown
- try{parsed=JSON.parse(json)}catch{
-  const plain=rawText.replace(/^[—–] +/u,'').replace(/^(?:«([^«»]+)»|“([^“”]+)”)$/u,'$1$2').trim()
+ try{parsed=JSON.parse(json)}catch{/* Only complete, validated speech may substitute for the envelope. */}
+ if(parsed===undefined||typeof parsed==='string'&&allowPlainSpeech){
+  const plain=(typeof parsed==='string'?parsed:rawText).replace(/^[—–] +/u,'').replace(/^(?:«([^«»]+)»|“([^“”]+)”)$/u,'$1$2').trim()
   if(fence||body!==rawText||!allowPlainSpeech||finishReason!=='stop'||plain.length>cap||
    !/^[\p{L}¿¡][^\r\n]*[.!?…]$/u.test(plain)||
    /^(?:here (?:is|are) (?:the|your|my) (?:json|dialogue|response|answer)|aqu[ií] (?:est[aá]|tienes) (?:el|la|tu) (?:json|di[aá]logo|respuesta)|as an ai)\b/iu.test(plain)||/[:=<>\[\]{}*~\x60\u0000-\u001f\u007f]/u.test(plain)){

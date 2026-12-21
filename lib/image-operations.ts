@@ -1,4 +1,4 @@
-import {resolutionReply,reopenVerifiedArtifact,resolveRejectedRunwareImage,resolveUnsentRunwareImage} from './operational-recovery'
+import {resolutionReply,reopenVerifiedArtifact,resolveRejectedRunwareImage,resolveUnsentRunwareImage,compensateUnpublishedMultimedia,clientFailurePolicy,settleExpiredClientMedia} from './operational-recovery'
 import {randomUUID} from 'node:crypto'
 // Protected legacy image coordinator. No SDK mutation and no economic fallback.
 import {getOperation,markProviderStarted,markProviderFinished,markGenerated,markStored,markReview,type InventoryOperationTx,type InventoryOperationRow} from './inventory-operations'
@@ -25,6 +25,9 @@ export type ImageGenerationAdmission={
 }
 export type ImageOperationDependencies={
  db:MultimediaDB
+ settleFailures?:boolean
+ signal?:AbortSignal
+ deadlineAt?:number
  // Backend-only callback: no debit, transaction, external IO or mutable selection.
  prepare(tx:InventoryOperationTx,selection:ImageEconomicSelection,origin?:'generated'|'existing_verified',context?:Readonly<PoolContext>):Promise<ImagePlan>
  existing?:{choose():Promise<null|{verify:()=>ReturnType<typeof verifyExistingPoolPhoto>}>;
@@ -47,7 +50,7 @@ const uuid=(id:unknown)=>typeof id==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-
 const hasRecoveryResolutions=async(tx:InventoryOperationTx)=>Boolean(await one(tx,"SELECT 1 FROM sqlite_schema WHERE type='table' AND name='recovery_resolutions'"))
 function imageQuotaFilter(hasResolutions:boolean){
  const failed="NOT EXISTS(SELECT 1 FROM inventory_operation_results o WHERE o.id=g.inventory_operation_id AND o.status='failed')"
- return hasResolutions?failed+" AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=g.inventory_operation_id AND r.actor='system:runware_not_sent')":failed
+ return hasResolutions?failed+" AND NOT EXISTS(SELECT 1 FROM recovery_resolutions r WHERE r.operation_id=g.inventory_operation_id AND (r.actor='system:runware_not_sent' OR r.actor IN ('system:media_request_failed','system:media_deadline_elapsed') OR r.actor GLOB 'compensation:*'))":failed
 }
 
 export async function selectImageEconomy(tx:InventoryOperationTx,input:ImageOperationInput,agreedPoolPrice?:number,hasResolutions?:boolean):Promise<ImageEconomicSelection>{
@@ -149,7 +152,8 @@ async function storeAndPublish(input:ImageOperationInput,deps:ImageOperationDepe
    await query(tx,'UPDATE multimedia_operation_details SET artifact_manifest_json=? WHERE operation_id=?',[JSON.stringify(manifest),lease.operationId])
   })
  },signal)
- await renewMultimediaLease(deps.db,lease,300)
+ signal.throwIfAborted()
+ await renewMultimediaLease(deps.db,lease,deps.settleFailures&&!reopen?75:300)
  if(reopen){
   if(!stored.manifest)throw Error('image_artifact_unavailable')
   // Acknowledged PUT alone does not release a review operation.
@@ -160,11 +164,13 @@ async function storeAndPublish(input:ImageOperationInput,deps:ImageOperationDepe
   return publication(input,deps,lease,verified)
  }
  await recordStored(deps,lease,stored)
+ signal.throwIfAborted()
  return publication(input,deps,lease,stored)
 }
 async function recoverExisting(input:ImageOperationInput,deps:ImageOperationDependencies,found:NonNullable<Awaited<ReturnType<typeof lookup>>>,ownedLease?:MultimediaLease):Promise<ImageOperationReply>{
  const {operation,detail}=found
  if(!['pending','review'].includes(operation.status))return result(input,deps)
+ if(!ownedLease&&await settleExpiredClientMedia(deps.db,operation.id))return result(input,deps)
  const plan=deps.lookupRunwareResult&&operation.provider_started_at!==null&&!detail.artifact_manifest_json
   ? generatedPlan(input,detail):null
  const reference=plan?runwareReference(operation,plan):null
@@ -247,7 +253,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
  let selection!:ImageEconomicSelection,plan!:ImagePlan,initialLease:MultimediaLease|undefined
  const claim=async(tx:InventoryOperationTx,id:number)=>{
   const token=randomUUID()
-  const row=await one(tx,'UPDATE multimedia_operation_details SET lease_token=?,fence=fence+1,lease_until=unixepoch()+300 WHERE operation_id=? AND lease_token IS NULL RETURNING fence',[token,id])
+  const row=await one(tx,'UPDATE multimedia_operation_details SET lease_token=?,fence=fence+1,lease_until=unixepoch()+? WHERE operation_id=? AND lease_token IS NULL RETURNING fence',[token,deps.settleFailures?75:300,id])
   if(!row)throw Error('image_initial_lease_unavailable')
   initialLease={operationId:id,token,fence:Number(row.fence)}
   if(selection.funding.kind==='gems'){
@@ -261,7 +267,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
  }
  const useExisting=async(chosen:any)=>{
   let verifiedImageId:number|undefined
-  const reserve=await reserveExistingPoolPhoto(deps.db,{...input,verify:async()=>{const proof=await chosen.verify();verifiedImageId=proof.imageId;return proof},
+  const reserve=await reserveExistingPoolPhoto(deps.db,{...input,requireInactiveScope:deps.settleFailures,verify:async()=>{const proof=await chosen.verify();verifiedImageId=proof.imageId;return proof},
    selectFunding:async(tx,context)=>{
     let agreedPrice:number|undefined
     if(!input.body.isDirectRequest){
@@ -275,20 +281,25 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
     selection=await selectImageEconomy(tx,input,agreedPrice)
     if(selection.funding.kind==='inventory'||input.body.isFantasyPass)throw Error('existing_funding_not_allowed')
     plan=await deps.prepare(tx,selection,'existing_verified',context)
-    return {funding:selection.funding,snapshot:{economicSelection:selection,plan}}
+    return {funding:selection.funding,snapshot:{economicSelection:selection,plan,...(deps.settleFailures?{failurePolicy:clientFailurePolicy}:{})}}
    },ownedSnapshot:async(tx,context)=>{
     const character=await one(tx,'SELECT * FROM user_characters WHERE id=? AND telegram_id=?',[input.characterId,input.owner])
     if(!character)throw Error('character_not_found')
     const messageCount=Number((await one(tx,"SELECT COUNT(*) AS n FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='user'",[input.owner,input.characterId])).n)
     selection={character,level:context.level,messageCount,funding:{kind:'free'},locked:false,price:0,source:'free',firstPhoto:false}
     plan=await deps.prepare(tx,selection,'existing_verified',context)
-    return {economicSelection:selection,plan}
+    return {economicSelection:selection,plan,...(deps.settleFailures?{failurePolicy:clientFailurePolicy}:{})}
    },onReserved:async(tx,id)=>{
     await query(tx,'INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level,inventory_operation_id) VALUES(?,?,?,?,?,?)',[input.owner,input.characterId,plan.tagKey,'existing:operation:'+id,selection.level,id]);await claim(tx,id)
    }})
   const found=await lookup(input,deps)
   if(!found)throw Error('image_operation_missing')
-  return recoverExisting(input,deps,found,reserve.replay?undefined:initialLease)
+  try{return await recoverExisting(input,deps,found,reserve.replay?undefined:initialLease)}catch(error){
+   if(!reserve.replay&&initialLease&&deps.settleFailures){
+    try{if(await compensateUnpublishedMultimedia(deps.db,initialLease,'request_failed'))return result(input,deps)}catch{/* Expiry worker retries settlement. */}
+   }
+   throw error
+  }
  }
  const chosen=await deps.existing?.choose()
  if(chosen)return useExisting(chosen)
@@ -314,7 +325,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   return {status:503,body:{error:'image_operation_uncertain',request_id:input.requestId,retry_safe:false}}
  }
  let reserved:Awaited<ReturnType<typeof reserveMultimedia>>
- try{reserved=await reserveMultimedia(deps.db,{owner:input.owner,kind:'image',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,snapshot:{},funding:{kind:'free'},
+ try{reserved=await reserveMultimedia(deps.db,{owner:input.owner,kind:'image',requestId:input.requestId,characterId:input.characterId,fingerprint:input.fingerprint,snapshot:{},funding:{kind:'free'},requireInactiveScope:deps.settleFailures,
   prepare:async tx=>{
    await requireMultimediaCompatibility(tx)
    // Detect missing 013 BEFORE any debit and verify the persisted context table.
@@ -329,7 +340,7 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
    if(typeof plan.tagKey!=='string'||!plan.tagKey||typeof plan.prompt!=='string'||!plan.prompt)throw Error('image_plan_invalid')
    const attempts=Number((await one(tx,"SELECT COUNT(*) AS n FROM image_generations g WHERE telegram_id=? AND tag_key=? AND created_at>=datetime('now','-30 days') AND "+imageQuotaFilter(hasResolutions),[input.owner,plan.quotaTagKey??plan.tagKey])).n)
    if(attempts>=10)throw Error('image_context_limit')
-   return {funding:selection.funding,snapshot:{economicSelection:selection,plan,artifactOrigin:'generated'}}
+   return {funding:selection.funding,snapshot:{economicSelection:selection,plan,artifactOrigin:'generated',...(deps.settleFailures?{failurePolicy:clientFailurePolicy}:{})}}
   },onReserved:async(tx,id)=>{
    await query(tx,'INSERT INTO image_generations(telegram_id,character_id,tag_key,model,level,inventory_operation_id) VALUES(?,?,?,?,?,?)',[input.owner,input.characterId,plan.quotaTagKey??plan.tagKey,'pending:operation:'+id,selection.level,id]);await claim(tx,id)
   }})}catch(error){
@@ -346,7 +357,8 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   if(!durable||durable.operation.id!==lease.operationId)throw Error('image_operation_missing')
   if(durable.operation.status!=='pending'||durable.operation.provider_started_at!==null)return result(input,deps)
   const persistedPlan=generatedPlan(input,durable.detail)
-  const signal=AbortSignal.timeout(45000)
+  const timeout=AbortSignal.timeout(Math.max(1,(deps.deadlineAt??Date.now()+45000)-Date.now()))
+  const signal=deps.signal?AbortSignal.any([deps.signal,timeout]):timeout
   const invoke=await admission.prepareInvocation(persistedPlan,signal)
   signal.throwIfAborted()
   const started=await withMultimediaLease(deps.db,lease,async(tx,permit)=>permit('operation',()=>markProviderStarted(tx,lease.operationId)))
@@ -367,8 +379,9 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
    },
    onTransportStage:transportStage=>{stage=transportStage},
   })
+  signal.throwIfAborted()
   stage='persist_generated'
-  await renewMultimediaLease(deps.db,lease,300)
+  await renewMultimediaLease(deps.db,lease,deps.settleFailures?75:300)
   await recordGenerated(deps,lease)
   stage='store_and_publish'
   return await storeAndPublish(input,deps,lease,generated.imageUrl,persistedPlan,signal)
@@ -378,6 +391,9 @@ export async function handleImageOperation(input:ImageOperationInput,deps:ImageO
   try{console.warn('[image-operation-failure]',{operationId:lease.operationId,stage,code})}catch{/* Diagnostics must not affect settlement. */}
   if(notSentResolved)return result(input,deps)
   if(error instanceof Error&&['multimedia_commit_uncertain','multimedia_rollback_uncertain'].includes(error.message))return uncertain()
+  if(deps.settleFailures){
+   try{if(await compensateUnpublishedMultimedia(deps.db,lease,'request_failed'))return result(input,deps)}catch{/* Durable replay or the expiry worker retries settlement. */}
+  }
   const found=await lookup(input,deps)
   if(!found)throw Error('image_operation_missing')
   // Do not reacquire our own live lease. An uncertain provider keeps its debit.

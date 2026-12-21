@@ -21,14 +21,14 @@ const one=async(tx:InventoryOperationTx,sql:string,args:any[]=[]) => (await tx.e
 export const protectedAudioEnabled=()=>process.env.MULTIMEDIA_LEGACY_OPERATIONS_ENABLED==='true'&&process.env.AUDIO_LEGACY_OPERATIONS_ENABLED==='true'
 function safeError(error:unknown):AudioLegacyReply{
  const code=error instanceof Error?error.message:''
- const known=['audio_voice_not_configured','audio_voice_configuration_invalid','audio_request_invalid','idempotency_conflict','operation_conflict','character_archived','character_not_found','insufficient_gems','audio_token_unavailable','inventory_legacy_invalid','invalid_request_id','audio_vip_cycle_invalid','audio_vip_quota_invalid']
+ const known=['media_generation_active','audio_voice_not_configured','audio_voice_configuration_invalid','audio_request_invalid','idempotency_conflict','operation_conflict','character_archived','character_not_found','insufficient_gems','audio_token_unavailable','inventory_legacy_invalid','invalid_request_id','audio_vip_cycle_invalid','audio_vip_quota_invalid']
  return {status:code==='audio_request_invalid'?400:code.startsWith('audio_voice_')?503:code==='character_archived'?410:code==='character_not_found'?404:['insufficient_gems','audio_token_unavailable'].includes(code)?402:known.includes(code)?409:503,body:{error:known.includes(code)?code:'audio_operation_unavailable',retry_safe:false}}
 }
 function dependencies(i:Input,ready:boolean):AudioLegacyDependencies{
  const deadlineAt=i.deadlineAt??Date.now()+50000
  const signal=(phase:AbortSignal)=>AbortSignal.any([phase,...(i.signal?[i.signal]:[]),AbortSignal.timeout(Math.max(1,deadlineAt-Date.now()))])
  const namespace=(plan:AudioLegacyPlan)=>{if(privateAudioNamespace()!==plan.storageNamespace)throw Error('audio_storage_context_changed')}
- return {db,ready:()=>ready,deadlineAt,requestSignal:i.signal,
+ return {db,ready:()=>ready,deadlineAt,requestSignal:i.signal,settleFailures:true,
   prepare:async(tx,s)=>{
    assertDurableAudioProvidersReady()
    if(!privateAudioStorageReady())throw Error('audio_storage_unavailable')

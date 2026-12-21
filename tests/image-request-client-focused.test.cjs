@@ -16,6 +16,63 @@ function load() {
   return exports
 }
 const result = (id = 42) => Response.json({ message_id: id, image_url: 'https://images.invalid/x.webp' })
+
+test('independent photo detaches old review, starts one new intent and reconciles the old one only by read',async()=>{
+ const {api,input,calls,storage}=setup((body,_count,url)=>{
+  if(url.endsWith('/reconcile')){assert.equal(body.request_id,'historical-19');return Response.json({error:'operation_failed',refunded:true},{status:409})}
+  assert.equal(body.request_id,'request-1');return result()
+ })
+ storage.setItem('s32:pending-image:'+input.scope,JSON.stringify({version:1,requestId:'historical-19',body:{character_id:7}}))
+ const generated=await api.requestImage({...input,independent:true})
+ assert.equal(generated.status,200);assert.equal(calls.length,1)
+ const receipts=[]
+ const reconcile=()=>api.reconcileArchivedMedia({...input,audio:false,onOutcome:(data,ok)=>receipts.push({ok,refunded:data.refunded})})
+ await reconcile();await reconcile()
+ assert.deepEqual(receipts,[{ok:false,refunded:true}]);assert.equal(calls.length,2)
+ assert.doesNotMatch(api.photoRequestError({error:'operation_under_review'},'es'),/revisi[oó]n|ha devuelto/)
+ assert.match(api.photoRequestError({error:'operation_failed',refunded:true},'es'),/ha devuelto/)
+})
+
+test('reopening archives only expired media and can read the receipt without a generation POST',async()=>{
+ const {api,input,calls,storage}=setup((_body,_count,url)=>{
+  assert.match(url,/reconcile$/)
+  return Response.json({error:'operation_failed',refunded:true},{status:409})
+ })
+ const key='s32:pending-image:'+input.scope
+ const pending={version:1,requestId:'protected-past',body:{character_id:7},startedAt:Date.now()}
+ storage.setItem(key,JSON.stringify(pending))
+ api.archiveStaleMedia(input.scope,false,storage)
+ assert.equal(storage.getItem(key)!==null,true)
+ storage.setItem(key,JSON.stringify({...pending,startedAt:Date.now()-60000}))
+ api.archiveStaleMedia(input.scope,false,storage)
+ assert.equal(storage.getItem(key),null)
+ await api.reconcileArchivedMedia({...input,audio:false,onOutcome:()=>{}})
+ assert.equal(calls.length,1)
+})
+
+test('archived success remains pending until reconciliation provides a trusted private reference',async()=>{
+ const {api,input,calls,storage}=setup((_body,count)=>Response.json({message_id:7,image_url:count===1?'https://untrusted.invalid/x':'/api/photos/content?photo_id=original'}))
+ storage.setItem('s32:pending-image:'+input.scope,JSON.stringify({version:1,requestId:'detached',body:{character_id:7}}))
+ api.archiveStaleMedia(input.scope,false,storage)
+ const outcomes=[]
+ const reconcile=()=>api.reconcileArchivedMedia({...input,audio:false,acceptsImageReference:url=>url.startsWith('/api/photos/content'),onOutcome:data=>outcomes.push(data.message_id)})
+ await reconcile();assert.deepEqual(outcomes,[])
+ await reconcile();assert.deepEqual(outcomes,[7])
+ await reconcile();assert.equal(calls.length,2)
+})
+
+test('lost connection and repeated presses never resend the original image POST',async()=>{
+ let release
+ const wait=new Promise(resolve=>{release=resolve})
+ const {api,input,calls}=setup(async(_body,count)=>{if(count===1){await wait;throw Error('lost connection')}return result(8)})
+ const first=api.requestImage({...input,independent:true})
+ assert.equal((await api.requestImage({...input,independent:true})).status,409)
+ assert.equal(calls.length,1)
+ release();assert.equal((await first).status,409)
+ assert.equal((await api.requestImage({...input,independent:true})).status,200)
+ assert.deepEqual(calls.map(c=>c.body.request_id),['request-1','request-2'])
+})
+
 const makeStore = () => {
   const values = new Map()
   return {
@@ -86,7 +143,7 @@ test('photo review retains the same intent and only reports the safe review stat
     const response = await h.api.requestImage(h.input)
     const data = await response.json()
     assert.deepEqual(data,{error:'operation_under_review'})
-    assert.match(h.api.photoRequestError(data,'es'), /en revisión/)
+    assert.match(h.api.photoRequestError(data,'es'), /Estamos comprobando el recurso utilizado/)
     assert.equal(h.storage.values.size,1)
   }
   assert.equal((await h.api.requestImage({...h.input,reconcileOnly:true})).status,200)
@@ -146,7 +203,7 @@ test('HTML errors on generation and reconciliation retain the original identity'
     assert.equal(response.status, 409)
     const data = await response.json()
     assert.equal(data.error, 'image_request_unresolved')
-    assert.match(h.api.photoRequestError(data, 'es'), /misma solicitud/)
+    assert.match(h.api.photoRequestError(data, 'es'), /Estamos comprobando el recurso utilizado/)
     assert.doesNotMatch(JSON.stringify(data), /Gateway|<html>/)
   }
   assert.equal((await h.api.requestImage({...h.input, reconcileOnly:true})).status, 200)
@@ -191,7 +248,7 @@ test('confirmed failure displays restitution without forwarding error text', asy
   const h = setup(async () => Response.json({error:'operation_failed',refunded:true,message:'<pre>SQL</pre>'},{status:409}))
   const response = await h.api.requestImage(h.input)
   const data = await response.json()
-  assert.match(h.api.photoRequestError(data,'es'), /Se devolvió/)
+  assert.match(h.api.photoRequestError(data,'es'), /Se ha devuelto/)
   assert.equal(h.storage.values.size, 0)
   assert.equal(h.calls.length, 1)
   assert.doesNotMatch(h.api.photoRequestError({error:'<html>secret</html>'},'es'), /secret|<html>/)
