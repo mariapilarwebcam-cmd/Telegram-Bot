@@ -68,20 +68,19 @@ function view(storage, send, id, history = []) {
     viewScope:{current:{capture:() => () => true}}, imageScope, imageScopeRef:{current:imageScope},
     localStorage:storage, sessionStorage:{getItem:()=>null,removeItem(){}}, tgFetch:send,
     user:{telegram_id:'u',purchased_gems:0}, character:{id:1}, characterId:1, historyLoaded:true,
-    generatingImage:false, usingFantasyPass:false, seenImageCount:0, hasPhotoToken:false, isPremium:false, isVip:false,
+    photoRequestInFlight:{current:null}, generatingImage:false, usingFantasyPass:false, seenImageCount:0, hasPhotoToken:false, isPremium:false, isVip:false,
     currentImageCost:15, currentLevel:{level:1}, messages, lang:'es',
     photoPending:() => storage.getItem('s32:pending-image:' + imageScope) !== null,
-    alert: text => alerts.push(text), getDisplayName:() => 'Luna', setGeneratingImage(){}, setGems(){},
+    setPhotoNotice: notice => {if(notice)alerts.push(notice.error)}, getDisplayName:() => 'Luna', setGeneratingImage(){}, setGems(){},
     setPhotoOfferActive(){}, setRecentlyUnlocked(){}, clearRecentlyUnlocked(){}, refresh:async()=>{},
     Analytics:{imageGenerated(){}}, setMessages:update => {messages = update(messages)},
   }
   globals.requestPhoto = extract('requestPhoto', globals)
   const generate = extract('generateImage', globals)
   return {generate, alerts, messages:() => messages, reopen() {
-    let request
-    const effect = extract("'silent'", {...globals, generateImage:(...args) => {request = generate(...args)}}, true)
-    effect()
-    return request
+    return api.reconcileArchivedMedia({scope:imageScope,audio:false,storage,send,onOutcome:data=>{
+      assert(messages.some(message=>message.id===data.message_id),'server history already contains the acquired result')
+    }})
   }}
 }
 
@@ -187,22 +186,22 @@ test('first free photo survives lost HTML response, history limit and failed pri
   await first.generate()
   assert.equal(published.body.free,true)
   assert.equal(published.body.cost,0)
-  assert.match(first.alerts[0], /misma solicitud/)
+  assert.equal(first.alerts[0],'image_request_unresolved')
   assert.doesNotMatch(first.alerts[0], /Private gateway|html/)
   assert.equal(pointers.size,1)
 
   const getHistory = extract('getAllMessages',{query:async (sql,args)=>(await h.db.execute({sql,args})).rows},false,'lib/db-queries.ts')
   const history = await getHistory('u',1,50)
   const persisted = history.find(row => row.id === published.body.message_id)
-  assert.equal(history.length,51)
-  assert.deepEqual(history.slice(0,50).map(row=>row.content),Array.from({length:50},(_,i)=>'Previous message '+i))
+  assert.equal(history.length,50)
+  assert.deepEqual(history.slice(0,49).map(row=>row.content),Array.from({length:49},(_,i)=>'Previous message '+(i+6)))
   assert(persisted.content.includes(published.body.image_url))
   assert.equal((await getHistory('other',1,50)).length,0)
   assert.equal((await getHistory('u',1,100)).filter(row=>row.id===persisted.id).length,1)
 
   const reopened = view(storage,send,operation.requestId,history)
   await reopened.reopen()
-  assert.equal(pointers.size,0)
+  assert.deepEqual(JSON.parse(storage.getItem('s32:pending-image:'+JSON.stringify(['u',1])+':previous')),[])
   assert.equal(reopened.messages(),history)
   assert.equal(reopened.alerts.length,0)
   assert.deepEqual(requests.map(request=>request.url),['/api/generate-image','/api/image-operations/reconcile'])

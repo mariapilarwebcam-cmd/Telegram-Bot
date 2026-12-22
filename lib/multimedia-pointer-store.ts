@@ -1,5 +1,5 @@
 type Store=Pick<Storage,'getItem'|'setItem'|'removeItem'>
-type Archived={requestId:string;characterId:number;opportunity?:string;archivedAt?:number}
+type Archived={requestId:string;characterId:number;opportunity?:string;archivedAt?:number;nextPollAt?:number;pollFailures?:number}
 const pending=/^(?:s32:pending-image:|a33:pending-audio:)/
 const validTime=(value:unknown):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>0
 const positiveId=(value:unknown):number|undefined=>{
@@ -32,10 +32,13 @@ function strictArchive(value:unknown):Archived[]{
   const requestId=textValue(entry.requestId)
   const characterId=typeof entry.characterId==='number'&&Number.isSafeInteger(entry.characterId)&&entry.characterId>0?entry.characterId:undefined
   const archivedAt=entry.archivedAt===undefined?undefined:validTime(entry.archivedAt)?entry.archivedAt:undefined
+  const nextPollAt=entry.nextPollAt===undefined?undefined:validTime(entry.nextPollAt)?entry.nextPollAt:undefined
+  const pollFailures=entry.pollFailures===undefined?undefined:Number.isSafeInteger(entry.pollFailures)&&entry.pollFailures>=0&&entry.pollFailures<=8?entry.pollFailures:undefined
   if(!requestId||!characterId||entry.archivedAt!==undefined&&archivedAt===undefined||
+     entry.nextPollAt!==undefined&&nextPollAt===undefined||entry.pollFailures!==undefined&&pollFailures===undefined||
      entry.opportunity!==undefined&&!textValue(entry.opportunity)||seen.has(requestId))throw Error('invalid_media_archive')
   seen.add(requestId)
-  entries.push({requestId,characterId,...(entry.opportunity?{opportunity:entry.opportunity}:{}),...(archivedAt?{archivedAt}:{})})
+  entries.push({requestId,characterId,...(entry.opportunity?{opportunity:entry.opportunity}:{}),...(archivedAt?{archivedAt}:{}),...(nextPollAt?{nextPollAt}:{}),...(pollFailures!==undefined?{pollFailures}:{})})
  }
  return entries
 }
@@ -71,7 +74,9 @@ function tolerantArchiveEntry(value:unknown,scopeId?:number):Archived|undefined{
  const opportunities=[entry.opportunity,entry.commercial_opportunity_id,record(entry.body)?.commercial_opportunity_id].filter(value=>value!==undefined)
  if(opportunities.some(value=>!textValue(value)))return
  const opportunity=unique<string>(opportunities as string[]);if(opportunity===null)return
- return {requestId,characterId,...(opportunity?{opportunity}:{}),...(archivedAt?{archivedAt}:{})}
+ const nextPollAt=validTime(entry.nextPollAt)?entry.nextPollAt:undefined
+ const pollFailures=Number.isSafeInteger(entry.pollFailures)&&entry.pollFailures>=0&&entry.pollFailures<=8?entry.pollFailures:undefined
+ return {requestId,characterId,...(opportunity?{opportunity}:{}),archivedAt:archivedAt??Date.now(),...(nextPollAt?{nextPollAt}:{}),...(pollFailures!==undefined?{pollFailures}:{})}
 }
 function tolerantArchive(value:unknown,scopeId?:number):Archived[]{
  const inputs=Array.isArray(value)?value:record(value)?[value]:[]

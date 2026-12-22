@@ -513,7 +513,9 @@ async function bl12_POST(request: Request) {
     )
     const totalImagesSent = imgCountRow?.c || 0
 
-    const conversation = await (turboSelection&&!body?.commercial_opportunity_id?loadTurboVisualContext:loadMultimediaConversation)(db,tid,character_id,level.level,userHint,character.gender)
+    const conversation = turboSelection&&!body?.commercial_opportunity_id
+      ?await loadTurboVisualContext(db,tid,character_id,level.level,userHint,character.gender,userMsgCount)
+      :await loadMultimediaConversation(db,tid,character_id,level.level,userHint,character.gender)
     const visualMemory='memoryPresentation' in conversation?conversation as Awaited<ReturnType<typeof loadTurboVisualContext>>:undefined
     recent_messages = conversation.messages.map(m=>m.content)
     const conversationHint = conversation.messages.filter(m=>m.role==='user').at(-1)?.content??''
@@ -558,7 +560,7 @@ async function bl12_POST(request: Request) {
         const compositionInput = {photoStyle,semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope, characterKey: turboSelection.characterKey,
           profile: turboSelection.profile, gender: character.gender, level: level.level,
           outfitKey: character.equipped_outfit, outfitPrompt: outfit?.prompt_tag,
-          preferences, hint: userHint, mood:body?.commercial_opportunity_id?undefined:mood, conversationHint:body?.commercial_opportunity_id?undefined:conversationHint, contextTurns:body?.commercial_opportunity_id?undefined:conversation.messages, memoryPresentation:visualMemory?.memoryPresentation, memoryExclusions:visualMemory?.memoryExclusions, privacyScope:visualMemory?.privacyScope, maximumLevel, isFantasyPass, isGiftPhoto }
+          preferences, hint: userHint, mood:body?.commercial_opportunity_id?undefined:mood, conversationHint:body?.commercial_opportunity_id?undefined:conversationHint, contextTurns:body?.commercial_opportunity_id?undefined:conversation.messages, memoryPresentation:visualMemory?.memoryPresentation, memoryExclusions:visualMemory?.memoryExclusions, privacyScope:visualMemory?.privacyScope, maximumLevel, isFantasyPass, isGiftPhoto, visualProgress:visualMemory?.visualProgress }
         const baseline = composeTurboPrompt(compositionInput)
         turboComposition = recentPresentation.length ? composeTurboPrompt({...compositionInput,recentPresentation}) : baseline
         turboLookupKey = buildTurboPoolKey({...baseline,characterKey:turboSelection.characterKey,profile:turboSelection.profile,level:level.level})

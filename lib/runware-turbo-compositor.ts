@@ -17,6 +17,7 @@ export function composeTurboPrompt(input:Readonly<{
  resolvedClothing?:string;outfitKey?:string|null;outfitPrompt?:string|null;preferences?:readonly string[];hint?:string;isGiftPhoto?:boolean;isFantasyPass?:boolean;mood?:string;conversationHint?:string;maximumLevel?:number;
  semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;contextTurns?:readonly {role:string;content:string}[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;
  recentPresentation?:readonly Readonly<Record<string,string>>[];
+ visualProgress?:number;
 }>){
  const {characterKey,profile,gender,level}=input,prefix=turboTagPrefix(characterKey)
  if(!['female','male'].includes(gender)||!characterKey.startsWith(gender+'_'))throw Error('turbo_character_invalid')

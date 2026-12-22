@@ -428,39 +428,72 @@ async function readDurableAudioJSON(response: Response, limit: number, signal: A
   } finally { signal.removeEventListener('abort', abort); reader.releaseLock() }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { throw new Error('audio_provider_response_invalid') }
 }
+function retryAfterDelayMs(response:Response,now:number){
+ const header=response.headers.get('retry-after')?.trim()
+ if(!header)return undefined
+ if(/^[0-9]+(?:\.[0-9]+)?$/.test(header)){const seconds=Number(header);return Number.isFinite(seconds)&&seconds>=0?Math.ceil(seconds*1000):undefined}
+ const at=Date.parse(header)
+ return Number.isFinite(at)&&new Date(at).toUTCString()===header?Math.max(0,at-now):undefined
+}
+function pauseForProviderRetry(ms:number,signal:AbortSignal){
+ return new Promise<void>((resolve,reject)=>{
+  if(signal.aborted)return reject(new Error('audio_provider_deadline_exceeded'))
+  const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve()},ms)
+  const abort=()=>{clearTimeout(timer);reject(new Error('audio_provider_deadline_exceeded'))}
+  signal.addEventListener('abort',abort,{once:true})
+ })
+}
 async function durableAudioRequest(phase: 'phrase' | 'tts', payload: unknown, signal: AbortSignal | undefined, options: DurableAudioProviderOptions): Promise<any> {
   assertDurableAudioOptions(options)
   assertDurableAudioProvidersReady(phase)
   const controller = new AbortController()
   const abort = () => controller.abort()
-  const duration = Math.min(phase === 'phrase' ? 25000 : 30000, (options.deadlineAt ?? Infinity) - Date.now())
+  const startedAt=Date.now()
+  const duration = Math.min(phase === 'phrase' ? 25000 : 30000, (options.deadlineAt ?? Infinity) - startedAt)
   if (signal?.aborted || duration <= 0) throw new Error('audio_provider_deadline_exceeded')
   const body = JSON.stringify(payload)
   if (typeof body !== 'string' || Buffer.byteLength(body) > 131072) throw new Error('audio_provider_invalid_input')
   signal?.addEventListener('abort', abort, { once: true })
   const timer = setTimeout(abort, duration)
   try {
-    // attemptId + phase are local correlation only: neither provider promises idempotency.
-    const response = await fetch(phase === 'phrase' ? 'https://openrouter.ai/api/v1/chat/completions'
-      : 'https://api.deepinfra.com/v1/inference/ResembleAI/chatterbox-multilingual', {
-      method: 'POST', signal: controller.signal, redirect: 'error', cache: 'no-store',
-      headers: { Authorization: 'Bearer ' + process.env[phase === 'phrase' ? 'OPENROUTER_API_KEY' : 'DEEPINFRA_TOKEN'],
-        'Content-Type': 'application/json', ...(phase === 'phrase' ? {
-          'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://vercel.app', 'X-Title': 'Taboo Realm',
-        } : {}) }, body,
-    })
-    controller.signal.throwIfAborted()
-    if (!response.ok) {
-      try { console.warn('[audio-provider-http]', { phase, status: response.status }) } catch { /* Keep the provider outcome intact. */ }
-      await response.body?.cancel()
-      throw new Error('audio_' + phase + '_provider_failed')
+    let phraseAttempts=0
+    for(;;){
+      controller.signal.throwIfAborted()
+      phraseAttempts++
+      // attemptId + phase are local correlation only: neither provider promises idempotency.
+      const response = await fetch(phase === 'phrase' ? 'https://openrouter.ai/api/v1/chat/completions'
+        : 'https://api.deepinfra.com/v1/inference/ResembleAI/chatterbox-multilingual', {
+        method: 'POST', signal: controller.signal, redirect: 'error', cache: 'no-store',
+        headers: { Authorization: 'Bearer ' + process.env[phase === 'phrase' ? 'OPENROUTER_API_KEY' : 'DEEPINFRA_TOKEN'],
+          'Content-Type': 'application/json', ...(phase === 'phrase' ? {
+            'HTTP-Referer': process.env.NEXT_PUBLIC_APP_URL || 'https://vercel.app', 'X-Title': 'Taboo Realm',
+          } : {}) }, body,
+      })
+      controller.signal.throwIfAborted()
+      if (!response.ok) {
+        const waitMs=response.status===429&&phase==='phrase'&&phraseAttempts===1?retryAfterDelayMs(response,Date.now()):undefined
+        const elapsed=Math.max(0,Date.now()-startedAt)
+        const remaining=Math.min(25000,duration)-elapsed
+        // One bounded retry only before any ambiguous TTS outcome. It must fit
+        // inside the original cumulative phrase window with time to execute.
+        if(waitMs!==undefined&&waitMs>=0&&waitMs+1000<=remaining&&!controller.signal.aborted){
+          try{console.warn('[audio-provider-retry]',{phase,ordinal:phraseAttempts+1,status:429,waitMs})}catch{}
+          await response.body?.cancel()
+          await pauseForProviderRetry(waitMs,controller.signal)
+          if(Date.now()+1000<=startedAt+duration)continue
+          throw new Error('audio_phrase_provider_failed')
+        }
+        try { console.warn('[audio-provider-http]', { phase, status: response.status }) } catch { /* Keep the provider outcome intact. */ }
+        await response.body?.cancel()
+        throw new Error('audio_' + phase + '_provider_failed')
+      }
+      const data = await readDurableAudioJSON(response, phase === 'phrase' ? 65536 : 12 * 1024 * 1024, controller.signal)
+      if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('audio_provider_response_invalid')
+      if ((data.error !== undefined && data.error !== null) || (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length))) {
+        throw new Error('audio_' + phase + '_provider_failed')
+      }
+      return data
     }
-    const data = await readDurableAudioJSON(response, phase === 'phrase' ? 65536 : 12 * 1024 * 1024, controller.signal)
-    if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('audio_provider_response_invalid')
-    if ((data.error !== undefined && data.error !== null) || (data.errors !== undefined && (!Array.isArray(data.errors) || data.errors.length))) {
-      throw new Error('audio_' + phase + '_provider_failed')
-    }
-    return data
   } catch (error) {
     if (controller.signal.aborted) throw new Error('audio_provider_deadline_exceeded')
     if (error instanceof Error && ['audio_provider_response_too_large', 'audio_provider_response_invalid',

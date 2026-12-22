@@ -1,3 +1,11 @@
+## Ajuste final de iluminación nocturna
+
+Tras la revisión independiente de A–E se recuperó la alternancia original de iluminación nocturna del nivel 1 cuando hay imágenes previas. Se conservan la luz indicada expresamente y los demás niveles. Pasó la prueba visual focalizada en el compositor. El candidato queda preparado para commit y a la espera de autorización de publicación.
+
+# Candidato integrado A-E para revisi?n
+
+La base publicada de esta integraci?n es 751fe7a967ab9f420f18e96e94e03c7b0b662a5e. Los bloques A?D se integraron desde dos extracciones verificadas del paquete de calidad. E recupera la ventana reciente de mensajes y conserva las referencias multimedia adquiridas en el historial, con la apertura inmersiva original. Los ensayos focalizados de A?E, derechos, recuperaci?n, TypeScript y build local finalizaron correctamente. La entrega del Escritorio re?ne el ?rbol, el diff y las pruebas. Restan la revisi?n independiente y una verificaci?n de reapertura real desde dos sesiones de Telegram, con autorizaci?n previa. Turso, R2, los saldos y el repositorio original siguieron intactos. La compensaci?n hist?rica autorizada permanece pendiente de su procedimiento espec?fico.
+
 ## Incidencia P0 multimedia
 
 Sobre `9a70bdbea3f9ce743e52ed251407fbc022230c88`, BaseTen reprodujo el rechazo de preparación con la instantánea real del audio 23 de Maya. El parser v3 separa ahora las acotaciones delimitadas antes de validar la frase. La foto nueva se admite dejando la histórica en su reconciliación independiente. El lector de regalos reconoce el esquema oficial ya instalado y se verificó en solo lectura. Las restituciones previas de audio están acreditadas. Sigue pendiente el abono autorizado de 40 gemas de la operación 19, asiento 392, por el operador autenticado. La preparación real del bloque costó USD 0,00016575. Quedan la revisión independiente y la validación final en Telegram. [Evidencia, archivos y pruebas](docs/redesign/P0_MULTIMEDIA_RECOVERY.md#p0-posterior-al-despliegue-9a70bdb)

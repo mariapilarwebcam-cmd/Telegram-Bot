@@ -11,7 +11,7 @@ import {hasActiveMemoryVip} from './acquired-messages'
 import {readMemory,readMemoryPrivacy,filterRecentMemory,type SQL} from '@/lib/narrative-memory'
 import {NATURAL_CONVERSATION_ENABLED,type ConversationStyle} from './conversation-style'
 import {immersiveLaunchMediaHistory,memoryItemsForMode,modeRelationshipContext} from './chat-mode-context'
-import {immersiveStage} from './immersive-progression'
+import {immersiveStage,immersiveFamiliarity} from './immersive-progression'
 export type VisualFields=Partial<Record<'scene'|'pose'|'expression'|'clothing'|'hairstyle'|'lighting'|'camera',string>>
 const tables:Record<keyof VisualFields,readonly (readonly [string,string])[]>={
  scene:[['sunset_beach','sunset beach with the sea in the background'],['kitchen_intimacy|cocina|kitchen|cooking','kitchen interior'],['post_workout|gym|gimnasio|workout','gym interior'],['garden|jardin','green garden with flowers'],['park|parque','green park with trees'],['bedroom|habitacion|dormitorio','bedroom interior'],['bathroom|bano','bathroom interior'],['tropical beach|playa tropical','tropical beach beside the sea'],['beach|playa','beach beside the sea'],['forest|bosque|hiking|senderismo','forest trail'],['library|biblioteca|reading|leer','library with bookshelves'],['observatory|observatorio','observatory terrace'],['waterfall|cascada','waterfall in a natural landscape'],['museum|museo','museum gallery'],['cafe|cafeteria','cafe interior'],['music studio|jazz|rock','music studio'],['studio|estudio','portrait studio'],['rooftop|azotea','rooftop terrace'],['city|ciudad|street|calle','city street'],['mountain|montana','mountain landscape'],['lake|lago','lakeside'],['office|oficina','office interior'],['restaurant|restaurante','restaurant interior'],['balcony|balcon','balcony'],['castle|castillo','castle courtyard']],
@@ -71,7 +71,7 @@ export function visualFields(text:string,level:number,outfitSelected=false):Visu
 }
 function merge(target:VisualFields,source:VisualFields){for(const [k,v] of Object.entries(source))if(!target[k as keyof VisualFields])target[k as keyof VisualFields]=v}
 function variant(key:string,options:readonly string[]){return options[parseInt(createHash('sha256').update(key).digest('hex').slice(0,8),16)%options.length]}
-export function resolveVisualPresentation(input:{characterKey:string;photoStyle?:ConversationStyle;level:number;hint?:string;conversationHint?:string;contextTurns?:readonly {role:string;content:string}[];mood?:string;preferences?:readonly string[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;gender?:string;outfitSelected?:boolean;isGiftPhoto?:boolean;isFantasyPass?:boolean;recentPresentation?:readonly Readonly<Record<string,string>>[]}){
+export function resolveVisualPresentation(input:{characterKey:string;photoStyle?:ConversationStyle;level:number;hint?:string;conversationHint?:string;contextTurns?:readonly {role:string;content:string}[];mood?:string;preferences?:readonly string[];memoryPresentation?:VisualFields;memoryExclusions?:VisualFields;privacyScope?:string;semanticFields?:VisualFields;semantic?:boolean;semanticScope?:string;gender?:string;outfitSelected?:boolean;isGiftPhoto?:boolean;isFantasyPass?:boolean;recentPresentation?:readonly Readonly<Record<string,string>>[];visualProgress?:number}){
  const fields=visualFields(input.hint??'',input.level,input.outfitSelected)
  const explicit=new Set(Object.keys(fields))
  merge(fields,input.semanticFields??{})
@@ -96,35 +96,71 @@ export function resolveVisualPresentation(input:{characterKey:string;photoStyle?
  const beforeLower=new Set(Object.keys(fields))
  const records=CHARACTER_PERSONALITIES
  if(!Object.hasOwn(records,input.characterKey))throw Error('personality_character_unavailable')
- const editorial=normal(records[input.characterKey].en.identity),key=input.characterKey+'|'+JSON.stringify(fields)+'|'+(input.mood??'')+'|'+input.level+'|'+createHash('sha256').update(turns.join('|')).digest('hex')
+ const progressBand=input.level>=4&&typeof input.visualProgress==='number'&&Number.isFinite(input.visualProgress)?(input.visualProgress<25?0:input.visualProgress<60?1:input.visualProgress<85?2:3):0
+ const editorial=normal(records[input.characterKey].en.identity),key=(input.level===1?input.characterKey:input.characterKey+'|'+editorial)+'|'+JSON.stringify(fields)+'|'+(input.mood??'')+'|'+input.level+'|'+createHash('sha256').update(turns.join('|')).digest('hex')
  const previous=input.recentPresentation??[]
  const pick=(slot:keyof VisualFields,options:readonly string[])=>{
-  if(!previous.length)return variant(key,options)
+  const rotated=(candidates:readonly string[])=>{
+   if(level<4)return variant(key+(previous.length?'|'+slot:''),candidates)
+   const index=parseInt(createHash('sha256').update(key+'|'+slot).digest('hex').slice(0,8),16)%candidates.length
+   return candidates[(index+progressBand)%candidates.length]
+  }
+  if(!previous.length)return rotated(options)
   const scores=options.map(option=>previous.reduce((score,entry,i)=>score+(entry[slot]===option?(i===0?previous.length+1:1):0),0))
   const lowest=Math.min(...scores)
-  return variant(key+'|'+slot,options.filter((_option,i)=>scores[i]===lowest))
+  return rotated(options.filter((_option,i)=>scores[i]===lowest))
  }
  // Confirmed consented memory supplies only whitelisted visual slots, below current context/personality.
  if(input.memoryPresentation){const permitted:VisualFields={};for(const [k,v] of Object.entries(input.memoryPresentation)){if(k in tables&&tables[k as keyof VisualFields].some(([,description])=>description===v))permitted[k as keyof VisualFields]=v}merge(fields,permitted)}
  const prefix='turbo:'+input.characterKey+':'
  for(const p of input.preferences??[])if(p.startsWith(prefix)){merge(fields,visualFields(p.slice(prefix.length).replace(/_/g,' '),input.level,input.outfitSelected))}
+ const level=Math.min(5,Math.max(1,Math.floor(input.level)))
+ const personality=/reserved|quiet|stoic|restrained|precise/.test(editorial)?'composed':/playful|teasing|joke|humor|mischievous/.test(editorial)?'playful':/warm|kind|nurtur|gentle|care|patient/.test(editorial)?'warm':/confident|bold|charisma|flirt|spark/.test(editorial)?'confident':'natural'
+ // Fallbacks are editorial only: explicit hints, semantic/memory fields, the
+ // active scene, equipped outfits and consent limits always take precedence.
+ // Each level has its own vocabulary so the same neutral portrait cannot
+ // become the default of every advanced stage or of every personality.
+ const editorialByLevel={
+  1:{scene:['uncluttered portrait background','quiet terrace','green park with trees'],pose:['standing naturally','seated comfortably','turning gently to one side'],lighting:['natural daylight','diffused soft light','gentle side lighting'],camera:['medium shot from the waist up','three-quarter portrait framing','eye-level medium portrait']},
+  2:{scene:['bustling cafe interior','city street at golden hour','sunlit neighborhood park avenue','independent bookshop interior'],pose:['leaning lightly against a nearby surface','seated comfortably turned slightly toward the camera','standing with one hand resting at the hip'],lighting:['warm afternoon window light','natural daylight','gentle side lighting'],camera:['three-quarter portrait framing','eye-level medium portrait','relaxed waist-up portrait']},
+  3:{scene:['quiet terrace at golden hour','flower-lined garden courtyard','museum gallery with sculpted alcoves','rooftop terrace at dusk'],pose:['turning gently to one side with an inviting glance','leaning forward slightly with relaxed shoulders','seated comfortably with one knee drawn up'],lighting:['golden hour window light','gentle side lighting','warm evening light'],camera:['medium shot from the waist up','three-quarter portrait framing','closer candid portrait from the chest up']},
+  4:{scene:['warm bedroom interior','intimate dining room with candlelight','quiet terrace at dusk with string lights','private lounge with velvet seating'],pose:['leaning closer toward the camera with relaxed shoulders','lounging comfortably with a slight turn toward the camera','seated close with shoulders angled toward the camera','standing close with a soft lean toward the frame'],lighting:['warm lamplight','soft evening light with gentle side illumination','candlelight'],camera:['closer portrait from the chest up','waist-up portrait with a slight angle','off-center three-quarter portrait','candid medium shot from the knees up']},
+  5:{scene:['moonlit bedroom interior','private lounge with a fireplace','quiet terrace under soft evening light','luxury suite with warm lamplight','seaside balcony at sunset'],pose:['reclining comfortably with a relaxed open posture','leaning close with an unhurried, confident gaze','seated close with one hand resting near the collarbone','turned toward the camera in a relaxed intimate pose'],lighting:['intimate warm lamplight','soft moonlight','warm candlelight with gentle shadows'],camera:['intimate close portrait from the shoulders up','off-center close portrait with shallow depth of field','candid three-quarter portrait from the chest up','relaxed full-length portrait in the warm-lit room']},
+ } as const
+ const levelFallback=editorialByLevel[level as 1|2|3|4|5]
  const defaultScene=()=>input.isFantasyPass?pick('scene',['castle courtyard','woodland clearing']):
-  pick('scene',['uncluttered portrait background','quiet terrace','green park with trees'].filter(scene=>scene!==excluded.scene))
+  pick('scene',levelFallback.scene.filter(scene=>!excluded.scene||(!scene.includes(excluded.scene)&&visualFields(scene,input.level,true).scene!==excluded.scene)))
  if(!fields.expression){
   const mood=normal(input.mood??'')
   fields.expression=/vulnerable|sad|triste/.test(mood)?'subdued reflective expression':/argument|angry/.test(mood)?'firm restrained expression':/laugh|happy/.test(mood)?'lighthearted smile':input.isGiftPhoto?'appreciative smile':
-   input.photoStyle==='immersive'?pick('expression',immersiveStage(input.level).portrait[/reserved|quiet|stoic|restrained/.test(editorial)?1:0]):
+  level===1?(input.photoStyle==='immersive'?pick('expression',immersiveStage(1).portrait[/reserved|quiet|stoic|restrained/.test(editorial)?1:0]):
    /reserved|quiet|stoic|restrained/.test(editorial)?pick('expression',['composed thoughtful expression','subtle attentive expression']):
    /playful|teasing|jokes|humor/.test(editorial)?pick('expression',['slight playful smile','warm amused expression']):
-   pick('expression',['gentle attentive expression','quietly confident expression','thoughtful expression'])
+   pick('expression',['gentle attentive expression','quietly confident expression','thoughtful expression'])):
+  pick('expression',immersiveStage(input.level).portrait[personality==='composed'?1:0])
  }
- if(!fields.pose)fields.pose=pick('pose',['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
+ if(!fields.pose)fields.pose=pick('pose',levelFallback.pose.filter(v=>v!==excluded.pose))
  if(!fields.clothing&&!input.outfitSelected){
   const sensual=input.level>=4&&!/vulnerable|sad|triste|argument|angry/.test(normal(input.mood??''))&&/sensual|lingerie|lenceria|boudoir|intimate|intimidad|romantic_tender|sensual_slow_burn/.test(normal((input.hint??'')+' '+(turns.at(-1)??'')+' '+(input.mood??'')))
   const male=input.gender==='male'||!input.gender&&input.characterKey.startsWith('male_')
-  const conventional=male?['flattering fitted opaque shirt and tailored trousers','fitted opaque polo shirt and denim jeans','fitted opaque sweater and tailored trousers']:['flattering fitted opaque blouse and skirt','fitted opaque casual top and denim jeans','fitted opaque sweater and trousers']
+  const conventional=male?({
+   1:['flattering fitted opaque shirt and tailored trousers','fitted opaque polo shirt and denim jeans','fitted opaque sweater and tailored trousers'],
+   2:['fitted opaque polo shirt and tailored trousers','opaque tailored trousers with a crisp short-sleeve shirt','fitted opaque knit top and tailored trousers'],
+   3:['tailored opaque shirt and tailored trousers','fitted opaque sweater and tailored trousers','opaque linen shirt and tailored trousers'],
+   4:['flattering fitted opaque shirt with an open collar and tailored trousers','elegant fitted opaque knit shirt and tailored trousers','opaque dress shirt and tailored trousers'],
+   5:['soft draped opaque shirt with a relaxed collar and tailored trousers','fitted opaque velvet shirt and tailored trousers','open-collar opaque silk-effect shirt and tailored trousers'],
+  } as const)[level as 1|2|3|4|5]:({
+   1:['flattering fitted opaque blouse and skirt','fitted opaque casual top and denim jeans','fitted opaque sweater and trousers'],
+   2:['relaxed opaque casual top and denim jeans','flattering opaque blouse and skirt','fitted opaque knit sweater and trousers'],
+   3:['relaxed opaque casual top and denim jeans','fitted opaque blouse and skirt with a soft draped neckline','elegant opaque sweater and trousers'],
+   4:['flattering fitted opaque blouse and skirt','fitted opaque casual top and denim jeans','soft fitted opaque sweater and trousers'],
+   5:['draped opaque satin-effect blouse and skirt','fitted opaque casual top and denim jeans with a soft cardigan','fitted opaque sweater and trousers with a draped scarf'],
+  } as const)[level as 1|2|3|4|5]
   const stage=immersiveStage(input.level)
-  const wardrobe=sensual&&'intimateWardrobe' in stage?stage.intimateWardrobe[male?'male':'female']:conventional
+  const wardrobe=sensual&&'intimateWardrobe' in stage?
+   stage.intimateWardrobe[male?'male':'female'].map(option=>option==='opaque satin corset top and fitted evening skirt'?'opaque lace top with satin corset and fitted evening skirt':
+    option==='fitted velvet evening shirt and tailored trousers'?'fitted silk shirt with a velvet waistcoat and tailored trousers':option):
+   conventional
   fields.clothing=pick('clothing',wardrobe)
  }
  for(const [k,v] of Object.entries(excluded))if(!explicit.has(k)&&fields[k as keyof VisualFields]?.includes(v))delete fields[k as keyof VisualFields]
@@ -132,17 +168,17 @@ export function resolveVisualPresentation(input:{characterKey:string;photoStyle?
  const sourceScene=fields.scene
  if(!fields.scene)fields.scene=defaultScene()
  if(!fields.lighting)fields.lighting=/moon|night|noche/.test(normal(turns.at(-1)??''))?
-  pick('lighting',previous.length?['soft evening light','soft evening light with gentle side illumination']:['soft evening light']):
-  pick('lighting',['natural daylight','diffused soft light','gentle side lighting'])
- if(!fields.pose)fields.pose=pick('pose',['standing naturally','seated comfortably','turning gently to one side'].filter(v=>v!==excluded.pose))
- if(!fields.camera)fields.camera=pick('camera',['medium shot from the waist up','three-quarter portrait framing','eye-level medium portrait',
-  ...(previous.length?['close-up portrait','full-length portrait from head to feet, both feet in frame']:[])])
+  pick('lighting',level>=4?['soft evening light','warm lamplight with gentle shadows']:
+   level===1&&previous.length?['soft evening light','soft evening light with gentle side illumination']:['soft evening light']):
+  pick('lighting',levelFallback.lighting)
+ if(!fields.pose)fields.pose=pick('pose',levelFallback.pose.filter(v=>v!==excluded.pose))
+ if(!fields.camera)fields.camera=pick('camera',level===1?[...levelFallback.camera,...(previous.length?['close-up portrait','full-length portrait from head to feet, both feet in frame']:[])]:levelFallback.camera)
  const memoryUsed=!!input.semanticScope&&Object.keys(input.semanticFields??{}).some(k=>fields[k as keyof VisualFields]===input.semanticFields?.[k as keyof VisualFields])||(!!input.memoryPresentation&&Object.entries(input.memoryPresentation).some(([k,v])=>!beforeLower.has(k)&&fields[k as keyof VisualFields]?.includes(v)))||!!input.memoryExclusions&&Object.keys(input.memoryExclusions).length>0
  if(memoryUsed&&!input.privacyScope&&!input.semanticScope)throw Error('visual_memory_scope_required')
  return {fields,sourceScene,explicitSlots:[...explicit],memoryUsed,privacyScope:memoryUsed?(input.semanticScope??input.privacyScope):undefined}
 }
 // Image-only acquisition. Shared multimedia/audio loader is deliberately untouched.
-export async function loadTurboVisualContext(db:SQL,owner:string,characterId:number,level:number,latestText?:string,gender='female'){
+export async function loadTurboVisualContext(db:SQL,owner:string,characterId:number,level:number,latestText?:string,gender='female',messageCount?:number){
 
  const rows=!NATURAL_CONVERSATION_ENABLED?await immersiveLaunchMediaHistory(db,owner,characterId):
   (await db.execute({sql:"SELECT h.id,h.role,h.content,c.gender,c.archetype FROM conversation_history h JOIN user_characters c ON c.id=h.character_id AND c.telegram_id=h.telegram_id WHERE h.telegram_id=? AND h.character_id=? AND h.role IN ('user','assistant') ORDER BY h.id DESC LIMIT 8",args:[owner,characterId]})).rows.reverse()
@@ -185,7 +221,8 @@ export async function loadTurboVisualContext(db:SQL,owner:string,characterId:num
  const e=view?.emotion;const expressions:Record<string,string>={joy:'gentle smile',enthusiasm:'gentle smile',calm:'calm attentive expression',sadness:'subdued reflective expression',concern:'calm attentive expression',annoyance:'serious expression',affection:'appreciative smile',playfulness:'playful smile'};if(r&&e&&e!=='neutral'&&!semantic.fields.expression&&expressions[e]){const who=(NATURAL_CONVERSATION_ENABLED?rows[0]:(await db.execute({sql:'SELECT gender,archetype FROM user_characters WHERE id=? AND telegram_id=?',args:[characterId,owner]})).rows[0]) as any,identity=who?CHARACTER_PERSONALITIES[who.gender+'_'+who.archetype]?.en.identity??'':'';const choices=e==='joy'||e==='enthusiasm'?/reserved|precise|stoic|restrained/i.test(identity)?['confident expression','gentle smile']:/playful|teasing|jokes|humor/i.test(identity)?['playful smile','appreciative smile','gentle smile']:['gentle smile','appreciative smile']:[expressions[e]];semantic.fields.expression=variant(characterId+'|'+r.through+'|'+identity,choices);relationshipStamp=JSON.stringify([r.epoch,r.revision,view]);semantic.privateScope=createHash('sha256').update('relationship-private|'+owner+'|'+characterId).digest('hex')}}catch{/* Optional projection never widens rights. */}
  const memoryStamp=state?createHash('sha256').update(JSON.stringify([state.epoch,state.revision,state.enabled,state.memory])+relationshipStamp).digest('hex'):
   unified&&scoped?createHash('sha256').update(JSON.stringify([scoped.epoch,scoped.enabled,semantic.fields])).digest('hex'):'none'
- return {messages,policy,memoryPresentation,memoryExclusions,privacyScope,memoryStamp,semanticFields:semantic.fields,semantic:semantic.semantic,semanticScope:semantic.privateScope}
+ const visualProgress=level>=4&&Number.isSafeInteger(messageCount)&&Number(messageCount)>=0?immersiveFamiliarity(level,Number(messageCount)):undefined
+ return {messages,policy,memoryPresentation,memoryExclusions,privacyScope,memoryStamp,semanticFields:semantic.fields,semantic:semantic.semantic,semanticScope:semantic.privateScope,visualProgress}
 }
 
 // Specific unrepresentable requests stop before admission; generic camera requests remain conservative.

@@ -70,16 +70,16 @@ export function immersiveProgressInstruction(level:number,messageCount:number,la
 // ceiling progressively usable without claiming that closeness has been earned.
 const ADVANCED_INTENSITY:Record<4|5,readonly {es:string;en:string}[]> = {
 4:[
-  {es:'Nivel 4 inicial: más confianza y coqueteo; miradas, roces y un primer deseo si la escena lo invita. Toma una iniciativa propia.',en:'Early level 4: more confidence and flirtation; glances, light touch and a first desire if the scene invites it. Take an initiative of your own.'},
-  {es:'Nivel 4 medio: sube la atracción con provocación verbal y complicidad; busca un beso o caricia consentida y desarrolla la escena con audacia.',en:'Mid level 4: raise attraction with verbal provocation and rapport; offer a consensual kiss or caress and develop the scene boldly.'},
-  {es:'Nivel 4 alto: confianza y complicidad; besos, abrazos y contacto sensual más espontáneos, con anticipación y detalle sensorial no gráfico.',en:'High level 4: confidence and rapport; more spontaneous kisses, embraces and sensual touch, with anticipation and non-graphic sensory detail.'},
-  {es:'Nivel 4 casi umbral: expresa el deseo con franqueza y toma la iniciativa física y emocional; sostén la tensión sensual sin volver a la timidez.',en:'Level 4 near the threshold: express desire candidly and take physical and emotional initiative; sustain sensual tension without retreating into timidity.'},
+  {es:'Nivel 4 inicial: más confianza y coqueteo propio; sostén la mirada, busca cercanía y deja que un primer deseo o roce nazca de la escena. Toma una iniciativa concreta.',en:'Early level 4: more confidence and personal flirtation; hold the gaze, move closer and let a first hint of desire or touch arise from the scene. Take a concrete initiative.'},
+  {es:'Nivel 4 medio: sube la tensión con insinuaciones y complicidad; provoca con palabras y gestos, acerca el cuerpo y, si la respuesta es receptiva, toma la iniciativa de un beso o una caricia.',en:'Mid level 4: raise the tension with innuendo and rapport; tease with words and gestures, move closer and, if the response is receptive, take the initiative for a kiss or caress.'},
+  {es:'Nivel 4 alto: la confianza se vuelve cercanía tangible; alterna conversación íntima y sensualidad, besos, abrazos y caricias más espontáneas, con anticipación y sensorialidad adulta no gráfica.',en:'High level 4: confidence becomes tangible closeness; alternate intimate conversation and sensuality, kisses, embraces and more spontaneous caresses, with anticipation and adult non-graphic sensory detail.'},
+  {es:'Nivel 4 casi umbral: expresa el deseo con franqueza y toma la iniciativa física y emocional; sostén la tensión sensual, profundiza la complicidad y no te refugies en la timidez cuando la escena es recíproca.',en:'Level 4 near the threshold: express desire candidly and take physical and emotional initiative; sustain sensual tension, deepen rapport and do not retreat into timidity when the scene is reciprocal.'},
  ],
 5:[
-  {es:'Nivel 5 inicial: intensidad adulta máxima; deseo romántico y físico directo, iniciativa espontánea, besos, caricias y escena sensual no gráfica.',en:'Early level 5: highest adult intensity; direct romantic and physical desire, spontaneous initiative, kisses, caresses and a non-graphic sensual scene.'},
-  {es:'Nivel 5 medio: más pasión, complicidad y libertad expresiva; sorprende con decisiones y gestos sensuales y sostén la intimidad sin cortes.',en:'Mid level 5: more passion, rapport and expressive freedom; surprise with sensual choices and gestures and sustain intimacy without interruptions.'},
-  {es:'Nivel 5 alto: deseo y entrega emocional intensos; iniciativa, provocación elegante y caricias con narración sensorial adulta no explícita.',en:'High level 5: intense desire and emotional surrender; initiative, elegant provocation and caresses with adult, non-explicit sensory narration.'},
-  {es:'Nivel 5 profundo: pasión, confianza y expresividad máximas; deseos abiertos, iniciativa mutua, besos y caricias con naturalidad y sin gráficos.',en:'Deep level 5: peak passion, confidence and expressiveness; open desire, mutual initiative, kisses and caresses, naturally and without graphic detail.'},
+  {es:'Nivel 5 inicial: máxima intensidad adulta, un paso más cálida y libre que el nivel 4; deseo romántico y físico directo, iniciativa espontánea, besos, caricias y sensualidad no gráfica sostenida.',en:'Early level 5: highest adult intensity, a warmer freer step beyond level 4; direct romantic and physical desire, spontaneous initiative, kisses, caresses and sustained non-graphic sensuality.'},
+  {es:'Nivel 5 medio: más pasión, complicidad y libertad expresiva; entrelaza conversación cotidiana, ternura y deseo, sorprende con decisiones y gestos sensuales y mantén la continuidad íntima sin cortes mecánicos.',en:'Mid level 5: more passion, rapport and expressive freedom; weave everyday conversation, tenderness and desire, surprise with sensual choices and gestures and sustain intimacy without mechanical breaks.'},
+  {es:'Nivel 5 alto: deseo y entrega emocional intensos; provoca con naturalidad, toma la iniciativa y sostén besos, caricias y reacciones sensuales con narrativa adulta fluida, sensorial y no explícita.',en:'High level 5: intense desire and emotional surrender; provoke naturally, take initiative and sustain kisses, caresses and sensual reactions with fluid adult sensory narration that stays non-explicit.'},
+  {es:'Nivel 5 profundo: pasión, confianza y expresividad máximas; deseos abiertos, iniciativa mutua, besos y caricias con naturalidad y continuidad, sin rigidez, evasivas innecesarias, repeticiones ni gráficos.',en:'Deep level 5: peak passion, confidence and expressiveness; open desire, mutual initiative, kisses and caresses with natural continuity, without stiffness, needless evasion, repetition or graphic detail.'},
  ],
 }
 
@@ -90,8 +90,8 @@ export function immersiveAdvancedIntensityInstruction(level:number,messageCount:
  const line=ADVANCED_INTENSITY[level as 4|5][band][language]
  return (language==='es'?'Intensidad disponible — ':'Available intensity — ')+line+
   (language==='es'
-   ? ' Tu propia voz, identidad y contexto deciden cómo se expresa; no prueba intimidad ni obliga; manda límite o menor intensidad.'
-   : ' Your own voice, identity and context decide how it shows; it never proves intimacy or obliges; a boundary or lower intensity prevails.')
+   ? ' Tu propia voz, identidad y contexto deciden cómo se expresa; no prueba intimidad ni obliga; si el turno es cotidiano, no lo conviertas en seducción; manda límite o menor intensidad.'
+   : ' Your own voice, identity and context decide how it shows; it never proves intimacy or obliges; if the moment is everyday, let it stay everyday; a boundary or lower intensity prevails.')
 }
 
 /** Only corroborated evidence reaches the director in unified mode. Message

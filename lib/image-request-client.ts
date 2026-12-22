@@ -50,7 +50,9 @@ function multimediaFailureMessage(kind:'image'|'audio',data:OperationError|null,
 
 const pendingKey=(scope:string,audio:boolean)=>(audio?'a33:pending-audio:':'s32:pending-image:')+scope
 const archiveKey=(scope:string,audio:boolean)=>pendingKey(scope,audio)+':previous'
-type Archived = { requestId:string; characterId:number; opportunity?:string; archivedAt?:number }
+type Archived = { requestId:string; characterId:number; opportunity?:string; archivedAt?:number; nextPollAt?:number; pollFailures?:number }
+const ARCHIVED_BACKOFF_MS=[30_000,60_000,120_000,300_000] as const
+const ARCHIVED_CONFLICT_STOP=8_640_000_000_000_000
 const readArchive=(store:Store,key:string):Archived[]=>JSON.parse(store.getItem(key)??'[]')
 function archiveRequest(store:Store,scope:string,audio:boolean,item:Pending){
   const key=archiveKey(scope,audio)
@@ -59,18 +61,20 @@ function archiveRequest(store:Store,scope:string,audio:boolean,item:Pending){
     const characterId=Number(item.body.character_id)
     if(!Number.isSafeInteger(characterId)||characterId<1)throw Error('media_character_invalid')
     const opportunity=typeof item.body.commercial_opportunity_id==='string'?item.body.commercial_opportunity_id:undefined
-    store.setItem(key,JSON.stringify([...entries,{requestId:item.requestId,characterId,opportunity,archivedAt:Date.now()}]))
+    store.setItem(key,JSON.stringify([...entries,{requestId:item.requestId,characterId,opportunity,archivedAt:Date.now(),pollFailures:0}]))
   }
   const current=store.getItem(pendingKey(scope,audio))
   if(current&&JSON.parse(current).requestId===item.requestId)store.removeItem(pendingKey(scope,audio))
 }
 
-export async function reconcileArchivedMedia(input:{scope:string;audio:boolean;send:Send;storage:Store;onOutcome:(data:any,ok:boolean)=>void;signal?:AbortSignal;acceptsImageReference?:(reference:string)=>boolean}){
+export async function reconcileArchivedMedia(input:{scope:string;audio:boolean;send:Send;storage:Store;onOutcome:(data:any,ok:boolean)=>void;signal?:AbortSignal;acceptsImageReference?:(reference:string)=>boolean;force?:boolean}){
   const key=archiveKey(input.scope,input.audio), lock=key+':reconcile'
   if(active.has(lock))return
   active.add(lock)
   try{
-    for(const item of readArchive(input.storage,key).slice(0,2)){
+    const now=Date.now()
+    const due=readArchive(input.storage,key).filter(item=>input.force===true||!(typeof item.nextPollAt==='number'&&item.nextPollAt>now))
+    for(const item of due.slice(0,2)){
       if(input.signal?.aborted)break
       let response:Response|undefined,data:any
       try{
@@ -85,9 +89,13 @@ export async function reconcileArchivedMedia(input:{scope:string;audio:boolean;s
         isResult(data,input.acceptsImageReference??(value=>value.length>0))
       const published=response?.status===200&&Number.isSafeInteger(data?.message_id)&&data.message_id>0&&validReference
       const finished=published||(response!==undefined&&terminalFailure(response.status,data))
-      const absent=response?.status===409&&data?.error==='operation_unknown'&&typeof item.archivedAt==='number'&&Date.now()-item.archivedAt>120_000
+      const archivedAt=typeof item.archivedAt==='number'&&Number.isSafeInteger(item.archivedAt)&&item.archivedAt>0?item.archivedAt:now
+      const absent=response?.status===409&&data?.error==='operation_unknown'&&now-archivedAt>120_000
+      const conflict=response?.status===409&&['operation_conflict','idempotency_conflict','media_character_invalid'].includes(data?.error)
+      const failures=Math.min(8,Math.max(0,Number.isSafeInteger(item.pollFailures)?Number(item.pollFailures):0)+1)
+      const retryAt=conflict?ARCHIVED_CONFLICT_STOP:now+ARCHIVED_BACKOFF_MS[Math.min(failures-1,ARCHIVED_BACKOFF_MS.length-1)]
       const remaining=readArchive(input.storage,key).filter(entry=>entry.requestId!==item.requestId)
-      input.storage.setItem(key,JSON.stringify(finished||absent?remaining:[...remaining,item]))
+      input.storage.setItem(key,JSON.stringify(finished||absent?remaining:[...remaining,{...item,archivedAt,nextPollAt:retryAt,pollFailures:failures}]))
       if(finished)input.onOutcome(data,published)
     }
   }finally{active.delete(lock)}

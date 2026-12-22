@@ -2,7 +2,7 @@ import { withPrivateRoute } from '@/lib/private-route'
 import {readCommercialPresentationText} from '@/lib/chat-turn-presentation'
 import {readDisplayBubbles} from '@/lib/chat-history-presentation'
 import {effectiveConversationStyle} from '@/lib/conversation-style'
-import {getModeChatHistory,readChatMessageStyles} from '@/lib/chat-mode-context'
+import {getModeChatHistory,hasChatOpeningStyle,readChatMessageStyles} from '@/lib/chat-mode-context'
 import {resolveConversationLanguage} from '@/lib/conversation-language'
 import {immersiveOpening} from '@/lib/immersive-opening'
 // app/api/character/[id]/route.ts
@@ -106,7 +106,7 @@ async function bl12_GET(
 
     const style=effectiveConversationStyle(profile?.conversation_style)
     const modeMessages=await getModeChatHistory(db,tid,characterId,style,HISTORY_LIMIT)
-    // Retain the original window and first acquired photo for existing callers.
+    // Merge mode dialogue with the newest messages, including standalone media.
     const completeMessages=[...new Map([...modeMessages,...messages]
       .map(message=>[Number(message.id),message])).values()]
 
@@ -122,7 +122,11 @@ async function bl12_GET(
 
     const conversationLanguage=await resolveConversationLanguage(db,tid,character.gender==='male'?'male':'female',profile?.language)
       .then(result=>result.language).catch(()=>profile?.language==='en'?'en':'es')
-    const storedOpening=messages.find(message=>message.role==='assistant'&&message.chat_opening_style==='immersive')
+    const storedOpening=messages.find(message=>message.role==='assistant'&&message.chat_opening_style==='immersive')??
+      (await hasChatOpeningStyle(db)?await queryOne<{content:string}>(
+        "SELECT content FROM conversation_history WHERE telegram_id=? AND character_id=? AND role='assistant' AND chat_opening_style='immersive' ORDER BY id ASC LIMIT 1",
+        [tid,characterId],
+      ):null)
     const styleIntro=storedOpening?.content??immersiveOpening({
       owner:tid,characterId,gender:character.gender,archetype:character.archetype,
       name:character.character_name,language:conversationLanguage,userGender:profile?.gender,

@@ -83,7 +83,7 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   if(turbo&&!isCharacterImageDeliveryEnabled(turbo))throw Error('turbo_delivery_disabled')
   const outfit=c.equipped_outfit?await one(tx,'SELECT prompt_tag FROM gacha_outfits WHERE id=?',[c.equipped_outfit]):null
   const events=await import('@/lib/commercial-events'),epoch=await events.commercialEpoch(tx)
-  const conversation=origin==='existing_verified'?null:await (turbo&&!opportunity?loadTurboVisualContext:loadMultimediaConversation)(tx,i.owner,i.characterId,s.level,hint,c.gender)
+  const conversation=origin==='existing_verified'?null:turbo&&!opportunity?await loadTurboVisualContext(tx,i.owner,i.characterId,s.level,hint,c.gender,s.messageCount):await loadMultimediaConversation(tx,i.owner,i.characterId,s.level,hint,c.gender)
   const visualMemory=conversation&&'memoryPresentation' in conversation?conversation as Awaited<ReturnType<typeof loadTurboVisualContext>>:undefined
   if(visualMemory)visualGuard=()=>assertVisualFresh(db,i.owner,i.characterId,visualMemory.policy.effectiveLevel,c.gender,visualMemory)
   const recent=conversation?.messages.map(m=>m.content)??[]
@@ -94,7 +94,7 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
   const prefix=turbo?'turbo:'+turbo.characterKey+':':''
   const preferences=turbo&&!epoch&&!opportunity&&origin!=='existing_verified'?(await tx.execute({sql:'SELECT tag FROM user_tag_scores WHERE user_id=? AND score>0 AND substr(tag,1,?)=? ORDER BY score DESC,tag ASC LIMIT 3',args:[i.owner,prefix.length,prefix]})).rows.map(r=>String(r.tag)):[]
   if(turbo&&!opportunity)assertVisualRequest(hint,maximumLevel??renderLevel,!!c.equipped_outfit,photoStyle)
-  const visualSelection=turbo?await composeWardrobePhoto(tx,i.owner,c,{photoStyle,semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope,faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences,hint,mood:opportunity?undefined:mood,conversationHint:opportunity?undefined:conversationHint,contextTurns:opportunity?undefined:conversation?.messages,memoryPresentation:visualMemory?.memoryPresentation,memoryExclusions:visualMemory?.memoryExclusions,privacyScope:visualMemory?.privacyScope,maximumLevel,isFantasyPass:i.body.is_fantasy_pass===true},true):undefined
+  const visualSelection=turbo?await composeWardrobePhoto(tx,i.owner,c,{photoStyle,semanticFields:visualMemory?.semanticFields,semantic:visualMemory?.semantic,semanticScope:visualMemory?.semanticScope,faceLevel,characterKey:turbo.characterKey,profile:turbo.profile,gender:c.gender,level:renderLevel,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,preferences,hint,mood:opportunity?undefined:mood,conversationHint:opportunity?undefined:conversationHint,contextTurns:opportunity?undefined:conversation?.messages,memoryPresentation:visualMemory?.memoryPresentation,memoryExclusions:visualMemory?.memoryExclusions,privacyScope:visualMemory?.privacyScope,maximumLevel,isFantasyPass:i.body.is_fantasy_pass===true,visualProgress:opportunity?undefined:visualMemory?.visualProgress},true):undefined
   const composition=visualSelection?.composition,wardrobe=visualSelection?.wardrobe
   const poolKey=turbo?buildTurboPoolKey({...composition!,characterKey:turbo.characterKey,profile:turbo.profile,level:renderLevel}):undefined
   const tagKey=poolKey??buildTagKey(c.archetype,c.gender,mood||'default',levelBucket)
@@ -203,10 +203,10 @@ function dependencies(i:Input,ready:boolean):ImageOperationDependencies{
      const existingPhotoStyle=await readPhotoConversationStyle(db,i.owner)
      context={...context,photoStyle:existingPhotoStyle}
      if(turbo){
-      const conversation=await loadTurboVisualContext(db,i.owner,i.characterId,level,i.userHint,c.gender)
+       const conversation=await loadTurboVisualContext(db,i.owner,i.characterId,level,i.userHint,c.gender,n)
       const outfit=c.equipped_outfit?await one(db,'SELECT prompt_tag FROM gacha_outfits WHERE id=?',[c.equipped_outfit]):null
       assertVisualRequest(i.userHint,conversation.policy.effectiveLevel,!!c.equipped_outfit,existingPhotoStyle)
-      const resolved=await composeWardrobePhoto(db,i.owner,c,{photoStyle:existingPhotoStyle,characterKey:routing.characterKey,profile:routing.profile,gender:c.gender,level,faceLevel:level,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,hint:i.userHint,semanticFields:conversation.semanticFields,semantic:conversation.semantic,semanticScope:conversation.semanticScope,memoryPresentation:conversation.memoryPresentation,memoryExclusions:conversation.memoryExclusions,privacyScope:conversation.privacyScope,maximumLevel:conversation.policy.effectiveLevel,contextTurns:conversation.messages},true)
+       const resolved=await composeWardrobePhoto(db,i.owner,c,{photoStyle:existingPhotoStyle,characterKey:routing.characterKey,profile:routing.profile,gender:c.gender,level,faceLevel:level,outfitKey:c.equipped_outfit,outfitPrompt:outfit?.prompt_tag,hint:i.userHint,semanticFields:conversation.semanticFields,semantic:conversation.semantic,semanticScope:conversation.semanticScope,memoryPresentation:conversation.memoryPresentation,memoryExclusions:conversation.memoryExclusions,privacyScope:conversation.privacyScope,maximumLevel:conversation.policy.effectiveLevel,contextTurns:conversation.messages,visualProgress:conversation.visualProgress},true)
       if(resolved.wardrobe){
        existingWardrobe=resolved.wardrobe
        context={...context,level:conversation.policy.effectiveLevel,faceLevel:level,match:resolved.composition.poolMatch,outfit:resolved.wardrobe.outfit,wardrobe:resolved.wardrobe,excludePending:true,tagKey:buildTurboPoolKey({...resolved.composition,characterKey:routing.characterKey,profile:routing.profile,level:conversation.policy.effectiveLevel})}

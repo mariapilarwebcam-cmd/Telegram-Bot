@@ -344,12 +344,12 @@ export async function getAllMessages(
   character_id: number,
   limit = 50
 ) {
-  // Keep the first authorized private photo available even outside the text history window.
+  // Read the newest messages for a fresh chat and retain the first authorized photo.
   return query(
     `WITH history AS (
        SELECT * FROM conversation_history
        WHERE telegram_id = ? AND character_id = ?
-       ORDER BY created_at ASC, id ASC
+       ORDER BY id DESC
        LIMIT ?
      ), first_photo AS (
        SELECT m.* FROM photo_access_grants g
